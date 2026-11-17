@@ -1150,6 +1150,8 @@ static inline struct game_list *game_message_list(void) {
 extern int32_t *game_base_win_redraw_base;
 extern void(__attribute__((thiscall)) * game_base_win_on_redraw)(void *win);
 extern void(__attribute__((thiscall)) * game_base_win_zoom)(void *win, int base, int unk);
+// MessageWin (src/ui/messagewin.c): the console's Console_set_cursor (0x5147e0).
+extern void(__attribute__((thiscall)) * game_console_set_cursor)(void *console, int x, int y);
 extern void (*game_draw_tiles)(int x, int y, int unk);
 // A faction's turn: its reserves at the start, whether the New Tech
 // windows are skipped, and the debug log's five-part line.

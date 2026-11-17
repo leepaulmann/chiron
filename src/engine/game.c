@@ -412,6 +412,7 @@ void(__attribute__((thiscall)) * game_base_win_base_killed)(void *win, int base)
 int32_t *game_base_win_redraw_base;
 void(__attribute__((thiscall)) * game_base_win_on_redraw)(void *win);
 void(__attribute__((thiscall)) * game_base_win_zoom)(void *win, int base, int unk);
+void(__attribute__((thiscall)) * game_console_set_cursor)(void *console, int x, int y);  // MessageWin
 void (*game_draw_tiles)(int x, int y, int unk);
 int32_t *game_turn_start_credits, *game_skip_tech_screen, *game_skip_project_news;
 void (*game_help_topic)(int kind, int id);
@@ -1172,6 +1173,7 @@ void game_bind(struct pe_image *exe) {
     game_base_win_redraw_base = (int32_t *)code_at(exe, 0x6e8134);
     game_base_win_on_redraw = (void *)code_at(exe, 0x41e790);
     game_base_win_zoom = (void *)code_at(exe, 0x41a920);
+    game_console_set_cursor = (void *)code_at(exe, 0x5147e0);  // MessageWin
     game_draw_tiles = (void *)code_at(exe, 0x46b140);
     game_turn_start_credits = (int32_t *)code_at(exe, 0x93a958);
     game_skip_tech_screen = (int32_t *)code_at(exe, 0x945f40);
