@@ -1,0 +1,23 @@
+# The title screen's pop-up lists (SetupWin): the main list on the right, then the Start Game lists one after another.
+# Steps: the main list as it opens (the window slides open over six frames, the first line chosen); the mouse over the
+# second line (it is drawn chosen, the picture on the title screen changes); the Down key twice and the Up key (the
+# chosen line moves); a letter key (nothing happens); Start Game clicked (the next list, with its title bar).
+28 snap open
+32 move 835 362
+36 snap hover
+38 key Down
+42 snap key-down
+44 key Down
+48 snap key-down-2
+50 key Up
+54 snap key-up
+56 key a
+60 snap key-letter
+62 click 835 287
+68 snap start-list
+70 move 835 362
+74 snap start-hover
+76 key Up
+80 snap start-up
+82 key Up
+86 snap start-wrap

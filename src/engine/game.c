@@ -352,6 +352,8 @@ int (*game_pcx_dimensions)(char *file, int *w, int *h);
 void(__attribute__((thiscall)) * game_graphic_win_redraw)(void *win);
 void *game_wave;
 void(__attribute__((thiscall)) * game_wave_unload)(void *wave);
+void(__attribute__((thiscall)) * game_wave_ctor)(void *wave);
+void(__attribute__((thiscall)) * game_wave_dtor)(void *wave);
 void(__attribute__((thiscall)) * game_wave_load)(void *wave, char *file);
 void(__attribute__((thiscall)) * game_wave_play)(void *wave);
 void(__attribute__((thiscall)) * game_sound_fade)(void *wave, int ms);
@@ -1104,6 +1106,8 @@ void game_bind(struct pe_image *exe) {
     game_graphic_win_redraw = (void *)code_at(exe, 0x5d5a70);
     game_wave = code_at(exe, 0x945ed0);
     game_wave_unload = (void *)code_at(exe, 0x4c6ea0);
+    game_wave_ctor = (void *)code_at(exe, 0x4c66e0);  // SetupWin
+    game_wave_dtor = (void *)code_at(exe, 0x4c67c0);
     game_wave_load = (void *)code_at(exe, 0x4c6c20);
     game_wave_play = (void *)code_at(exe, 0x4c6920);
     game_sound_fade = (void *)code_at(exe, 0x4c6600);
