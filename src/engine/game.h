@@ -3220,3 +3220,14 @@ extern void(__attribute__((thiscall)) * game_designwin_draw_flash)(void *dw);
 extern void(__attribute__((thiscall)) * game_designwin_center_stack)(void *dw, int a, int b);
 extern void(__attribute__((thiscall)) * game_designwin_setup_veh)(void *dw, int proto, int flag);
 extern void(__attribute__((thiscall)) * game_designwin_check_abil)(void *dw);
+
+// DesignWin control (group B): what the class's logic group calls that Chiron has no function for. The prototypes' sort for a faction (the
+// stack's order, at 0x945b44, and its length at 0x945b40), the network daemon's lock (six numbers; answers non-zero when it is refused),
+// the clearing of a faction's list of prototypes seen in a fight, the name question's answer (the label, the longest answer, the default
+// text and two flags; answers 0 when the player agrees, the text is in the game's parse buffer 0x9bb5e8), and the tutorial's rectangle for
+// the workshop's note (the rectangle, and two numbers it fills).
+extern void (*game_proto_sort_2)(int faction);
+extern int(__attribute__((thiscall)) * game_net_daemon_lock)(void *daemon, int a, int b, int c, int d, int e, int f);
+extern void (*game_clear_bunglist)(int faction);
+extern int (*game_x_pop_ask)(char *label, int len, char *buffer, int a, int b);
+extern int(__attribute__((thiscall)) * game_tutwin_des_rect)(void *tut, const void *rect, int *x, int *y);

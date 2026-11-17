@@ -169,6 +169,15 @@ static int social_bubble(int which, int x, int y, int unused) {
     ((bubble_call)game_at(which ? 0x4b1b70 : 0x4b1b30))(game_at(0x8a6270), game_at(0x6874bc), x, y);
     return which;
 }
+// DesignWin control (group B): a scene's own step for the workshop's two help-bubble helpers (src/ui/designwin.c), which take a text and a
+// point of the screen: `which` 0 the window's own (bubble_me_elmo2), 1 the main screen's (bubble_me_elmo2_2). The text is one of the
+// game's own (the label of the name question).
+static int design_bubble(int which, int x, int y, int unused) {
+    (void)unused;
+    typedef void(__attribute__((thiscall)) * bubble_call)(void *, const char *, int, int);
+    ((bubble_call)game_at(which ? 0x4396b0 : 0x439670))(game_at(0x71f2b0), game_at(0x6838f4), x, y);
+    return which;
+}
 // A scene's own step: the Monuments window's records (see monuwin.c). Faction 1's table (0x94ca08, 0x4f4 bytes a faction) gets
 // the kinds of `used_mask` (bit k for kind k, 0 to 20) in use, in an order of dates that is not the order of the kinds; the kinds
 // of `first_mask` are the first to have it (else the faction that had it before is 2 to 4, whose own record of that kind has a
@@ -412,6 +421,43 @@ static const struct open_entry open_table[] = {
     {"design_iface_clicked", 0x43d430, {24}, 0x71fcc4},  // button_clicked(24): the "next" arrow
     {"design_iface_group", 0x43d480, {0, 0, 0}, 0x71fcc4},
     {"design_iface_leave", 0x43d3c0, {0, 0}, 0x71fcc4},  // the mouse left the main screen (the host sends no such event)
+    // DesignWin control (group B): the window opened for a basic prototype (the Scout Patrol: setup_veh's basic branch) and for one of faction 1's
+    // own (slot 0), and without the modal loop (-2: the way the Console opens it for a tech's designs); the handlers no click reaches (the
+    // mouse leaving the window, the bubble helpers, the dead select and delete functions), and the buttons' and keys' handlers by hand.
+    {"design_open_basic", 0x583cb0, {1, 0, 0, 0}, 0, 0, 0, 1},
+    {"design_open_own", 0x583cb0, {1, 64, 0, 0}, 0, 0, 0, 1},
+    {"design_open_own_3", 0x583cb0, {1, 67, 0, 0}, 0, 0, 0, 1},
+    {"design_open_noloop", 0x583cb0, {1, -2, 0, 0}, 0, 0, 0, 1},
+    {"design_mouse_leave", 0x437be0, {0, 0}, 0x71f2b0},
+    {"design_mouse_move", 0x437ba0, {300, 300}, 0x71f2b0},
+    {"design_bubble_win", 0, {0, 300, 300, 0}, .host = design_bubble},
+    {"design_bubble_main", 0, {1, 150, 100, 0}, .host = design_bubble},  // (at a point outside the window, which covers the middle of the screen)
+    {"design_select_special_1", 0x43be10, {0}, 0x71f2b0},
+    {"design_select_special_2", 0x43be20, {0}, 0x71f2b0},
+    {"design_delete_abil_1", 0x439eb0, {1}, 0x71f2b0},
+    {"design_delete_abil_all", 0x439eb0, {0x1fffffff}, 0x71f2b0},
+    {"design_check_abil", 0x439c00, {0}, 0x71f2b0},
+    {"design_suggest_20000", 0x439d30, {0x20000}, 0x71f2b0},  // suggest_abil(0x20000): added when the preference is on, the tech is had and the parts allow it
+    {"design_suggest_2", 0x439d30, {2}, 0x71f2b0},
+    {"design_button_m2", 0x438460, {-2}, 0x71f2b0},  // on_button_clicked(-2): the window ended with no design (CANCEL has id 8)
+    {"design_button_m1", 0x438460, {-1}, 0x71f2b0},  // and -1: DONE's twin
+    {"design_button_0", 0x438460, {0}, 0x71f2b0},
+    {"design_button_1", 0x438460, {1}, 0x71f2b0},
+    {"design_button_2", 0x438460, {2}, 0x71f2b0},
+    {"design_button_3", 0x438460, {3}, 0x71f2b0},
+    {"design_button_5", 0x438460, {5}, 0x71f2b0},
+    {"design_button_6", 0x438460, {6}, 0x71f2b0},
+    {"design_button_7", 0x438460, {7}, 0x71f2b0},
+    {"design_button_9", 0x438460, {9}, 0x71f2b0},
+    {"design_button_50", 0x438460, {50}, 0x71f2b0},  // an id the table does not know: a role of -1
+    {"design_key_m", 0x439a20, {'m', 0}, 0x71f2b0},  // on_key_click(char, key code): the letters that press buttons 6 and 7
+    {"design_key_u", 0x439a20, {'U', 0}, 0x71f2b0},
+    {"design_key_num9", 0x439a20, {0, 105}, 0x71f2b0},  // the keypad's keys
+    {"design_key_num3", 0x439a20, {0, 99}, 0x71f2b0},
+    {"design_key_num1", 0x439a20, {0, 97}, 0x71f2b0},
+    {"design_key_num7", 0x439a20, {0, 103}, 0x71f2b0},
+    {"design_key_num4", 0x439a20, {0, 100}, 0x71f2b0},
+    {"design_key_num6", 0x439a20, {0, 102}, 0x71f2b0},
     {"give_techs_all", 0, {1, 99}, .host = give_techs},  // every tech for faction 1: every social model can be chosen
     {"social_build", 0x4b2740, {-1}, 0x8a6270},  // SocialWin_init(-1): made, not shown (as the tutorial's tour makes it)
     {"social_show", 0x4b2690, {0}, 0x8a6270},  // show: the sub interface's mode set while the window is not up

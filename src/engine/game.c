@@ -600,6 +600,12 @@ void(__attribute__((thiscall)) * game_designwin_draw_flash)(void *dw);
 void(__attribute__((thiscall)) * game_designwin_center_stack)(void *dw, int a, int b);
 void(__attribute__((thiscall)) * game_designwin_setup_veh)(void *dw, int proto, int flag);
 void(__attribute__((thiscall)) * game_designwin_check_abil)(void *dw);
+// DesignWin control (group B)
+void (*game_proto_sort_2)(int faction);
+int(__attribute__((thiscall)) * game_net_daemon_lock)(void *daemon, int a, int b, int c, int d, int e, int f);
+void (*game_clear_bunglist)(int faction);
+int (*game_x_pop_ask)(char *label, int len, char *buffer, int a, int b);
+int(__attribute__((thiscall)) * game_tutwin_des_rect)(void *tut, const void *rect, int *x, int *y);
 void(__attribute__((thiscall)) * game_checkbox_item)(void *box, const char *text, int id, int flag);
 void(__attribute__((thiscall)) * game_scroll_init_bar)(void *scroll, int x, int y, int w, void *parent, int id);
 void(__attribute__((thiscall)) * game_sound_master)(void *sound, int volume);
@@ -1925,6 +1931,12 @@ void game_bind(struct pe_image *exe) {
     game_designwin_center_stack = (void *)code_at(exe, 0x43d490);
     game_designwin_setup_veh = (void *)code_at(exe, 0x43e490);
     game_designwin_check_abil = (void *)code_at(exe, 0x439c00);
+    // DesignWin control (group B)
+    game_proto_sort_2 = (void *)code_at(exe, 0x5a63d0);
+    game_net_daemon_lock = (void *)code_at(exe, 0x530630);
+    game_clear_bunglist = (void *)code_at(exe, 0x57df00);
+    game_x_pop_ask = (void *)code_at(exe, 0x5bfab0);
+    game_tutwin_des_rect = (void *)code_at(exe, 0x4bc690);
     game_checkbox_item = (void *)code_at(exe, 0x60e980);
     game_scroll_init_bar = (void *)code_at(exe, 0x6058d0);
     game_sound_master = (void *)code_at(exe, 0x4c5150);

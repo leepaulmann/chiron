@@ -1,0 +1,94 @@
+# The design workshop's part boxes (DesignWin, see designwin.c): each box is a hot spot, and a click on it opens the part picker (selpart.c)
+# over the window; the part chosen goes into the design, which is checked for what the parts allow (some parts shut out others, and the
+# game suggests an ability for some), then every box, the numbers and the vehicle are drawn again. The window is opened as
+# designwin_open.scene opens it (design_new_veh(1, -1), every tech given). A place in the window is the object's own rectangle plus
+# (232, 168): the chassis box at (310, 218), the weapon box (310, 311), the armor box (310, 405), the reactor box (743, 218). The picker's
+# cells lie 108 apart across and 94 down from (295, 217), five to a row: the chassis (infantry, speeder, hovertank, foil, cruiser; needlejet,
+# copter, gravship, missile), the weapons (hand weapons, laser, particle impactor, gatling laser, missile launcher; ... ; psi attack, planet
+# buster, colony module, terraforming unit, troop transport on the fourth row, y 499), the armors and the reactors.
+# Steps: each kind of chassis chosen in turn (the foil: a sea chassis; the needlejet: air; the missile: no armor, a missile's weapon;
+# the infantry again); weapons on a land chassis (laser, psi, the planet buster, which is refused, the colony module, the troop transport:
+# the weapons that make an ability worth suggesting), on the needlejet (the troop transport is refused: it is no weapon for aircraft) and
+# on the missile (a missile weapon whatever is chosen); armors (the first page's, the best one and one that wants a weak weapon); the
+# reactors. The state regions are the design (the parts, the abilities and their two slots). Leave time after each step; the snaps take 2 s.
+mask 380 250 660 410
+25 load
+42 state design 0x7334a4 0x7c
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+52 open design_open
+60 snap open
+62 click 310 218
+66 snap picker-chassis
+68 click 619 217
+74 snap chassis-foil
+76 click 310 218
+80 click 295 311
+86 snap chassis-needlejet
+88 click 310 218
+92 click 619 311
+98 snap chassis-missile
+100 click 310 218
+104 click 295 217
+110 snap chassis-infantry
+112 click 310 311
+116 snap picker-weapon
+118 click 403 217
+124 snap weapon-laser
+126 click 310 311
+130 click 295 499
+136 snap weapon-psi
+138 click 310 311
+142 click 403 499
+148 snap weapon-buster
+150 click 310 311
+154 click 511 499
+160 snap weapon-colony
+162 click 310 311
+166 click 727 499
+172 snap weapon-transport
+174 click 310 218
+178 click 295 311
+184 snap needlejet-transport
+186 click 310 311
+190 click 727 499
+196 snap needlejet-transport-2
+198 click 310 311
+202 click 403 217
+208 snap needlejet-laser
+210 click 310 311
+214 click 403 499
+220 snap needlejet-buster
+222 click 310 218
+226 click 619 311
+232 snap missile-chassis
+234 click 310 311
+238 click 295 217
+244 snap missile-weapon
+246 click 310 218
+250 click 295 217
+256 snap infantry-again
+258 click 310 311
+262 click 295 217
+268 snap weapon-hand
+270 click 310 405
+274 snap picker-armor
+276 click 403 217
+282 snap armor-2
+284 click 310 405
+288 click 619 217
+294 snap armor-4
+296 click 310 405
+300 click 511 405
+306 snap armor-row2
+308 click 743 218
+312 snap picker-reactor
+314 click 403 217
+320 snap reactor-2
+322 click 743 218
+326 click 295 217
+332 snap reactor-1
+334 key Escape
+340 snap closed
+342 close

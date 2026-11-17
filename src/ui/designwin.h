@@ -172,6 +172,64 @@ int designwin_parts_match(const struct designwin_parts *p, const struct unit_pro
 // and 0xff for the icon, which means none chosen yet.
 void designwin_parts_store(const struct designwin_parts *p, struct unit_proto *proto);
 
+
+// ---- group B helpers ---------------------------------------------------------------------------------------------------------
+// Pure arithmetic and decisions of the logic group (designwin.c), kept apart so tests/ui_designwin.c can check them without the game.
+
+// The two ability boxes show the first two abilities of the design, in the order of their bits: both slots are made -1 and each
+// ability bit (0 to 28) takes the first free slot (a third ability has none).
+void designwin_refill_slots(int32_t slot[2], uint32_t abilities);
+
+// What a key of the window does. `vk` is the key code (the second argument of on_key_click): Return and Escape press the buttons
+// DONE (4) and CLOSE (8), Left and Right (and the keypad's 4 and 6) the stack's arrows (23, 24), Page Up and Page Down (keypad 9 and 3)
+// move the stack by nine, End (keypad 1) and Home (keypad 7) to its last and first page.
+enum { DWK_NONE, DWK_DONE, DWK_CLOSE, DWK_PAGE_BACK, DWK_PAGE_FORWARD, DWK_END, DWK_HOME, DWK_ARROW_PREV, DWK_ARROW_NEXT };
+int designwin_key_action(int vk);
+// The character (the first argument) of a key: M, O (either case) press button 6, U button 7; others 0.
+int designwin_key_char_button(int ch);
+// Where the stack's first tile goes for a key, for `count` prototypes in the stack and the stack's present first tile: page back or
+// forward (the sum is taken modulo the count, and a negative remainder is made 0), and End (the count less ten, 0 at the least).
+int designwin_stack_page(int action, int first, int count);
+// Where the stack's first tile goes so that the prototype at place `pos` of the order shows five tiles in (the sum taken modulo the count).
+int designwin_stack_center(int pos, int count);
+// The stack's arrows wrap: back from the first tile goes to the count itself (one past the last), forward from the last to 0.
+int designwin_stack_step(int first, int count, int delta);
+
+// The role consider_designs is asked for by a preset button (ids 9 to 22), or -1 for any other id.
+int designwin_role(int id);
+
+// Whether the prototype `p` can replace `cur` in an upgrade, from the numbers of the weapon and armor tables (the original's tests:
+// the same chassis, the abilities alike in bit 15, the plans alike or both of a combat kind, no weaker a weapon (a weapon with no
+// offense must be the same), and no worse armor, with the weapon's strength to make up for it).
+int designwin_upgrade_fits(const struct unit_proto *cur, const struct unit_proto *p, const struct rules_weapon *weapons,
+                           const struct rules_armor *armor);
+
+// The number an ability's line shows next to the cost marks, by the ability's cost code (-1 to -7: how many times the weapon outweighs
+// the armor in cost (0 to 2), one less than the weapon's cost, one less than the armor's, one less than the chassis's speed, then the
+// sums of two of those less two). `speed`, `weapon_cost` and `armor_cost` are the design's parts' numbers.
+int designwin_ability_cost(int code, int speed, int weapon_cost, int armor_cost);
+
+// What the chassis chosen does to the weapon (and the armor): a missile chassis takes the armor off, drops a weapon of mode 2 or more, keeps one
+// of the three missile weapons (0x10, 0x18 and 0x19) and gives any other the conventional missile's (0x17); any other chassis drops a weapon
+// of offense 99 or more and the three missile weapons (0x17 to 0x19). `weapon_mode` and `weapon_offense` are the present weapon's. Answers
+// the weapon.
+int designwin_chassis_weapon(int missile, int weapon, int weapon_mode, int weapon_offense, int *armor);
+
+// The three nested boxes' layout (init): the rectangles of the main screen's panels the window draws in (from the game's panel
+// globals) and the ones it makes of them. `stack`, `flash`, `info` and `panel` are the sources: four numbers each.
+struct designwin_panels {
+    struct ui_rect view, part[DW_PARTS], stack, flash, info, panel, title, buttons;
+};
+void designwin_layout_panels(struct designwin_panels *o, const int32_t stack[4], const int32_t flash[4], const int32_t info[4], const int32_t panel[4]);
+// The nine buttons' places (APPLY, CANCEL and the rest) from the window's client rectangle.
+void designwin_layout_buttons(struct ui_rect out[9], const struct ui_rect *client);
+// The stack's two arrows: the previous one is moved right by the distance of the help line's left from its own, plus 8.
+void designwin_layout_arrows(struct ui_rect *prev, struct ui_rect *next, const int32_t prev_src[4], const int32_t next_src[4], int flash_left);
+// The preset buttons: two columns of seven, each `width` wide (half the room less 3) and 0x15 high, 0x17 apart.
+int designwin_preset_width(const struct ui_rect *buttons);
+// Where the window sits: centred over the screen's width (less its own, plus 0x20) and its height from the panel's top.
+void designwin_window_pos(int *x, int *y, int screen_w, int screen_h, int win_w, int win_h, int panel_top);
+
 // ---- The two files' shared names ----------------------------------------------------------------------------------------------
 // designwin_draw.c keeps its hooks in an array of its own and, until the two files are merged, a module of its own
 // (designwin_draw_module, in hooks.c); the merge folds both arrays into designwin_module. The methods one group calls in the other

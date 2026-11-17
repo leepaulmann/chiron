@@ -663,6 +663,10 @@ static int count_parts(int kind, int chassis) {
     return n;
 }
 
+// The three calls DesignWin makes on a local picker (exported in selpart.h).
+void selpart_make(void *pw) { selpart_ctor(pw); }
+void selpart_free(void *pw) { selpart_dtor(pw); }
+
 // The scene host's view of the live window (see scene.c); not linked into the unit test.
 extern void scene_live_state(const char *name, const void *p, size_t size) __attribute__((weak));
 
@@ -771,6 +775,11 @@ static int UI_THIS selpart_exec(struct game_selpart *pw, int x, int y, int facti
     }
     buffer_dtor(&tile);
     return answer;
+}
+
+int selpart_run(void *pw, int x, int y, int faction, int kind, int pos, int chassis, int weapon, int armor, int abilities, int reactor,
+                const char *unused) {
+    return selpart_exec(pw, x, y, faction, kind, pos, chassis, weapon, armor, abilities, reactor, unused);
 }
 
 // ---- Hooks -------------------------------------------------------------------------------------------------

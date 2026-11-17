@@ -1,0 +1,41 @@
+# The design workshop's buttons (DesignWin, see designwin.c; RENAME, button 5, has designwin_rename.scene): APPLY (1) makes the design a prototype of the faction (the first unused or obsolete slot), keeping a name that was set, and
+# shows it in the stack; OBSOLETE (6) puts the prototype's obsolete mark on or off for the faction and moves on to the next one in the stack;
+# RETIRE (0) asks and then retires the design (the faction's units of it are disbanded); UPGRADE (7) lists the faction's designs that the
+# prototype could be replaced by and upgrades it to the one chosen; CANCEL (8) ends the window. The window is opened as designwin_open.scene
+# opens it (design_new_veh(1, -1), every tech given to faction 1). A place in the window is the object's own rectangle plus (232, 168): the
+# buttons APPLY (295, 499), RETIRE (727, 499), DONE (295, 525), RENAME (403, 525), OBSOLETE (511, 525), UPGRADE (618, 525), CANCEL (727, 525).
+# Steps: APPLY (the prototype made), APPLY again (it is the same design); OBSOLETE twice; RETIRE refused (Escape) and agreed (Return); UPGRADE (the list or the message), escaped; CANCEL. The state regions are the design, the window's words and
+# the stack's place. Leave time after each step; the snaps take 2 s each.
+# The main screen's bottom panel animates a picture on a clock slower than a snap's burst: it is left out, as the edit scene does.
+mask 130 625 310 715
+mask 400 250 600 410
+25 load
+42 state design 0x7334a4 0x7c
+42 state vars 0x71ff8c 0xc
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+52 open design_open
+60 snap open
+62 click 295 499
+68 snap apply
+70 click 295 499
+76 snap apply-again
+78 click 511 525
+84 snap obsolete
+86 click 511 525
+92 snap obsolete-again
+94 click 727 499
+100 snap retire-ask
+102 key Escape
+108 snap retire-no
+110 click 727 499
+114 key Return
+120 snap retire-yes
+122 click 618 525
+128 snap upgrade
+130 key Escape
+136 snap upgrade-escaped
+138 click 727 525
+144 snap closed
+146 close

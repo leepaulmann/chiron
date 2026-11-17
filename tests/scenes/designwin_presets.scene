@@ -1,0 +1,46 @@
+# The design workshop's fourteen vehicle presets (DesignWin, see designwin.c): each button on the main screen's right panel asks the game to
+# choose a design for a role (consider_designs, through the block of the original that it reads and writes); the design it finds goes in the
+# window, with a sound, or, when it finds none, a message. A click on a preset reaches the window through the sub interface's button_clicked
+# (a button of the main screen). The window is opened as designwin_open.scene opens it (every tech given to faction 1, so every role has a
+# design). The presets: in the left column Garrison, Infantry, Artillery, Tank, Scout, Naval, Transport at (835, 609 + 23 * row), in the right
+# column Air Assault, Air Defense, Chopper, Missile, Buster, Paradrop, Amphibious at (950, 609 + 23 * row). One snap after each.
+# Leave time after each step; the snaps take 2 s each.
+mask 400 250 600 410
+25 load
+42 state design 0x7334a4 0x7c
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+52 open design_open
+60 snap open
+62 click 835 609
+66 snap garrison
+68 click 835 632
+72 snap infantry
+74 click 835 655
+78 snap artillery
+80 click 835 678
+84 snap tank
+86 click 835 701
+90 snap scout
+92 click 835 724
+96 snap naval
+98 click 835 747
+102 snap transport
+104 click 950 609
+108 snap air-assault
+110 click 950 632
+114 snap air-defense
+116 click 950 655
+120 snap chopper
+122 click 950 678
+126 snap missile
+128 click 950 701
+132 snap buster
+134 click 950 724
+138 snap paradrop
+140 click 950 747
+144 snap amphibious
+146 key Escape
+152 snap closed
+154 close
