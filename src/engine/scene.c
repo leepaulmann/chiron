@@ -422,6 +422,20 @@ static const struct open_entry open_table[] = {
     {"give_techs_2", 0, {2, 20}, .host = give_techs},  // the techs 0 to 19 for faction 2 (an AI that then has techs to offer the player), and for faction 3
     {"give_techs_3", 0, {3, 20}, .host = give_techs},
     {"hall_of_fame_new", 0x44ae50, {1}},  // hall_of_fame(1): as at a game's end, the loaded game is added to the list, with a picture of the screen
+    // The ratings window (src/ui/ratingwin.c): the game's open function (0x496610, rating_open(level): a modal window whose list has
+    // level+1 leaders, level clamped to -1..24), the one the retire code calls with a faction (0x496670), and the window's pages and
+    // methods by hand.
+    {"rating_open", 0x496610, {5}, .discard = 1},
+    {"rating_open_many", 0x496610, {30}, .discard = 1},  // clamped to 24
+    {"rating_open_none", 0x496610, {-9}, .discard = 1},  // clamped to -1: no leaders in the list
+    {"rating_retire", 0x496670, {1}, .discard = 1},      // the level the faction's own rating gives
+    {"rating_page_list", 0x496540, {-1, 0}, 0x872cb0},   // on_selected(page, 0)
+    {"rating_page_0", 0x496540, {0, 0}, 0x872cb0},
+    {"rating_page_1", 0x496540, {1, 0}, 0x872cb0},
+    {"rating_page_2", 0x496540, {2, 0}, 0x872cb0},
+    {"rating_page_3", 0x496540, {3, 0}, 0x872cb0},
+    {"rating_page_8", 0x496540, {8, 0}, 0x872cb0},
+    {"rating_button_other", 0x496560, {5}, 0x872cb0},    // on_button_clicked(id) with an id that is not the buttons'
     {"monument_list", 0x476a50, {0}, .discard = 1},  // monument(0): the Monuments window on its list (the records are given first)
     {"monument_zoom", 0x476a50, {1}, .discard = 1},  // monument(1): the same, at the monument last shown, zoomed
     {"mon_14a", 0, {0x3fff, 0x1555, 0, 0}, .host = give_monuments},  // kinds 0 to 13, the even ones the faction's first

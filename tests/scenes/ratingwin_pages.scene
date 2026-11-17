@@ -1,0 +1,25 @@
+# The ratings window's other pages, opened with a list of 25 leaders (rating_open(30), clamped to 24) and moved to by the
+# window's own selection method: page 8 (the wrapped name), 3 and 0 (no name under the picture), 1, back to the list;
+# the OK button's click with an id that is not the buttons' (nothing happens), and Escape from the list closes.
+25 load
+42 state work 0x8736c4 0x98
+42 state page 0x874df4 8
+42 state spot 0x874e00 8
+42 snap map
+44 open rating_open_many
+50 snap list-many
+52 open rating_page_8
+58 snap page-8
+60 open rating_page_3
+66 snap page-3
+68 open rating_page_0
+74 snap page-0
+76 open rating_page_1
+82 snap page-1
+84 open rating_page_list
+90 snap list
+92 open rating_button_other
+98 snap other-id
+100 key Escape
+104 snap closed
+108 close

@@ -1,0 +1,17 @@
+# The ratings window in a game language other than English (the game's language word poked to 1): the list is a list box.
+# The window as it opens, a click on an item, the item's page, Return back to the list, and the OK button.
+25 load
+42 state work 0x8736c4 0x98
+42 state page 0x874df4 8
+42 state spot 0x874e00 8
+42 poke 0x9bc054 1
+42 snap map
+44 open rating_open
+52 snap list-box
+54 click 600 593
+60 snap item
+62 key Return
+68 snap list-again
+70 click 828 659
+74 snap closed
+78 close

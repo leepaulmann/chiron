@@ -112,6 +112,7 @@ add_executable(chiron
   src/ui/statuswin.c
   src/ui/councwin.c
   src/ui/socialwin.c
+  src/ui/ratingwin.c
   src/loader/pe.c
   src/loader/teb.c
   src/loader/thunks.c

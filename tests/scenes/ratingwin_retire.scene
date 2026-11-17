@@ -1,0 +1,16 @@
+# The ratings window as the retire code opens it (0x496670 with the player's faction: the level comes from its rating), then
+# with no leaders (rating_open(-9): the list is empty), and closed by a letter key.
+25 load
+42 state work 0x8736c4 0x98
+42 state page 0x874df4 8
+42 state spot 0x874e00 8
+42 snap map
+44 open rating_retire
+52 snap retire
+54 key a
+58 snap closed-letter
+60 open rating_open_none
+68 snap none
+70 click 828 659
+74 snap closed
+78 close

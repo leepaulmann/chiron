@@ -1,0 +1,25 @@
+# The ratings window (RatingWin), which the game shows at a game's end and no click reaches: opened with the script host's
+# "open" step on the loaded first turn (rating_open(5): a list of six leaders). The list as it opens, the mouse over a line,
+# a click on a line (the leader's page, 1: the name under the picture, the Back button), the Back button (the list again),
+# a click on the line of page 2, Return (back to the list), a click on the OK button (closes). The state regions are the
+# window's working numbers (0xa14 to 0xaa8), the page and last leader (0x874df4) and the Spot list's size and count.
+25 load
+42 state work 0x8736c4 0x98
+42 state page 0x874df4 8
+42 state spot 0x874e00 8
+42 snap map
+44 open rating_open
+50 snap list
+52 move 600 573
+56 snap hover
+58 click 600 593
+62 snap page-1
+64 click 828 659
+68 snap back
+70 click 600 573
+74 snap page-2
+76 key Return
+80 snap list-again
+82 click 828 659
+86 snap closed
+90 close
