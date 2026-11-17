@@ -3249,3 +3249,8 @@ extern int(__attribute__((thiscall)) * game_net_daemon_lock)(void *daemon, int a
 extern void (*game_clear_bunglist)(int faction);
 extern int (*game_x_pop_ask)(char *label, int len, char *buffer, int a, int b);
 extern int(__attribute__((thiscall)) * game_tutwin_des_rect)(void *tut, const void *rect, int *x, int *y);
+// What the PlanWin (src/ui/planwin.c) calls that Chiron doesn't reimplement yet: MapWin's clear and its second init (the plan
+// window is a MapWin), and the pattern word the dashed plan lines are drawn with.
+extern void(__attribute__((thiscall)) * game_map_win_clear_all)(void *win, int flag);
+extern void(__attribute__((thiscall)) * game_map_win_init_2)(void *win, int a, int b);
+extern int32_t *game_line_phase;
