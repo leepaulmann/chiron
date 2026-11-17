@@ -1,0 +1,80 @@
+# The design workshop's window (DesignWin, see designwin.c) on the first turn, opened as the base screen's Production list and the
+# Console's designer open it (design_new_veh(1, -1): a new design for faction 1, modal; the menu's HQ, Design Workshop reaches the same
+# window through design_workshop). Every tech is given first, so that every part is offered. The window's note of the first visit is
+# switched off (tut_off). The window sits in the middle of the screen, over the main screen, whose own panels carry the prototypes'
+# stack (along the bottom) and the vehicle presets: a place in the window is the object's own rectangle plus (232, 168) (the chassis box
+# at (270, 215), the reactor box at (727, 215), the buttons along y 498 and 524).
+# Steps: the object before it is first opened (the state regions below are the window's rectangles, the design, the hover words, the
+# class's state words and the sub interface's vtable and mode); the window as it opens (the turning vehicle, which the timer draws
+# again every 40 ms, is masked: the two runs catch it at different angles); the mouse over a tile of the stack and off it (the help
+# line is drawn for the tile, then for none); a click on an empty tile and on one of the faction's own designs (it is set up and chosen:
+# the window shows its parts); a right click on a tile (a help bubble, which
+# takes a few seconds to come up); the sub interface's leave handler by hand (the host sends no event when the mouse leaves the
+# window); a click on a vehicle preset (a button of the main screen: its click reaches the window through the sub interface's
+# button_clicked, and the game picks a design for the role) and on the stack's two arrows; the timer's function, and the handlers
+# that do nothing, and the two button handlers (with the ids of the stack's arrows: the stack moves), called by hand; Escape. Then, with the window down, the
+# functions nothing calls (UNK1 to UNK3: UNK3 writes the scratch prototype), show and hide, close (the design and buttons back to
+# nothing) and shutdown (the state word and the timer's window put back).
+# The window's own functions that the scene cannot reach: the destructors (they run when the game quits, after the scene is over) and
+# hide with the window up (a call by hand would release the main screen's mode under the modal loop, which the original never does).
+# Leave time after each step; the snaps take 2 s each.
+mask 400 250 600 410
+25 load
+42 state design 0x7334a4 0x7c
+42 state ifc 0x71fcc4 8
+42 state rects 0x71fcfc 0x290
+42 state vars 0x71ff8c 0xc
+42 state words 0x73396c 0xc
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+48 snap pre
+52 open design_open
+60 snap open
+62 move 560 735
+66 snap hover-tile
+68 move 600 120
+72 snap hover-off
+74 move 560 735
+76 click 560 735
+80 snap click-tile
+82 move 205 735
+83 click 205 735
+88 snap click-own
+90 rclick 650 735
+96 snap right-tile
+98 move 560 735
+100 open design_iface_leave
+104 snap leave
+106 click 835 609
+110 snap preset
+112 click 753 731
+116 snap next
+118 click 18 731
+122 snap prev
+124 open design_timer
+126 open design_iface_ldown
+127 open design_iface_rdown
+128 open design_iface_selected
+129 open design_iface_ldouble
+130 open design_iface_rdouble
+131 open design_iface_toggled
+132 open design_iface_group
+133 open design_iface_pressed
+134 open design_iface_clicked
+136 snap by-hand
+138 key Escape
+144 snap closed
+146 open design_stub
+147 open design_remember
+148 open design_matches
+150 snap remembered
+152 open design_show
+156 snap shown
+158 open design_hide
+162 snap hidden
+164 open design_close
+168 snap close
+170 open design_shutdown
+174 snap shutdown
+176 close

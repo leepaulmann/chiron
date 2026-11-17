@@ -392,6 +392,26 @@ static const struct open_entry open_table[] = {
     {"prefs_key_down", 0x48fcd0, {0, 0x28}, 0x8578d8},  // and its Down key
     {"social_open", 0x5b5620, {1}, 0, 0, 0, 1},  // social_select(1): the Social Engineering window (src/ui/socialwin.c), modal
     {"social_open_2", 0x5b5620, {2}, 0, 0, 0, 1},  // for faction 2: another faction's models and effects
+    {"design_open", 0x583cb0, {1, -1, 0, 0}, 0, 0, 0, 1},  // design_new_veh(1, -1): the design workshop (src/ui/designwin.c) for faction 1, a new design (-1: the first one the faction has), modal; the way the base screen's Production list and the Console's designer open it (the menu's HQ, Design Workshop reaches it by design_workshop)
+    {"design_open_2", 0x583cb0, {2, -1, 0, 0}, 0, 0, 0, 1},  // the same for faction 2: another faction's parts and prototypes
+    {"design_stub", 0x4345c0, {0}, 0x71f2b0},  // UNK1: does nothing
+    {"design_matches", 0x4345d0, {1}, 0x71f2b0},  // UNK2(1): whether the design is prototype 1's (answers nothing the script can see)
+    {"design_remember", 0x434650, {0}, 0x71f2b0},  // UNK3: the design copied into the scratch prototype (faction 0's slot 63)
+    {"design_show", 0x43d0c0, {0}, 0x71f2b0},  // show(0): the sub interface's mode is set while the window is not up
+    {"design_hide", 0x43d0f0, {0}, 0x71f2b0},
+    {"design_close", 0x43c1a0, {0}, 0x71f2b0},  // close: the design, the buttons, the fonts and the timer put back as init starts with them
+    {"design_shutdown", 0x43e960, {0}, 0x71f2b0},  // shutdown (what tech_achieved calls): hides, stops the timer, clears the state word (while the window is not up it hides nothing)
+    {"design_timer", 0x43c170, {0}, 0, 0, 0, 1},  // the timer's function by hand (the vehicle drawn and put to the screen)
+    {"design_iface_ldown", 0x43d330, {0, 0}, 0x71fcc4},  // the sub interface (0xa14 in the object): its handlers that do nothing
+    {"design_iface_rdown", 0x43d340, {0, 0}, 0x71fcc4},
+    {"design_iface_selected", 0x43d400, {0, 0}, 0x71fcc4},
+    {"design_iface_ldouble", 0x43d410, {0, 0}, 0x71fcc4},
+    {"design_iface_rdouble", 0x43d420, {0, 0}, 0x71fcc4},
+    {"design_iface_toggled", 0x43d470, {0, 0}, 0x71fcc4},
+    {"design_iface_pressed", 0x43d450, {23}, 0x71fcc4},  // button_pressed(23): the stack's "previous" arrow (the host's clicks reach button_clicked, not this)
+    {"design_iface_clicked", 0x43d430, {24}, 0x71fcc4},  // button_clicked(24): the "next" arrow
+    {"design_iface_group", 0x43d480, {0, 0, 0}, 0x71fcc4},
+    {"design_iface_leave", 0x43d3c0, {0, 0}, 0x71fcc4},  // the mouse left the main screen (the host sends no such event)
     {"give_techs_all", 0, {1, 99}, .host = give_techs},  // every tech for faction 1: every social model can be chosen
     {"social_build", 0x4b2740, {-1}, 0x8a6270},  // SocialWin_init(-1): made, not shown (as the tutorial's tour makes it)
     {"social_show", 0x4b2690, {0}, 0x8a6270},  // show: the sub interface's mode set while the window is not up

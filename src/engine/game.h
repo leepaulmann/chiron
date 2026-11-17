@@ -3202,3 +3202,21 @@ extern void (*game_net_energy)(int faction, int amount, int a, int b, int c);
 extern void(__attribute__((thiscall)) * game_tutwin_reset)(void *tut);
 extern int(__attribute__((thiscall)) * game_tutwin_soc_rect)(void *tut, const void *rect, int *x, int *y);
 extern int(__attribute__((thiscall)) * game_tutwin_note)(void *tut, void *win, const char *label, int x, int y, void *sprite, int mode, int x2, int y2);
+// The design workshop's window (src/ui/designwin.c and designwin_draw.c): the methods of one group of the class that the other group
+// calls, at the original's addresses (so a call reaches whichever code is there: the original's or a hook's). All are thiscall on the
+// window. The drawing group: the numbers panel, the six part boxes (one flag, 0), the turning vehicle (a flag, 0), the stack of
+// prototypes, the help line, the stack's centring (two numbers) and the setting up of a prototype (the prototype and a flag, 0 or 1);
+// and the logic group's check of the abilities the parts allow.
+extern void(__attribute__((thiscall)) * game_designwin_draw_info)(void *dw);
+extern void(__attribute__((thiscall)) * game_designwin_draw_chassis)(void *dw, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_draw_weapon)(void *dw, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_draw_armor)(void *dw, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_draw_reactor)(void *dw, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_draw_special_1)(void *dw, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_draw_special_2)(void *dw, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_draw_vehicle)(void *dw, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_draw_stack)(void *dw);
+extern void(__attribute__((thiscall)) * game_designwin_draw_flash)(void *dw);
+extern void(__attribute__((thiscall)) * game_designwin_center_stack)(void *dw, int a, int b);
+extern void(__attribute__((thiscall)) * game_designwin_setup_veh)(void *dw, int proto, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_check_abil)(void *dw);
