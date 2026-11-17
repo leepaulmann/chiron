@@ -689,10 +689,53 @@ static int status_draw(int a, int b, int c, int d) {
     ((draw_call)game_at(0x4b8830))(game_at(0x8c5568), a, b, c, d, 0);
     return 0;
 }
+// ---- Steps for the battle window (src/ui/battlewin.c) ----
+// The window's methods called by hand, each with the arguments its own number of stack bytes wants (an open entry passes three):
+// `bw_status open`, `bw_button id`, `bw_group group a b`, `bw_down x y`, `bw_noop which a b` (which: 0 left_click, 1 right_click, 2
+// right_down, 3 mouse_move, 4 mouse_leave, 5 selected), and `bw_plain which` (0 init, 1 clear, 2 pulse_timer, 3 stop_timer, 4 the
+// timer's callback, 5 the atexit handler is not called).
+typedef void(__attribute__((thiscall)) * bw_call0)(void *);
+typedef void(__attribute__((thiscall)) * bw_call1)(void *, int);
+typedef void(__attribute__((thiscall)) * bw_call2)(void *, int, int);
+typedef void(__attribute__((thiscall)) * bw_call3)(void *, int, int, int);
+static int bw_status(int open, int u1, int u2, int u3) {
+    (void)u1, (void)u2, (void)u3;
+    ((bw_call1)game_at(0x422cc0))(game_at(0x6eeed8), open);
+    return 0;
+}
+static int bw_button(int id, int u1, int u2, int u3) {
+    (void)u1, (void)u2, (void)u3;
+    ((bw_call1)game_at(0x422dc0))(game_at(0x6eeed8), id);
+    return 0;
+}
+static int bw_group(int g, int a, int b, int u) {
+    (void)u;
+    ((bw_call3)game_at(0x422de0))(game_at(0x6eeed8), g, a, b);
+    return 0;
+}
+static int bw_down(int x, int y, int u1, int u2) {
+    (void)u1, (void)u2;
+    ((bw_call2)game_at(0x422e30))(game_at(0x6eeed8), x, y);
+    return 0;
+}
+static int bw_noop(int which, int a, int b, int u) {
+    static const uint32_t addrs[] = {0x422e10, 0x422e20, 0x422e70, 0x422e80, 0x422e90, 0x422ea0};
+    (void)u;
+    if (which >= 0 && which < 6) ((bw_call2)game_at(addrs[which]))(game_at(0x6eeed8), a, b);
+    return 0;
+}
+static int bw_plain(int which, int u1, int u2, int u3) {
+    static const uint32_t addrs[] = {0x4219e0, 0x422c50, 0x421b20, 0x421b40};
+    (void)u1, (void)u2, (void)u3;
+    if (which >= 0 && which < 4) ((bw_call0)game_at(addrs[which]))(game_at(0x6eeed8));
+    else if (which == 4) ((void(__attribute__((cdecl)) *)(void))game_at(0x422eb0))();
+    return 0;
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw}};
+} host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+    {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {
