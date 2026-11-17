@@ -392,6 +392,16 @@ static const struct open_entry open_table[] = {
     {"prefs_key_down", 0x48fcd0, {0, 0x28}, 0x8578d8},  // and its Down key
     {"social_open", 0x5b5620, {1}, 0, 0, 0, 1},  // social_select(1): the Social Engineering window (src/ui/socialwin.c), modal
     {"social_open_2", 0x5b5620, {2}, 0, 0, 0, 1},  // for faction 2: another faction's models and effects
+    // The new-technology window (src/ui/newtechwin.c): exec(tech, flag) is modal, and the handlers are called by hand for what no click reaches
+    {"newtech_open", 0x483f90, {0, 1}, 0x811e40, 0, 0, 1},  // tech 0, found by the faction itself (the heading follows the flag)
+    {"newtech_open_b", 0x483f90, {0x58, 0}, 0x811e40, 0, 0, 1},  // tech 0x58, whose name line carries a number, found by another
+    {"newtech_open_c", 0x483f90, {20, 1}, 0x811e40, 0, 0, 1},  // a tech of another category
+    {"newtech_group_1", 0x483eb0, {0, 1}, 0x811e40},  // the lowest pane's list chosen by the group: the short help
+    {"newtech_group_2", 0x483eb0, {0, 2}, 0x811e40},  // the long help
+    {"newtech_group_0", 0x483eb0, {0, 0}, 0x811e40},  // an id it ignores
+    {"newtech_click", 0x483e90, {5, 6}, 0x811e40},  // a click on the window (nothing)
+    {"newtech_key", 0x483ea0, {0, 0xd}, 0x811e40},  // a key (nothing)
+    {"newtech_redraw", 0x483950, {0}, 0x811e40},
     {"give_techs_all", 0, {1, 99}, .host = give_techs},  // every tech for faction 1: every social model can be chosen
     {"social_build", 0x4b2740, {-1}, 0x8a6270},  // SocialWin_init(-1): made, not shown (as the tutorial's tour makes it)
     {"social_show", 0x4b2690, {0}, 0x8a6270},  // show: the sub interface's mode set while the window is not up

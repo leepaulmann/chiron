@@ -1473,6 +1473,10 @@ extern void *(*game_find_font)(int size, int style);
 extern int (*game_mandate_color)(int category);
 extern int(__attribute__((thiscall)) * game_stringlist_load)(void *list, const char *file, const char *label, int a, int b);
 extern void(__attribute__((thiscall)) * game_datalink_exec)(void *datalinks, int kind, int id);
+// NewTechWin (src/ui/newtechwin.c): the text pane's add (a line of help), clear and fix-up
+extern void(__attribute__((thiscall)) * game_stringbox_add_special)(void *box, const char *line);
+extern void(__attribute__((thiscall)) * game_stringbox_clear)(void *box);
+extern void(__attribute__((thiscall)) * game_stringbox_add_fixup)(void *box);
 extern void (*game_open_help)(void);
 // What the production picker (src/ui/prodpicker.c) calls that is not reimplemented: the prototype list's sort (by faction) and a design's
 // change that makes the other bases look again (synch_proto), the unit picture drawer (veh_draw: buffer, the unit, x, y, and three
