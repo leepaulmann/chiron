@@ -179,3 +179,23 @@ void designwin_parts_store(const struct designwin_parts *p, struct unit_proto *p
 // file hooks it, or neither.
 extern const struct hook designwin_draw_hooks[];
 extern const int designwin_draw_hook_count;
+
+// ---- group A helpers (designwin_draw.c) --------------------------------------------------------------------------------------
+// The number a prototype's slot has among its faction's sixty-four, from 1: the original takes the prototype number modulo 64 with
+// C's sign (a negative number gives a negative remainder) and adds one.
+int designwin_slot_number(int proto);
+// The scale (a float's bits) the weapon's model is drawn at, by the weapon's mode: below 3 the small one, 9 (a missile) a smaller,
+// any other the middle one.
+uint32_t designwin_weapon_scale(int mode);
+// The width of one tile of the stack of prototypes: the room between the two arrows (the previous one's right edge and the next one's
+// left, each with three pixels of margin) holds ten tiles, two pixels over for the gaps, less two for the frame (the original divides by
+// ten with a multiply and a shift).
+int designwin_stack_tile_width(int prev_right, int next_left);
+// A tile's name is cut at its second space.
+void designwin_cut_second_space(char *s);
+// Whether the "obsolete" note of a design that copies an obsolete one is shown at this frame: the frame count in twelves, and shown
+// on two of every three of those.
+int designwin_blink(int frame);
+// The size of the picture drawn for a prototype with an icon: from the zoom fraction (the numerator and denominator of the game's
+// zoom), 100 and 75 pixels per unit of it, or 187 by 140 when the zoom has no numerator.
+void designwin_picture_size(int zoom_num, int zoom_denom, int *width, int *height);

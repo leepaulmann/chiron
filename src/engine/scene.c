@@ -285,6 +285,14 @@ static int tutorial_off(int unused, int unused2, int unused3, int unused4) {
     *(uint32_t *)game_at(0x9a6490) &= ~0x20u;
     return 0;
 }
+// DesignWin drawing (group A): the model viewer's drawing of what the model builds made (construct_*, which only build) put into the
+// window's Buffer at a point of the window (x, y), at the scale n (the viewer inside the object at 0x71f2b0, 0x1279c in; the Buffer 0x444 in).
+static int dwa_model_draw(int x, int y, int n, int unused) {
+    (void)unused;
+    game_model_draw(game_at(0x71f2b0 + 0x1279c), game_at(0x71f2b0 + 0x444), x, y, n);
+    return 0;
+}
+// end of DesignWin drawing (group A)
 static const struct open_entry open_table[] = {
     {"status_redraw", 0x4b9ea0, {0}, 0x8c5568},  // StatusWin_redraw: the panel drawn again
     {"status_on_redraw", 0x4b8890, {0}, 0x8c5568},
@@ -412,6 +420,39 @@ static const struct open_entry open_table[] = {
     {"design_iface_clicked", 0x43d430, {24}, 0x71fcc4},  // button_clicked(24): the "next" arrow
     {"design_iface_group", 0x43d480, {0, 0, 0}, 0x71fcc4},
     {"design_iface_leave", 0x43d3c0, {0, 0}, 0x71fcc4},  // the mouse left the main screen (the host sends no such event)
+    // DesignWin drawing (group A): the drawing functions called by hand on the window (the object at 0x71f2b0), with a design poked in first
+    {"dwa_redraw", 0x4379a0, {0}, 0x71f2b0, 0, 0, 1},  // on_redraw: the whole window drawn again (but not put to the screen)
+    {"dwa_flush", 0x5d5a70, {0}, 0x71f2b0, 0, 0, 1},  // the window's redraw (GraphicWin_redraw: on_redraw, then the screen updated; on_redraw drops the abilities the parts forbid first)
+    {"dwa_update", 0x5d56b0, {0}, 0x71f2b0, 0, 0, 1},  // GraphicWin_update_3: what the by-hand drawing wrote in the window's Buffer put to the screen
+    {"dwa_info", 0x4346a0, {0}, 0x71f2b0, 0, 0, 1},  // draw_info (the numbers panel; it may move `proto` to a free slot)
+    {"dwa_chassis", 0x434bc0, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_weapon", 0x434f40, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_armor", 0x435400, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_reactor", 0x435800, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_special_1", 0x435b30, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_special_2", 0x435de0, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_vehicle", 0x436090, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_stack", 0x43d510, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_flash", 0x43dd50, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_setup_empty", 0x43e490, {-1, 0}, 0x71f2b0, 0, 0, 1},  // setup_veh(-1, 0): the first unused slot of the faction's sorted list, an empty design
+    {"dwa_setup_best", 0x43e490, {-1, 1}, 0x71f2b0, 0, 0, 1},  // setup_veh(-1, 1): the faction's best land chassis, weapon and armor, improved by consider_designs
+    {"dwa_setup_basic", 0x43e490, {2, 0}, 0x71f2b0, 0, 0, 1},  // setup_veh(2, 0): a basic prototype
+    {"dwa_setup_psi", 0x43e490, {0xf, 0}, 0x71f2b0, 0, 0, 1},  // setup_veh(15, 0): basic prototype 15 (never used: the first free slot is taken instead)
+    {"dwa_setup_own", 0x43e490, {0x40, 0}, 0x71f2b0, 0, 0, 1},  // setup_veh(64, 0): faction 1's first slot
+    {"dwa_setup_own2", 0x43e490, {0x41, 0}, 0x71f2b0, 0, 0, 1},  // setup_veh(65, 0): its second
+    {"dwa_center_a", 0x43d490, {0x40, 1}, 0x71f2b0, 0, 0, 1},  // center_stack(64, 1): the stack moved to hold it, then drawn
+    {"dwa_center_b", 0x43d490, {0x7f, 0}, 0x71f2b0, 0, 0, 1},  // center_stack(127, 0): a prototype that is not in the list
+    {"dwa_center_c", 0x43d490, {0x41, 1}, 0x71f2b0, 0, 0, 1},  // center_stack(65, 1): the second own design (sorted after the empty slots when it is obsolete)
+    {"dwa_center_d", 0x43d490, {1, 1}, 0x71f2b0, 0, 0, 1},  // center_stack(1, 1): a basic design (the end of the list when it is obsolete)
+    {"dwa_stop_timer", 0x616730, {0}, 0x731a24, 0, 0, 1},  // Time_stop on the window's timer (the object's `timer`, 0x12774 in): the vehicle then turns only when the scene draws it
+    {"dwa_model_draw", 0, {280, 150, 6, 0}, .host = dwa_model_draw},  // the model the viewer holds drawn into the window (put to the screen by dwa_update)
+    {"dwa_construct_vehicle", 0x43bf50, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_construct_chassis", 0x43c070, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_construct_weapon", 0x43c0a0, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_construct_armor", 0x43c0f0, {1}, 0x71f2b0, 0, 0, 1},
+    {"dwa_construct_armor_0", 0x43c0f0, {0}, 0x71f2b0, 0, 0, 1},  // the same with the flag 0 (what the vehicle build uses)
+    {"dwa_construct_reactor", 0x43c130, {0}, 0x71f2b0, 0, 0, 1},
+    // end of DesignWin drawing (group A)
     {"give_techs_all", 0, {1, 99}, .host = give_techs},  // every tech for faction 1: every social model can be chosen
     {"social_build", 0x4b2740, {-1}, 0x8a6270},  // SocialWin_init(-1): made, not shown (as the tutorial's tour makes it)
     {"social_show", 0x4b2690, {0}, 0x8a6270},  // show: the sub interface's mode set while the window is not up

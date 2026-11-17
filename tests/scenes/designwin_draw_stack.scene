@@ -1,0 +1,292 @@
+# The design workshop's drawing group (src/ui/designwin_draw.c), second half: the stack of prototypes along the bottom, the help line
+# under it, the numbers panel, setup_veh and center_stack, and the model builds. The window is opened and its timer stopped as in
+# designwin_draw_boxes.scene (so the vehicle is drawn only when the scene says, from the angle and frame count poked in). Faction 1
+# starts with no designs of its own (its ten slots show as empty; the stack's other tiles are the basic prototypes), so some are made by
+# poking prototype records (the object's design is at 0x7334a4 and its hover and stack words at 0x71ff8c; faction 1's slot n is
+# prototype 64 + n, a record of 0x34 bytes from 0x9ac568: the abilities at +0x20, the four part bytes at +0x24, the obsolete bits at
+# +0x2c, the icon byte at +0x2e and the flags at +0x30: 1 in use, 2 named, 4 built). The helper entries (dwa_*, scene.c) call the
+# drawing functions by hand; dwa_flash is the help line (it also draws the stack), dwa_stack the stack, dwa_setup_* setup_veh with a
+# prototype or none, dwa_info the numbers panel. The tiles' names, numbers and colours, the help line for a basic prototype, an own
+# design, one with units and an obsolete one, setup_veh's paths, the numbers panel's texts and the blinking "obsolete" note of the readout
+# (shown, then hidden by the frame count) are looked at. The model builds nothing calls are run with the window down and the model
+# viewer's data compared. Leave time after each step; the snaps take 2 s.
+
+25 load
+42 state design 0x7334a4 0x7c
+42 state rects 0x71fcfc 0x290
+42 state vars 0x71ff8c 0xc
+42 state protos 0x9ac534 0x1d4
+42 state units 0x96f344 0x300
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+50 open design_open
+52 open dwa_stop_timer
+53 poke 0x731a20 0
+53 poke 0x71ff98 11
+54 open dwa_vehicle
+55 open dwa_update
+58 snap open
+60 poke 0x731a20 0
+60 poke 0x71ff98 11
+61 open dwa_info
+61.5 open dwa_flash
+62 snap info-new
+65.5 poke 0x731a20 0
+65.5 poke 0x71ff98 11
+65.5 poke 0x71ff90 1
+66.5 open dwa_flash
+67 snap flash-basic
+70.5 poke 0x731a20 0
+70.5 poke 0x71ff98 11
+70.5 poke 0x71ff90 70
+71.5 open dwa_flash
+72 snap flash-empty
+75.5 poke 0x731a20 0
+75.5 poke 0x71ff98 11
+75.5 poke 0x71ff90 3
+76.5 open dwa_flash
+77 snap flash-basic-2
+80.5 poke 0x731a20 0
+80.5 poke 0x71ff98 11
+80.5 poke 0x71ff90 64
+80.5 poke 0x9ac568 0x31736544
+80.5 poke 0x9ac56c 0
+80.5 poke 0x9ac588 0
+80.5 poke 0x9ac58c 0x01010101
+80.5 poke 0x9ac594 0x00ff0000
+80.5 poke 0x9ac598 7
+81.5 open dwa_stack
+82 open dwa_flash
+82.5 snap own-stack
+86 poke 0x731a20 0
+86 poke 0x71ff98 11
+87 open dwa_setup_own
+87.5 open dwa_flush
+88 snap own-setup
+91.5 poke 0x731a20 0
+91.5 poke 0x71ff98 11
+92.5 open dwa_info
+93 snap own-info
+96.5 poke 0x731a20 0
+96.5 poke 0x71ff98 11
+96.5 poke 0x7334b0 2
+97.5 open dwa_info
+98 snap own-info-differs
+101.5 poke 0x731a20 0
+101.5 poke 0x71ff98 11
+101.5 poke 0x9ac594 0
+102.5 open dwa_setup_own
+103 open dwa_flush
+103.5 snap own-picture
+107 poke 0x731a20 0
+107 poke 0x71ff98 11
+107 poke 0x71ff90 64
+107 poke 0x96f344 1 or
+107 poke 0x96f544 2 or
+108 open dwa_flash
+108.5 snap own-units
+112 poke 0x731a20 0
+112 poke 0x71ff98 11
+112 poke 0x71ff90 65
+112 poke 0x96f344 0x101
+112 poke 0x9ac59c 0x32736544
+112 poke 0x9ac5a0 0
+112 poke 0x9ac5bc 0
+112 poke 0x9ac5c0 0x01020202
+112 poke 0x9ac5c8 0x00ff0002
+112 poke 0x9ac5cc 5
+113 open dwa_stack
+113.5 open dwa_flash
+114 snap obsolete-stack
+117.5 poke 0x731a20 0
+117.5 poke 0x71ff98 11
+118.5 open dwa_center_c
+119 snap obsolete-tile
+122.5 poke 0x731a20 0
+122.5 poke 0x71ff98 11
+122.5 poke 0x96f344 0x1
+123.5 open dwa_stack
+124 snap obsolete-tile-no-units
+127.5 poke 0x731a20 0
+127.5 poke 0x71ff98 11
+127.5 poke 0x9ab8c8 2 or
+128.5 open dwa_center_d
+129 snap obsolete-basic-tile
+132.5 poke 0x731a20 0
+132.5 poke 0x71ff98 11
+132.5 poke 0x71ff90 1
+133.5 open dwa_flash
+134 snap obsolete-basic-flash
+137.5 poke 0x731a20 0
+137.5 poke 0x71ff98 11
+138.5 open dwa_setup_basic
+139 open dwa_flush
+139.5 snap setup-basic
+143 poke 0x731a20 0
+143 poke 0x71ff98 11
+144 open dwa_info
+144.5 snap basic-info
+148 poke 0x731a20 0
+148 poke 0x71ff98 11
+148 poke 0x7334b4 3
+149 open dwa_info
+149.5 open dwa_flush
+150 snap basic-info-differs
+153.5 poke 0x731a20 0
+153.5 poke 0x71ff98 11
+154.5 open dwa_setup_empty
+155 open dwa_flush
+155.5 snap setup-empty
+159 poke 0x731a20 0
+159 poke 0x71ff98 11
+160 open dwa_setup_best
+160.5 open dwa_flush
+161 snap setup-best
+164.5 poke 0x731a20 0
+164.5 poke 0x71ff98 11
+165.5 open dwa_setup_psi
+166 open dwa_flush
+166.5 snap setup-psi
+170 poke 0x731a20 0
+170 poke 0x71ff98 11
+171 open dwa_setup_own2
+171.5 open dwa_flush
+172 snap setup-own2
+175.5 poke 0x71ff98 35
+176.5 open dwa_vehicle
+177 open dwa_update
+177.5 snap blink-hidden
+181 poke 0x731a20 0
+181 poke 0x71ff98 11
+181 poke 0x7334a8 64
+181 poke 0x7334b0 4
+182 open dwa_info
+182.5 snap info-search
+186 poke 0x731a20 0
+186 poke 0x71ff98 11
+186 poke 0x94ae68 0x01000001
+186 poke 0x7334ac 0
+186 poke 0x7334b0 0
+186 poke 0x7334b4 0
+186 poke 0x7334b8 0
+186 poke 0x7334bc 1
+187 open dwa_vehicle
+187.5 open dwa_update
+188 snap weapon-icon
+191.5 poke 0x731a20 0
+191.5 poke 0x71ff98 11
+191.5 poke 0x71ff94 3
+192.5 open dwa_stack
+193 snap stack-first
+196.5 poke 0x731a20 0
+196.5 poke 0x71ff98 11
+196.5 poke 0x71ff94 0
+197.5 open dwa_center_a
+198 snap center-a
+201.5 poke 0x731a20 0
+201.5 poke 0x71ff98 11
+202.5 open dwa_center_b
+203 open dwa_stack
+203.5 snap center-b
+207 poke 0x731a20 0
+207 poke 0x71ff98 11
+207 poke 0x7334ac 2
+207 poke 0x7334b0 6
+207 poke 0x7334b4 3
+207 poke 0x7334b8 0
+207 poke 0x7334bc 2
+208 open dwa_vehicle
+208.5 open dwa_construct_chassis
+209 open dwa_model_draw
+209.5 open dwa_update
+210 snap build-chassis
+213.5 poke 0x731a20 0
+213.5 poke 0x71ff98 11
+214.5 open dwa_vehicle
+215 open dwa_construct_weapon
+215.5 open dwa_model_draw
+216 open dwa_update
+216.5 snap build-weapon
+220 poke 0x731a20 0
+220 poke 0x71ff98 11
+221 open dwa_vehicle
+221.5 open dwa_construct_armor
+222 open dwa_model_draw
+222.5 open dwa_update
+223 snap build-armor
+226.5 poke 0x731a20 0
+226.5 poke 0x71ff98 11
+227.5 open dwa_vehicle
+228 open dwa_construct_armor_0
+228.5 open dwa_model_draw
+229 open dwa_update
+229.5 snap build-armor-0
+233 poke 0x731a20 0
+233 poke 0x71ff98 11
+233 poke 0x7334b4 5
+234 open dwa_vehicle
+234.5 open dwa_construct_armor
+235 open dwa_model_draw
+235.5 open dwa_update
+236 snap build-armor-special-1
+239.5 poke 0x731a20 0
+239.5 poke 0x71ff98 11
+240.5 open dwa_vehicle
+241 open dwa_construct_armor_0
+241.5 open dwa_model_draw
+242 open dwa_update
+242.5 snap build-armor-special-0
+246 poke 0x731a20 0
+246 poke 0x71ff98 11
+246 poke 0x7334b4 3
+247 open dwa_vehicle
+247.5 open dwa_construct_reactor
+248 open dwa_model_draw
+248.5 open dwa_update
+249 snap build-reactor
+252.5 poke 0x731a20 0
+252.5 poke 0x71ff98 11
+253.5 open dwa_vehicle
+254 open dwa_construct_vehicle
+254.5 open dwa_model_draw
+255 open dwa_update
+255.5 snap build-vehicle
+259 poke 0x731a20 0
+259 poke 0x71ff98 11
+259 poke 0x7334b0 21
+260 open dwa_vehicle
+260.5 open dwa_construct_weapon
+261 open dwa_model_draw
+261.5 open dwa_update
+262 snap build-weapon-probe
+265.5 poke 0x731a20 0
+265.5 poke 0x71ff98 11
+265.5 poke 0x7334ac 1
+265.5 poke 0x7334b4 0
+266.5 open dwa_vehicle
+267 open dwa_construct_vehicle
+267.5 open dwa_model_draw
+268 open dwa_update
+268.5 snap build-vehicle-probe
+272 poke 0x731a20 0
+272 poke 0x71ff98 11
+272 poke 0x7334ac 5
+272 poke 0x7334b0 1
+273 open dwa_vehicle
+273.5 open dwa_construct_chassis
+274 open dwa_model_draw
+274.5 open dwa_update
+275 snap build-chassis-air
+278.5 poke 0x731a20 0
+278.5 poke 0x71ff98 11
+278.5 poke 0x7334b8 32768
+278.5 poke 0x7334bc 3
+279.5 open dwa_vehicle
+280 open dwa_construct_reactor
+280.5 open dwa_model_draw
+281 open dwa_update
+281.5 snap build-reactor-abilities
+285 key Escape
+291 snap closed
+294 close

@@ -3202,6 +3202,14 @@ extern void (*game_net_energy)(int faction, int amount, int a, int b, int c);
 extern void(__attribute__((thiscall)) * game_tutwin_reset)(void *tut);
 extern int(__attribute__((thiscall)) * game_tutwin_soc_rect)(void *tut, const void *rect, int *x, int *y);
 extern int(__attribute__((thiscall)) * game_tutwin_note)(void *tut, void *win, const char *label, int x, int y, void *sprite, int mode, int x2, int y2);
+// DesignWin drawing (group A): the prototype sort the design workshop's stack and setup use (cdecl, one faction: it fills the sorted list
+// at 0x945b40) and the model viewer's building of a vehicle's special abilities (abilities, the model, the faction; cdecl).
+extern void (*game_proto_sort_2)(int faction);
+extern void (*game_model_build_abil)(uint32_t abilities, void *m, int faction);
+// The model viewer's flush after a vehicle is drawn without a special armor (thiscall with one argument, 0; it works on the viewer's own
+// globals and ignores its object).
+extern void(__attribute__((thiscall)) * game_model_flush)(void *m, int flag);
+// end of DesignWin drawing (group A)
 // The design workshop's window (src/ui/designwin.c and designwin_draw.c): the methods of one group of the class that the other group
 // calls, at the original's addresses (so a call reaches whichever code is there: the original's or a hook's). All are thiscall on the
 // window. The drawing group: the numbers panel, the six part boxes (one flag, 0), the turning vehicle (a flag, 0), the stack of

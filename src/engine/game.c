@@ -587,6 +587,11 @@ void (*game_net_energy)(int faction, int amount, int a, int b, int c);
 void(__attribute__((thiscall)) * game_tutwin_reset)(void *tut);
 int(__attribute__((thiscall)) * game_tutwin_soc_rect)(void *tut, const void *rect, int *x, int *y);
 int(__attribute__((thiscall)) * game_tutwin_note)(void *tut, void *win, const char *label, int x, int y, void *sprite, int mode, int x2, int y2);
+// DesignWin drawing (group A)
+void (*game_proto_sort_2)(int faction);
+void (*game_model_build_abil)(uint32_t abilities, void *m, int faction);
+void(__attribute__((thiscall)) * game_model_flush)(void *m, int flag);
+// end of DesignWin drawing (group A)
 void(__attribute__((thiscall)) * game_designwin_draw_info)(void *dw);
 void(__attribute__((thiscall)) * game_designwin_draw_chassis)(void *dw, int flag);
 void(__attribute__((thiscall)) * game_designwin_draw_weapon)(void *dw, int flag);
@@ -1912,6 +1917,11 @@ void game_bind(struct pe_image *exe) {
     game_tutwin_soc_rect = (void *)code_at(exe, 0x4bc640);
     game_tutwin_reset = (void *)code_at(exe, 0x4bdde0);
     game_tutwin_note = (void *)code_at(exe, 0x4bdfe0);
+    // DesignWin drawing (group A)
+    game_proto_sort_2 = (void *)code_at(exe, 0x5a63d0);
+    game_model_build_abil = (void *)code_at(exe, 0x4c2030);
+    game_model_flush = (void *)code_at(exe, 0x618470);
+    // end of DesignWin drawing (group A)
     game_designwin_draw_info = (void *)code_at(exe, 0x4346a0);
     game_designwin_draw_chassis = (void *)code_at(exe, 0x434bc0);
     game_designwin_draw_weapon = (void *)code_at(exe, 0x434f40);
