@@ -1,0 +1,54 @@
+# The design workshop's ability functions that no click reaches by themselves (DesignWin, see designwin.c), called by hand on a window that
+# is up and watched through the design's state region (the abilities word at 0x7334b8 and the two slots after it at 0x7334c0): check_abil
+# (drops the abilities the parts no longer allow: Comm Jammer and Antigrav Struts, bits 6 and 7, are not allowed together, and a
+# design has two abilities at most), suggest_abil (adds an ability when the preference at 0x9a6490 bit 0x4000 is on, the faction has the tech and
+# the parts allow it, and the faction's own rules have not given it up), delete_abil (takes a mask out: nothing calls it), and the two lists
+# of select_special for the first and the second box (select_special_1 and _2: nothing calls them; the slots are at 0x7334c8 and 0x7334cc). The window is opened as designwin_open.scene
+# opens it (design_new_veh(1, -1), every tech given to faction 1: infantry, laser, a stasis generator). The scene writes the abilities word
+# by hand (poke) because the window's own lists cannot make the combinations that check_abil exists for.
+# Steps: three abilities poked and checked (one dropped, then the others kept: two are allowed with the tech); the abilities cleared and
+# suggested (the ability's bit 0x20000 and 2, which each fit the parts or not); a mask deleted (one bit, then all); the two lists
+# opened by hand and escaped (the slots poked first, so that each list leaves out the other box's ability). Leave time after each step; the snaps take 2 s each.
+mask 400 250 600 410
+25 load
+42 state design 0x7334a4 0x7c
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+48 poke 0x9a6490 0x4000 or
+52 open design_open
+60 snap open
+62 poke 0x7334b8 0x1c0
+64 open design_check_abil
+68 snap check-three
+70 poke 0x7334b8 0xc0
+72 open design_check_abil
+76 snap check-comm-struts
+78 poke 0x7334b8 0x41
+80 open design_check_abil
+84 snap check-two
+86 poke 0x7334b8 0
+88 open design_suggest_2
+92 snap suggest-2
+94 open design_suggest_20000
+98 snap suggest-20000
+100 open design_suggest_2
+104 snap suggest-2-again
+106 open design_delete_abil_1
+110 snap delete-1
+112 open design_delete_abil_all
+116 snap delete-all
+118 open design_delete_abil_1
+122 snap delete-none
+125 poke 0x7334c8 2
+125.5 poke 0x7334cc 5
+127 open design_select_special_1
+133 snap list-1
+135 key Escape
+139 open design_select_special_2
+145 snap list-2
+147 key Escape
+151 snap closed-lists
+153 key Escape
+157 snap closed
+159 close

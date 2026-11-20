@@ -1,0 +1,72 @@
+# The design workshop's special abilities (DesignWin, see designwin.c): a click on one of the two special boxes on the right opens a list of
+# the abilities the design can have (the faction has the tech, the parts allow it, the other box does not have it: each line with its cost,
+# worked out by the ability's cost code and the chassis' triad), and the one chosen goes in the box; a missile chassis has no abilities, and
+# the second box wants a tech that faction 2 lacks (a message each). The window is opened as designwin_open.scene opens it (every tech given
+# to faction 1, so every ability is offered). The boxes: special 1 at (743, 311), special 2 at (743, 405); the chassis box (310, 218) and its
+# picker's cells (295 + 108 * column, 217 + 94 * row: the foil at (619, 217), the needlejet (295, 311), the missile (619, 311)).
+# Steps: the list opened and paged (its top, a page down, its end) and escaped, which changes nothing; an ability chosen for each box (the
+# second box's list lacks the first's); the first box cleared (the "no special ability" line); a sea chassis (the costs that depend on the
+# triad are worded for it), an air one; the missile chassis (a message and no list); then faction 2's window, whose second box has no tech.
+# The state regions are the design (the parts, the abilities and their two slots). Leave time after each step; the snaps take 2 s each.
+mask 400 250 600 410
+25 load
+42 state design 0x7334a4 0x7c
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+52 open design_open
+60 snap open
+62 click 743 311
+68 snap list-top
+70 key PageDown
+74 snap list-page
+76 key End
+80 snap list-end
+82 key Escape
+88 snap list-escaped
+90 click 743 311
+94 key Down
+95 key Down
+96 key Return
+102 snap slot1-ability
+104 click 743 405
+110 snap list-2
+112 key Down
+113 key Return
+118 snap slot2-ability
+120 click 743 311
+124 key Return
+128 snap slot1-none
+130 click 310 218
+134 click 619 217
+140 snap chassis-foil
+142 click 743 311
+148 snap list-sea
+150 key Escape
+154 click 310 218
+158 click 295 311
+164 snap chassis-needlejet
+166 click 743 311
+172 snap list-air
+174 key Escape
+178 click 310 218
+182 click 619 311
+188 snap chassis-missile
+190 click 743 311
+196 snap message-missile
+198 key Return
+202 click 743 405
+208 snap message-missile-2
+210 key Return
+214 key Escape
+220 open design_open_2
+228 snap faction-2
+230 click 743 405
+236 snap message-tech
+238 key Return
+242 click 743 311
+248 snap list-faction-2
+250 key Escape
+254 key Escape
+260 snap closed
+262 close

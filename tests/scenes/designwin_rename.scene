@@ -1,0 +1,40 @@
+# The design workshop's RENAME button (DesignWin, see designwin.c): button 5 asks for a name in a box (X_pop_ask: "What shall we call this
+# unit type?", up to 31 letters, the present name selected, buttons OK at (345, 420) and CANCEL at (677, 420)); an answer as it was changes
+# nothing, an empty one takes the name off the design (the game's own name is used again) and any other sets it; CANCEL changes nothing; the
+# vehicle is drawn again. The window is opened as designwin_open.scene opens it (design_new_veh(1, -1), every tech given to faction 1). RENAME
+# is at (403, 525), APPLY (295, 499).
+# Steps: the box opened and answered as it was; opened and refused (CANCEL); opened, cleared with Backspace and answered (an empty
+# name); opened, a letter typed over the cleared name and answered (the name is set); APPLY (the prototype made with that name). The state
+# regions are the design (the name is in it) and the faction's prototypes. Leave time after each step; the snaps take 2 s each.
+mask 130 625 310 715
+mask 400 250 600 410
+25 load
+42 state design 0x7334a4 0x7c
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+52 open design_open
+60 snap open
+62 click 403 525
+68 snap rename-box
+70 click 345 420
+76 snap rename-same
+78 click 403 525
+82 click 677 420
+88 snap rename-refused
+90 click 403 525
+94 key BackSpace
+98 snap rename-cleared
+100 click 345 420
+106 snap rename-empty
+108 click 403 525
+112 key BackSpace
+114 key q
+118 snap rename-letter
+120 click 345 420
+126 snap renamed
+128 click 295 499
+134 snap apply-named
+136 key Escape
+142 snap closed
+144 close

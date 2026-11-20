@@ -1,0 +1,67 @@
+# The design workshop's mouse (DesignWin, see designwin.c): the window as it opens, the mouse over its boxes and buttons, and the help
+# bubble that a right click gives for each of the six part boxes (and none for a place that is no box); any move of the mouse takes a
+# bubble away. A bubble takes a few seconds to come up, so each is snapped five seconds after its click. The window is opened as
+# designwin_open.scene opens it (design_new_veh(1, -1), every tech given to faction 1). A place in the window is the object's own rectangle
+# plus (232, 168): the chassis box at (310, 218), the weapon box (310, 311), the armor box (310, 405), the reactor box (743, 218), the special
+# boxes (743, 311) and (743, 405); the buttons APPLY (295, 499), RETIRE (727, 499), DONE (295, 525), RENAME (403, 525), OBSOLETE (511, 525),
+# UPGRADE (618, 525), CANCEL (727, 525).
+# Steps: the window as it opens; a bubble for each box (a right click, a snap five seconds on, then the mouse moved away, which takes the
+# bubble with it, and a snap); a right click on the vehicle (no bubble); the mouse leaving the window by hand (the host sends no such event)
+# while a bubble is up; the window's two help-bubble helpers called by hand, one at a point of the window and one of the main screen, and the
+# move handler called by hand with the bubble up; the mouse over each button of the window and out of it, and a click on the tutorial's box.
+# The state regions are the window's rectangles, the design and the hover words. Leave time after each step; the snaps take 2 s each.
+mask 400 250 600 410
+25 load
+42 state design 0x7334a4 0x7c
+42 state rects 0x71fcfc 0x290
+42 state vars 0x71ff8c 0xc
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+52 open design_open
+60 snap open
+62 rclick 310 218
+68 snap bubble-chassis
+70 move 520 450
+74 snap bubble-chassis-gone
+76 rclick 310 311
+82 snap bubble-weapon
+84 move 520 450
+88 snap bubble-weapon-gone
+90 rclick 310 405
+96 snap bubble-armor
+98 move 520 450
+102 snap bubble-armor-gone
+104 rclick 743 218
+110 snap bubble-reactor
+112 move 520 450
+116 snap bubble-reactor-gone
+118 rclick 743 311
+124 snap bubble-special-1
+126 move 520 450
+130 snap bubble-special-1-gone
+132 rclick 743 405
+138 snap bubble-special-2
+140 move 520 450
+144 snap bubble-special-2-gone
+146 rclick 520 450
+152 snap no-bubble
+154 rclick 310 218
+160 snap bubble-up
+162 open design_mouse_leave
+166 snap bubble-left
+168 open design_bubble_win
+174 snap bubble-helper-win
+176 open design_mouse_move
+180 snap bubble-moved
+182 open design_bubble_main
+188 snap bubble-helper-main
+190 move 295 499
+194 snap over-apply
+196 move 727 525
+200 snap over-cancel
+202 move 520 450
+206 snap over-vehicle
+208 key Escape
+214 snap closed
+216 close

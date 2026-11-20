@@ -1,0 +1,44 @@
+# The design workshop's two buttons that only show in the game's mode that sets bit 0x40 of the game state (the byte at 0x9a64c0; the
+# scene sets it by hand before the window opens, and the window shows buttons 2 and 3, hidden otherwise: DesignWin, see designwin.c): button
+# 2 turns the prototype's obsolete mark (xor 4) over, button 3 wipes the designs (it asks first, in the Scenario Editor's three-way question:
+# never mind, clear the faction's prototypes, or clear every faction's; the choice is made with Down and Return). The window is opened as designwin_open.scene opens it (design_new_veh(1,
+# -1), every tech given to faction 1). A place in the window is the object's own rectangle plus (232, 168): the two buttons lie beside
+# APPLY and RETIRE, at (402, 499) and (620, 499).
+# Steps: the window with the two buttons shown; button 2 clicked twice; button 3 clicked, asked and refused (Escape), then clicked and
+# answered with the second choice (the faction's) and the third (all factions); the buttons' handlers called by hand with the mode set (button 2 and button 3); the window ended. The state regions are
+# the design, the window's words and the stack's place. Leave time after each step; the snaps take 2 s each.
+mask 400 250 600 410
+25 load
+42 state design 0x7334a4 0x7c
+42 state vars 0x71ff8c 0xc
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+49 poke 0x9a64c0 0x40 or
+52 open design_open
+60 snap open
+62 click 402 499
+68 snap flag
+70 click 402 499
+76 snap flag-again
+78 click 620 499
+84 snap wipe-ask
+86 key Escape
+92 snap wipe-refused
+94 click 620 499
+98 key Down
+100 key Return
+106 snap wipe-faction
+108 click 620 499
+112 key Down
+113 key Down
+114 key Return
+120 snap wipe-all
+122 open design_button_2
+128 snap flag-by-hand
+130 open design_button_3
+134 key Return
+140 snap wipe-by-hand
+142 key Escape
+148 snap closed
+150 close

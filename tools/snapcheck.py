@@ -275,10 +275,12 @@ def main():
     p.add_argument("--out", default=os.environ.get("TMPDIR", "/tmp") + "/snapcheck")
     p.add_argument("--modes", default="original,on")
     p.add_argument("--bin", default=os.path.join(ROOT, "build", "chiron"))
-    p.add_argument("--timeout", type=int, default=300)
+    p.add_argument("--timeout", type=int, help="seconds a run may take (default: 300, or the last step's time plus 60)")
     p.add_argument("--retries", type=int, default=1, help="rerun once when snaps differ (0 to report the first attempt)")
     a = p.parse_args()
     steps, masks = read_scene(a.scene)
+    if a.timeout is None:
+        a.timeout = max([300] + [int(float(s.split()[0])) + 60 for s in steps])
     snaps = [s.split("snap", 1)[1].strip() for s in steps if s.partition(" ")[2].startswith("snap ")]
     os.makedirs(a.out, exist_ok=True)
     modes = a.modes.split(",")
