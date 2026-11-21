@@ -1,0 +1,17 @@
+# The new-technology window's buttons and a link (NewTechWin, see newtechwin.c), reached by the mouse: the window opens for a tech (the
+# Biogenetics window sits at 237..787 by 84..684), the two small buttons under the lowest pane choose its list (the short help on the
+# first, the long help on the second, as the group's handler reads them), a click on a pane's link closes the window for the Datalinks,
+# and the wide OK button closes it. The state regions are the window's rectangles, tech and flag, and the link word.
+25 load
+42 state rects 0x812854 0x118
+42 state link 0x686960 8
+44 open newtech_open
+52 snap open
+54 click 755 618
+58 snap long
+60 click 724 618
+64 snap short
+66 move 300 379
+68 snap hover
+70 click 512 659
+74 snap closed

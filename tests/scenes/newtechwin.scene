@@ -1,0 +1,17 @@
+# The new-technology window (NewTechWin, see newtechwin.c), opened with the script host's steps: newtech_open calls exec(tech 0, found by
+# the faction itself), which is modal. The window as it opens (the heading, the four captions over their panes, the tech's name in its
+# category's colour over the category's picture), then the redraw called by hand, a click on the window and a key (the window ignores
+# both), and the closing button. The state regions are the window's rectangles, tech and flag, the link word, and the caption height at 0x16c.
+# Leave time after each step; the snaps take 2 s each.
+25 load
+42 state rects 0x812854 0x118
+42 state link 0x686960 8
+42 state title 0x811fac 0x10
+44 open newtech_open
+52 snap open
+54 open newtech_redraw
+58 snap redraw
+60 click 500 300
+62 open newtech_click
+64 open newtech_key
+68 snap ignored

@@ -1,0 +1,9 @@
+# The new-technology window for tech 0x58, whose name line has the number a faction's record holds after it, found by another faction
+# (the other heading), and its redraw called again by hand.
+25 load
+42 state rects 0x812854 0x118
+42 state link 0x686960 8
+44 open newtech_open_b
+52 snap open
+54 open newtech_redraw
+58 snap redraw

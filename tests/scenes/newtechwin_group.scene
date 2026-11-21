@@ -1,0 +1,14 @@
+# The new-technology window's list choice (NewTechWin_on_group_clicked): the group's handler is called by hand with the ids of its
+# two buttons (1: the short help, 2: the long help) and with one it ignores. Each call clears the lowest pane and reads the tech's
+# help into it again under the label "TECH" and the tech's number.
+25 load
+42 state rects 0x812854 0x118
+42 state link 0x686960 8
+44 open newtech_open_c
+52 snap open
+54 open newtech_group_2
+58 snap long
+60 open newtech_group_1
+64 snap short
+66 open newtech_group_0
+70 snap ignored

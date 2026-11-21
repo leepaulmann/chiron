@@ -646,6 +646,13 @@ void *(*game_find_font)(int size, int style);
 int (*game_mandate_color)(int category);
 int(__attribute__((thiscall)) * game_stringlist_load)(void *list, const char *file, const char *label, int a, int b);
 void(__attribute__((thiscall)) * game_datalink_exec)(void *datalinks, int kind, int id);
+void(__attribute__((thiscall)) * game_stringbox_add_special)(void *box, const char *line);
+void(__attribute__((thiscall)) * game_stringbox_clear)(void *box);
+void(__attribute__((thiscall)) * game_stringbox_add_fixup)(void *box);
+void(__attribute__((thiscall)) * game_stringbox_init)(void *box, int x, int y, int w, int h, void *parent, int flag, int color);
+void (*game_help_tech_info)(void (*callback)(const char *), int tech, int faction, int pane);
+int(__attribute__((thiscall)) * game_sound_channel_get)(void *sound, int channel);
+void(__attribute__((thiscall)) * game_wave_set_volume)(void *wave, int volume);
 void (*game_open_help)(void);
 void (*game_proto_sort)(int faction);
 void (*game_synch_proto)(int proto);
@@ -1381,6 +1388,14 @@ void game_bind(struct pe_image *exe) {
     game_mandate_color = (void *)code_at(exe, 0x50e820);
     game_stringlist_load = (void *)code_at(exe, 0x608980);
     game_datalink_exec = (void *)code_at(exe, 0x429180);
+    // NewTechWin
+    game_stringbox_add_special = (void *)code_at(exe, 0x629750);
+    game_stringbox_clear = (void *)code_at(exe, 0x629780);
+    game_stringbox_add_fixup = (void *)code_at(exe, 0x629490);
+    game_stringbox_init = (void *)code_at(exe, 0x6292d0);
+    game_help_tech_info = (void *)code_at(exe, 0x44b9e0);
+    game_sound_channel_get = (void *)code_at(exe, 0x4c5380);
+    game_wave_set_volume = (void *)code_at(exe, 0x4c7130);
     game_open_help = (void *)code_at(exe, 0x44cb30);
     game_proto_sort = (void *)code_at(exe, 0x5a6270);
     game_synch_proto = (void *)code_at(exe, 0x5933f0);
