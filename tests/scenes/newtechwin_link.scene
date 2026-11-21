@@ -1,0 +1,13 @@
+# A link in a pane of the new-technology window (NewTechWin on_link_clicked): the link word is set, the window is released and the
+# Datalinks open on the tech the link names; Escape closes them and the window comes back (the modal loop), until OK closes it.
+25 load
+42 state rects 0x812854 0x118
+42 state link 0x686960 8
+44 open newtech_open
+52 snap open
+54 click 298 379
+60 snap datalinks
+62 key Escape
+68 snap back
+70 click 512 659
+74 snap closed

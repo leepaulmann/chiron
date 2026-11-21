@@ -1477,6 +1477,13 @@ extern void(__attribute__((thiscall)) * game_datalink_exec)(void *datalinks, int
 extern void(__attribute__((thiscall)) * game_stringbox_add_special)(void *box, const char *line);
 extern void(__attribute__((thiscall)) * game_stringbox_clear)(void *box);
 extern void(__attribute__((thiscall)) * game_stringbox_add_fixup)(void *box);
+// What NewTechWin's exec calls too: a StringBox's init (left, top, width, height, parent, a flag, a colour), help_tech_info (cdecl:
+// the callback that takes each line, the tech, the faction, and the pane the callback puts it in), the sound object's volume of a
+// channel (0x4c5380), and the voice player's volume setter (0x4c7130).
+extern void(__attribute__((thiscall)) * game_stringbox_init)(void *box, int x, int y, int w, int h, void *parent, int flag, int color);
+extern void (*game_help_tech_info)(void (*callback)(const char *), int tech, int faction, int pane);
+extern int(__attribute__((thiscall)) * game_sound_channel_get)(void *sound, int channel);
+extern void(__attribute__((thiscall)) * game_wave_set_volume)(void *wave, int volume);
 extern void (*game_open_help)(void);
 // What the production picker (src/ui/prodpicker.c) calls that is not reimplemented: the prototype list's sort (by faction) and a design's
 // change that makes the other bases look again (synch_proto), the unit picture drawer (veh_draw: buffer, the unit, x, y, and three

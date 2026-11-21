@@ -37,3 +37,18 @@ void newtechwin_picture_origin(const struct ui_rect *box, int *x, int *y);
 
 // A rectangle grown by `by` on every side (a negative number takes it in).
 void newtechwin_grow(struct ui_rect *out, const struct ui_rect *in, int by);
+
+// The window's rectangles as exec lays them out (0x483f90), all of them, from the window's own (r[0], set to 0, 0, 0x226, 0x258 first).
+// Everything is worked out from the window's corners: a margin of 12 round the frame, 3 between the boxes, the heading 0x17 high,
+// the tech box 0xd9 high, the captions 0x14 and the panes 0x4c high; the panes' middle is the half of the caption's width taken
+// toward zero, and the buttons stand at the bottom right with the long help's box (r[13]) ending four before them.
+void newtechwin_layout(struct ui_rect r[NT_RECT_COUNT]);
+
+// A pane's box taken in by four on every side: the StringBox is made in it.
+void newtechwin_pane_box(struct ui_rect *out, const struct ui_rect *in);
+
+// The long help's StringBox: its box (r[13]) taken in by three on every side.
+void newtechwin_help_box(struct ui_rect *out, const struct ui_rect *in);
+
+// A link's id split into the two numbers the Datalinks are opened with: the quotient and the remainder of a division by 10000.
+void newtechwin_link_split(int link, int *kind, int *id);
