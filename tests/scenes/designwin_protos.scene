@@ -1,0 +1,45 @@
+# The design workshop opened from an existing prototype, and each way the window ends (DesignWin, see designwin.c). design_new_veh(1, N):
+# N below 64 is a basic prototype (the Scout Patrol is 0: setup_veh puts its parts in the window), 64 and over one of faction 1's own
+# (64 + slot); -1 is a new design (the first slot that is unused or made obsolete), -2 the same without the modal loop (the way the
+# Console opens it for the designs a new tech brings: the window is left up, and ended by the shutdown). The window is opened first as
+# designwin_open.scene opens it, with every tech given to faction 1. The buttons: CANCEL at (727, 525), DONE (295, 525), APPLY (295, 499);
+# Escape presses CANCEL, Return DONE, and the button ids -2 (CANCEL's twin) and 8 are CANCEL.
+# Steps: faction 1's first design (64) opened, then ended with the CANCEL button; the basic prototype 0 opened and ended with Return (DONE:
+# the design is equal to a basic prototype the faction has the tech for, so it is taken as it is); design 67 opened and ended with Escape;
+# a new design with no modal loop: the window stays up while the script goes on (a snap), and the shutdown ends it; the window
+# opened once more and ended with the button id -2 by hand. The state regions are the design, the window's words (the state, the window
+# the timer turns and the building flag) and the faction's prototypes. Leave time after each step; the snaps take 2 s each.
+# The main screen's bottom panel animates a picture on a clock slower than a snap's burst (the same one the base screen's portraits ride):
+# it is left out, as the edit scene does.
+mask 130 625 310 715
+mask 400 250 600 410
+25 load
+42 state design 0x7334a4 0x7c
+42 state words 0x73396c 0xc
+42 state vars 0x71ff8c 0xc
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+52 open design_open_own
+60 snap own-open
+62 click 727 525
+68 snap closed-cancel
+70 open design_open_basic
+78 snap basic-open
+80 key Return
+86 snap closed-done-basic
+88 open design_open_own_3
+96 snap own3-open
+98 key Escape
+104 snap closed-escape
+106 open design_open_noloop
+114 snap noloop
+116 open design_shutdown
+122 snap shutdown
+124 open design_open
+132 snap open-again
+134 click 295 499
+140 snap apply
+142 open design_button_m2
+148 snap closed-m2
+150 close

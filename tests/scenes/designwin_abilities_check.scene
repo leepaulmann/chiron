@@ -1,0 +1,35 @@
+# The design workshop's ability check (DesignWin, see designwin.c: check_abil, which runs when a part is chosen and drops the abilities that
+# no longer fit): a design with two abilities keeps both only while the faction has the tech the second ability box wants (the tech whose
+# number is in the word at 0x949780); without it, the check drops all but one. The window is opened as designwin_open.scene opens it
+# (design_new_veh(1, -1), every tech given to faction 1). The weapon box (310, 311) and its picker's laser at (403, 217). The boxes: special 1 at (743, 311), special 2 at (743, 405).
+# Steps: two abilities chosen (the list's third line for the first box, its second for the second), the word at 0x949780 poked to a tech
+# number no faction has, and the weapon chosen again (laser, as it was), which runs the check (the abilities are dropped one by one, the
+# first set bit first, until one is left); the first box's list opened to see which one is left, and escaped; CANCEL (no snap after it: the map behind the window can come out in two looks). The state region is the design.
+# Leave time after each step; the snaps take 2 s each.
+mask 400 250 600 410
+25 load
+42 state design 0x7334a4 0x7c
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+52 open design_open
+60 snap open
+62 click 743 311
+66 key Down
+67 key Down
+68 key Return
+74 snap slot1-ability
+76 click 743 405
+80 key Down
+81 key Return
+86 snap slot2-ability
+88 poke 0x949780 0x7fffffff
+90 click 310 311
+94 click 403 217
+100 snap check-two-abilities
+102 click 743 311
+108 snap check-list
+110 key Escape
+116 snap check-escaped
+118 click 727 525
+122 close

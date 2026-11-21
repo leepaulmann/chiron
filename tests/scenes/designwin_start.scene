@@ -1,0 +1,27 @@
+# The design workshop as it opens and as it ends (DesignWin, see designwin.c): the window built by init (every rectangle, the fonts, the
+# pictures, the twenty-five buttons with their names and bubble texts, the model viewer's camera), exec (the design set up, the stack
+# shown at it, the cost factor, the captions read) and the sub interface's status (the buttons shown, the window drawn and slid up over the
+# main screen), then ended with the CANCEL button (the window hidden again, the sub interface's status away). The window is opened as
+# designwin_open.scene opens it (design_new_veh(1, -1), every tech given to faction 1). The two hover steps lay a button's look (the frames
+# init gives the buttons) and a preset's bubble (the label init gives it) in front of the snaps.
+# The state regions are the window's rectangles, the design, the hover words and the window's words. Leave time after each step; the snaps
+# take 2 s each.
+mask 130 625 310 715
+mask 400 250 600 410
+25 load
+42 state design 0x7334a4 0x7c
+42 state rects 0x71fcfc 0x290
+42 state vars 0x71ff8c 0xc
+42 state words 0x73396c 0xc
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+52 open design_open
+60 snap open
+62 move 511 525
+68 snap hover-button
+70 move 835 609
+78 snap hover-preset
+80 click 727 525
+86 snap closed
+88 close

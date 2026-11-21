@@ -1,0 +1,59 @@
+# The design workshop's UPGRADE button (DesignWin, see designwin.c) with designs to upgrade to: the faction's designs that the prototype being
+# edited could be replaced by (the same chassis, no weaker a weapon, no worse armor: its own tests) are listed, a lone one is taken without
+# asking, and the choice is upgraded to (upgrade_prototype: the units of the old design become the new). The window is opened as
+# designwin_open.scene opens it (design_new_veh(1, -1), every tech given to faction 1); the stack along the bottom is nine tiles of
+# 72 pixels, the design being edited always in the sixth (centre x 421), the ones before it to the left (350, 278), the ones after it to the
+# right (495, 565). The buttons: APPLY (295, 499), UPGRADE (618, 525); the weapon box (310, 311) and its picker's cells (295 + 108 * column,
+# 217 + 94 * row: the string disruptor at (727, 405), the resonance laser at (511, 405), the singularity laser at (403, 405)).
+# Steps: the first design made (APPLY: the best parts the faction has the techs for) and a second made in the next slot with a better weapon;
+# the first chosen in the stack and UPGRADE pressed (the one candidate is taken); a third design made with a still better weapon and a
+# fourth beside it, then the first chosen again and UPGRADE pressed (two candidates: the list, from which the second is chosen with Down and
+# Return); UPGRADE pressed once more on the design upgraded to. The state regions are the design and the stack's place. Leave time after each
+# step; the snaps take 2 s each.
+mask 400 250 600 410
+25 load
+42 state design 0x7334a4 0x7c
+42 state vars 0x71ff8c 0xc
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+52 open design_open
+60 snap open
+62 click 295 499
+68 snap apply-1
+70 click 495 735
+76 snap slot-2
+78 click 310 311
+82 click 403 217
+88 snap weapon-laser
+90 click 295 499
+96 snap apply-2
+98 click 495 735
+104 snap slot-3
+106 click 310 311
+110 click 403 405
+116 snap weapon-singularity
+118 click 295 499
+124 snap apply-3
+126 click 495 735
+132 snap slot-4
+134 click 310 218
+138 click 403 217
+144 snap chassis-speeder
+146 click 310 311
+150 click 511 405
+156 snap weapon-resonance
+158 click 295 499
+164 snap apply-4
+166 click 277 735
+172 snap second-chosen
+174 click 618 525
+180 snap upgrade-list
+182 key Down
+183 key Return
+188 snap upgrade-chosen
+190 click 618 525
+196 snap upgrade-again
+198 key Escape
+204 snap closed
+206 close

@@ -1,0 +1,220 @@
+# The design workshop's drawing group (src/ui/designwin_draw.c) on the first turn: the six part boxes, the numbers panel and the turning
+# vehicle with its readout. The window is opened as in designwin_open.scene (design_new_veh(1, -1), every tech given first, the note
+# off), then the 40 ms timer that turns the vehicle is stopped (dwa_stop_timer: Time_stop on the window's timer object), so that the
+# vehicle only moves when the scene draws it: the angle (0x731a20, a float) and the frame count (0x71ff98) are put back before each
+# design, and the two runs draw the same pictures. Designs are poked into the object (from 0x7334a8: proto, chassis 0x7334ac, weapon
+# 0x7334b0, armor 0x7334b4, abilities 0x7334b8, reactor 0x7334bc, the two ability slots 0x7334c8 and 0x7334cc) and the drawing functions
+# called by hand (the dwa_* open entries of scene.c; a second one in the same second would replace the first, so they are half a second
+# apart), then dwa_update puts the window's Buffer to the screen. on_redraw, which first drops the abilities the parts forbid, is
+# called last, through the window's redraw (dwa_flush); the other functions draw one part each.
+# Designs: the new one the window opens with; a speeder with a laser and synthmetal on a fusion reactor, with one ability (cloaking) and
+# then two (cloaking and drop pods) and the label of the reactor's box (bit 15); the infantry with hand weapons (the first
+# weapon's own model); a missile launcher and a planet buster (the "no limit" text of an attack of 99), the psi weapon (psi attack, then
+# psi armor), a colony module (a weapon of mode 8: its cost for the figure), a troop transport (mode 7: the capacity line), a probe team
+# (weapon 21: built without a chassis), a terraforming unit (mode 9, the weapon's other scale), the special armor, a foil and a needlejet
+# (the sea and air triads), a missile chassis, a fast land vehicle with armor and a costly weapon (the exclamation mark on the cost), the
+# one-move design with an attack above one and an ability set (the speed notes). Leave time after each step; the snaps take 2 s.
+
+25 load
+42 state design 0x7334a4 0x7c
+42 state rects 0x71fcfc 0x290
+42 state vars 0x71ff8c 0xc
+42 state protos 0x9ac534 0x1d4
+42 state units 0x96f344 0x300
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+50 open design_open
+52 open dwa_stop_timer
+53 poke 0x731a20 0
+53 poke 0x71ff98 11
+54 open dwa_vehicle
+55 open dwa_update
+58 snap open
+60 poke 0x731a20 0
+60 poke 0x71ff98 11
+60 poke 0x7334ac 1
+60 poke 0x7334b0 1
+60 poke 0x7334b4 1
+60 poke 0x7334bc 2
+61 open dwa_chassis
+61.5 open dwa_weapon
+62 open dwa_armor
+62.5 open dwa_reactor
+63 open dwa_special_1
+63.5 open dwa_special_2
+64 open dwa_vehicle
+64.5 open dwa_info
+65 open dwa_update
+65.5 snap speeder-laser
+69 poke 0x731a20 0
+69 poke 0x71ff98 11
+69 poke 0x7334b8 4
+69 poke 0x7334c8 2
+70 open dwa_special_1
+70.5 open dwa_special_2
+71 open dwa_vehicle
+71.5 open dwa_update
+72 snap one-ability
+75.5 poke 0x731a20 0
+75.5 poke 0x71ff98 11
+75.5 poke 0x7334b8 20
+75.5 poke 0x7334c8 2
+75.5 poke 0x7334cc 4
+76.5 open dwa_special_1
+77 open dwa_special_2
+77.5 open dwa_vehicle
+78 open dwa_update
+78.5 snap two-abilities
+82 poke 0x731a20 0
+82 poke 0x71ff98 11
+82 poke 0x7334b8 32788
+83 open dwa_reactor
+83.5 open dwa_vehicle
+84 open dwa_update
+84.5 snap bit-15-label
+88 poke 0x731a20 0
+88 poke 0x71ff98 11
+88 poke 0x7334b8 0
+88 poke 0x7334c8 -1
+88 poke 0x7334cc -1
+88 poke 0x7334ac 0
+88 poke 0x7334b0 0
+88 poke 0x7334b4 0
+88 poke 0x7334bc 1
+89 open dwa_chassis
+89.5 open dwa_weapon
+90 open dwa_armor
+90.5 open dwa_reactor
+91 open dwa_special_1
+91.5 open dwa_special_2
+92 open dwa_vehicle
+92.5 open dwa_info
+93 open dwa_update
+93.5 snap infantry-hand
+97 poke 0x731a20 0
+97 poke 0x71ff98 11
+97 poke 0x7334b0 4
+98 open dwa_weapon
+98.5 open dwa_vehicle
+99 open dwa_update
+99.5 snap missile-launcher
+103 poke 0x731a20 0
+103 poke 0x71ff98 11
+103 poke 0x7334b0 16
+104 open dwa_weapon
+104.5 open dwa_vehicle
+105 open dwa_update
+105.5 snap planet-buster
+109 poke 0x731a20 0
+109 poke 0x71ff98 11
+109 poke 0x7334b0 15
+110 open dwa_weapon
+110.5 open dwa_vehicle
+111 open dwa_update
+111.5 snap psi-weapon
+115 poke 0x731a20 0
+115 poke 0x71ff98 11
+115 poke 0x7334b4 9
+116 open dwa_armor
+116.5 open dwa_vehicle
+117 open dwa_update
+117.5 snap psi-armor
+121 poke 0x731a20 0
+121 poke 0x71ff98 11
+121 poke 0x7334b4 5
+122 open dwa_armor
+122.5 open dwa_vehicle
+123 open dwa_update
+123.5 snap special-armor
+127 poke 0x731a20 0
+127 poke 0x71ff98 11
+127 poke 0x7334b4 2
+127 poke 0x7334b0 17
+128 open dwa_armor
+128.5 open dwa_weapon
+129 open dwa_vehicle
+129.5 open dwa_update
+130 snap colony-module
+133.5 poke 0x731a20 0
+133.5 poke 0x71ff98 11
+133.5 poke 0x7334b0 19
+134.5 open dwa_weapon
+135 open dwa_vehicle
+135.5 open dwa_update
+136 snap troop-transport
+139.5 poke 0x731a20 0
+139.5 poke 0x71ff98 11
+139.5 poke 0x7334b0 21
+140.5 open dwa_weapon
+141 open dwa_vehicle
+141.5 open dwa_update
+142 snap probe-team
+145.5 poke 0x731a20 0
+145.5 poke 0x71ff98 11
+145.5 poke 0x7334b0 18
+146.5 open dwa_weapon
+147 open dwa_vehicle
+147.5 open dwa_update
+148 snap terraformer
+151.5 poke 0x731a20 0
+151.5 poke 0x71ff98 11
+151.5 poke 0x7334ac 3
+151.5 poke 0x7334b0 1
+151.5 poke 0x7334b4 3
+152.5 open dwa_chassis
+153 open dwa_weapon
+153.5 open dwa_armor
+154 open dwa_vehicle
+154.5 open dwa_update
+155 snap foil
+158.5 poke 0x731a20 0
+158.5 poke 0x71ff98 11
+158.5 poke 0x7334ac 5
+159.5 open dwa_chassis
+160 open dwa_vehicle
+160.5 open dwa_update
+161 snap needlejet
+164.5 poke 0x731a20 0
+164.5 poke 0x71ff98 11
+164.5 poke 0x7334ac 8
+165.5 open dwa_chassis
+166 open dwa_vehicle
+166.5 open dwa_update
+167 snap missile-chassis
+170.5 poke 0x731a20 0
+170.5 poke 0x71ff98 11
+170.5 poke 0x7334ac 2
+170.5 poke 0x7334b0 6
+170.5 poke 0x7334b4 3
+170.5 poke 0x7334bc 3
+171.5 open dwa_chassis
+172 open dwa_weapon
+172.5 open dwa_armor
+173 open dwa_reactor
+173.5 open dwa_vehicle
+174 open dwa_update
+174.5 snap fast-land
+178 poke 0x731a20 0
+178 poke 0x71ff98 11
+178 poke 0x7334ac 1
+178 poke 0x7334b0 3
+178 poke 0x7334b8 32768
+179 open dwa_vehicle
+179.5 open dwa_update
+180 snap speed-notes
+183.5 poke 0x731a20 0
+183.5 poke 0x71ff98 11
+183.5 poke 0x7334ac 1
+183.5 poke 0x7334b0 21
+183.5 poke 0x7334b4 0
+184.5 open dwa_vehicle
+185 open dwa_update
+185.5 snap probe-speeder
+189 poke 0x731a20 0
+189 poke 0x71ff98 11
+190 open dwa_flush
+190.5 snap redraw
+194 key Escape
+200 snap closed
+203 close

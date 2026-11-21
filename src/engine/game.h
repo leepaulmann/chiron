@@ -3213,3 +3213,39 @@ extern void (*game_net_energy)(int faction, int amount, int a, int b, int c);
 extern void(__attribute__((thiscall)) * game_tutwin_reset)(void *tut);
 extern int(__attribute__((thiscall)) * game_tutwin_soc_rect)(void *tut, const void *rect, int *x, int *y);
 extern int(__attribute__((thiscall)) * game_tutwin_note)(void *tut, void *win, const char *label, int x, int y, void *sprite, int mode, int x2, int y2);
+// DesignWin drawing (group A): the prototype sort the design workshop's stack and setup use (cdecl, one faction: it fills the sorted list
+// at 0x945b40) and the model viewer's building of a vehicle's special abilities (abilities, the model, the faction; cdecl).
+extern void (*game_proto_sort_2)(int faction);
+extern void (*game_model_build_abil)(uint32_t abilities, void *m, int faction);
+// The model viewer's flush after a vehicle is drawn without a special armor (thiscall with one argument, 0; it works on the viewer's own
+// globals and ignores its object).
+extern void(__attribute__((thiscall)) * game_model_flush)(void *m, int flag);
+// end of DesignWin drawing (group A)
+// The design workshop's window (src/ui/designwin.c): the drawing methods the class's input and logic
+// call, at the original's addresses (so a call reaches whichever code is there: the original's or a hook's). All are thiscall on the
+// window. The drawing group: the numbers panel, the six part boxes (one flag, 0), the turning vehicle (a flag, 0), the stack of
+// prototypes, the help line, the stack's centring (two numbers) and the setting up of a prototype (the prototype and a flag, 0 or 1);
+// and the logic group's check of the abilities the parts allow.
+extern void(__attribute__((thiscall)) * game_designwin_draw_info)(void *dw);
+extern void(__attribute__((thiscall)) * game_designwin_draw_chassis)(void *dw, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_draw_weapon)(void *dw, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_draw_armor)(void *dw, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_draw_reactor)(void *dw, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_draw_special_1)(void *dw, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_draw_special_2)(void *dw, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_draw_vehicle)(void *dw, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_draw_stack)(void *dw);
+extern void(__attribute__((thiscall)) * game_designwin_draw_flash)(void *dw);
+extern void(__attribute__((thiscall)) * game_designwin_center_stack)(void *dw, int a, int b);
+extern void(__attribute__((thiscall)) * game_designwin_setup_veh)(void *dw, int proto, int flag);
+extern void(__attribute__((thiscall)) * game_designwin_check_abil)(void *dw);
+
+// DesignWin control (group B): what the class's logic group calls that Chiron has no function for. The prototypes' sort for a faction (the
+// stack's order, at 0x945b44, and its length at 0x945b40), the network daemon's lock (six numbers; answers non-zero when it is refused),
+// the clearing of a faction's list of prototypes seen in a fight, the name question's answer (the label, the longest answer, the default
+// text and two flags; answers 0 when the player agrees, the text is in the game's parse buffer 0x9bb5e8), and the tutorial's rectangle for
+// the workshop's note (the rectangle, and two numbers it fills).
+extern int(__attribute__((thiscall)) * game_net_daemon_lock)(void *daemon, int a, int b, int c, int d, int e, int f);
+extern void (*game_clear_bunglist)(int faction);
+extern int (*game_x_pop_ask)(char *label, int len, char *buffer, int a, int b);
+extern int(__attribute__((thiscall)) * game_tutwin_des_rect)(void *tut, const void *rect, int *x, int *y);

@@ -587,6 +587,29 @@ void (*game_net_energy)(int faction, int amount, int a, int b, int c);
 void(__attribute__((thiscall)) * game_tutwin_reset)(void *tut);
 int(__attribute__((thiscall)) * game_tutwin_soc_rect)(void *tut, const void *rect, int *x, int *y);
 int(__attribute__((thiscall)) * game_tutwin_note)(void *tut, void *win, const char *label, int x, int y, void *sprite, int mode, int x2, int y2);
+// DesignWin drawing (group A)
+void (*game_proto_sort_2)(int faction);
+void (*game_model_build_abil)(uint32_t abilities, void *m, int faction);
+void(__attribute__((thiscall)) * game_model_flush)(void *m, int flag);
+// end of DesignWin drawing (group A)
+void(__attribute__((thiscall)) * game_designwin_draw_info)(void *dw);
+void(__attribute__((thiscall)) * game_designwin_draw_chassis)(void *dw, int flag);
+void(__attribute__((thiscall)) * game_designwin_draw_weapon)(void *dw, int flag);
+void(__attribute__((thiscall)) * game_designwin_draw_armor)(void *dw, int flag);
+void(__attribute__((thiscall)) * game_designwin_draw_reactor)(void *dw, int flag);
+void(__attribute__((thiscall)) * game_designwin_draw_special_1)(void *dw, int flag);
+void(__attribute__((thiscall)) * game_designwin_draw_special_2)(void *dw, int flag);
+void(__attribute__((thiscall)) * game_designwin_draw_vehicle)(void *dw, int flag);
+void(__attribute__((thiscall)) * game_designwin_draw_stack)(void *dw);
+void(__attribute__((thiscall)) * game_designwin_draw_flash)(void *dw);
+void(__attribute__((thiscall)) * game_designwin_center_stack)(void *dw, int a, int b);
+void(__attribute__((thiscall)) * game_designwin_setup_veh)(void *dw, int proto, int flag);
+void(__attribute__((thiscall)) * game_designwin_check_abil)(void *dw);
+// DesignWin control (group B)
+int(__attribute__((thiscall)) * game_net_daemon_lock)(void *daemon, int a, int b, int c, int d, int e, int f);
+void (*game_clear_bunglist)(int faction);
+int (*game_x_pop_ask)(char *label, int len, char *buffer, int a, int b);
+int(__attribute__((thiscall)) * game_tutwin_des_rect)(void *tut, const void *rect, int *x, int *y);
 void(__attribute__((thiscall)) * game_checkbox_item)(void *box, const char *text, int id, int flag);
 void(__attribute__((thiscall)) * game_scroll_init_bar)(void *scroll, int x, int y, int w, void *parent, int id);
 void(__attribute__((thiscall)) * game_sound_master)(void *sound, int volume);
@@ -1914,6 +1937,29 @@ void game_bind(struct pe_image *exe) {
     game_tutwin_soc_rect = (void *)code_at(exe, 0x4bc640);
     game_tutwin_reset = (void *)code_at(exe, 0x4bdde0);
     game_tutwin_note = (void *)code_at(exe, 0x4bdfe0);
+    // DesignWin drawing (group A)
+    game_proto_sort_2 = (void *)code_at(exe, 0x5a63d0);
+    game_model_build_abil = (void *)code_at(exe, 0x4c2030);
+    game_model_flush = (void *)code_at(exe, 0x618470);
+    // end of DesignWin drawing (group A)
+    game_designwin_draw_info = (void *)code_at(exe, 0x4346a0);
+    game_designwin_draw_chassis = (void *)code_at(exe, 0x434bc0);
+    game_designwin_draw_weapon = (void *)code_at(exe, 0x434f40);
+    game_designwin_draw_armor = (void *)code_at(exe, 0x435400);
+    game_designwin_draw_reactor = (void *)code_at(exe, 0x435800);
+    game_designwin_draw_special_1 = (void *)code_at(exe, 0x435b30);
+    game_designwin_draw_special_2 = (void *)code_at(exe, 0x435de0);
+    game_designwin_draw_vehicle = (void *)code_at(exe, 0x436090);
+    game_designwin_draw_stack = (void *)code_at(exe, 0x43d510);
+    game_designwin_draw_flash = (void *)code_at(exe, 0x43dd50);
+    game_designwin_center_stack = (void *)code_at(exe, 0x43d490);
+    game_designwin_setup_veh = (void *)code_at(exe, 0x43e490);
+    game_designwin_check_abil = (void *)code_at(exe, 0x439c00);
+    // DesignWin control (group B)
+    game_net_daemon_lock = (void *)code_at(exe, 0x530630);
+    game_clear_bunglist = (void *)code_at(exe, 0x57df00);
+    game_x_pop_ask = (void *)code_at(exe, 0x5bfab0);
+    game_tutwin_des_rect = (void *)code_at(exe, 0x4bc690);
     game_checkbox_item = (void *)code_at(exe, 0x60e980);
     game_scroll_init_bar = (void *)code_at(exe, 0x6058d0);
     game_sound_master = (void *)code_at(exe, 0x4c5150);

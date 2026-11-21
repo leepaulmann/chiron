@@ -35,3 +35,12 @@ int selpart_line_height(int first, int ascent, int height);
 int selpart_centre(int a, int b);
 // A number as text in `out`, as the original's itoa in base ten does (an unsigned byte or a signed one).
 void selpart_number_text(char *out, int value);
+
+// The picker as DesignWin's select_chassis, select_weapon, select_armor and select_reactor use it: a local object of SELPART_SIZE bytes
+// that they make with the constructor, open with exec and take down with the destructor's body (the original inlines it). `pw` is that
+// object. The run answers what exec does: the part chosen, as its place in the list of the parts the rules allow.
+enum { SELPART_SIZE = 0x464c };
+void selpart_make(void *pw);
+int selpart_run(void *pw, int x, int y, int faction, int kind, int pos, int chassis, int weapon, int armor, int abilities, int reactor,
+                const char *unused);
+void selpart_free(void *pw);

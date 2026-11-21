@@ -169,6 +169,15 @@ static int social_bubble(int which, int x, int y, int unused) {
     ((bubble_call)game_at(which ? 0x4b1b70 : 0x4b1b30))(game_at(0x8a6270), game_at(0x6874bc), x, y);
     return which;
 }
+// DesignWin control (group B): a scene's own step for the workshop's two help-bubble helpers (src/ui/designwin.c), which take a text and a
+// point of the screen: `which` 0 the window's own (bubble_me_elmo2), 1 the main screen's (bubble_me_elmo2_2). The text is one of the
+// game's own (the label of the name question).
+static int design_bubble(int which, int x, int y, int unused) {
+    (void)unused;
+    typedef void(__attribute__((thiscall)) * bubble_call)(void *, const char *, int, int);
+    ((bubble_call)game_at(which ? 0x4396b0 : 0x439670))(game_at(0x71f2b0), game_at(0x6838f4), x, y);
+    return which;
+}
 // A scene's own step: the Monuments window's records (see monuwin.c). Faction 1's table (0x94ca08, 0x4f4 bytes a faction) gets
 // the kinds of `used_mask` (bit k for kind k, 0 to 20) in use, in an order of dates that is not the order of the kinds; the kinds
 // of `first_mask` are the first to have it (else the faction that had it before is 2 to 4, whose own record of that kind has a
@@ -285,6 +294,14 @@ static int tutorial_off(int unused, int unused2, int unused3, int unused4) {
     *(uint32_t *)game_at(0x9a6490) &= ~0x20u;
     return 0;
 }
+// DesignWin drawing (group A): the model viewer's drawing of what the model builds made (construct_*, which only build) put into the
+// window's Buffer at a point of the window (x, y), at the scale n (the viewer inside the object at 0x71f2b0, 0x1279c in; the Buffer 0x444 in).
+static int dwa_model_draw(int x, int y, int n, int unused) {
+    (void)unused;
+    game_model_draw(game_at(0x71f2b0 + 0x1279c), game_at(0x71f2b0 + 0x444), x, y, n);
+    return 0;
+}
+// end of DesignWin drawing (group A)
 static const struct open_entry open_table[] = {
     {"status_redraw", 0x4b9ea0, {0}, 0x8c5568},  // StatusWin_redraw: the panel drawn again
     {"status_on_redraw", 0x4b8890, {0}, 0x8c5568},
@@ -402,6 +419,96 @@ static const struct open_entry open_table[] = {
     {"newtech_click", 0x483e90, {5, 6}, 0x811e40},  // a click on the window (nothing)
     {"newtech_key", 0x483ea0, {0, 0xd}, 0x811e40},  // a key (nothing)
     {"newtech_redraw", 0x483950, {0}, 0x811e40},
+    {"design_open", 0x583cb0, {1, -1, 0, 0}, 0, 0, 0, 1},  // design_new_veh(1, -1): the design workshop (src/ui/designwin.c) for faction 1, a new design (-1: the first one the faction has), modal; the way the base screen's Production list and the Console's designer open it (the menu's HQ, Design Workshop reaches it by design_workshop)
+    {"design_open_2", 0x583cb0, {2, -1, 0, 0}, 0, 0, 0, 1},  // the same for faction 2: another faction's parts and prototypes
+    {"design_stub", 0x4345c0, {0}, 0x71f2b0},  // UNK1: does nothing
+    {"design_matches", 0x4345d0, {1}, 0x71f2b0},  // UNK2(1): whether the design is prototype 1's (answers nothing the script can see)
+    {"design_remember", 0x434650, {0}, 0x71f2b0},  // UNK3: the design copied into the scratch prototype (faction 0's slot 63)
+    {"design_show", 0x43d0c0, {0}, 0x71f2b0},  // show(0): the sub interface's mode is set while the window is not up
+    {"design_hide", 0x43d0f0, {0}, 0x71f2b0},
+    {"design_close", 0x43c1a0, {0}, 0x71f2b0},  // close: the design, the buttons, the fonts and the timer put back as init starts with them
+    {"design_shutdown", 0x43e960, {0}, 0x71f2b0},  // shutdown (what tech_achieved calls): hides, stops the timer, clears the state word (while the window is not up it hides nothing)
+    {"design_timer", 0x43c170, {0}, 0, 0, 0, 1},  // the timer's function by hand (the vehicle drawn and put to the screen)
+    {"design_iface_ldown", 0x43d330, {0, 0}, 0x71fcc4},  // the sub interface (0xa14 in the object): its handlers that do nothing
+    {"design_iface_rdown", 0x43d340, {0, 0}, 0x71fcc4},
+    {"design_iface_selected", 0x43d400, {0, 0}, 0x71fcc4},
+    {"design_iface_ldouble", 0x43d410, {0, 0}, 0x71fcc4},
+    {"design_iface_rdouble", 0x43d420, {0, 0}, 0x71fcc4},
+    {"design_iface_toggled", 0x43d470, {0, 0}, 0x71fcc4},
+    {"design_iface_pressed", 0x43d450, {23}, 0x71fcc4},  // button_pressed(23): the stack's "previous" arrow (the host's clicks reach button_clicked, not this)
+    {"design_iface_clicked", 0x43d430, {24}, 0x71fcc4},  // button_clicked(24): the "next" arrow
+    {"design_iface_group", 0x43d480, {0, 0, 0}, 0x71fcc4},
+    {"design_iface_leave", 0x43d3c0, {0, 0}, 0x71fcc4},  // the mouse left the main screen (the host sends no such event)
+    // DesignWin drawing (group A): the drawing functions called by hand on the window (the object at 0x71f2b0), with a design poked in first
+    {"dwa_redraw", 0x4379a0, {0}, 0x71f2b0, 0, 0, 1},  // on_redraw: the whole window drawn again (but not put to the screen)
+    {"dwa_flush", 0x5d5a70, {0}, 0x71f2b0, 0, 0, 1},  // the window's redraw (GraphicWin_redraw: on_redraw, then the screen updated; on_redraw drops the abilities the parts forbid first)
+    {"dwa_update", 0x5d56b0, {0}, 0x71f2b0, 0, 0, 1},  // GraphicWin_update_3: what the by-hand drawing wrote in the window's Buffer put to the screen
+    {"dwa_info", 0x4346a0, {0}, 0x71f2b0, 0, 0, 1},  // draw_info (the numbers panel; it may move `proto` to a free slot)
+    {"dwa_chassis", 0x434bc0, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_weapon", 0x434f40, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_armor", 0x435400, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_reactor", 0x435800, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_special_1", 0x435b30, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_special_2", 0x435de0, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_vehicle", 0x436090, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_stack", 0x43d510, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_flash", 0x43dd50, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_setup_empty", 0x43e490, {-1, 0}, 0x71f2b0, 0, 0, 1},  // setup_veh(-1, 0): the first unused slot of the faction's sorted list, an empty design
+    {"dwa_setup_best", 0x43e490, {-1, 1}, 0x71f2b0, 0, 0, 1},  // setup_veh(-1, 1): the faction's best land chassis, weapon and armor, improved by consider_designs
+    {"dwa_setup_basic", 0x43e490, {2, 0}, 0x71f2b0, 0, 0, 1},  // setup_veh(2, 0): a basic prototype
+    {"dwa_setup_psi", 0x43e490, {0xf, 0}, 0x71f2b0, 0, 0, 1},  // setup_veh(15, 0): basic prototype 15 (never used: the first free slot is taken instead)
+    {"dwa_setup_own", 0x43e490, {0x40, 0}, 0x71f2b0, 0, 0, 1},  // setup_veh(64, 0): faction 1's first slot
+    {"dwa_setup_own2", 0x43e490, {0x41, 0}, 0x71f2b0, 0, 0, 1},  // setup_veh(65, 0): its second
+    {"dwa_center_a", 0x43d490, {0x40, 1}, 0x71f2b0, 0, 0, 1},  // center_stack(64, 1): the stack moved to hold it, then drawn
+    {"dwa_center_b", 0x43d490, {0x7f, 0}, 0x71f2b0, 0, 0, 1},  // center_stack(127, 0): a prototype that is not in the list
+    {"dwa_center_c", 0x43d490, {0x41, 1}, 0x71f2b0, 0, 0, 1},  // center_stack(65, 1): the second own design (sorted after the empty slots when it is obsolete)
+    {"dwa_center_d", 0x43d490, {1, 1}, 0x71f2b0, 0, 0, 1},  // center_stack(1, 1): a basic design (the end of the list when it is obsolete)
+    {"dwa_stop_timer", 0x616730, {0}, 0x731a24, 0, 0, 1},  // Time_stop on the window's timer (the object's `timer`, 0x12774 in): the vehicle then turns only when the scene draws it
+    {"dwa_model_draw", 0, {280, 150, 6, 0}, .host = dwa_model_draw},  // the model the viewer holds drawn into the window (put to the screen by dwa_update)
+    {"dwa_construct_vehicle", 0x43bf50, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_construct_chassis", 0x43c070, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_construct_weapon", 0x43c0a0, {0}, 0x71f2b0, 0, 0, 1},
+    {"dwa_construct_armor", 0x43c0f0, {1}, 0x71f2b0, 0, 0, 1},
+    {"dwa_construct_armor_0", 0x43c0f0, {0}, 0x71f2b0, 0, 0, 1},  // the same with the flag 0 (what the vehicle build uses)
+    {"dwa_construct_reactor", 0x43c130, {0}, 0x71f2b0, 0, 0, 1},
+    // end of DesignWin drawing (group A)
+    // DesignWin control (group B): the window opened for a basic prototype (the Scout Patrol: setup_veh's basic branch) and for one of faction 1's
+    // own (slot 0), and without the modal loop (-2: the way the Console opens it for a tech's designs); the handlers no click reaches (the
+    // mouse leaving the window, the bubble helpers, the dead select and delete functions), and the buttons' and keys' handlers by hand.
+    {"design_open_basic", 0x583cb0, {1, 0, 0, 0}, 0, 0, 0, 1},
+    {"design_open_own", 0x583cb0, {1, 64, 0, 0}, 0, 0, 0, 1},
+    {"design_open_own_3", 0x583cb0, {1, 67, 0, 0}, 0, 0, 0, 1},
+    {"design_open_noloop", 0x583cb0, {1, -2, 0, 0}, 0, 0, 0, 1},
+    {"design_mouse_leave", 0x437be0, {0, 0}, 0x71f2b0},
+    {"design_mouse_move", 0x437ba0, {300, 300}, 0x71f2b0},
+    {"design_bubble_win", 0, {0, 300, 300, 0}, .host = design_bubble},
+    {"design_bubble_main", 0, {1, 150, 100, 0}, .host = design_bubble},  // (at a point outside the window, which covers the middle of the screen)
+    {"design_select_special_1", 0x43be10, {0}, 0x71f2b0},
+    {"design_select_special_2", 0x43be20, {0}, 0x71f2b0},
+    {"design_delete_abil_1", 0x439eb0, {1}, 0x71f2b0},
+    {"design_delete_abil_all", 0x439eb0, {0x1fffffff}, 0x71f2b0},
+    {"design_check_abil", 0x439c00, {0}, 0x71f2b0},
+    {"design_suggest_20000", 0x439d30, {0x20000}, 0x71f2b0},  // suggest_abil(0x20000): added when the preference is on, the tech is had and the parts allow it
+    {"design_suggest_2", 0x439d30, {2}, 0x71f2b0},
+    {"design_button_m2", 0x438460, {-2}, 0x71f2b0},  // on_button_clicked(-2): the window ended with no design (CANCEL has id 8)
+    {"design_button_m1", 0x438460, {-1}, 0x71f2b0},  // and -1: DONE's twin
+    {"design_button_0", 0x438460, {0}, 0x71f2b0},
+    {"design_button_1", 0x438460, {1}, 0x71f2b0},
+    {"design_button_2", 0x438460, {2}, 0x71f2b0},
+    {"design_button_3", 0x438460, {3}, 0x71f2b0},
+    {"design_button_5", 0x438460, {5}, 0x71f2b0},
+    {"design_button_6", 0x438460, {6}, 0x71f2b0},
+    {"design_button_7", 0x438460, {7}, 0x71f2b0},
+    {"design_button_9", 0x438460, {9}, 0x71f2b0},
+    {"design_button_50", 0x438460, {50}, 0x71f2b0},  // an id the table does not know: a role of -1
+    {"design_key_m", 0x439a20, {'m', 0}, 0x71f2b0},  // on_key_click(char, key code): the letters that press buttons 6 and 7
+    {"design_key_u", 0x439a20, {'U', 0}, 0x71f2b0},
+    {"design_key_num9", 0x439a20, {0, 105}, 0x71f2b0},  // the keypad's keys
+    {"design_key_num3", 0x439a20, {0, 99}, 0x71f2b0},
+    {"design_key_num1", 0x439a20, {0, 97}, 0x71f2b0},
+    {"design_key_num7", 0x439a20, {0, 103}, 0x71f2b0},
+    {"design_key_num4", 0x439a20, {0, 100}, 0x71f2b0},
+    {"design_key_num6", 0x439a20, {0, 102}, 0x71f2b0},
     {"give_techs_all", 0, {1, 99}, .host = give_techs},  // every tech for faction 1: every social model can be chosen
     {"social_build", 0x4b2740, {-1}, 0x8a6270},  // SocialWin_init(-1): made, not shown (as the tutorial's tour makes it)
     {"social_show", 0x4b2690, {0}, 0x8a6270},  // show: the sub interface's mode set while the window is not up
