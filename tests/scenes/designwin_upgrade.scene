@@ -24,37 +24,36 @@ mask 400 250 600 410
 70 click 495 735
 76 snap slot-2
 78 click 310 311
-82 click 403 405
-88 snap weapon-singularity
+82 click 403 217
+88 snap weapon-laser
 90 click 295 499
 96 snap apply-2
-98 click 350 735
-104 snap first-chosen
-106 click 618 525
-112 snap upgrade-lone
-114 click 565 735
-120 snap slot-3
-122 click 310 311
-126 click 511 405
-132 snap weapon-resonance
-134 click 295 499
-140 snap apply-3
-142 click 565 735
-148 snap slot-4
-150 click 310 311
-154 click 727 405
-160 snap weapon-string
-162 click 295 499
-168 snap apply-4
-170 click 278 735
-176 snap first-again
-178 click 618 525
-184 snap upgrade-list
-186 key Down
-188 key Return
-194 snap upgrade-chosen
-196 click 618 525
-202 snap upgrade-again
-204 key Escape
-210 snap closed
-212 close
+98 click 495 735
+104 snap slot-3
+106 click 310 311
+110 click 403 405
+116 snap weapon-singularity
+118 click 295 499
+124 snap apply-3
+126 click 495 735
+132 snap slot-4
+134 click 310 218
+138 click 403 217
+144 snap chassis-speeder
+146 click 310 311
+150 click 511 405
+156 snap weapon-resonance
+158 click 295 499
+164 snap apply-4
+166 click 277 735
+172 snap second-chosen
+174 click 618 525
+180 snap upgrade-list
+182 key Down
+183 key Return
+188 snap upgrade-chosen
+190 click 618 525
+196 snap upgrade-again
+198 key Escape
+204 snap closed
+206 close

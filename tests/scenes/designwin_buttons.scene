@@ -4,7 +4,7 @@
 # prototype could be replaced by and upgrades it to the one chosen; CANCEL (8) ends the window. The window is opened as designwin_open.scene
 # opens it (design_new_veh(1, -1), every tech given to faction 1). A place in the window is the object's own rectangle plus (232, 168): the
 # buttons APPLY (295, 499), RETIRE (727, 499), DONE (295, 525), RENAME (403, 525), OBSOLETE (511, 525), UPGRADE (618, 525), CANCEL (727, 525).
-# Steps: APPLY (the prototype made), APPLY again (it is the same design); OBSOLETE twice; RETIRE refused (Escape) and agreed (Return); UPGRADE (the list or the message), escaped; CANCEL. The state regions are the design, the window's words and
+# Steps: the stack moved with its arrow and APPLY (the prototype made, the stack back to it), APPLY again (it is the same design); OBSOLETE twice (the second is for the empty slot it moves on to), then the first design made the one being edited again (a poke of the object's proto word, 0x7334a8, since an obsolete design is off the stack) and OBSOLETE once more (the mark taken off); RETIRE refused (Escape) and agreed (Down, Return: the box's first line is "Never mind"); UPGRADE (the list or the message), escaped; CANCEL. The state regions are the design, the window's words and
 # the stack's place. Leave time after each step; the snaps take 2 s each.
 # The main screen's bottom panel animates a picture on a clock slower than a snap's burst: it is left out, as the edit scene does.
 mask 130 625 310 715
@@ -17,25 +17,34 @@ mask 400 250 600 410
 47 open tut_off
 52 open design_open
 60 snap open
-62 click 295 499
-68 snap apply
-70 click 295 499
-76 snap apply-again
-78 click 511 525
-84 snap obsolete
-86 click 511 525
-92 snap obsolete-again
-94 click 727 499
-100 snap retire-ask
-102 key Escape
-108 snap retire-no
-110 click 727 499
-114 key Return
-120 snap retire-yes
-122 click 618 525
-128 snap upgrade
-130 key Escape
-136 snap upgrade-escaped
-138 click 727 525
-144 snap closed
-146 close
+62 click 753 731
+66 click 753 731
+70 snap stack-moved
+72 click 295 499
+78 snap apply
+80 click 295 499
+86 snap apply-again
+88 click 511 525
+94 snap obsolete
+96 click 511 525
+102 snap obsolete-again
+107 poke 0x7334a8 64
+109 click 511 525
+115 snap obsolete-undone
+119 poke 0x7334a8 64
+121 click 727 499
+127 snap retire-ask
+129 key Escape
+135 snap retire-no
+137 poke 0x7334a8 64
+139 click 727 499
+141 key Down
+142 key Return
+149 snap retire-yes
+155 click 618 525
+161 snap upgrade
+163 key Escape
+169 snap upgrade-escaped
+171 click 727 525
+177 snap closed
+179 close

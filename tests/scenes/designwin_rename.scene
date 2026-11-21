@@ -4,7 +4,7 @@
 # vehicle is drawn again. The window is opened as designwin_open.scene opens it (design_new_veh(1, -1), every tech given to faction 1). RENAME
 # is at (403, 525), APPLY (295, 499).
 # Steps: the box opened and answered as it was; opened and refused (CANCEL); opened, cleared with Backspace and answered (an empty
-# name); opened, a letter typed over the cleared name and answered (the name is set); APPLY (the prototype made with that name). The state
+# name); opened, a long name typed over the cleared name and answered (the name is set); APPLY (the prototype made with that name). The state
 # regions are the design (the name is in it) and the faction's prototypes. Leave time after each step; the snaps take 2 s each.
 mask 130 625 310 715
 mask 400 250 600 410
@@ -29,7 +29,7 @@ mask 400 250 600 410
 106 snap rename-empty
 108 click 403 525
 112 key BackSpace
-114 key q
+114 type qwertyuiopasdf
 118 snap rename-letter
 120 click 345 420
 126 snap renamed
