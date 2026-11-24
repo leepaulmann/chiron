@@ -4,6 +4,7 @@
 # The menu as it opens; a square's line zoomed to (the map centres on it); an ordinary message erased (the line under the list's
 # selection goes and the count drops); the base's line zoomed to and erased at once (the base's screen opens, closed with Escape); a
 # line that leads nowhere zoomed to (nothing moves); and the menu closed with Escape.
+mask 130 625 310 715      # the base screen's leader portrait, which animates slower than a burst
 25 load
 45 click 362 734
 46 state mw_count 0x9393d0 0x4
