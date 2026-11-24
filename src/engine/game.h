@@ -3255,3 +3255,14 @@ extern int(__attribute__((thiscall)) * game_net_daemon_lock)(void *daemon, int a
 extern void (*game_clear_bunglist)(int faction);
 extern int (*game_x_pop_ask)(char *label, int len, char *buffer, int a, int b);
 extern int(__attribute__((thiscall)) * game_tutwin_des_rect)(void *tut, const void *rect, int *x, int *y);
+
+// The battle window (src/ui/battlewin.c): what it calls that Chiron has no function for. The C runtime's atexit (cdecl), the main
+// interface's full redraw, its alert light and date (a flag each), its handlers for a button and a group click (which the battle
+// window passes on to the base interface's object), and the console's end of the player's turn.
+extern int (*game_crt_atexit)(void (*fn)(void));
+extern void(__attribute__((thiscall)) * game_main_interface_redraw_complete)(void *iface);
+extern void(__attribute__((thiscall)) * game_main_interface_set_alert)(void *iface, int flag);
+extern void(__attribute__((thiscall)) * game_main_interface_set_date)(void *iface, int flag);
+extern void(__attribute__((thiscall)) * game_main_interface_on_iface_button_clicked)(void *iface, int id);
+extern void(__attribute__((thiscall)) * game_main_interface_on_iface_group_clicked)(void *iface, int group, int a, int b);
+extern void(__attribute__((thiscall)) * game_console_end_my_turn)(void *console);

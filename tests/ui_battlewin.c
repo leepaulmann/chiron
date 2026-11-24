@@ -1,0 +1,38 @@
+// Unit test for BattleWin's layout arithmetic (src/ui/battlewin.c), worked out by hand from 0x4219e0.
+#include <stdio.h>
+
+#include "../src/ui/battlewin.h"
+
+static int failures;
+#define EXPECT(expr, want)                                                                                   \
+    do {                                                                                                     \
+        long g = (long)(expr), w = (long)(want);                                                             \
+        if (g != w) {                                                                                        \
+            printf("FAIL line %d: %s = %ld, expected %ld\n", __LINE__, #expr, g, w);                         \
+            failures++;                                                                                      \
+        }                                                                                                    \
+    } while (0)
+
+int main(void) {
+    EXPECT(battlewin_half(10), 6);  // (10 + 3) / 2
+    EXPECT(battlewin_half(9), 6);
+    EXPECT(battlewin_half(-4), 0);  // -1 / 2 rounds toward zero
+    EXPECT(battlewin_half(-5), -1);
+    // b = 0,0,100,50: l=4 t=4 r=96 bt=46; half(92)=47; mid=47+4-3=48; d=48-4+3=47.
+    // a = 100,0,300,40: l=104 t=4 r=296 bt=36; half(192)=97; mid=97+104-3=198.
+    struct ui_rect a = {100, 0, 300, 40}, b = {0, 0, 100, 50};
+    struct battlewin_boxes o;
+    battlewin_boxes_make(&a, &b, &o);
+    EXPECT(o.first_half_b.left, 4);
+    EXPECT(o.first_half_b.top, 4);
+    EXPECT(o.first_half_b.right, 48);
+    EXPECT(o.first_half_b.bottom, 46);
+    EXPECT(o.second_half_b.left, 51);
+    EXPECT(o.second_half_b.right, 95);
+    EXPECT(o.first_half_a.left, 104);
+    EXPECT(o.first_half_a.right, 198);
+    EXPECT(o.first_half_a.bottom, 36);
+    EXPECT(o.second_half_a.left, 201);
+    EXPECT(o.second_half_a.right, 296);
+    return failures ? 1 : 0;
+}
