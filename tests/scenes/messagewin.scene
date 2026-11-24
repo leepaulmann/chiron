@@ -1,0 +1,31 @@
+# The main screen's message list (MessageWin, see messagewin.c): lines added by the host steps mw_*, each from the original's own
+# entry (so both modes run their own code). The list starts empty; then a message, the same message again with no id of its own
+# (dropped as a repeat), the same with an id (kept), a longer one (wraps), a line for a base, one for a square, one for the base being
+# looked at, and the list emptied. Each line's picture is the sprite at its left; the lines made for a base or square draw in the
+# first colour, an ordinary message in the second.
+25 load
+45 click 362 734
+46 state mw_count 0x9393d0 0x4
+46 state mw_box 0x7f6870 0x24
+46 state mw_dlg 0x7f732c 0x8
+46 state mw_sel 0x7f734c 0x4
+50 snap empty
+52 host mw_message 0 0
+54 snap one
+56 host mw_message 0 0
+58 snap repeat-dropped
+60 host mw_message 0 5
+62 snap repeat-with-id
+64 host mw_message 1 0
+66 snap long
+68 host mw_base 0 2
+70 snap base
+72 host mw_tile 3 4 3
+74 snap tile
+76 host mw_current 4
+78 snap current
+80 host mw_clear
+82 snap cleared
+84 host mw_message 2 0
+86 snap again
+90 close

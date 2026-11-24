@@ -1,0 +1,21 @@
+# The message list kept to 100 lines (MessageWin_add_message): 130 lines are added with different texts, so the oldest 30 are taken out
+# of the list (their rows given back from its total and the list's own count and position kept). Then a base line, then the list is
+# emptied and filled again, to see that the emptied list starts clean. The state hashes cover the list's counters.
+25 load
+45 click 362 734
+46 state mw_count 0x9393d0 0x4
+46 state mw_box 0x7f6870 0x24
+46 state mw_dlg 0x7f732c 0x8
+46 state mw_sel 0x7f734c 0x4
+50 snap empty
+52 host mw_many 60 0
+56 snap sixty
+58 host mw_many 70 60
+62 snap past-the-limit
+64 host mw_base 0 2
+66 snap base
+68 host mw_clear
+70 snap cleared
+72 host mw_many 3 500
+75 snap refilled
+78 close

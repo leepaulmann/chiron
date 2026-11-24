@@ -736,12 +736,86 @@ static int bw_plain(int which, int u1, int u2, int u3) {
     if (which >= 0 && which < 4) ((bw_call0)game_at(addrs[which]))(game_at(0x6eeed8));
     else if (which == 4) ((void(__attribute__((cdecl)) *)(void))game_at(0x422eb0))();
     return 0;
+// MessageWin (src/ui/messagewin.c): steps that put lines in the message list and take them out, calling the game's own functions at
+// their original addresses (so both modes run their own code). The texts are the host's: `text` picks one of a few made-up lines.
+static const char *mw_text(int i) {
+    static const char *const t[] = {"Message one", "Message two, a longer line that says a good deal more than the first", "Base report", "Square report", "Message five"};
+    return t[(unsigned)i % (sizeof t / sizeof t[0])];
+}
+// mw_message TEXT FLAGS: MessageWin_add_message(text, flags).
+static int mw_message(int text, int flags, int c, int d) {
+    (void)c, (void)d;
+    typedef void(__attribute__((thiscall)) * call)(void *, const char *, int);
+    ((call)game_at(0x471530))(game_at(0x7f67f8), mw_text(text), flags);
+    return text;
+}
+// mw_many N FIRST: N messages, each its own text ("Line FIRST+i") with flags 0, to run the list past its 100 lines.
+static int mw_many(int n, int first, int c, int d) {
+    (void)c, (void)d;
+    typedef void(__attribute__((thiscall)) * call)(void *, const char *, int);
+    static char line[200][24];
+    for (int i = 0; i < n && i < 200; i++) {
+        snprintf(line[i], sizeof line[i], "Line %d", first + i);
+        ((call)game_at(0x471530))(game_at(0x7f67f8), line[i], 0);
+    }
+    return n;
+}
+// mw_base BASE TEXT: MessageWin_add_base(base, text, 0).
+static int mw_base(int base, int text, int c, int d) {
+    (void)c, (void)d;
+    typedef void(__attribute__((thiscall)) * call)(void *, int, const char *, int);
+    ((call)game_at(0x4713b0))(game_at(0x7f67f8), base, mw_text(text), 0);
+    return base;
+}
+// mw_current TEXT: the line for the base being looked at (0x471470).
+static int mw_current(int text, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    typedef void(__attribute__((thiscall)) * call)(void *, int, const char *, int);
+    ((call)game_at(0x471470))(game_at(0x7f67f8), 0, mw_text(text), 0);
+    return text;
+}
+// mw_tile X Y TEXT: the line for a map square (0x4714d0).
+static int mw_tile(int x, int y, int text, int d) {
+    (void)d;
+    typedef void(__attribute__((thiscall)) * call)(void *, int, int, const char *, int);
+    ((call)game_at(0x4714d0))(game_at(0x7f67f8), x, y, mw_text(text), 0);
+    return x;
+}
+// mw_clear: MessageWin_clear.
+static int mw_clear(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    typedef void(__attribute__((thiscall)) * call)(void *);
+    ((call)game_at(0x4717a0))(game_at(0x7f67f8));
+    return 0;
+}
+// mw_select ID: MessageWin_on_selected(id, 0): the menu of what to do with the line (modal: the script goes on inside it).
+static int mw_select(int id, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    typedef void(__attribute__((thiscall)) * call)(void *, int, int);
+    ((call)game_at(0x4718c0))(game_at(0x7f67f8), id, 0);
+    return id;
+}
+// mw_select_tile DX DY: the same for a square's line, the square that far from the first unit's (the id is the square's number with
+// bit 31, as MessageWin_add_tile makes it).
+static int mw_select_tile(int dx, int dy, int c, int d) {
+    (void)c, (void)d;
+    int x = game_vehs[0].x + dx, y = game_vehs[0].y + dy;
+    return mw_select((int)((uint32_t)(*game_map_width * y + x) | 0x80000000u), 0, 0, 0);
 }
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
 } host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}};
+    // MessageWin
+    {"mw_message", mw_message},
+    {"mw_many", mw_many},
+    {"mw_base", mw_base},
+    {"mw_current", mw_current},
+    {"mw_tile", mw_tile},
+    {"mw_clear", mw_clear},
+    {"mw_select", mw_select},
+    {"mw_select_tile", mw_select_tile}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {
