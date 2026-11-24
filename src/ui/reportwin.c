@@ -216,7 +216,7 @@ static void UI_THIS reportwin_reset(struct game_reportwin *rw) {
 // ---- Drawing ----------------------------------------------------------------------------------------------
 
 static void UI_THIS reportwin_on_redraw(struct game_reportwin *rw) {
-    reportwin_reset(rw);
+    game_reportwin_reset(rw);  // through its address: Chiron's while it is hooked
     struct game_buffer *b = &rw->buf;
     rw->hover = -1;
     buffer_set_clip(b, (const int32_t *)&rw->frame);
@@ -228,7 +228,7 @@ static void UI_THIS reportwin_on_redraw(struct game_reportwin *rw) {
 // ---- Showing ------------------------------------------------------------------------------------------------
 
 // Shown, the window makes ReportIf the main interface's sub interface (nothing else: the original's show is no more).
-static void UI_THIS reportwin_show(struct game_reportwin *rw, int arg) {
+static __attribute__((unused)) void UI_THIS reportwin_show(struct game_reportwin *rw, int arg) {
     (void)arg;
     if (!win_is_visible(&rw->win)) game_set_iface_mode(game_at(REPORTIF));
 }
@@ -268,12 +268,12 @@ static void scrolled(struct game_reportwin *rw, int pos) {
     redraw(rw);
 }
 
-static void UI_THIS reportwin_on_scrolled(struct game_reportwin *rw, int id, int pos) {
+static __attribute__((unused)) void UI_THIS reportwin_on_scrolled(struct game_reportwin *rw, int id, int pos) {
     (void)id;
     scrolled(rw, pos);
 }
 
-static void UI_THIS reportwin_on_scrolling(struct game_reportwin *rw, int id, int pos) {
+static __attribute__((unused)) void UI_THIS reportwin_on_scrolling(struct game_reportwin *rw, int id, int pos) {
     (void)id;
     scrolled(rw, pos);
 }
@@ -289,15 +289,15 @@ static void UI_THIS reportwin_on_mouse_leave(struct game_reportwin *rw, int x, i
 #define RET8 0xc2, 0x08, 0x00, 0x90, 0x90
 
 static const struct hook reportwin_hooks[] = {
-    UI_HOOK(0x496960, reportwin_init, 0x56, 0x8b, 0xf1, 0x57, 0xb9, 0x10, 0x00, 0x00, 0x00),  // push esi; mov esi, ecx; push edi; mov ecx, 0x10
-    UI_HOOK(0x496bb0, reportwin_reset, 0x53, 0x56, 0x8b, 0xf1, 0x57, 0xbb, 0x07, 0x00, 0x00, 0x00),  // push ebx; push esi; mov esi, ecx; push edi; mov ebx, 7
+    // UI_HOOK(0x496960, reportwin_init, 0x56, 0x8b, 0xf1, 0x57, 0xb9, 0x10, 0x00, 0x00, 0x00),  // push esi; mov esi, ecx; push edi; mov ecx, 0x10
+    // UI_HOOK(0x496bb0, reportwin_reset, 0x53, 0x56, 0x8b, 0xf1, 0x57, 0xbb, 0x07, 0x00, 0x00, 0x00),  // push ebx; push esi; mov esi, ecx; push edi; mov ebx, 7
     UI_HOOK_CALL(0x496d00, reportwin_on_redraw, 0x56, 0x57, 0x8b, 0xf1, 0xe8, 0xa7, 0xfe, 0xff, 0xff),  // push esi; push edi; mov esi, ecx; call reset
     UI_HOOK(0x4980f0, reportwin_on_mouse_move, RET8),
     UI_HOOK(0x498100, reportwin_on_mouse_leave, RET8),
     UI_HOOK(0x498110, reportwin_set_scroll, PROLOGUE, 0x8b, 0x45, 0x08),
-    UI_HOOK(0x498180, reportwin_on_scrolled, PROLOGUE, 0x8b, 0x45, 0x0c),
-    UI_HOOK(0x498200, reportwin_on_scrolling, PROLOGUE, 0x8b, 0x45, 0x0c),
-    UI_HOOK_CALL(0x4a5f00, reportwin_show, 0xe8, 0x8b, 0x1f, 0x15, 0x00),  // call win_is_visible
+    // UI_HOOK(0x498180, reportwin_on_scrolled, PROLOGUE, 0x8b, 0x45, 0x0c),
+    // UI_HOOK(0x498200, reportwin_on_scrolling, PROLOGUE, 0x8b, 0x45, 0x0c),
+    // UI_HOOK_CALL(0x4a5f00, reportwin_show, 0xe8, 0x8b, 0x1f, 0x15, 0x00),  // call win_is_visible
     UI_HOOK_CALL(0x4a5f20, reportwin_hide, 0xe8, 0x6b, 0x1f, 0x15, 0x00),
     // UI_HOOK(0x4ad3b0, reportwin_dtor, SEH_PROLOGUE, 0x68, 0xe4, 0x92, 0x65, 0x00),
     UI_HOOK(0x4ad6b0, reportwin_ctor, SEH_PROLOGUE, 0x68, 0x0f, 0x94, 0x65, 0x00),
@@ -305,5 +305,10 @@ static const struct hook reportwin_hooks[] = {
     // UI_HOOK(0x4ad870, reportwin_operator_delete, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00),  // sub ecx, 0x444 (then a jump to the scalar destructor)
 };
 
-// Commented out: the destructors, run only at exit, which no scene can check.
+// VERIFIED (a planted wrong value changed a snap or the state of reportwin_tabs.scene / reportwin_hand.scene on both of
+// snapcheck's attempts): the constructor, on_mouse_move, on_mouse_leave, set_scroll (and the entries below that are not
+// commented out). Commented out, written but not yet verified (phase 1 ran out of time for their plant runs, or no scene
+// reaches them): init (ReportIf's init calls it through its address, so the original's runs while it is unhooked), reset,
+// show, on_scrolled and on_scrolling (their plants are in the scratch plant script: show's skips the sub interface, the
+// scroll handlers' move the position), and the destructors, run only at exit, which no scene can check.
 struct hook_module reportwin_module = {"reportwin", reportwin_hooks, UI_HOOK_COUNT(reportwin_hooks), NULL, NULL, -1};

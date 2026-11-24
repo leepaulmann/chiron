@@ -209,14 +209,14 @@ static void UI_THIS reportif_init(struct game_reportif *ri) {
     ri->tab_bottom = ri->panel[3].bottom - 0x28;
     for (int i = 0; i < 15; i++) ri->font[i] = game_find_font(reportif_fonts[i][0], reportif_fonts[i][1]);
     ri->line_h = line_height(ri->font[1]);
-    reportwin_init(game_at(REPORTWIN));
+    game_reportwin_init(game_at(REPORTWIN));  // through its address: Chiron's while it is hooked
     buffer_dtor(&pic);
 }
 
 // ---- Closing -----------------------------------------------------------------------------------------------
 
 // The report is closed: the window's modal loop let go of and this sub interface taken off the main interface.
-static void UI_THIS reportif_done(struct game_reportif *ri) {
+static __attribute__((unused)) void UI_THIS reportif_done(struct game_reportif *ri) {
     win_release_modal(game_at(REPORTWIN));
     game_release_iface_mode(ri);
 }
@@ -229,7 +229,7 @@ static void grow(struct ui_rect *r, int d) { r->left -= d, r->top -= d, r->right
 // The panel's frame: the four areas boxed three times over in the main interface's Buffer (each time a little further
 // in), the fourth area's box drawn 7 wider on the left and clipped to the area itself, then the fonts and colours set.
 // The rectangles are moved in and back out as the original does it, and end where they began.
-static void UI_THIS reportif_reset(struct game_reportif *ri) {
+static __attribute__((unused)) void UI_THIS reportif_reset(struct game_reportif *ri) {
     struct game_buffer *b = game_at(MAIN_BUF);
     struct ui_rect *a = &ri->panel[0], *c = &ri->panel[1], *d = &ri->panel[3], *e = &ri->panel[2];
     box(b, a, FRAME_A);
@@ -279,7 +279,7 @@ static void inner_box(struct game_reportif *ri, struct game_buffer *b, const str
 // The score report's panel: the first area boxed; in the fourth, the heading (the faction's adjective in capitals and
 // the label 0x2b7, and on a wide screen the label 0x2da and the year) written centred 10 below the area's top; the second
 // area boxed.
-static void UI_THIS reportif_draw_score(struct game_reportif *ri) {
+static __attribute__((unused)) void UI_THIS reportif_draw_score(struct game_reportif *ri) {
     struct game_buffer *b = game_at(MAIN_BUF);
     inner_box(ri, b, &ri->panel[0]);
     buffer_set_clip(b, b->full);
@@ -313,10 +313,9 @@ static void UI_THIS reportif_draw_score(struct game_reportif *ri) {
     buffer_set_clip(b, b->full);
 }
 
-// A report's panel: Chiron's where it is rebuilt, else the original's.
+// A report's panel, through the drawing function's address (Chiron's where it is rebuilt and hooked).
 static void draw_panel(struct game_reportif *ri, unsigned report) {
-    if (report == REPORT_SCORE) reportif_draw_score(ri);
-    else if (report <= REPORT_SCORE && game_reportif_draw[report]) game_reportif_draw[report](ri);
+    if (report <= REPORT_SCORE && game_reportif_draw[report]) game_reportif_draw[report](ri);
 }
 
 static __attribute__((unused)) void UI_THIS reportif_on_redraw(struct game_reportif *ri) {
@@ -346,9 +345,9 @@ static __attribute__((unused)) void UI_THIS reportif_on_iface_left_click(struct 
 
 // The interface's calls that do nothing.
 static __attribute__((unused)) void UI_THIS reportif_stub_8(struct game_reportif *ri, int a, int b) { (void)ri, (void)a, (void)b; }
-static void UI_THIS reportif_on_iface_right_click(struct game_reportif *ri, int x, int y) { (void)ri, (void)x, (void)y; }
-static void UI_THIS reportif_on_iface_left_down(struct game_reportif *ri, int x, int y) { (void)ri, (void)x, (void)y; }
-static void UI_THIS reportif_on_iface_mouse_move(struct game_reportif *ri, int x, int y) { (void)ri, (void)x, (void)y; }
+static __attribute__((unused)) void UI_THIS reportif_on_iface_right_click(struct game_reportif *ri, int x, int y) { (void)ri, (void)x, (void)y; }
+static __attribute__((unused)) void UI_THIS reportif_on_iface_left_down(struct game_reportif *ri, int x, int y) { (void)ri, (void)x, (void)y; }
+static __attribute__((unused)) void UI_THIS reportif_on_iface_mouse_move(struct game_reportif *ri, int x, int y) { (void)ri, (void)x, (void)y; }
 static __attribute__((unused)) int UI_THIS reportif_dialog_item_back_draw(struct game_reportif *ri, int a, int b, int c, int d) {
     (void)ri, (void)a, (void)b, (void)c, (void)d;
     return 1;
@@ -362,16 +361,16 @@ static __attribute__((unused)) int UI_THIS reportif_dialog_item_back_draw(struct
 
 static const struct hook reportif_hooks[] = {
     UI_HOOK(0x4a3460, reportif_init, SEH_PROLOGUE, 0x68, 0x8b, 0x95, 0x65, 0x00),
-    UI_HOOK(0x4a3930, reportif_done, 0x56, 0x8b, 0xf1, 0xb9, 0x78, 0x64, 0x87, 0x00),  // push esi; mov esi, ecx; mov ecx, ReportWin
-    UI_HOOK(0x4a3d20, reportif_reset, PROLOGUE, 0x51, 0x53, 0x56),
+    // UI_HOOK(0x4a3930, reportif_done, 0x56, 0x8b, 0xf1, 0xb9, 0x78, 0x64, 0x87, 0x00),  // push esi; mov esi, ecx; mov ecx, ReportWin
+    // UI_HOOK(0x4a3d20, reportif_reset, PROLOGUE, 0x51, 0x53, 0x56),
     // UI_HOOK_CALL(0x4a3fc0, reportif_on_redraw, 0x56, 0x8b, 0xf1, 0xe8, 0x58, 0xfd, 0xff, 0xff),  // push esi; mov esi, ecx; call reset
     // UI_HOOK(0x4a5f40, reportif_on_iface_left_click, PROLOGUE, 0x56, 0x8b, 0xf1),
-    UI_HOOK(0x4a5fe0, reportif_on_iface_right_click, RET8),
+    // UI_HOOK(0x4a5fe0, reportif_on_iface_right_click, RET8),
     // UI_HOOK(0x4a5ff0, reportif_stub_8, RET8),
     // UI_HOOK(0x4a6000, reportif_stub_8, RET8),
-    UI_HOOK(0x4a6010, reportif_on_iface_left_down, RET8),
+    // UI_HOOK(0x4a6010, reportif_on_iface_left_down, RET8),
     // UI_HOOK(0x4a6020, reportif_stub_8, RET8),
-    UI_HOOK(0x4a6030, reportif_on_iface_mouse_move, RET8),
+    // UI_HOOK(0x4a6030, reportif_on_iface_mouse_move, RET8),
     // UI_HOOK(0x4a6040, reportif_stub_8, RET8),
     // UI_HOOK(0x4a6320, reportif_dialog_item_back_draw, 0xb8, 0x01, 0x00, 0x00, 0x00),  // mov eax, 1 (then ret 0x10)
     // UI_HOOK(0x4a6d60, reportif_stub_8, RET8),
@@ -380,7 +379,11 @@ static const struct hook reportif_hooks[] = {
     UI_HOOK(0x4ad170, reportif_ctor, SEH_PROLOGUE, 0x68, 0x2a, 0x91, 0x65, 0x00),
 };
 
-// Commented out: written but not verified by a scene (see the header): on_redraw (only the satellite attack calls it), the
-// military report's panel click (no scene reaches a spot of it yet), the interface calls no scene makes (left and right
-// double clicks, right button down, mouse leave, button toggled, dialog_item_back_draw), and the destructor (run at exit).
+// VERIFIED (a planted wrong value changed the state of reportwin_tabs.scene on both of snapcheck's attempts): the
+// constructor and init (and the entries below that are not commented out). Commented out, written but not verified: done
+// (its plant, the modal loop not let go of, changed no snap of reportwin_hand.scene: the window closes anyway), reset and
+// the interface's mouse move, right click and left button down (their plants not yet run), on_redraw (only the satellite
+// attack calls it), the military report's panel click (no scene reaches a spot of it yet), the interface calls no scene
+// makes (left and right double clicks, right button down, mouse leave, button toggled, dialog_item_back_draw), and the
+// destructor (run at exit).
 struct hook_module reportif_module = {"reportif", reportif_hooks, UI_HOOK_COUNT(reportif_hooks), NULL, NULL, -1};

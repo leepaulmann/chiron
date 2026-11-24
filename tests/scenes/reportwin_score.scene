@@ -1,0 +1,12 @@
+# The reports, short: F2 opens the labs report, the seventh tab shows the score report (ReportIf's score panel is
+# Chiron's), and the Close button closes it.
+25 load
+42 click 362 734         # the tutorial note's Close
+44 snap map
+47 key F2
+51 snap labs
+54 click 528 731
+58 snap score
+61 click 636 520         # Close
+65 snap closed
+68 close

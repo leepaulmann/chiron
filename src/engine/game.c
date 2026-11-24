@@ -140,6 +140,7 @@ void(__attribute__((thiscall)) * game_spot_init)(void *spot, int n);
 void(__attribute__((thiscall)) * game_reportwin_draw[9])(void *rw);
 void(__attribute__((thiscall)) * game_reportif_draw[9])(void *ri);
 void(__attribute__((thiscall)) * game_reportif_report)(void *ri, int report, int a, int b);
+void(__attribute__((thiscall)) * game_reportwin_init)(void *rw), (__attribute__((thiscall)) * game_reportwin_reset)(void *rw);
 int(__attribute__((thiscall)) * game_dialog_calc)(void *widget);
 void *(__attribute__((thiscall)) * game_dialog_ctor)(void *dialog);
 void(__attribute__((thiscall)) * game_dialog_dtor)(void *dialog);
@@ -1741,6 +1742,8 @@ void game_bind(struct pe_image *exe) {
         }
     }
     game_reportif_report = (void *)code_at(exe, 0x4a3950);
+    game_reportwin_init = (void *)code_at(exe, 0x496960);
+    game_reportwin_reset = (void *)code_at(exe, 0x496bb0);
     game_dialog_calc = (void *)code_at(exe, 0x6132a0);
     game_win_close = (void *)code_at(exe, 0x5eb640);
     game_operator_new = (void *)code_at(exe, 0x64558a);
