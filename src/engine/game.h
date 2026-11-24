@@ -3271,3 +3271,10 @@ extern void(__attribute__((thiscall)) * game_main_interface_set_date)(void *ifac
 extern void(__attribute__((thiscall)) * game_main_interface_on_iface_button_clicked)(void *iface, int id);
 extern void(__attribute__((thiscall)) * game_main_interface_on_iface_group_clicked)(void *iface, int group, int a, int b);
 extern void(__attribute__((thiscall)) * game_console_end_my_turn)(void *console);
+// What the PlanWin (src/ui/planwin.c) calls that Chiron doesn't reimplement yet: MapWin's clear and its second init (the plan
+// window is a MapWin), and the pattern word the dashed plan lines are drawn with.
+extern void(__attribute__((thiscall)) * game_map_win_clear_all)(void *win, int flag);
+// MapWin's working out of the squares it shows at its zoom (0x462980; PlanWin's monocenter calls it after each change of zoom).
+extern void(__attribute__((thiscall)) * game_map_win_calc_view)(void *win);
+extern void(__attribute__((thiscall)) * game_map_win_init_2)(void *win, int a, int b);
+extern int32_t *game_line_phase;

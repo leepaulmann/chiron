@@ -591,6 +591,10 @@ void(__attribute__((thiscall)) * game_check_button_init)(void *check, int x, int
 void(__attribute__((thiscall)) * game_main_interface_restore_back)(void *iface, int flag);
 void (*game_synch_alloc)(int faction);
 void (*game_net_energy)(int faction, int amount, int a, int b, int c);
+void(__attribute__((thiscall)) * game_map_win_clear_all)(void *win, int flag);  // PlanWin's (see planwin.c)
+void(__attribute__((thiscall)) * game_map_win_calc_view)(void *win);
+void(__attribute__((thiscall)) * game_map_win_init_2)(void *win, int a, int b);
+int32_t *game_line_phase;
 void(__attribute__((thiscall)) * game_tutwin_reset)(void *tut);
 int(__attribute__((thiscall)) * game_tutwin_soc_rect)(void *tut, const void *rect, int *x, int *y);
 int(__attribute__((thiscall)) * game_tutwin_note)(void *tut, void *win, const char *label, int x, int y, void *sprite, int mode, int x2, int y2);
@@ -1964,6 +1968,10 @@ void game_bind(struct pe_image *exe) {
     game_net_energy = (void *)code_at(exe, 0x539460);
     game_tutwin_soc_rect = (void *)code_at(exe, 0x4bc640);
     game_tutwin_reset = (void *)code_at(exe, 0x4bdde0);
+    game_map_win_clear_all = (void *)code_at(exe, 0x462870);  // PlanWin's
+    game_map_win_init_2 = (void *)code_at(exe, 0x470a90);
+    game_map_win_calc_view = (void *)code_at(exe, 0x462980);
+    game_line_phase = (int32_t *)code_at(exe, 0x939fd4);
     game_tutwin_note = (void *)code_at(exe, 0x4bdfe0);
     // DesignWin drawing (group A)
     game_proto_sort_2 = (void *)code_at(exe, 0x5a63d0);

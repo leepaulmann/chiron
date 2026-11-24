@@ -120,6 +120,7 @@ add_executable(chiron
   src/ui/battlewin.c
   src/ui/setupwin.c
   src/ui/messagewin.c
+  src/ui/planwin.c
   src/loader/pe.c
   src/loader/teb.c
   src/loader/thunks.c

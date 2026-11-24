@@ -407,6 +407,17 @@ static const struct open_entry open_table[] = {
     {"prefs_redraw_volume", 0x491860, {0}, 0x8578d8},  // and another (the sliders' frame, when the audio page is shown)
     {"prefs_key_up", 0x48fcd0, {0, 0x26}, 0x8578d8},  // PrefWin_on_key_click(0, VK_UP): the Preferences window's Up key (an arrow key of the host goes to the focused box, so the call is made here)
     {"prefs_key_down", 0x48fcd0, {0, 0x28}, 0x8578d8},  // and its Down key
+    // The plan window (src/ui/planwin.c): methods of the object at 0x834d70 (its GraphicWin base, which the redraw and show take, is at 0x856dc0)
+    {"plan_init", 0x48bc60, {0}, 0x834d70, 0, 0, 1},
+    {"plan_show", 0x5ed9d0, {0}, 0x856dc0, 0, 0, 1},
+    {"plan_redraw", 0x48af30, {0}, 0x856dc0, 0, 0, 1},
+    {"plan_clear", 0x48af20, {0}, 0x834d70, 0, 0, 1},
+    {"plan_add2", 0x48ae90, {0, 0, 10}, 0x834d70, 0, 0, 1},
+    {"plan_drawb", 0x48bab0, {0, 0, 12}, 0x834d70, 0, 0, 1},
+    {"plan_blink", 0x48bc20, {0}, 0x834d70, 0, 0, 1},
+    {"plan_close", 0x48bc50, {0}, 0x834d70, 0, 0, 1},
+    {"plan_unk1", 0x48b3c0, {0}, 0x834d70, 0, 0, 1},
+    {"plan_back", 0x48b3f0, {0}, 0x834d70, 0, 0, 1},
     {"social_open", 0x5b5620, {1}, 0, 0, 0, 1},  // social_select(1): the Social Engineering window (src/ui/socialwin.c), modal
     {"social_open_2", 0x5b5620, {2}, 0, 0, 0, 1},  // for faction 2: another faction's models and effects
     // The new-technology window (src/ui/newtechwin.c): exec(tech, flag) is modal, and the handlers are called by hand for what no click reaches
@@ -816,6 +827,32 @@ static const struct {
     {"mw_clear", mw_clear},
     {"mw_select", mw_select},
     {"mw_select_tile", mw_select_tile}};
+// The plan window (PlanWin, see src/ui/planwin.c): `plan_line dx1 dy1 dx2 dy2` adds a line (colour 10) between the squares that far from the
+// first unit's, and `plan_draw dx1 dy1 dx2 dy2` draws one (colour 12); both are five-argument calls an open entry can't carry. They call
+// the game's own functions, so both modes run their own code.
+static int plan_line(int dx1, int dy1, int dx2, int dy2) {
+    typedef void(__attribute__((thiscall)) * line_call)(void *, int, int, int, int, int);
+    int x = game_vehs[0].x, y = game_vehs[0].y;
+    ((line_call)game_at(0x48ae40))(game_at(0x834d70), x + dx1, y + dy1, x + dx2, y + dy2, 10);
+    return 0;
+}
+static int plan_draw(int dx1, int dy1, int dx2, int dy2) {
+    typedef void(__attribute__((thiscall)) * line_call)(void *, int, int, int, int, int);
+    int x = game_vehs[0].x, y = game_vehs[0].y;
+    ((line_call)game_at(0x48bb80))(game_at(0x834d70), x + dx1, y + dy1, x + dx2, y + dy2, 12);
+    return 0;
+}
+// `plan_mono dx dy force`: PlanWin_monocenter on the square that far from the first unit's.
+static int plan_mono(int dx, int dy, int force, int d) {
+    (void)d;
+    typedef void(__attribute__((thiscall)) * mono_call)(void *, int, int, int);
+    ((mono_call)game_at(0x48b8e0))(game_at(0x834d70), game_vehs[0].x + dx, game_vehs[0].y + dy, force);
+    return 0;
+}
+static const struct {
+    const char *name;
+    int (*fn)(int, int, int, int);
+} host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw}, {"plan_line", plan_line}, {"plan_draw", plan_draw}, {"plan_mono", plan_mono}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {
