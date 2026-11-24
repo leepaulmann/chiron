@@ -747,6 +747,7 @@ static int bw_plain(int which, int u1, int u2, int u3) {
     if (which >= 0 && which < 4) ((bw_call0)game_at(addrs[which]))(game_at(0x6eeed8));
     else if (which == 4) ((void(__attribute__((cdecl)) *)(void))game_at(0x422eb0))();
     return 0;
+}
 // MessageWin (src/ui/messagewin.c): steps that put lines in the message list and take them out, calling the game's own functions at
 // their original addresses (so both modes run their own code). The texts are the host's: `text` picks one of a few made-up lines.
 static const char *mw_text(int i) {
@@ -813,20 +814,6 @@ static int mw_select_tile(int dx, int dy, int c, int d) {
     int x = game_vehs[0].x + dx, y = game_vehs[0].y + dy;
     return mw_select((int)((uint32_t)(*game_map_width * y + x) | 0x80000000u), 0, 0, 0);
 }
-static const struct {
-    const char *name;
-    int (*fn)(int, int, int, int);
-} host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
-    {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}};
-    // MessageWin
-    {"mw_message", mw_message},
-    {"mw_many", mw_many},
-    {"mw_base", mw_base},
-    {"mw_current", mw_current},
-    {"mw_tile", mw_tile},
-    {"mw_clear", mw_clear},
-    {"mw_select", mw_select},
-    {"mw_select_tile", mw_select_tile}};
 // The plan window (PlanWin, see src/ui/planwin.c): `plan_line dx1 dy1 dx2 dy2` adds a line (colour 10) between the squares that far from the
 // first unit's, and `plan_draw dx1 dy1 dx2 dy2` draws one (colour 12); both are five-argument calls an open entry can't carry. They call
 // the game's own functions, so both modes run their own code.
@@ -852,7 +839,19 @@ static int plan_mono(int dx, int dy, int force, int d) {
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw}, {"plan_line", plan_line}, {"plan_draw", plan_draw}, {"plan_mono", plan_mono}};
+} host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+    {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain},
+    // MessageWin
+    {"mw_message", mw_message},
+    {"mw_many", mw_many},
+    {"mw_base", mw_base},
+    {"mw_current", mw_current},
+    {"mw_tile", mw_tile},
+    {"mw_clear", mw_clear},
+    {"mw_select", mw_select},
+    {"mw_select_tile", mw_select_tile},
+    // PlanWin
+    {"plan_line", plan_line}, {"plan_draw", plan_draw}, {"plan_mono", plan_mono}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {
