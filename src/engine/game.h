@@ -1945,6 +1945,11 @@ extern const char *game_dib_error_text, *game_dib_error_title;
 extern void(__attribute__((thiscall)) * game_spot_ctor)(void *spot);
 extern void(__attribute__((thiscall)) * game_spot_dtor)(void *spot);
 extern void(__attribute__((thiscall)) * game_spot_init)(void *spot, int n);
+// The reports (src/ui/reportwin.c and reportif.c): ReportWin's and ReportIf's drawing of each report, by report number
+// (NULL for 1, which draws nothing), and ReportIf's report (which report to show, and two arguments), the original's.
+extern void(__attribute__((thiscall)) * game_reportwin_draw[9])(void *rw);
+extern void(__attribute__((thiscall)) * game_reportif_draw[9])(void *ri);
+extern void(__attribute__((thiscall)) * game_reportif_report)(void *ri, int report, int a, int b);
 // The popup's combined widget's layout (0x6132a0): calls the layout of the part its type (at 0x180) says; answers 0, or what that did.
 extern int(__attribute__((thiscall)) * game_dialog_calc)(void *widget);
 extern void *(__attribute__((thiscall)) * game_dialog_ctor)(void *dialog);

@@ -1,0 +1,94 @@
+// Unit test for the reports' pure parts (src/ui/reportwin.c and reportif.c): no game files needed. The numbers are those
+// the original's code gives (ReportWin_init's place and size, ReportIf_init's tabs, faction icons, icon strip and fonts),
+// worked out by hand from the disassembly.
+#include <stdio.h>
+
+#include "../src/ui/reportwin.h"
+
+static int failures;
+static void check_(int line, const char *what, long got, long want) {
+    if (got != want) {
+        printf("FAIL line %d: %s = %ld, expected %ld\n", line, what, got, want);
+        failures++;
+    }
+}
+#define EXPECT(expr, want) check_(__LINE__, #expr, (long)(expr), (long)(want))
+
+static void expect_rect(int line, const char *what, const struct ui_rect *r, int left, int top, int right, int bottom) {
+    if (r->left != left || r->top != top || r->right != right || r->bottom != bottom) {
+        printf("FAIL line %d: %s = {%d, %d, %d, %d}, expected {%d, %d, %d, %d}\n", line, what, r->left, r->top, r->right, r->bottom,
+               left, top, right, bottom);
+        failures++;
+    }
+}
+#define EXPECT_RECT(r, l, t, rr, b) expect_rect(__LINE__, #r, &(r), l, t, rr, b)
+
+int main(void) {
+    // ReportWin's place: 800 by 600 (the screen's size isn't read).
+    struct reportwin_layout l;
+    reportwin_layout(&l, 0, 1234, 999);
+    EXPECT(l.w, 0x28a);
+    EXPECT(l.h, 0x175);
+    EXPECT(l.x, 0x4b);
+    EXPECT(l.y, 0xf);
+    EXPECT_RECT(l.title, 0x17, 0, 0x2a1, 0x175);
+    EXPECT_RECT(l.frame, 0x1a, 3, 0x29e, 0x140);
+    EXPECT(l.win_x, 0x34);
+    EXPECT(l.win_y, 0xf);
+    EXPECT(l.win_w, 0x2d8);
+    EXPECT(l.win_h, 0x175);
+    // A larger screen: centred across, 0xd4 above the bottom, 0xc8 taller.
+    reportwin_layout(&l, 1, 0x400, 0x300);
+    EXPECT(l.h, 0x229);
+    EXPECT(l.x, 0xbb);
+    EXPECT(l.y, 3);
+    EXPECT_RECT(l.frame, 0x1a, 3, 0x29e, 0x1f4);
+    EXPECT(l.win_x, 0xa4);
+    // The halving rounds toward 0 (cdq, sub, sar), also below 0.
+    reportwin_layout(&l, 1, 0x401, 0x300);
+    EXPECT(l.x, 0xbb);
+    reportwin_layout(&l, 1, 0x200, 0x300);
+    EXPECT(l.x, -0x45);
+
+    // ReportIf's tabs.
+    int32_t tabs[7];
+    reportif_tab_starts(tabs, 0);
+    EXPECT(tabs[1], 0x25);
+    EXPECT(tabs[6], 0xde);
+    reportif_tab_starts(tabs, 1);
+    EXPECT(tabs[0], 0);
+    EXPECT(tabs[3], 0x7e);
+    EXPECT(tabs[6], 0xfc);
+
+    // The factions' icons: the game's sprites 0x25 apart by faction, the player's own on a wide screen from 0x78f5d8.
+    EXPECT(reportif_faction_icon(0, 0, 0), 0x78f554);
+    EXPECT(reportif_faction_icon(1, 2, 0), 0x78fc08);
+    EXPECT(reportif_faction_icon(2, 0, 1), 0x7902bc);
+    EXPECT(reportif_faction_icon(2, 1, 1), 0x790290);
+    EXPECT(reportif_faction_icon(2, 2, 1), 0x790290);
+
+    // The strip of icons.
+    int32_t x[7], y;
+    reportif_strip(x, &y, 10, 20, 50, 30, 36, 0);
+    EXPECT(x[0], 26);
+    EXPECT(x[6], 260);
+    EXPECT(y, 17);
+    reportif_strip(x, &y, 10, 20, 51, 30, 36, 1);
+    EXPECT(x[0], 27);
+    EXPECT(x[6], 279);
+    EXPECT(y, 17);
+    reportif_strip(x, &y, 0, 0, 0, 30, 3, 0);
+    EXPECT(y, -1);
+
+    // The fonts.
+    EXPECT(reportif_fonts[0][0], 0xa);
+    EXPECT(reportif_fonts[2][1], 2);
+    EXPECT(reportif_fonts[3][1], 1);
+    EXPECT(reportif_fonts[12][0], 0x12);
+    EXPECT(reportif_fonts[12][1], 2);
+    EXPECT(reportif_fonts[14][0], 0x20);
+
+    if (failures) return 1;
+    printf("ui_reportwin: all passed\n");
+    return 0;
+}

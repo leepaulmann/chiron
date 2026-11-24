@@ -1,0 +1,27 @@
+# The reports' methods no click reaches, called by hand with the script host's "open" steps while F2's labs report is up:
+# ReportWin's set_scroll, on_scrolled and on_scrolling (the report redrawn), on_mouse_leave, and ReportIf's done (the
+# report closed, as the console's Return key does). The state lines are reportwin_tabs.scene's.
+25 load
+40 state rw_work 0x876e8c 0x24
+40 state rw_rects 0x87bdec 0x20
+40 state rw_fields 0x87be24 0x60
+40 state rw_scroll 0x882570 0x14
+40 state rw_tail 0x8846d0 0x1c
+40 state if_head 0x885f38 0x80
+40 state if_strip 0x8901d0 0x38
+40 state if_tail 0x8a4100 0x8c
+42 click 362 734         # the tutorial note's Close
+44 snap map
+47 key F2
+51 snap labs
+54 open report_scroll
+58 snap scroll
+61 open report_scrolled
+65 snap scrolled
+68 open report_scrolling
+72 snap scrolling
+75 open report_leave
+79 snap leave
+82 open report_done
+86 snap done
+89 close

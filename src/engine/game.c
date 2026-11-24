@@ -137,6 +137,9 @@ const char *game_dib_error_text, *game_dib_error_title;
 void(__attribute__((thiscall)) * game_spot_ctor)(void *spot);
 void(__attribute__((thiscall)) * game_spot_dtor)(void *spot);
 void(__attribute__((thiscall)) * game_spot_init)(void *spot, int n);
+void(__attribute__((thiscall)) * game_reportwin_draw[9])(void *rw);
+void(__attribute__((thiscall)) * game_reportif_draw[9])(void *ri);
+void(__attribute__((thiscall)) * game_reportif_report)(void *ri, int report, int a, int b);
 int(__attribute__((thiscall)) * game_dialog_calc)(void *widget);
 void *(__attribute__((thiscall)) * game_dialog_ctor)(void *dialog);
 void(__attribute__((thiscall)) * game_dialog_dtor)(void *dialog);
@@ -1729,6 +1732,15 @@ void game_bind(struct pe_image *exe) {
     game_spot_ctor = (void *)code_at(exe, 0x5fa860);
     game_spot_dtor = (void *)code_at(exe, 0x5fa870);
     game_spot_init = (void *)code_at(exe, 0x5fa8a0);
+    {
+        static const uint32_t win_draw[9] = {0x4a2210, 0, 0x498b30, 0x49bcd0, 0x49d540, 0x49eb10, 0x49f350, 0x4a08e0, 0x4a1140};
+        static const uint32_t if_draw[9] = {0x4ac140, 0, 0x4a7000, 0x4a84a0, 0x4a9050, 0x4aa0b0, 0x4aa970, 0x4ab600, 0x4abe70};
+        for (int i = 0; i < 9; i++) {
+            game_reportwin_draw[i] = win_draw[i] ? (void *)code_at(exe, win_draw[i]) : NULL;
+            game_reportif_draw[i] = if_draw[i] ? (void *)code_at(exe, if_draw[i]) : NULL;
+        }
+    }
+    game_reportif_report = (void *)code_at(exe, 0x4a3950);
     game_dialog_calc = (void *)code_at(exe, 0x6132a0);
     game_win_close = (void *)code_at(exe, 0x5eb640);
     game_operator_new = (void *)code_at(exe, 0x64558a);

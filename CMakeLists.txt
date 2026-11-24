@@ -115,6 +115,8 @@ add_executable(chiron
   src/ui/ratingwin.c
   src/ui/newtechwin.c
   src/ui/designwin.c
+  src/ui/reportwin.c
+  src/ui/reportif.c
   src/loader/pe.c
   src/loader/teb.c
   src/loader/thunks.c

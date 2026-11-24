@@ -1,0 +1,41 @@
+# The reports (ReportWin, the window, and ReportIf, the main interface's panel under it): F2 opens the labs report, then
+# each of the seven tabs along the panel's bottom is clicked in turn (labs, energy, base operations, the secret projects,
+# orbital, military, score), the mouse moved over the window and the panel, a right click on the panel, and the Close
+# button closes it. The state lines take in both objects' fields that the
+# rebuilt functions write (ReportWin's working numbers, rectangles and flags; ReportIf's head, strip and tail).
+25 load
+40 state rw_work 0x876e8c 0x24
+40 state rw_rects 0x87bdec 0x20
+40 state rw_fields 0x87be24 0x60
+40 state rw_scroll 0x882570 0x14
+40 state rw_tail 0x8846d0 0x1c
+40 state if_head 0x885f38 0x80
+40 state if_strip 0x8901d0 0x38
+40 state if_tail 0x8a4100 0x8c
+42 click 362 734         # the tutorial note's Close
+44 snap map
+47 key F2
+51 snap labs
+54 click 318 731
+58 snap tab-2
+61 click 360 731
+65 snap tab-3
+68 click 402 731
+72 snap tab-4
+75 click 444 731
+79 snap tab-5
+82 click 486 731
+86 snap tab-6
+89 click 528 731
+93 snap tab-7
+96 click 277 731
+100 snap tab-1
+103 move 500 300          # over the window
+107 snap move-window
+110 move 500 655          # over the panel
+114 snap move-panel
+117 rclick 520 660
+123 snap rclick-panel
+126 click 636 520        # Close
+130 snap closed
+133 close

@@ -539,6 +539,12 @@ static const struct open_entry open_table[] = {
     {"give_techs_2", 0, {2, 20}, .host = give_techs},  // the techs 0 to 19 for faction 2 (an AI that then has techs to offer the player), and for faction 3
     {"give_techs_3", 0, {3, 20}, .host = give_techs},
     {"hall_of_fame_new", 0x44ae50, {1}},  // hall_of_fame(1): as at a game's end, the loaded game is added to the list, with a picture of the screen
+    // The reports (src/ui/reportwin.c, reportif.c), opened with F2: methods no click reaches, called by hand on the two objects.
+    {"report_done", 0x4a3930, {0}, 0x885f38, .discard = 1},             // ReportIf's done: the report closed (as Return does)
+    {"report_scroll", 0x498110, {2, 0, 9, 3}, 0x876478, .discard = 1},  // ReportWin's set_scroll(pos, lo, hi, page)
+    {"report_scrolled", 0x498180, {0, 1}, 0x876478, .discard = 1},      // ReportWin's on_scrolled(id, pos): the report redrawn
+    {"report_scrolling", 0x498200, {0, 0}, 0x876478, .discard = 1},     // on_scrolling(id, pos)
+    {"report_leave", 0x498100, {0, 0}, 0x876478, .discard = 1},         // on_mouse_leave (the host sends no mouse-leave event)
     // The ratings window (src/ui/ratingwin.c): the game's open function (0x496610, rating_open(level): a modal window whose list has
     // level+1 leaders, level clamped to -1..24), the one the retire code calls with a faction (0x496670), and the window's pages and
     // methods by hand.
