@@ -1075,6 +1075,9 @@ extern int (*game_pcx_dimensions)(char *file, int *w, int *h);
 extern void(__attribute__((thiscall)) * game_graphic_win_redraw)(void *win);
 extern void *game_wave;  // the voice-over player
 extern void(__attribute__((thiscall)) * game_wave_unload)(void *wave);
+// SetupWin (src/ui/setupwin.c) builds a sound object on its stack: the constructor and destructor (0x6c bytes).
+extern void(__attribute__((thiscall)) * game_wave_ctor)(void *wave);
+extern void(__attribute__((thiscall)) * game_wave_dtor)(void *wave);
 extern void(__attribute__((thiscall)) * game_wave_load)(void *wave, char *file);
 extern void(__attribute__((thiscall)) * game_wave_play)(void *wave);
 extern void(__attribute__((thiscall)) * game_sound_fade)(void *wave, int ms);

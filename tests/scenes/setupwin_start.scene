@@ -1,0 +1,17 @@
+# The Start Game lists after the first (SetupWin, the later ones carry a title bar): Return in each list chooses the line the
+# window is on, which opens the next list (the map, the difficulty, the rules), and Escape leaves one with no choice (back to
+# the list before). Steps: each list as it opens, the Down key in one, the mouse over a line, a click on a line, and Escape.
+28 click 835 287
+34 key Return
+40 snap list-2
+42 key Down
+46 snap list-2-down
+48 key Return
+54 snap list-3
+56 move 835 362
+60 snap list-3-hover
+62 key Return
+68 snap list-4
+70 key Escape
+76 snap list-4-escape
+82 close
