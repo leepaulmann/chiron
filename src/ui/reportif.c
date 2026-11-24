@@ -379,8 +379,8 @@ static const struct hook reportif_hooks[] = {
     UI_HOOK(0x4ad170, reportif_ctor, SEH_PROLOGUE, 0x68, 0x2a, 0x91, 0x65, 0x00),
 };
 
-// VERIFIED (a planted wrong value changed the state of reportwin_tabs.scene on both of snapcheck's attempts): the
-// constructor and init (and the entries below that are not commented out). Commented out, written but not verified: done
+// VERIFIED (a planted wrong value changed the state of reportwin_tabs.scene, or a snap of reportwin_score.scene, on both
+// of snapcheck's attempts): the constructor, init, and draw_score (the heading in another colour). Commented out, written but not verified: done
 // (its plant, the modal loop not let go of, changed no snap of reportwin_hand.scene: the window closes anyway), reset and
 // the interface's mouse move, right click and left button down (their plants not yet run), on_redraw (only the satellite
 // attack calls it), the military report's panel click (no scene reaches a spot of it yet), the interface calls no scene

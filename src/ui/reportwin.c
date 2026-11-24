@@ -233,7 +233,7 @@ static __attribute__((unused)) void UI_THIS reportwin_show(struct game_reportwin
     if (!win_is_visible(&rw->win)) game_set_iface_mode(game_at(REPORTIF));
 }
 
-static void UI_THIS reportwin_hide(struct game_reportwin *rw) {
+static __attribute__((unused)) void UI_THIS reportwin_hide(struct game_reportwin *rw) {
     if (win_is_visible(&rw->win)) game_release_iface_mode(game_at(REPORTIF));
 }
 
@@ -298,7 +298,7 @@ static const struct hook reportwin_hooks[] = {
     // UI_HOOK(0x498180, reportwin_on_scrolled, PROLOGUE, 0x8b, 0x45, 0x0c),
     // UI_HOOK(0x498200, reportwin_on_scrolling, PROLOGUE, 0x8b, 0x45, 0x0c),
     // UI_HOOK_CALL(0x4a5f00, reportwin_show, 0xe8, 0x8b, 0x1f, 0x15, 0x00),  // call win_is_visible
-    UI_HOOK_CALL(0x4a5f20, reportwin_hide, 0xe8, 0x6b, 0x1f, 0x15, 0x00),
+    // UI_HOOK_CALL(0x4a5f20, reportwin_hide, 0xe8, 0x6b, 0x1f, 0x15, 0x00),
     // UI_HOOK(0x4ad3b0, reportwin_dtor, SEH_PROLOGUE, 0x68, 0xe4, 0x92, 0x65, 0x00),
     UI_HOOK(0x4ad6b0, reportwin_ctor, SEH_PROLOGUE, 0x68, 0x0f, 0x94, 0x65, 0x00),
     // UI_HOOK_CALL(0x4ad840, reportwin_scalar_dtor, PROLOGUE, 0x56, 0x8b, 0xf1, 0xe8, 0x65, 0xfb, 0xff, 0xff),
@@ -306,9 +306,10 @@ static const struct hook reportwin_hooks[] = {
 };
 
 // VERIFIED (a planted wrong value changed a snap or the state of reportwin_tabs.scene / reportwin_hand.scene on both of
-// snapcheck's attempts): the constructor, on_mouse_move, on_mouse_leave, set_scroll (and the entries below that are not
-// commented out). Commented out, written but not yet verified (phase 1 ran out of time for their plant runs, or no scene
+// snapcheck's attempts): the constructor, on_redraw (reportwin_score.scene: the report not drawn), on_mouse_move,
+// on_mouse_leave, set_scroll. Commented out, written but not yet verified (phase 1 ran out of time for their plant runs, or no scene
 // reaches them): init (ReportIf's init calls it through its address, so the original's runs while it is unhooked), reset,
 // show, on_scrolled and on_scrolling (their plants are in the scratch plant script: show's skips the sub interface, the
-// scroll handlers' move the position), and the destructors, run only at exit, which no scene can check.
+// scroll handlers' move the position), hide (its plant, the sub interface not released, changed no snap of
+// reportwin_score.scene: the panel is drawn over anyway; it needs a scene that looks at the main interface after closing), and the destructors, run only at exit, which no scene can check.
 struct hook_module reportwin_module = {"reportwin", reportwin_hooks, UI_HOOK_COUNT(reportwin_hooks), NULL, NULL, -1};
