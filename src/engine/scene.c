@@ -748,6 +748,13 @@ static int mw_select(int id, int b, int c, int d) {
     ((call)game_at(0x4718c0))(game_at(0x7f67f8), id, 0);
     return id;
 }
+// mw_select_tile DX DY: the same for a square's line, the square that far from the first unit's (the id is the square's number with
+// bit 31, as MessageWin_add_tile makes it).
+static int mw_select_tile(int dx, int dy, int c, int d) {
+    (void)c, (void)d;
+    int x = game_vehs[0].x + dx, y = game_vehs[0].y + dy;
+    return mw_select((int)((uint32_t)(*game_map_width * y + x) | 0x80000000u), 0, 0, 0);
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
@@ -759,7 +766,8 @@ static const struct {
     {"mw_current", mw_current},
     {"mw_tile", mw_tile},
     {"mw_clear", mw_clear},
-    {"mw_select", mw_select}};
+    {"mw_select", mw_select},
+    {"mw_select_tile", mw_select_tile}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {

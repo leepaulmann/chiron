@@ -143,10 +143,10 @@ static void list_changed(struct game_listbox *lb) {
 // ---- Adding lines ------------------------------------------------------------------------------------------
 
 // Two slots of the class that do nothing (ret 0x14 with five arguments, and ret 4 with one).
-static __attribute__((unused)) void UI_THIS messagewin_unk1(struct game_messagewin *mw, int a, int b, int c, int d, int e) {
+static void UI_THIS messagewin_unk1(struct game_messagewin *mw, int a, int b, int c, int d, int e) {
     (void)mw, (void)a, (void)b, (void)c, (void)d, (void)e;
 }
-static __attribute__((unused)) void UI_THIS messagewin_unk4(struct game_messagewin *mw, int a) { (void)mw, (void)a; }
+static void UI_THIS messagewin_unk4(struct game_messagewin *mw, int a) { (void)mw, (void)a; }
 
 // A line for a base: its id is the base's number with bit 30. In a game of players taking turns by mail, a line for another
 // faction's base is put in that faction's own queue instead. (`unused`: the original takes three arguments and uses two.)
@@ -274,7 +274,7 @@ static void look_at(int x, int y) {
 }
 
 // A line was chosen (clicked): a menu asks what to do with it (go to what it is about, delete it, or both) at the mouse's place.
-static __attribute__((unused)) void UI_THIS messagewin_on_selected(struct game_messagewin *mw, int id, int unused) {
+static void UI_THIS messagewin_on_selected(struct game_messagewin *mw, int id, int unused) {
     (void)unused;
     uint8_t storage[sizeof(struct game_pulldown)] __attribute__((aligned(4)));
     struct game_pulldown *pd = (struct game_pulldown *)storage;
@@ -400,17 +400,16 @@ static void UI_THIS messagewin_dtor(struct game_messagewin *mw) {
 #define SEH_PROLOGUE PROLOGUE, 0x6a, 0xff  // push -1 (the exception frame's)
 
 static const struct hook messagewin_hooks[] = {
-    // Written but not hooked, as the scenes never reach them: the two empty slots, and the chosen line's menu (a modal pop-up that needs a
-    // scene with clicks on its three lines).
-    // UI_HOOK(0x4713a0, messagewin_unk1, 0xc2, 0x14, 0x00, 0x90, 0x90),
+    // The two empty slots are a lone `ret`, hooked by their bytes (nothing the scenes reach calls them).
+    UI_HOOK(0x4713a0, messagewin_unk1, 0xc2, 0x14, 0x00, 0x90, 0x90),
     UI_HOOK(0x4713b0, messagewin_add_base, PROLOGUE, 0xa1, 0x5c, 0xa9, 0x93, 0x00),  // ...; mov eax, [0x93a95c]
     UI_HOOK(0x471470, messagewin_add_current_base, PROLOGUE, 0xa1, 0x70, 0x93, 0x68, 0x00),  // ...; mov eax, [0x689370]
     UI_HOOK(0x4714d0, messagewin_add_tile, PROLOGUE, 0xa1, 0x70, 0x98, 0x94, 0x00),  // ...; mov eax, [0x949870]
     UI_HOOK(0x471530, messagewin_add_message, PROLOGUE, 0x51, 0x53),
     UI_HOOK(0x4717a0, messagewin_clear, PROLOGUE, 0x51, 0x53),
     UI_HOOK(0x471870, messagewin_listbox_draw, PROLOGUE, 0x8b, 0x45, 0x08),
-    // UI_HOOK(0x4718c0, messagewin_on_selected, SEH_PROLOGUE),
-    // UI_HOOK(0x471d40, messagewin_unk4, 0xc2, 0x04, 0x00, 0x90, 0x90),
+    UI_HOOK(0x4718c0, messagewin_on_selected, SEH_PROLOGUE),
+    UI_HOOK(0x471d40, messagewin_unk4, 0xc2, 0x04, 0x00, 0x90, 0x90),
     UI_HOOK(0x471d50, messagewin_init, SEH_PROLOGUE),
     UI_HOOK(0x471f70, messagewin_listbox_fill, PROLOGUE, 0x83, 0xec, 0x10),
     UI_HOOK(0x471fd0, messagewin_listbox_write, PROLOGUE, 0x8b, 0x45, 0x08),
