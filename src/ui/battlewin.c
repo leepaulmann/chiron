@@ -13,8 +13,9 @@
 // The object keeps the original's layout. The Buffer that init builds and closes on its own stack is never
 // used; it is still built and closed, since both are calls with effects.
 //
-// The interface handlers on_iface_button_clicked, on_iface_group_clicked and on_iface_left_down are written but their
-// hook entries are commented out: tests/scenes/battlewin_iface.scene was not run to completion, so they are unverified.
+// The interface handlers on_iface_button_clicked, on_iface_group_clicked and on_iface_left_down are written (checked
+// against the disassembly) but their hook entries are commented out: tests/scenes/battlewin_iface.scene has not been run
+// with planted bugs, so they are unverified.
 //
 // Differences from the original that can't be seen: the exception frames are not reproduced.
 // Differences from OpenSMACX/Thinker: Thinker names the static initializer "atexit_dtor" and the atexit handler
@@ -29,7 +30,7 @@
 #include "../engine/strlist.h"
 #include "../engine/win.h"
 
-enum { BATTLEWIN_BASE = 0x6eeed8, VTABLE_BASE = 0x66a6e4, VTABLE = 0x66aa44 };
+enum { VTABLE_BASE = 0x66a6e4, VTABLE = 0x66aa44 };
 
 struct game_battlewin {
     void *vtable;            // 0x0
@@ -53,10 +54,8 @@ enum {
     PANEL_WORD = 0x7af5b0,  // a word of the panel table, read as the clip's width
     MAIN_BUFFER = 0x7aec64,
     MAIN_BUFFER_FIELD = 0x7aece8,
-    MAIN_INFC = 0x7ae820,
     FRAME_BOX = 0x78d528,
     CURRENT_BATTLE_WIN = 0x7ae818,  // the global that init sets to the window
-    CONSOLE = 0x9156b0,
     SPOT_LIST = 0x7d3854,
     BASE_INFC = 0x7af234,
     // The four windows the report covers, shown by on_status(0) and hidden by on_status(1).
@@ -88,13 +87,6 @@ void battlewin_boxes_make(const struct ui_rect *a, const struct ui_rect *b, stru
     out->second_half_a = (struct ui_rect){mid + 3, t, a->right - 4, bt};
 }
 
-// ---- Calls into the game that have no pointer of their own ---------------------------------------------------
-
-typedef void(UI_THIS *this_fn)(void *);
-typedef void(UI_THIS *this_int_fn)(void *, int);
-typedef int(UI_CDECL *atexit_fn)(void (*)(void));
-typedef void(UI_CDECL *slide_fn)(int, int);
-
 static void *obj(uint32_t addr) { return game_at(addr); }
 
 // ---- Life cycle ----------------------------------------------------------------------------------------------
@@ -109,12 +101,12 @@ static void *UI_THIS battlewin_ctor(struct game_battlewin *bw) {
 static void UI_THIS battlewin_dtor(struct game_battlewin *bw) { time_dtor(&bw->timer); }
 
 // The atexit handler (the original's is a jump to the destructor with the object in ecx).
-static void UI_CDECL battlewin_atexit(void) { battlewin_dtor(obj(BATTLEWIN_BASE)); }
+static void UI_CDECL battlewin_atexit(void) { battlewin_dtor(game_battle_win); }
 
 // The static initializer: builds the object, then registers the handler that destroys it at exit.
 static void UI_CDECL battlewin_static_init(void) {
-    battlewin_ctor(obj(BATTLEWIN_BASE));
-    ((atexit_fn)game_at(0x645398))((void (*)(void))game_at(0x4219d0));
+    battlewin_ctor(game_battle_win);
+    game_crt_atexit((void (*)(void))game_at(0x4219d0));
 }
 
 // Lays the window out from the main screen's panels and makes itself the current battle window.
@@ -138,7 +130,7 @@ static void UI_THIS battlewin_init(struct game_battlewin *bw) {
 // ---- The timer -----------------------------------------------------------------------------------------------
 
 // What the timer calls (the daemon and its twin both: hand the screen back).
-static void UI_CDECL battlewin_timer_callback(void) { game_release_iface_mode(obj(BATTLEWIN_BASE)); }
+static void UI_CDECL battlewin_timer_callback(void) { game_release_iface_mode(game_battle_win); }
 
 static void UI_THIS battlewin_pulse_timer(struct game_battlewin *bw) {
     time_pulse(&bw->timer, game_at(0x422ec0), NULL, 0x1388, 5);
@@ -152,8 +144,8 @@ static void UI_THIS battlewin_stop_timer(struct game_battlewin *bw) { time_stop(
 static void UI_THIS battlewin_clear(struct game_battlewin *bw) {
     struct game_buffer *buf = obj(MAIN_BUFFER);
     for (int i = 0; i < 4; i++) buffer_box_sprite(buf, (const int32_t *)&bw->box[i], obj(FRAME_BOX));
-    ((this_fn)game_at(0x45c3a0))(obj(MAIN_INFC));  // MainInterface_redraw_complete
-    graphic_win_soft_update_2(obj(MAIN_INFC));
+    game_main_interface_redraw_complete(game_main_interface);
+    graphic_win_soft_update_2(game_main_interface);
 }
 
 // A window's own virtuals: slot 4 takes an argument, slot 8 none.
@@ -165,36 +157,36 @@ static void UI_THIS battlewin_on_status(struct game_battlewin *bw, int open) {
     (void)bw;
     if (open) {
         buffer_set_clip_2(obj(MAIN_BUFFER), 0, 0, *(int32_t *)game_at(PANEL_WORD), -*(int32_t *)game_at(MAIN_BUFFER_FIELD));
-        game_main_interface_restore_back(obj(MAIN_INFC), 0);
+        game_main_interface_restore_back(game_main_interface, 0);
         vslot4(WIN_A, 0);
         vslot4(WIN_B, 0);
         vslot4(WIN_C, 0);
         vslot4(WIN_D, 0);
-        ((slide_fn)game_at(0x45d440))(0, 2);                  // slide_show
-        ((this_int_fn)game_at(0x45d2a0))(obj(MAIN_INFC), 1);  // MainInterface_set_alert
-        ((this_int_fn)game_at(0x45be80))(obj(MAIN_INFC), 0);  // MainInterface_set_date
-        graphic_win_soft_update_2(obj(MAIN_INFC));
+        game_slide_show(NULL, 2);
+        game_main_interface_set_alert(game_main_interface, 1);
+        game_main_interface_set_date(game_main_interface, 0);
+        graphic_win_soft_update_2(game_main_interface);
         return;
     }
     vslot8(WIN_C);
     vslot8(WIN_D);
     vslot8(WIN_A);
     vslot8(WIN_B);
-    ((this_int_fn)game_at(0x45d2a0))(obj(MAIN_INFC), 0);
-    ((slide_fn)game_at(0x45d970))(0, 2);  // slide_hide
+    game_main_interface_set_alert(game_main_interface, 0);
+    game_slide_hide(NULL, 2);
 }
 
 // ---- The interface handlers ----------------------------------------------------------------------------------
 
 __attribute__((unused)) static void UI_THIS battlewin_on_iface_button_clicked(struct game_battlewin *bw, int id) {
     game_release_iface_mode(bw);
-    ((this_int_fn)game_at(0x45d170))(obj(BASE_INFC), id);  // MainInterface_on_iface_button_clicked
+    game_main_interface_on_iface_button_clicked(obj(BASE_INFC), id);
 }
 
 __attribute__((unused)) static void UI_THIS battlewin_on_iface_group_clicked(struct game_battlewin *bw, int group, int a, int b) {
     if (group != 1) return;
     game_release_iface_mode(bw);
-    ((void(UI_THIS *)(void *, int, int, int))game_at(0x45ccb0))(obj(BASE_INFC), 1, a, b);  // MainInterface_on_iface_group_clicked
+    game_main_interface_on_iface_group_clicked(obj(BASE_INFC), 1, a, b);
 }
 
 static void UI_THIS battlewin_noop(struct game_battlewin *bw, int a, int b) { (void)bw, (void)a, (void)b; }
@@ -204,7 +196,7 @@ static void UI_THIS battlewin_noop(struct game_battlewin *bw, int a, int b) { (v
 __attribute__((unused)) static void UI_THIS battlewin_on_iface_left_down(struct game_battlewin *bw, int x, int y) {
     (void)bw;
     int r = game_spot_check(obj(SPOT_LIST), x, y, &y, NULL);
-    if (r != -1 && y == 5) ((this_fn)game_at(0x5169f0))(obj(CONSOLE));  // Console_end_my_turn
+    if (r != -1 && y == 5) game_console_end_my_turn(game_console);
 }
 
 // ---- Hook table ----------------------------------------------------------------------------------------------
@@ -217,11 +209,11 @@ static const struct hook battlewin_hooks[] = {
     UI_HOOK_CALL(0x421b40, battlewin_stop_timer, 0x83, 0xc1, 0x08, 0xe9, 0xe8, 0x4b, 0x1f, 0x00),  // add ecx, 8; jmp Time_stop
     UI_HOOK(0x422c50, battlewin_clear, 0x56, 0x8b, 0xf1, 0x68, 0x28, 0xd5, 0x78, 0x00),
     UI_HOOK(0x422cc0, battlewin_on_status, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
-    // NOT VERIFIED (battlewin_iface.scene did not finish in time): UI_HOOK(0x422dc0, battlewin_on_iface_button_clicked, 0x55, 0x8b, 0xec, 0xe8, 0xb8, 0xa5, 0x03, 0x00),
-    // NOT VERIFIED (battlewin_iface.scene did not finish in time): UI_HOOK(0x422de0, battlewin_on_iface_group_clicked, 0x55, 0x8b, 0xec, 0x83, 0x7d, 0x08, 0x01),
+    // NOT VERIFIED (no time to run battlewin_iface.scene with plants): UI_HOOK(0x422dc0, battlewin_on_iface_button_clicked, 0x55, 0x8b, 0xec, 0xe8, 0xb8, 0xa5, 0x03, 0x00),
+    // NOT VERIFIED (no time to run battlewin_iface.scene with plants): UI_HOOK(0x422de0, battlewin_on_iface_group_clicked, 0x55, 0x8b, 0xec, 0x83, 0x7d, 0x08, 0x01),
     UI_HOOK(0x422e10, battlewin_noop, 0xc2, 0x08, 0x00, 0x90, 0x90),  // on_iface_left_click: ret 8
     UI_HOOK(0x422e20, battlewin_noop, 0xc2, 0x08, 0x00, 0x90, 0x90),  // on_iface_right_click
-    // NOT VERIFIED (battlewin_iface.scene did not finish in time): UI_HOOK(0x422e30, battlewin_on_iface_left_down, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x0c),
+    // NOT VERIFIED (no time to run battlewin_iface.scene with plants): UI_HOOK(0x422e30, battlewin_on_iface_left_down, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x0c),
     UI_HOOK(0x422e70, battlewin_noop, 0xc2, 0x08, 0x00, 0x90, 0x90),  // on_iface_right_down
     UI_HOOK(0x422e80, battlewin_noop, 0xc2, 0x08, 0x00, 0x90, 0x90),  // on_iface_mouse_move
     UI_HOOK(0x422e90, battlewin_noop, 0xc2, 0x08, 0x00, 0x90, 0x90),  // on_iface_mouse_leave

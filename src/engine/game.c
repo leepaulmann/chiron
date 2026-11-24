@@ -610,6 +610,13 @@ int(__attribute__((thiscall)) * game_net_daemon_lock)(void *daemon, int a, int b
 void (*game_clear_bunglist)(int faction);
 int (*game_x_pop_ask)(char *label, int len, char *buffer, int a, int b);
 int(__attribute__((thiscall)) * game_tutwin_des_rect)(void *tut, const void *rect, int *x, int *y);
+int (*game_crt_atexit)(void (*fn)(void));
+void(__attribute__((thiscall)) * game_main_interface_redraw_complete)(void *iface);
+void(__attribute__((thiscall)) * game_main_interface_set_alert)(void *iface, int flag);
+void(__attribute__((thiscall)) * game_main_interface_set_date)(void *iface, int flag);
+void(__attribute__((thiscall)) * game_main_interface_on_iface_button_clicked)(void *iface, int id);
+void(__attribute__((thiscall)) * game_main_interface_on_iface_group_clicked)(void *iface, int group, int a, int b);
+void(__attribute__((thiscall)) * game_console_end_my_turn)(void *console);
 void(__attribute__((thiscall)) * game_checkbox_item)(void *box, const char *text, int id, int flag);
 void(__attribute__((thiscall)) * game_scroll_init_bar)(void *scroll, int x, int y, int w, void *parent, int id);
 void(__attribute__((thiscall)) * game_sound_master)(void *sound, int volume);
@@ -1960,6 +1967,13 @@ void game_bind(struct pe_image *exe) {
     game_clear_bunglist = (void *)code_at(exe, 0x57df00);
     game_x_pop_ask = (void *)code_at(exe, 0x5bfab0);
     game_tutwin_des_rect = (void *)code_at(exe, 0x4bc690);
+    game_crt_atexit = (void *)code_at(exe, 0x645398);
+    game_main_interface_redraw_complete = (void *)code_at(exe, 0x45c3a0);
+    game_main_interface_set_alert = (void *)code_at(exe, 0x45d2a0);
+    game_main_interface_set_date = (void *)code_at(exe, 0x45be80);
+    game_main_interface_on_iface_button_clicked = (void *)code_at(exe, 0x45d170);
+    game_main_interface_on_iface_group_clicked = (void *)code_at(exe, 0x45ccb0);
+    game_console_end_my_turn = (void *)code_at(exe, 0x5169f0);
     game_checkbox_item = (void *)code_at(exe, 0x60e980);
     game_scroll_init_bar = (void *)code_at(exe, 0x6058d0);
     game_sound_master = (void *)code_at(exe, 0x4c5150);
