@@ -1,0 +1,122 @@
+// The base screen (BaseWin): the object's layout and the pure helpers of basewin.c. See basewin.c for what the window is.
+//
+// The struct overlays the original's object (the global at 0x6a7628, 0x47838 bytes), which the rest of the game reaches by
+// absolute address (the production picker inside it, its 22 buttons, its current base). Field names say what a field holds
+// as far as the code read so far shows; a name marked "(Thinker)" is Thinker's and has not been checked against the
+// disassembly yet.
+#pragma once
+
+#include <stdint.h>
+
+#include "../engine/game.h"
+#include "../engine/text.h"
+#include "ui.h"
+
+enum {
+    BW_BUTTONS = 22,              // the screen's row of FlatButtons (OK, RENAME, the tabs, CHANGE, HURRY, ...)
+    BW_SCROLLS = 3,
+    BW_SCROLL_SIZE = 0x214c,      // a Scroll as the base screen holds it (Chiron's struct game_scroll is padded to 0x2150)
+    BW_PRODPICKER_SIZE = 0xa840,  // src/ui/prodpicker.c
+    BW_GRAPHIC_WIN_SIZE = 0xa14,
+    BW_MODEL_SIZE = 0x14d0,       // the 3-D model viewer, as in DesignWin
+    BW_RENDER_SIZE = 0x22480,     // the map view of the base's surroundings (a Console-like object with a MapWin at 0x21a6c in it)
+    BW_RENDER_MAPWIN = 0x21a6c,
+};
+
+// The button whose place the alien factions' button takes, and the one shown only in the scenario editor's mode.
+enum { BW_BUTTON_ALIEN_SWAP = 16, BW_BUTTON_EDITOR = 21 };
+// The three tabs of the resource panel (buttons 10, 11 and 9 for tabs 0, 1 and 2).
+enum { BW_TAB_BUTTON_0 = 10, BW_TAB_BUTTON_1 = 11, BW_TAB_BUTTON_2 = 9 };
+
+struct game_basewin {
+    struct game_win win;     // 0x0: a GraphicWin, the Win then its Buffer
+    struct game_buffer buf;  // 0x444
+    GAME_PAD(0x9cc, 0xa14);
+    void **iface_vtable;     // 0xa14: the sub interface, which makes the main screen send its clicks and moves here
+    int32_t iface_mode;      // 0xa18
+    uint8_t prodpicker[BW_PRODPICKER_SIZE];  // 0xa1c: the production picker (src/ui/prodpicker.c)
+    uint8_t panel_win[BW_GRAPHIC_WIN_SIZE];  // 0xb25c: a second GraphicWin
+    struct game_sprite sprite_a[2];          // 0xbc70
+    struct game_sprite sprite_b[2];          // 0xbcc8
+    struct game_sprite sprite_c[2];          // 0xbd20
+    struct game_sprite sprite_d, sprite_e, sprite_f;  // 0xbd78
+    struct game_sprite sprite_g[3];          // 0xbdfc
+    struct game_flat_button alien_button;    // 0xbe80: shown in button 16's place for an alien faction's base
+    struct game_sprite sprite_h[42];         // 0xc9cc
+    struct game_sprite sprite_i[7];          // 0xd104
+    struct game_buffer buffer_a;             // 0xd238
+    struct game_flat_button button[BW_BUTTONS];  // 0xd7c0
+    int32_t words_1d048[64];                 // 0x1d048
+    struct game_time timer;                  // 0x1d148
+    uint8_t model[BW_MODEL_SIZE];            // 0x1d170
+    GAME_PAD(0x1e640, 0x1e674);
+    uint8_t render[BW_RENDER_SIZE];          // 0x1e674
+    int32_t f40af4, f40af8;
+    int32_t res_tab;                         // 0x40afc: the resource panel's tab (0, 1 or 2), which on_redraw shows on buttons 10, 11 and 9
+    int32_t hover_tile_id, hover_tile_state; // 0x40b00 (Thinker)
+    int32_t f40b08;
+    int32_t base_id;                         // 0x40b0c: the base shown
+    int32_t facility_scroll;                 // 0x40b10: the facility list's first line (on_scrolled sets it)
+    int32_t support_scroll;                  // 0x40b14: the supported units' first (on_iface_scrolled sets it)
+    int32_t words_40b18[15];                 // 0x40b18 .. 0x40b50 (Thinker: support_overflow_flag, zoom_active, queue_count, ...)
+    int32_t hover;                           // 0x40b54: what the mouse is over; on_status puts -1 in it
+    int32_t f40b58;
+    struct ui_rect rects[23];                // 0x40b5c: the panels' frames (Thinker names them rcSupport1 .. rcIneffic)
+    int32_t words_40ccc[4];
+    struct ui_rect rect_tut_support;         // 0x40cdc (Thinker)
+    int32_t words_40cec[12];
+    struct ui_rect rect_misc;                // 0x40d1c (Thinker)
+    struct ui_rect rect_button[14];          // 0x40d2c (Thinker: the buttons' places, rcFlatButton1 .. 14)
+    int32_t words_40e0c[8];
+    struct ui_rect rect_button_b[6];         // 0x40e2c (Thinker: rcFlatButton17 .. 22)
+    struct font font;                        // 0x40e8c
+    struct game_spot spot_a, spot_b;         // 0x40eb4
+    struct game_buffer buffer_b;             // 0x40ecc
+    uint8_t scroll[BW_SCROLLS][BW_SCROLL_SIZE];  // 0x41454: the facility list's, ... (the second is hidden when the screen closes)
+};
+GAME_AT(struct game_basewin, iface_vtable, 0xa14);
+GAME_AT(struct game_basewin, prodpicker, 0xa1c);
+GAME_AT(struct game_basewin, panel_win, 0xb25c);
+GAME_AT(struct game_basewin, sprite_a, 0xbc70);
+GAME_AT(struct game_basewin, sprite_b, 0xbcc8);
+GAME_AT(struct game_basewin, sprite_c, 0xbd20);
+GAME_AT(struct game_basewin, sprite_d, 0xbd78);
+GAME_AT(struct game_basewin, sprite_e, 0xbda4);
+GAME_AT(struct game_basewin, sprite_f, 0xbdd0);
+GAME_AT(struct game_basewin, sprite_g, 0xbdfc);
+GAME_AT(struct game_basewin, alien_button, 0xbe80);
+GAME_AT(struct game_basewin, sprite_h, 0xc9cc);
+GAME_AT(struct game_basewin, sprite_i, 0xd104);
+GAME_AT(struct game_basewin, buffer_a, 0xd238);
+GAME_AT(struct game_basewin, button, 0xd7c0);
+GAME_AT(struct game_basewin, words_1d048, 0x1d048);
+GAME_AT(struct game_basewin, timer, 0x1d148);
+GAME_AT(struct game_basewin, model, 0x1d170);
+GAME_AT(struct game_basewin, render, 0x1e674);
+GAME_AT(struct game_basewin, res_tab, 0x40afc);
+GAME_AT(struct game_basewin, base_id, 0x40b0c);
+GAME_AT(struct game_basewin, facility_scroll, 0x40b10);
+GAME_AT(struct game_basewin, support_scroll, 0x40b14);
+GAME_AT(struct game_basewin, hover, 0x40b54);
+GAME_AT(struct game_basewin, rects, 0x40b5c);
+GAME_AT(struct game_basewin, words_40ccc, 0x40ccc);
+GAME_AT(struct game_basewin, rect_tut_support, 0x40cdc);
+GAME_AT(struct game_basewin, rect_misc, 0x40d1c);
+GAME_AT(struct game_basewin, rect_button, 0x40d2c);
+GAME_AT(struct game_basewin, rect_button_b, 0x40e2c);
+GAME_AT(struct game_basewin, font, 0x40e8c);
+GAME_AT(struct game_basewin, spot_a, 0x40eb4);
+GAME_AT(struct game_basewin, spot_b, 0x40ec0);
+GAME_AT(struct game_basewin, buffer_b, 0x40ecc);
+GAME_AT(struct game_basewin, scroll, 0x41454);
+_Static_assert(sizeof(struct game_basewin) == 0x47838, "layout of the game's BaseWin");
+
+// ---- Pure helpers (tests/ui_basewin.c) -------------------------------------------------------------------------------
+
+// What on_status shows in the place of button `i` when the screen opens: BW_SHOW_BUTTON (the button), BW_SHOW_ALIEN (the alien
+// faction's button instead of button 16) or BW_SHOW_NONE (button 21, outside the scenario editor's mode, stays as it was).
+enum { BW_SHOW_NONE = 0, BW_SHOW_BUTTON = 1, BW_SHOW_ALIEN = 2 };
+int basewin_status_shows(int i, int alien_faction, int editor_mode);
+
+// The state on_redraw gives the resource panel's tab button `button` (9, 10 or 11) for the tab shown: 1 for the tab's own button.
+int basewin_tab_button_state(int button, int tab);
