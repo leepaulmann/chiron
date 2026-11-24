@@ -1,0 +1,29 @@
+# The plan window's zoom for a square (PlanWin_monocenter, see src/ui/planwin.c), called by hand (the host step plan_mono, from the
+# original's entry, so both modes run their own code) after the window is set up as in planwin.scene: forced on the first unit's square
+# (the map is drawn again at the zoom that fits the square's radius), the same again unforced (nothing moved: no redraw), and a square
+# far from the view (no zoom fits: the closest one is kept, and the map is drawn again). The window's redraw shows the copy each time.
+25 load
+43 state plan_active 0x8567d8 4
+43 state plan_lines 0x856d68 0x54
+43 state plan_map_a 0x852ae0 4
+43 state plan_map_b 0x852ae8 4
+43 state plan_map_c 0x852b08 4
+43 state plan_map_d 0x852b2c 8
+43 state plan_back 0x856860 8
+44 host status_base 2 0 1 3
+46 open tut_off
+48 open plan_init
+49 open plan_show
+50 host plan_line 2 0 0 2
+52 snap init
+54 host plan_mono 0 0 1
+55 open plan_redraw
+58 snap forced
+60 host plan_mono 0 0 0
+61 open plan_redraw
+64 snap unforced
+66 host plan_mono 40 20 0
+67 open plan_redraw
+70 snap far
+72 open plan_close
+75 close

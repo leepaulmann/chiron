@@ -585,6 +585,7 @@ void(__attribute__((thiscall)) * game_main_interface_restore_back)(void *iface, 
 void (*game_synch_alloc)(int faction);
 void (*game_net_energy)(int faction, int amount, int a, int b, int c);
 void(__attribute__((thiscall)) * game_map_win_clear_all)(void *win, int flag);  // PlanWin's (see planwin.c)
+void(__attribute__((thiscall)) * game_map_win_calc_view)(void *win);
 void(__attribute__((thiscall)) * game_map_win_init_2)(void *win, int a, int b);
 int32_t *game_line_phase;
 void(__attribute__((thiscall)) * game_tutwin_reset)(void *tut);
@@ -1941,6 +1942,7 @@ void game_bind(struct pe_image *exe) {
     game_tutwin_reset = (void *)code_at(exe, 0x4bdde0);
     game_map_win_clear_all = (void *)code_at(exe, 0x462870);  // PlanWin's
     game_map_win_init_2 = (void *)code_at(exe, 0x470a90);
+    game_map_win_calc_view = (void *)code_at(exe, 0x462980);
     game_line_phase = (int32_t *)code_at(exe, 0x939fd4);
     game_tutwin_note = (void *)code_at(exe, 0x4bdfe0);
     // DesignWin drawing (group A)

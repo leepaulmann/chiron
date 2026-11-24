@@ -9,8 +9,8 @@
 // four lines (x1, y1, x2, y2: squares). The MapWin's own words used here: 0x1dd70 (the drawing flags), 0x1dd78, 0x1dd98 (the zoom, set to
 // -14), and 0x1ddbc and 0x1ddc0 (the offset of the map on the window).
 //
-// Rebuilt from the original (see "Rebuilding a screen" in CLAUDE.md). Not rebuilt: find_view, opticenter and monocenter (the functions
-// that centre the view on a line), the constructor and destructor (which build and take down the MapWin's many parts, with exception frames)
+// Rebuilt from the original (see "Rebuilding a screen" in CLAUDE.md). Not rebuilt: find_view and opticenter (the functions that
+// centre the view on a line), the constructor and destructor (which build and take down the MapWin's many parts, with exception frames)
 // and the delete operator and the scalar destructor; they run as the original has them. CHIRON_SKIP=planwin gives all of them back.
 // Differences from the original that can't be seen: the "is it a window" test of the GraphicWin's address (never null) is left out.
 // Differences from OpenSMACX/Thinker: they have none of these bodies; the names of the fields are our own.
@@ -184,6 +184,48 @@ static void UI_THIS planwin_back_redraw(void *obj) {
     buffer_copy(wbuf, &tail_of(obj)->back, 0, 0, wbuf->width, -wbuf->neg_height);
 }
 
+// Monocenter moves nothing but picks the zoom: it tries -13, -12, -11 and -10 in turn and keeps the last at which every square of the
+// 81-square radius table around (x, y) that lies on the map falls inside the squares the window shows (MapWin's top row 0x1dda8 and
+// the rows below it, 0x1ddd0 + 0x1ddd8; its left column 0x1dda4 and the columns after it, 0x1ddcc + 0x1ddd4, with the map's wrap when it
+// isn't flat); at the first zoom where one doesn't fit it steps back one (to -14 when even -13 doesn't fit). MapWin's view is worked out
+// again for each zoom tried and for the one kept. When `force` is set or anything changed (the zoom, or MapWin's 0x1dd9c and 0x1dda0),
+// the map is drawn again and copied to the class's Buffer, as back_redraw does.
+static void UI_THIS planwin_monocenter(void *obj, int x, int y, int force) {
+    int32_t *zoom = map_word(obj, 0x1dd98);
+    int32_t zoom0 = *zoom, a0 = *map_word(obj, 0x1dd9c), b0 = *map_word(obj, 0x1dda0);
+    *zoom = -14;
+    for (;;) {
+        ++*zoom;
+        game_map_win_calc_view(obj);
+        int wrap = !(*game_map_flat & 1), w = *game_map_width, fits = 1;
+        for (int k = 0; k < 81 && fits; k++) {
+            int ax = game_radius_x[k] + x;
+            if (wrap) {
+                if (ax < 0) ax += w;
+                else if (ax >= w) ax -= w;
+            }
+            int ay = game_radius_y[k] + y;
+            if (ay < 0 || ay >= *game_map_height || ax < 0 || ax >= w) continue;
+            int top = *map_word(obj, 0x1dda8);
+            if (ay < top || ay >= top + *map_word(obj, 0x1ddd0) + *map_word(obj, 0x1ddd8)) fits = 0;
+            int left = *map_word(obj, 0x1dda4), right = left + *map_word(obj, 0x1ddcc) + *map_word(obj, 0x1ddd4);
+            if (fits && wrap) {
+                if (ax < left) ax += w;
+                if (ax >= right) ax -= w;
+            }
+            if (fits && (ax < left || ax >= right)) fits = 0;
+        }
+        if (!fits) {
+            --*zoom;
+            break;
+        }
+        if (*zoom >= -10) break;
+    }
+    game_map_win_calc_view(obj);
+    if (!force && a0 == *map_word(obj, 0x1dd9c) && b0 == *map_word(obj, 0x1dda0) && zoom0 == *zoom) return;
+    planwin_back_redraw(obj);
+}
+
 // The blink: the lit half flips, and the GraphicWin base is asked (virtual slot 0x30) to show what changed.
 static int UI_THIS planwin_blink(void *obj) {
     struct planwin_tail *t = tail_of(obj);
@@ -219,6 +261,7 @@ static const struct hook planwin_hooks[] = {
     UI_HOOK(0x48af30, planwin_on_redraw, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x2c, 0x57, 0x8b, 0xf9),  // push ebp; mov ebp, esp; sub esp, 0x2c; push edi; mov edi, ecx
     UI_HOOK(0x48b3c0, planwin_unk1, 0x8b, 0x01, 0x8b, 0x50, 0x04, 0x8d, 0x04, 0x0a),  // mov eax, [ecx]; mov edx, [eax+4]; lea eax, [edx+ecx]
     UI_HOOK(0x48b3f0, planwin_back_redraw, 0x56, 0x8b, 0xf1, 0x6a, 0x00),  // push esi; mov esi, ecx; push 0
+    UI_HOOK(0x48b8e0, planwin_monocenter, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x14, 0x53, 0x56),  // push ebp; mov ebp, esp; sub esp, 0x14; push ebx; push esi
     UI_HOOK(0x48bab0, planwin_draw_line_base, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x0c, 0x8b, 0x45, 0x08),
     UI_HOOK(0x48bb80, planwin_draw_line, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08, 0x8b, 0x55, 0x0c),
     UI_HOOK(0x48bc20, planwin_blink, 0x8b, 0x81, 0x68, 0x1a, 0x02, 0x00, 0x85, 0xc0),  // mov eax, [ecx+0x21a68]; test eax, eax

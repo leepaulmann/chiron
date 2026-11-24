@@ -715,10 +715,17 @@ static int plan_draw(int dx1, int dy1, int dx2, int dy2) {
     ((line_call)game_at(0x48bb80))(game_at(0x834d70), x + dx1, y + dy1, x + dx2, y + dy2, 12);
     return 0;
 }
+// `plan_mono dx dy force`: PlanWin_monocenter on the square that far from the first unit's.
+static int plan_mono(int dx, int dy, int force, int d) {
+    (void)d;
+    typedef void(__attribute__((thiscall)) * mono_call)(void *, int, int, int);
+    ((mono_call)game_at(0x48b8e0))(game_at(0x834d70), game_vehs[0].x + dx, game_vehs[0].y + dy, force);
+    return 0;
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw}, {"plan_line", plan_line}, {"plan_draw", plan_draw}};
+} host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw}, {"plan_line", plan_line}, {"plan_draw", plan_draw}, {"plan_mono", plan_mono}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {

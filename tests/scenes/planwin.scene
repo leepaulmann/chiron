@@ -3,10 +3,11 @@
 # GraphicWin base is at 0x856dc0, and host steps for the five-argument ones): init and show, two lines (one from a square, ending on a base
 # of the player's faction, and a unit's symbol at the other end), a line between bases, the blink's two halves, lines drawn by hand
 # (draw_line, draw_line_base), the map's copy and redraw, the lines cleared, the omniscient flag (every base drawn), and close.
-# The regions are the class's words: active and blink, the lines' count, colours and squares, the map words it sets (flags, zoom, the
+# The regions are the class's words: active (not the blink's word: the main screen's blink timer flips it while the window is on, at
+# whatever moment the run is at), the lines' count, colours and squares, the map words it sets (flags, zoom, the
 # offsets) and the width and height of its Buffer.
 25 load
-43 state plan_flags 0x8567d8 8
+43 state plan_active 0x8567d8 4
 43 state plan_lines 0x856d68 0x54
 43 state plan_map_a 0x852ae0 4
 43 state plan_map_b 0x852ae8 4
