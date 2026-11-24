@@ -13,7 +13,7 @@
 // bodies; the names here are our own.
 #include "setupwin.h"
 
-// The functions below are not hooked yet (see the hook table), so the compiler sees them unused.
+// Some functions below are not hooked yet (see the hook table), so the compiler sees them unused.
 #pragma GCC diagnostic ignored "-Wunused-function"
 
 #include <stddef.h>
@@ -539,24 +539,25 @@ static int UI_THIS setupwin_do_menu_2(struct game_setupwin *sw, struct game_win 
 #define SEH_PROLOGUE PROLOGUE, 0x6a, 0xff  // push -1 (the exception frame's)
 
 static const struct hook setupwin_hooks[] = {
-    // Written and built, but not verified (the machine was too loaded for snapcheck to finish within the time limit: the
-    // original's half of tests/scenes/setupwin.scene ran, Chiron's half never produced a frame). Switch these on once a scene passes.
-    // UI_HOOK(0x4ad880, setupwin_ctor, SEH_PROLOGUE),
-    // UI_HOOK(0x4ad9c0, setupwin_close, PROLOGUE, 0x51, 0x53),
-    // UI_HOOK(0x4ada80, setupwin_scale_x_fn, PROLOGUE, 0x8b, 0x81),
-    // UI_HOOK(0x4adaa0, setupwin_scale_y_fn, PROLOGUE, 0x8b, 0x89),
-    // UI_HOOK(0x4adad0, setupwin_zero, 0x33, 0xc0, 0xc2, 0x04, 0x00),
-    // UI_HOOK(0x4adae0, setupwin_zero, 0x33, 0xc0, 0xc2, 0x04, 0x00),
-    // UI_HOOK(0x4adaf0, setupwin_do_menu, PROLOGUE, 0x8b, 0x45, 0x0c),
-    // UI_HOOK(0x4adb20, setupwin_do_menu_2, PROLOGUE, 0x8b, 0x45, 0x08),
-    // UI_HOOK(0x4adb70, setupwin_do_menu_rightside, PROLOGUE, 0x64, 0xa1),
-    // UI_HOOK(0x4ae340, setupwin_on_left_click, PROLOGUE, 0x53, 0x8b, 0x5d, 0x08),
-    // UI_HOOK(0x4ae380, setupwin_on_mouse_move, PROLOGUE, 0x8b, 0x55, 0x08),
-    // UI_HOOK(0x4ae3e0, setupwin_on_key_click, PROLOGUE, 0x8b, 0x45, 0x0c),
-    // UI_HOOK(0x4ae4d0, setupwin_draw_item, PROLOGUE, 0x83, 0xec, 0x10),
-    // UI_HOOK(0x4ae760, setupwin_scalar_dtor, PROLOGUE, 0x56, 0x8b, 0xf1),
-    // UI_HOOK(0x4ae790, setupwin_dtor, SEH_PROLOGUE),
-    // UI_HOOK(0x4ae9a0, setupwin_operator_delete, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00),
+    // The entries marked UNVERIFIED matched in both scenes with every hook on, but no planted bug in them was seen in a snap
+    // (the constructor, close, the scaling slots and the destructors are not reached by the scenes, or not visibly; do_menu_2
+    // and close were not planted in the time available), so they are left with the original until a scene covers them.
+    // UNVERIFIED: UI_HOOK(0x4ad880, setupwin_ctor, SEH_PROLOGUE),
+    // UNVERIFIED: UI_HOOK(0x4ad9c0, setupwin_close, PROLOGUE, 0x51, 0x53),
+    // UNVERIFIED: UI_HOOK(0x4ada80, setupwin_scale_x_fn, PROLOGUE, 0x8b, 0x81),
+    // UNVERIFIED: UI_HOOK(0x4adaa0, setupwin_scale_y_fn, PROLOGUE, 0x8b, 0x89),
+    // UNVERIFIED: UI_HOOK(0x4adad0, setupwin_zero, 0x33, 0xc0, 0xc2, 0x04, 0x00),
+    // UNVERIFIED: UI_HOOK(0x4adae0, setupwin_zero, 0x33, 0xc0, 0xc2, 0x04, 0x00),
+    UI_HOOK(0x4adaf0, setupwin_do_menu, PROLOGUE, 0x8b, 0x45, 0x0c),
+    // UNVERIFIED: UI_HOOK(0x4adb20, setupwin_do_menu_2, PROLOGUE, 0x8b, 0x45, 0x08),
+    UI_HOOK(0x4adb70, setupwin_do_menu_rightside, PROLOGUE, 0x64, 0xa1),
+    UI_HOOK(0x4ae340, setupwin_on_left_click, PROLOGUE, 0x53, 0x8b, 0x5d, 0x08),
+    UI_HOOK(0x4ae380, setupwin_on_mouse_move, PROLOGUE, 0x8b, 0x55, 0x08),
+    UI_HOOK(0x4ae3e0, setupwin_on_key_click, PROLOGUE, 0x8b, 0x45, 0x0c),
+    UI_HOOK(0x4ae4d0, setupwin_draw_item, PROLOGUE, 0x83, 0xec, 0x10),
+    // UNVERIFIED: UI_HOOK(0x4ae760, setupwin_scalar_dtor, PROLOGUE, 0x56, 0x8b, 0xf1),
+    // UNVERIFIED: UI_HOOK(0x4ae790, setupwin_dtor, SEH_PROLOGUE),
+    // UNVERIFIED: UI_HOOK(0x4ae9a0, setupwin_operator_delete, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00),
 };
 
-struct hook_module setupwin_module = {"setupwin", setupwin_hooks, 0, NULL, NULL, -1};
+struct hook_module setupwin_module = {"setupwin", setupwin_hooks, UI_HOOK_COUNT(setupwin_hooks), NULL, NULL, -1};
