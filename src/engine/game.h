@@ -3278,3 +3278,30 @@ extern void(__attribute__((thiscall)) * game_map_win_clear_all)(void *win, int f
 extern void(__attribute__((thiscall)) * game_map_win_calc_view)(void *win);
 extern void(__attribute__((thiscall)) * game_map_win_init_2)(void *win, int a, int b);
 extern int32_t *game_line_phase;
+// The base screen (src/ui/basewin.c): what its rebuilt functions call that Chiron has no function of its own for yet, or that another
+// module owns (called at the original's address, so the call reaches whichever code is there). The production picker's constructor and
+// destructor (src/ui/prodpicker.c), the map view's constructor (with 1) and its MapWin's destructor, the world windows' hiding (thiscall on
+// 0x8e9f60), a Wave's "is it playing" and the sound's fade (thiscall on 0x6eee68); the screen's own click handlers (x, y, right, double)
+// and the drawing methods (all thiscall on the window; the panels take a flag, 0 or 1).
+extern void(__attribute__((thiscall)) * game_basewin_prodpicker_ctor)(void *pp);
+extern void(__attribute__((thiscall)) * game_basewin_prodpicker_dtor)(void *pp);
+extern void(__attribute__((thiscall)) * game_basewin_render_ctor)(void *render, int flag);
+extern void(__attribute__((thiscall)) * game_basewin_mapwin_dtor)(void *mapwin);
+extern void(__attribute__((thiscall)) * game_worldwin_hide_all)(void *world);
+extern int(__attribute__((thiscall)) * game_wave_is_playing)(void *wave);
+extern int(__attribute__((thiscall)) * game_sound_fade_all)(void *sound);
+extern void(__attribute__((thiscall)) * game_basewin_click)(void *bw, int x, int y, int right, int twice);
+extern void(__attribute__((thiscall)) * game_basewin_iface_click)(void *bw, int x, int y, int right, int twice);
+extern void(__attribute__((thiscall)) * game_basewin_update_gov_buttons)(void *bw);
+extern void(__attribute__((thiscall)) * game_basewin_draw_production)(void *bw, int flag);
+extern void(__attribute__((thiscall)) * game_basewin_draw_expenses)(void *bw, int flag);
+extern void(__attribute__((thiscall)) * game_basewin_draw_queue)(void *bw, int flag);
+extern void(__attribute__((thiscall)) * game_basewin_draw_info)(void *bw, int flag);
+extern void(__attribute__((thiscall)) * game_basewin_draw_misc)(void *bw, int flag);
+extern void(__attribute__((thiscall)) * game_basewin_draw_farm)(void *bw, int flag);
+extern void(__attribute__((thiscall)) * game_basewin_draw_pop)(void *bw, int flag);
+extern void(__attribute__((thiscall)) * game_basewin_draw_facilities)(void *bw, int flag);
+extern void(__attribute__((thiscall)) * game_basewin_draw_commerce)(void *bw, int flag);
+extern void(__attribute__((thiscall)) * game_basewin_draw_nutrients)(void *bw, int flag);
+extern void(__attribute__((thiscall)) * game_basewin_draw_supported)(void *bw, int flag);
+extern void(__attribute__((thiscall)) * game_basewin_draw_garrison)(void *bw, int flag);

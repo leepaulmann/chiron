@@ -1,0 +1,37 @@
+# The base screen (BaseWin) as it opens, takes clicks and closes, loaded from the game's autosave: the colony pod founds the first base
+# (key B), its base screen (Return) is drawn (on_status, on_redraw and every panel). Clicks on the map of worked squares reach the window's
+# click handlers, a tab button its button handler, clicks on the queue (on the main screen's panel) the sub interface's, and Escape goes to
+# the console, which closes the screen (on_status's hiding). The state of the screen's own numbers (from 0x40af4: the tab, the base, the
+# scrolls, the hover word) and of the base is compared at each snap.
+# The leaders' portraits in the base screen animate on their own slow clock.
+mask 266 625 310 678
+mask 702 624 760 680
+mask 318 98 708 295      # the map of the base screen, whose terrain can come out in two looks
+25 load
+48 click 362 734         # the note's Close
+55 key b                 # found a base where the colony pod stands
+64 key Return            # its base screen
+66 state bw_fields 0x6e811c 0x398
+66 state bw_iface 0x6a803c 8
+66 state base0 0x97d040 0x134
+72 snap open
+74 move 600 420          # the mouse over the energy allocation
+78 snap hover
+80 click 430 175         # a square of the map: a worker goes there
+84 snap tile
+86 rclick 400 220        # a right click on another square
+92 snap tile-right
+94 dblclick 470 200      # a double click on a third
+98 snap tile-double
+100 click 512 308        # the SUPPORT tab
+104 snap tab-support
+106 click 190 605        # the first line of the queue (the main screen's panel): the production picker for it
+110 snap queue-open
+112 click 664 515        # its CANCEL
+116 snap queue-cancel
+118 rclick 900 650       # a right click on the units supported (the main screen's panel)
+122 snap forces-right
+123 poke 0x7ad34c 1       # the info panel's clock held still (its text types itself out on its own clock)
+124 key Escape           # the console takes the key: the screen closes
+130 snap closed
+132 close
