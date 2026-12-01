@@ -1,0 +1,19 @@
+# The base screen's PSYCH tab (draw_psych and psych_row, called from draw_farm in the resource panel's place): the colony pod
+# founds a base, its screen opens and the PSYCH tab is clicked. The faces take one of three looks at random, seeded from the
+# clock, so their half of the panel is masked; the rows' labels are compared.
+mask 130 625 310 715     # the leader's portrait
+mask 702 624 760 680
+mask 314 99 512 325      # the psych rows' faces
+25 load
+48 click 362 734         # the note's Close
+55 key b                 # found a base where the colony pod stands
+64 key Return            # its base screen
+66 state bw_fields 0x6e811c 0x398
+70 click 640 308         # the PSYCH tab
+76 snap psych
+78 click 380 308         # back to the RESOURCE tab
+82 poke 0x7ad34c 1       # the info panel's clock held still
+84 snap resource
+86 key Escape
+92 snap closed
+94 close
