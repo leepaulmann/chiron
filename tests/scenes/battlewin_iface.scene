@@ -1,13 +1,17 @@
 # The battle window's interface handlers (see battlewin.c) with the report up: a button of the interface (which ends the mode and
 # passes the id to the main interface), a group click of group 1 and of another group, the left button going down (the spot list
 # answers, and a square answer of 5 ends the turn: called with a point the list has nothing at, so it must not), and the handlers
-# that do nothing.
+# that do nothing. The report is opened again just before the group click and the button (its timer hands the screen back
+# after five seconds, and a mode already handed back can't be released again). The main interface's sub interface stack
+# (its top and owner words) is part of the state compared.
 mask 495 580 730 680
 25 load
 45 click 362 734
 46 state bw_obj 0x6eeed8 0xa0
 46 state bw_cur 0x7ae818 4
 46 state bw_infc 0x7ae820 0x40
+46 state bw_iface_top 0x7d392c 4
+46 state bw_iface_owner 0x7ae804 4
 47 host status_stack 3 0 1 0
 48 host status_look 0 0
 52 host status_draw 0 1 0 0
@@ -23,10 +27,10 @@ mask 495 580 730 680
 69 snap noops
 71 host bw_down 3 3
 73 snap down-nothing
-75 host bw_group 1 0 0
+74 host status_draw 0 1 0 0
+76 host bw_group 1 0 0
 78 snap group-1
 80 host status_draw 0 1 0 0
-84 snap report-again
-86 host bw_button 0
-89 snap button
-91 close
+82 host bw_button 0
+84 snap button
+88 close
