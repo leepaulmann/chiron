@@ -41,6 +41,106 @@ int main(void) {
     EXPECT(basewin_tab_button_state(9, 3) + basewin_tab_button_state(10, 3) + basewin_tab_button_state(11, 3), 0);
     EXPECT(basewin_tab_button_state(10, -1), 0);
 
+    // The governor's priority buttons (update_gov_buttons, 0x41e560): a human faction's base by its governor word (the priority's bit
+    // and the governor on), an AI's by the faction's weight.
+    EXPECT(basewin_gov_button_on(0, 0x81000000u, 1, 0), 1);
+    EXPECT(basewin_gov_button_on(0, 0x01000000u, 1, 7), 0);
+    EXPECT(basewin_gov_button_on(0, 0x80000000u, 1, 7), 0);
+    EXPECT(basewin_gov_button_on(1, 0x82000000u, 1, 0), 1);
+    EXPECT(basewin_gov_button_on(3, 0x87000000u, 1, 1), 0);
+    EXPECT(basewin_gov_button_on(3, 0x88000000u, 1, 0), 1);
+    EXPECT(basewin_gov_button_on(2, 0, 0, 3), 1);
+    EXPECT(basewin_gov_button_on(2, 0xffffffffu, 0, 0), 0);
+
+    // init's layout (0x41e8d0), worked out from the disassembly for made-up panels.
+    static struct game_basewin bw;
+    const struct ui_rect panel[BW_PANELS] = {{8, 10, 308, 130}, {310, 10, 610, 130}, {620, 10, 820, 130}, {830, 10, 1016, 130}};
+#define RECT(r, l, t, ri, b)                                                                                                     \
+    do {                                                                                                                         \
+        EXPECT((r).left, l);                                                                                                     \
+        EXPECT((r).top, t);                                                                                                      \
+        EXPECT((r).right, ri);                                                                                                   \
+        EXPECT((r).bottom, b);                                                                                                   \
+    } while (0)
+    bw.words_40b18[5] = bw.words_40b18[6] = 9;
+    EXPECT(basewin_layout(&bw, 1, panel, 1000), 490);
+    EXPECT(bw.words_40b18[5] + bw.words_40b18[6], 0);
+    // A wider screen: the energy allocation's frame moved down by its height and 3, the left column's frames after it.
+    RECT(bw.rects[BW_RECT_EXPENSES], 0xa6, 0x104, 0x2bb, 0x15d);
+    RECT(bw.rects[BW_RECT_ENERGY_ALLOC], 0xa6, 0x160, 0x2bb, 0x1b9);
+    RECT(bw.rects[BW_RECT_COMMERCE_LABEL], 30, 214, 160, 381);
+    RECT(bw.rects[BW_RECT_GOVERNOR], 0x1b, 190, 0xa3, 384);
+    RECT(bw.rects[BW_RECT_COMMERCE], 0x1e, 193, 0xa0, 213);
+    RECT(bw.rects[BW_RECT_NUTRIENT_1], 0x1e, 0x39, 0xa0, 184);
+    RECT(bw.rects[BW_RECT_NUTRIENT_2], 0x1e, 0x24, 0xa0, 0x38);
+    RECT(bw.rects[BW_RECT_NUTRIENT_3], 0x1b, 0x21, 0xa3, 187);
+    RECT(bw.rects[BW_RECT_RES_WINDOW], 0xa6, 0x21, 0x230, 0x101);
+    RECT(bw.rects[BW_RECT_FACILITY_1], 0x236, 0x24, 0x2b8, 0x38);
+    RECT(bw.rects[BW_RECT_FACILITY_2], 0x236, 0x39, 0x2b8, 0xfe);
+    RECT(bw.rects[BW_RECT_FACILITY_3], 0x233, 0x21, 0x2bb, 0x101);
+    RECT(bw.button_rect[0], 0x17d, 449, 0x26b, 469);
+    RECT(bw.button_rect[1], 0x83, 449, 0x171, 469);
+    RECT(bw.rect_misc, 0x1b, 387, 0xa3, 443);
+    // Fitted to the panels.
+    RECT(bw.rects[BW_RECT_GARRISON], 830, 14, 1012, 126);
+    RECT(bw.rects[BW_RECT_PRODUCTION], 12, 14, 171, 126);
+    RECT(bw.button_rect[13], 174, 103, 823, 123);
+    RECT(bw.button_rect[12], 174, 81, 823, 101);
+    RECT(bw.rects[BW_RECT_QUEUE_PANEL], 175, 14, 304, 74);
+    RECT(bw.rects[BW_RECT_QUEUE_TITLE], 178, 17, 301, 37);
+    RECT(bw.rects[BW_RECT_QUEUE_LIST], 178, 39, 301, 71);
+    RECT(bw.button_rect[20], 178, 17, 301, 37);
+    RECT(bw.rects[BW_RECT_POP], 624, 72, 758, 126);
+    RECT(bw.rects[BW_RECT_BASE_NAME], 624, 14, 816, 69);
+    RECT(bw.button_rect[16], 765, 75, 813, 123);
+    RECT(bw.rects[BW_RECT_SUPPORT_TAB], 314, 14, 606, 126);
+    RECT(bw.rects[BW_RECT_SUPPORT_1], 317, 17, 603, 37);
+    RECT(bw.rects[BW_RECT_SUPPORT_2], 317, 39, 603, 123);
+    RECT(bw.button_rect[21], 569, 231, 693, 251);
+
+    // A screen 800 wide: the energy allocation's frame is the expenses', the buttons below are at fixed places, and the height is
+    // the room above the interface, at most 0x18e.
+    EXPECT(basewin_layout(&bw, 0, panel, 500), 0x18e);
+    EXPECT(basewin_layout(&bw, 0, panel, 300), 300);
+    RECT(bw.rects[BW_RECT_ENERGY_ALLOC], 0xa6, 0x104, 0x2bb, 0x15d);
+    RECT(bw.rects[BW_RECT_GOVERNOR], 0x1b, 0x92, 0xa3, 0x128);
+    RECT(bw.rects[BW_RECT_COMMERCE_LABEL], 0x1e, 0xaa, 0xa0, 0x125);
+    RECT(bw.button_rect[0], 0x175, 0x162, 0x227, 0x176);
+    RECT(bw.button_rect[1], 0xbf, 0x162, 0x171, 0x176);
+    RECT(bw.rect_misc, 0x1b, 0x12b, 0xa3, 0x15c);
+
+    // The nutrients panel's grid (draw_nutrients, 0x411240).
+    int cols, rows;
+    basewin_box_grid(20, 10, 100, 40, &cols, &rows);  // as many columns as the cost factor
+    EXPECT(cols, 10);
+    EXPECT(rows, 2);
+    basewin_box_grid(30, 10, 100, 4, &cols, &rows);  // doubled until twice the rows fit in the height
+    EXPECT(cols, 20);
+    EXPECT(rows, 2);
+    basewin_box_grid(10, 60, 100, 50, &cols, &rows);  // a factor too wide: the smallest square (4), two more
+    EXPECT(cols, 6);
+    EXPECT(rows, 2);
+    basewin_box_grid(0, 60, 100, 50, &cols, &rows);
+    EXPECT(cols, 2);
+    EXPECT(rows, 0);
+    EXPECT(basewin_growth_turns(0, 5, 0, 7), 1);
+    EXPECT(basewin_growth_turns(10, 5, 0, 7), 3);
+    EXPECT(basewin_growth_turns(10, -3, 7, 9), 4);
+    EXPECT(basewin_growth_turns(10, 0, 0, 9), 9);
+
+    // The citizens' panel (draw_pop, 0x414b40): 5 citizens, 1 specialist, 1 talent, 1 drone, 1 superdrone: the workers 0 to 3 are
+    // a talent, two content (one of them counted among the drones' places), and from the drones' place on, drone then superdrone.
+    EXPECT(basewin_citizen_mood(0, 5, 1, 1, 1, 1), 0);
+    EXPECT(basewin_citizen_mood(1, 5, 1, 1, 1, 1), 1);
+    EXPECT(basewin_citizen_mood(2, 5, 1, 1, 1, 1), 1);
+    EXPECT(basewin_citizen_mood(3, 5, 1, 1, 2, 1), 3);
+    EXPECT(basewin_citizen_mood(2, 5, 1, 1, 2, 0), 2);
+    EXPECT(basewin_citizen_step(1, 200, 48), 48);
+    EXPECT(basewin_citizen_step(4, 200, 48), 48);   // (200 - 48) / 3 = 50, at most the height
+    EXPECT(basewin_citizen_step(9, 200, 48), 19);   // 152 / 8
+    EXPECT(basewin_citizen_step(9, 40, 48), 1);     // no room: 1
+    EXPECT(basewin_citizen_step(3, 100, 0), 1);
+
     if (failures) printf("%d failures\n", failures);
     else printf("ui_basewin: all passed\n");
     return failures != 0;

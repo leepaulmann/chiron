@@ -49,6 +49,18 @@
 // (the destructors, close, the timer callback, UNK5, mouse leave, the Scrolls' handlers, the toggles, the sub interface's double
 // clicks and button handlers). on_status is hooked whole on the strength of its showing half.
 //
+// STATUS (phases 2 and 3). Hooked, each with the plant a snap of tests/scenes/basewin.scene caught: init (a frame's left edge
+// moved by one: the governor's frame drawn a pixel over, and the fields' state), on_nc_hittest (always "caption": the click on a
+// square starts moving the window instead), update_gov_buttons (the governor's button set the other way), draw_nutrients (full and
+// empty boxes swapped), draw_misc (the lines a pixel lower), draw_info (the name's frame a few pixels narrower), draw_garrison (the
+// strip's tile a row off), draw_commerce (the "no commerce" line in the warning colours), draw_facilities (the lines a pixel to the
+// right), draw_queue (the lines' numbers one more), draw_pop (the citizens moved right: the first face is under the scenes' mask,
+// since it is chosen at random) and draw_production (the picture and model a pixel to the right). Written from the disassembly but
+// reached by no scene: init's 800-pixel-wide layout, the commerce lines of trading partners and the progenitor factions' branches,
+// the queue's marked lines, production of a facility. Still the original's (the rest of phase 3): draw_expenses,
+// draw_energy_alloc, draw_farm (pfncDrawCityMap: its map is masked in the scenes, its terrain comes out in two looks),
+// draw_supported, draw_flash, draw_psych, psych_row, draw_support and their helpers.
+//
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): CHIRON_SKIP=basewin gives the functions
 // rebuilt so far back. The object keeps the original's layout (basewin.h), the toolkit is called directly, and what is not
 // rebuilt yet (the drawing, the click handlers, the production picker's life cycle, the map view) is called at the original's
@@ -62,16 +74,25 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
+#include "../engine/base.h"
+#include "../engine/base.h"
+#include "../engine/buffer.h"
+#include "../engine/bufimg.h"
 #include "../engine/bufobj.h"
 #include "../engine/button.h"
 #include "../engine/font.h"
 #include "../engine/game.h"
 #include "../engine/menu.h"
+#include "../engine/score.h"
 #include "../engine/scroll.h"
 #include "../engine/sprite.h"
 #include "../engine/strlist.h"
+#include "../engine/tech.h"
 #include "../engine/text.h"
+#include "../engine/veh.h"
 #include "../engine/win.h"
 
 // ---- Pure helpers ------------------------------------------------------------------------------------------------------------
@@ -89,6 +110,138 @@ int basewin_tab_button_state(int button, int tab) {
     case BW_TAB_BUTTON_2: return tab == 2;
     default: return 0;
     }
+}
+
+int basewin_gov_button_on(int k, uint32_t governor, int human, int32_t ai_weight) {
+    if (!human) return ai_weight != 0;
+    return (governor & (0x1000000u << k)) && (governor & 0x80000000u);
+}
+
+void basewin_box_grid(int total, int factor, int w, int h, int *cols, int *rows) {
+    int c;
+    if (2 * factor < w) {
+        c = factor;
+        while (2 * (total / c) > h) c *= 2;
+    } else {
+        c = 0;
+        if (total > 0) do c++;
+            while (c * c < total);
+        c += 2;
+    }
+    int r = total / c;
+    if (r * c < total) r++;
+    *cols = c, *rows = r;
+}
+
+int basewin_growth_turns(int need, int surplus, int stored, int fallback) {
+    if (need <= 0) return 1;
+    if (surplus > 0) return (surplus + need - 1) / surplus + 1;
+    if (surplus < 0) return (-surplus + stored - 1) / -surplus + 1;
+    return fallback;
+}
+
+static void shrink(struct ui_rect *r, int d) {
+    r->left += d, r->top += d;
+    r->right -= d, r->bottom -= d;
+}
+
+// The panels' frames are constants (an 800-pixel-wide screen also has the two buttons below them at fixed places); a wider screen
+// moves the energy allocation's frame down by its own height and a few frames of the left column with it, and puts the two
+// buttons below that. The rest is fitted to the main interface's panels: the garrison into the fourth, the production, the queue
+// and buttons 12 and 13 into the first, the population and base name and button 16 into the third, the units supported into the
+// second; button 21 sits at the foot of the facilities' list.
+int basewin_layout(struct game_basewin *bw, int wide, const struct ui_rect panel[BW_PANELS], int room) {
+    struct ui_rect *r = bw->rects, *b = bw->button_rect;
+    if (!wide) {
+        b[1] = (struct ui_rect){0xbf, 0x162, 0x171, 0x176};
+        b[0] = (struct ui_rect){0x175, 0x162, 0x227, 0x176};
+    }
+    r[BW_RECT_RES_WINDOW] = (struct ui_rect){0xa6, 0x21, 0x230, 0x101};
+    r[BW_RECT_COMMERCE_LABEL] = (struct ui_rect){0x1e, 0xaa, 0xa0, 0x125};
+    r[BW_RECT_COMMERCE] = (struct ui_rect){0x1e, 0x95, 0xa0, 0xa9};
+    r[BW_RECT_GOVERNOR] = (struct ui_rect){0x1b, 0x92, 0xa3, 0x128};
+    r[BW_RECT_FACILITY_2] = (struct ui_rect){0x236, 0x39, 0x2b8, 0xfe};
+    r[BW_RECT_FACILITY_1] = (struct ui_rect){0x236, 0x24, 0x2b8, 0x38};
+    r[BW_RECT_FACILITY_3] = (struct ui_rect){0x233, 0x21, 0x2bb, 0x101};
+    r[BW_RECT_NUTRIENT_1] = (struct ui_rect){0x1e, 0x39, 0xa0, 0x8c};
+    r[BW_RECT_NUTRIENT_2] = (struct ui_rect){0x1e, 0x24, 0xa0, 0x38};
+    r[BW_RECT_NUTRIENT_3] = (struct ui_rect){0x1b, 0x21, 0xa3, 0x8f};
+    r[BW_RECT_EXPENSES] = (struct ui_rect){0xa6, 0x104, 0x2bb, 0x15d};
+    r[BW_RECT_ENERGY_ALLOC] = r[BW_RECT_EXPENSES];
+    int height;
+    if (!wide) {
+        height = room > 0x18e ? 0x18e : room;
+    } else {
+        struct ui_rect *e = &r[BW_RECT_ENERGY_ALLOC];
+        int half = (e->bottom - e->top) / 2;
+        int step = e->bottom - e->top + 3;
+        e->top += step, e->bottom += step;
+        int half_moved = (e->bottom - e->top) / 2;
+        r[BW_RECT_COMMERCE_LABEL].top += half_moved, r[BW_RECT_COMMERCE_LABEL].bottom += half_moved;
+        r[BW_RECT_GOVERNOR].top += half, r[BW_RECT_GOVERNOR].bottom += half;
+        r[BW_RECT_COMMERCE].top += half, r[BW_RECT_COMMERCE].bottom += half;
+        r[BW_RECT_COMMERCE_LABEL].bottom += half;
+        r[BW_RECT_GOVERNOR].bottom += half;
+        r[BW_RECT_NUTRIENT_1].bottom += half;
+        r[BW_RECT_NUTRIENT_3].bottom += half;
+        int h = e->bottom - e->top;
+        b[0] = (struct ui_rect){0x17d, h + 0x168, 0x26b, h + 0x168 + 0x14};
+        b[1] = (struct ui_rect){0x83, h + 0x168, 0x171, h + 0x168 + 0x14};
+        height = h + 0x191;
+    }
+    const struct ui_rect *gov = &r[BW_RECT_GOVERNOR];
+    bw->rect_misc = (struct ui_rect){gov->left, gov->bottom + 3, gov->right, b[0].top - 6};
+    bw->words_40b18[5] = 0;
+    bw->words_40b18[6] = 0;
+
+    struct ui_rect *garrison = &r[BW_RECT_GARRISON];
+    *garrison = panel[BW_PANEL_D];
+    shrink(garrison, 4);
+    garrison->left -= 4;
+
+    struct ui_rect *prod = &r[BW_RECT_PRODUCTION];
+    *prod = panel[BW_PANEL_A];
+    prod->right = (prod->right - prod->left) * 7 / 12;
+    shrink(prod, 4);
+    b[13] = (struct ui_rect){prod->right + 3, prod->bottom - 3 - 0x14, garrison->left - 7, prod->bottom - 3};
+    b[12] = (struct ui_rect){prod->right + 3, b[13].top - 0x16, garrison->left - 7, prod->bottom - 3 - 0x16};
+    const struct ui_rect *a = &panel[BW_PANEL_A];
+    struct ui_rect *queue = &r[BW_RECT_QUEUE_PANEL];
+    *queue = (struct ui_rect){prod->right + 4, a->top + 4, a->right - 4, b[12].top - 7};
+    struct ui_rect *title = &r[BW_RECT_QUEUE_TITLE], *list = &r[BW_RECT_QUEUE_LIST];
+    *title = *queue;
+    shrink(title, 3);
+    int list_bottom = title->bottom;
+    title->bottom = title->top + 0x14;
+    *list = (struct ui_rect){title->left, title->top, title->right, list_bottom};
+    list->top = title->bottom + 2;
+    b[20] = *title;
+
+    const struct ui_rect *c = &panel[BW_PANEL_C];
+    struct ui_rect *pop = &r[BW_RECT_POP];
+    *pop = *c;
+    shrink(pop, 4);
+    pop->top = c->bottom - 4 - 0x36;
+    pop->right = c->right - 0x3e;
+    struct ui_rect *name = &r[BW_RECT_BASE_NAME];
+    *name = *c;
+    name->bottom = pop->top;
+    shrink(name, 4);
+    name->bottom++;
+    b[16] = (struct ui_rect){pop->right + 7, pop->top + 3, c->right - 7, pop->bottom - 3};
+
+    r[BW_RECT_SUPPORT_TAB] = panel[BW_PANEL_B];
+    shrink(&r[BW_RECT_SUPPORT_TAB], 4);
+    struct ui_rect *s1 = &r[BW_RECT_SUPPORT_1], *s2 = &r[BW_RECT_SUPPORT_2];
+    *s1 = panel[BW_PANEL_B];
+    shrink(s1, 7);
+    *s2 = *s1;
+    s1->bottom = s1->top + 0x14;
+    s2->top = s1->bottom + 2;
+
+    const struct ui_rect *fac = &r[BW_RECT_FACILITY_2];
+    b[21] = (struct ui_rect){fac->left + 3, fac->bottom - 3 - 0x14, fac->right - 3, fac->bottom - 3};
+    return height;
 }
 
 // ---- The object and the game's data it reads ---------------------------------------------------------------------------------
@@ -206,6 +359,293 @@ static void UI_THIS basewin_close(struct game_basewin *bw) { (void)bw; }
 static void UI_CDECL basewin_timer_callback(void) {}
 static void UI_THIS basewin_unk5(struct game_basewin *bw, int a) { (void)bw, (void)a; }
 
+// ---- Setting up ---------------------------------------------------------------------------------------------------------------
+
+enum {
+    MUSIC = 0x6eee68,          // the base screen's music (a Wave): its file (0x682e60) is loaded at init
+    MUSIC_FILE = 0x682e60,
+    MIXER = 0x90d978,
+    IFACE_SUB = 0x7ae7fc,      // the main interface's sub interface: init makes it the base screen's
+    SCREEN_W = 0x9b7b1c, SCREEN_H = 0x9b7b20,
+    IFACE_TOP = 0x7af59c,      // the main interface's height at the foot of the screen
+    PANELS = 0x7af5a0,         // its panels (four rectangles)
+    TEXT_FILE = 0x682830, TEXT_SECTION = 0x682824,  // a section of a text file whose lines init copies into NAMES
+    NAMES = 0x6a7528, NAMES_COUNT = 0x6eee60,       // lines of 0x20 bytes, and how many there are
+    BACKGROUND = 0x7acbb8,     // a Sprite drawn into the Buffer at 0x40ecc
+    MODEL_DISTANCE = 0x66aa40, // a float: how far the model's eye is
+    CONSOLE_PTR = 0x9156b0,    // the console, whose Win (a virtual base) is the window's parent
+    PICTURES_A = 0x682e70, PICTURES_B = 0x682e80,   // the two pictures init cuts the sprites from
+    FRAME_WINDOW = 0x78d690, FRAME_TITLE = 0x78d708, FRAME_BUTTONS = 0x78d5a0,
+    TEXT_COLORS_A = 0x8c6c54, TEXT_COLORS_B = 0x8c6c60,  // three words each: the text colours of buttons
+    LOOK_A = 0x77a754, LOOK_B = 0x77a5c8,  // a button's corner and edge sprites (see look())
+    TIMER_CALLBACK = 0x41af40,
+};
+enum { MODEL_BYTE = 0xa4, MODEL_LIGHT_A = 0x60, MODEL_LIGHT_B = 0x6c, VT_REDRAW = 0xf8, FLAT_FLAG_A14 = 0xa14 };
+
+static char *lab(int offset) { return game_label(offset / 4); }
+// A label put in the game's scratch text, as it is or in capitals.
+static char *label_text(int offset) {
+    game_str_buffer[0] = 0;
+    strcat(game_str_buffer, lab(offset));
+    return game_str_buffer;
+}
+static char *label_upper(int offset) {
+    label_text(offset);
+    (*game_char_upper)(game_str_buffer);
+    return game_str_buffer;
+}
+static void vredraw(void *w) { UI_VCALL(void(UI_THIS *)(void *), w, VT_REDRAW); }
+static struct game_win *console_win(void) {
+    uint8_t *console = game_at(CONSOLE_PTR);
+    return (struct game_win *)(console + ((int32_t *)*(void **)console)[1]);
+}
+
+static void make_button(struct game_flat_button *b, const char *name, int id, const struct ui_rect *r, void *parent) {
+    game_base_button_init(b, name, id, r->left, r->top, r->right - r->left, r->bottom - r->top, parent, 0);
+}
+// The three pictures (up, down, lit) of a picture button.
+static void pictures(struct game_flat_button *b, struct game_sprite *first) {
+    for (int i = 0; i < 3; i++) b->pic[i] = &first[i];
+}
+// The governor's row has corners and a top edge of its own: per state (0x84 apart from `at`), the top-left corner, the top edge
+// (+0x2c) and the top-right corner (+0x58).
+static void look(struct game_flat_button *b, uint32_t at) {
+    for (int i = 0; i < 3; i++) {
+        b->tl[i] = game_at(at + 0x84 * (uint32_t)i);
+        b->top[i] = game_at(at + 0x2c + 0x84 * (uint32_t)i);
+        b->tr[i] = game_at(at + 0x58 + 0x84 * (uint32_t)i);
+    }
+}
+static void text_colors(struct game_flat_button *b, uint32_t at) { memcpy(b->text_color, game_at(at), 12); }
+
+// Three sprites cut from the picture, one below the other `step` apart, from (x, y).
+static void cut3(struct game_sprite *s, struct game_buffer *pic, int x, int y, int step, int w, int h) {
+    for (int i = 0; i < 3; i++) sprite_extract_2(&s[i], pic, *game_flat_fill, x, y + step * i, w, h, NULL);
+}
+static void cut(struct game_sprite *s, struct game_buffer *pic, int x, int y) { sprite_extract_2(s, pic, *game_flat_fill, x, y, 0x14, 0x14, NULL); }
+
+// A button with a name from the labels (in capitals) and, if `bubble`, a help bubble.
+static void named_button(struct game_flat_button *b, int name, int id, struct ui_rect *place, void *parent, int bubble) {
+    make_button(b, label_upper(name), id, place, parent);
+    if (bubble) base_button_set_bubble_text(&b->base, lab(bubble));
+}
+// One of the governor's row: a name, its corners and edge, its text colours, a help bubble.
+static void row_button(struct game_basewin *bw, int i, int name, struct ui_rect r, uint32_t corners, uint32_t colors, int bubble) {
+    struct game_flat_button *b = &bw->button[i];
+    label_upper(name);
+    bw->button_rect[i] = r;
+    make_button(b, game_str_buffer, i, &bw->button_rect[i], bw);
+    look(b, corners);
+    text_colors(b, colors);
+    base_button_set_bubble_text(&b->base, lab(bubble));
+}
+static struct ui_rect sized(int x, int y, const struct game_sprite *s) { return (struct ui_rect){x, y, x + s->full_w, y + s->full_h}; }
+
+// Called once a game is set up or loaded: the music loaded, the screen made the main interface's sub interface, the panels laid out
+// (basewin_layout), the font made and a list of names read, the Buffer at 0x40ecc drawn, the screen's numbers reset, the 3-D
+// model's view set, the timer started, the window made (centred above the main interface) and its frames drawn, the buttons'
+// sprites cut from two pictures, and the 22 buttons and the alien button made (most with a name and a help bubble from the labels,
+// the picture buttons with only a bubble), hidden and drawn with the screen's font. Buttons 14 and 15 are not made here, and 17
+// (a picture button in the resource panel) only on a screen 800 pixels wide.
+static void UI_THIS basewin_init(struct game_basewin *bw) {
+    struct game_buffer pic;
+    buffer_ctor(&pic);
+    bw->hover_tile_id = -1;
+    game_wave_load_flags(game_at(MUSIC), game_at(MUSIC_FILE), 0x10);
+    game_mixer_set_channel(game_at(MIXER), 1, game_at(MUSIC));
+    game_wave_set_volume(game_at(MUSIC), 0x41);
+    game_wave_set_pan(game_at(MUSIC), 0x12c);
+    int wide = word(SCREEN_W) != 800;
+    bw->iface_mode = 3;
+    *(void **)game_at(IFACE_SUB) = &bw->iface_vtable;
+    int height = basewin_layout(bw, wide, game_at(PANELS), word(SCREEN_H) - word(IFACE_TOP));
+
+    font_init(&bw->font, *game_font_face, 0xe, 1);
+    if (!game_text_open(game_at(TEXT_FILE), game_at(TEXT_SECTION))) {
+        game_text_get();
+        *(int32_t *)game_at(NAMES_COUNT) = game_text_item_number();
+        for (int i = 0; i < word(NAMES_COUNT); i++) {
+            game_text_get();
+            strcpy((char *)game_at(NAMES + 0x20 * (uint32_t)i), *game_text_line);
+        }
+        game_text_close();
+    }
+    buffer_init(&bw->buffer_b, 0x64, 0x32, 0, NULL);
+    struct game_sprite *back = game_at(BACKGROUND);
+    sprite_draw_2(back, &bw->buffer_b, back->key, 0, 0, 1, 1);
+    bw->words_40b18[1] = bw->words_40b18[2] = bw->words_40b18[3] = -1;
+    bw->hover = -1;
+    bw->f40b58 = 0xdf;
+    bw->res_tab = 0;
+    bw->f40af4 = 0;
+    bw->f40af8 = 0;
+    bw->words_40b18[10] = 0;
+    spot_init(&bw->spot_b, 0xc8);
+    spot_init(&bw->spot_a, 0xc8);
+
+    game_model_reset(bw->model);
+    bw->model[MODEL_BYTE] = 0;
+    bw->angles[0] = 0;
+    bw->angles[1] = 0;
+    uint32_t bits = 0x3f48f5c3;
+    memcpy(&bw->angles[2], &bits, 4);
+    game_matrix_from_angles(bw->angles, bw->matrix);
+    bw->matrix[6] = -bw->matrix[6];
+    bw->matrix[7] = -bw->matrix[7];
+    bw->matrix[8] = -bw->matrix[8];
+    float distance;
+    memcpy(&distance, game_at(MODEL_DISTANCE), 4);
+    float eye[3] = {bw->matrix[6] * distance, bw->matrix[7] * distance, bw->matrix[8] * distance};
+    game_model_view(bw->model, eye, bw->matrix);
+    game_model_scale(bw->model, 0x3e3851ec);
+    float *light_a = (float *)(bw->model + MODEL_LIGHT_A), *light_b = (float *)(bw->model + MODEL_LIGHT_B);
+    light_b[0] = light_a[0] = 0;
+    light_b[1] = light_a[1] = 0;
+    light_b[2] = light_a[2] = 1.0f;
+    time_init_2(&bw->timer, (void *)(uintptr_t)game_va(TIMER_CALLBACK), NULL, (int)(uintptr_t)bw, 0x32, 5);
+
+    graphic_win_init(&bw->win, (word(SCREEN_W) - 0x2d6) / 2, word(SCREEN_H) - word(IFACE_TOP) - height, 0x2f6, height, NULL,
+                     0x5000000, console_win(), NULL, NULL);
+    graphic_win_fill(&bw->win, 9);
+    const int32_t *full = bw->buf.full;
+    struct ui_rect r = {full[0] + 0x17, full[1], full[2] - 0x37, full[3] + 3};
+    buffer_box_sprite(&bw->buf, &r.left, game_at(FRAME_WINDOW));
+    r = (struct ui_rect){0x1b, 4, 0x2bb, 0x1e};
+    buffer_box_sprite(&bw->buf, &r.left, game_at(FRAME_TITLE));
+    game_union_rect(&r.left, &bw->button_rect[0].left, &bw->button_rect[1].left);
+    shrink(&r, -3);
+    buffer_box_sprite(&bw->buf, &r.left, game_at(FRAME_BUTTONS));
+
+    buffer_load_pcx(&pic, game_at(PICTURES_A), NULL, 0xa, 0xec);
+    cut3(bw->sprite_g, &pic, 0x300, 1, 0x31, 0x30, 0x30);
+    buffer_load_pcx(&pic, game_at(PICTURES_B), NULL, 0xa, 0xec);
+    cut3(&bw->sprite_h[0], &pic, 0xf7, 1, 0x15, 0x14, 0x14);
+    cut3(&bw->sprite_h[3], &pic, 0x10c, 1, 0x15, 0x15, 0x14);
+    cut3(&bw->sprite_h[6], &pic, 0x122, 0x40, 0x24, 0x14, 0x23);
+    cut3(&bw->sprite_h[9], &pic, 0x137, 0x40, 0x24, 0x14, 0x23);
+    cut3(&bw->sprite_h[12], &pic, 0x14c, 1, 0x31, 0x30, 0x30);
+    cut(&bw->sprite_a[0], &pic, 0x18d, 1);
+    cut(&bw->sprite_a[1], &pic, 0x1a2, 1);
+    cut(&bw->sprite_c[0], &pic, 0x18d, 0x16);
+    cut(&bw->sprite_c[1], &pic, 0x1a2, 0x16);
+    cut(&bw->sprite_b[0], &pic, 0x18d, 0x2b);
+    cut(&bw->sprite_b[1], &pic, 0x1a2, 0x2b);
+    cut(&bw->sprite_d, &pic, 0x18d, 0x40);
+    cut(&bw->sprite_e, &pic, 0x1a2, 0x40);
+    cut(&bw->sprite_f, &pic, 0x1b7, 0x40);
+
+    struct game_flat_button *b = bw->button;
+    struct ui_rect *place = bw->button_rect;
+    void *main = main_win();
+    named_button(&b[20], 0x77c, 20, &place[20], main, 0xc30);
+
+    // The arrows at the ends of the base's name (the previous and the next base): pictures and a help bubble.
+    const struct ui_rect *name = &bw->rects[BW_RECT_BASE_NAME];
+    int top = name->top + 3;
+    place[2] = sized(name->left + 3, top, &bw->sprite_h[6]);
+    label_text(0x108);
+    make_button(&b[2], NULL, 2, &place[2], main);
+    pictures(&b[2], &bw->sprite_h[6]);
+    base_button_set_bubble_text(&b[2].base, game_str_buffer);
+    label_text(0x104);
+    int right = name->right - 3;
+    place[3] = (struct ui_rect){right - bw->sprite_h[6].full_w, top, right, place[2].bottom};
+    make_button(&b[3], NULL, 3, &place[3], main);
+    pictures(&b[3], &bw->sprite_h[9]);
+    *(int32_t *)((uint8_t *)&b[3] + FLAT_FLAG_A14) = 1;
+    base_button_set_bubble_text(&b[3].base, game_str_buffer);
+
+    named_button(&b[0], 0x194, 0, &place[0], bw, 0);
+    named_button(&b[1], 0x1f4, 1, &place[1], bw, 0);
+    named_button(&b[12], 0x814, 12, &place[12], main, 0xc28);
+    named_button(&b[13], 0xac, 13, &place[13], main, 0xc2c);
+
+    // The resource panel's tabs.
+    place[10] = (struct ui_rect){0xa9, 0xea, 0x129, 0xfe};
+    named_button(&b[10], 0x4fc, 10, &place[10], bw, 0xc1c);
+    place[9] = (struct ui_rect){0x12b, 0xea, 0x1ab, 0xfe};
+    named_button(&b[9], 0xd4, 9, &place[9], bw, 0xc20);
+    place[11] = (struct ui_rect){0x1ad, 0xea, 0x22d, 0xfe};
+    named_button(&b[11], 0x4f8, 11, &place[11], bw, 0xc24);
+
+    // The governor's row along the top: two priorities, the governor between two zoom pictures, two more priorities.
+    row_button(bw, 4, 0x824, (struct ui_rect){0x1e, 7, 0x8e, 0x1b}, LOOK_A, TEXT_COLORS_A, 0xc08);
+    row_button(bw, 5, 0x828, (struct ui_rect){0x90, 7, 0x100, 0x1b}, LOOK_A, TEXT_COLORS_A, 0xc0c);
+    label_upper(0xa54);
+    place[18] = sized(0x102, 7, &bw->sprite_h[0]);
+    make_button(&b[18], NULL, 18, &place[18], bw);
+    pictures(&b[18], &bw->sprite_h[0]);
+    base_button_set_bubble_text(&b[18].base, game_str_buffer);
+    text_colors(&b[18], TEXT_COLORS_B);
+    row_button(bw, 8, 0x724, (struct ui_rect){0x118, 7, 0x1be, 0x1b}, LOOK_B, TEXT_COLORS_B, 0xc18);
+    label_upper(0xa54);
+    place[19] = sized(0x1c0, 7, &bw->sprite_h[0]);
+    make_button(&b[19], NULL, 19, &place[19], bw);
+    pictures(&b[19], &bw->sprite_h[0]);
+    base_button_set_bubble_text(&b[19].base, game_str_buffer);
+    text_colors(&b[19], TEXT_COLORS_B);
+    row_button(bw, 6, 0x82c, (struct ui_rect){0x1d6, 7, 0x246, 0x1b}, LOOK_A, TEXT_COLORS_A, 0xc10);
+    row_button(bw, 7, 0x830, (struct ui_rect){0x248, 7, 0x2b8, 0x1b}, LOOK_A, TEXT_COLORS_A, 0xc14);
+
+    // Button 16 and the alien factions' button in its place (both with id 16).
+    label_upper(0xa58);
+    make_button(&b[16], NULL, 16, &place[16], main);
+    pictures(&b[16], &bw->sprite_h[12]);
+    base_button_set_bubble_text(&b[16].base, game_str_buffer);
+    label_upper(0xa58);
+    make_button(&bw->alien_button, NULL, 16, &place[16], main);
+    pictures(&bw->alien_button, bw->sprite_g);
+    base_button_set_bubble_text(&bw->alien_button.base, game_str_buffer);
+
+    named_button(&b[21], 0xd38, 21, &place[21], bw, 0xd3c);
+    if (!wide) {
+        label_upper(0xa4c);
+        place[17] = sized(0xa9, 0x107, &bw->sprite_h[3]);
+        make_button(&b[17], NULL, 17, &place[17], bw);
+        pictures(&b[17], &bw->sprite_h[3]);
+        base_button_set_bubble_text(&b[17].base, game_str_buffer);
+    }
+
+    for (int i = 0; i < BW_BUTTONS; i++) {
+        vhide(&b[i]);
+        buffer_set_font(&b[i].base.buf, &bw->font, NULL, NULL, NULL);
+        vredraw(&b[i]);
+        vredraw(&b[i]);
+    }
+    vhide(&bw->alien_button);
+    buffer_set_font(&bw->alien_button.base.buf, &bw->font, NULL, NULL, NULL);
+    vredraw(&bw->alien_button);
+    vredraw(&bw->alien_button);
+    buffer_dtor(&pic);
+}
+
+// The window's frame: a click left of 0x17, or within 0x37 of the right side, is on its caption; elsewhere Win's own hit test answers.
+static int UI_THIS basewin_on_nc_hittest(struct game_basewin *bw, int x, int y) {
+    if (x < 0x17 || x > bw->buf.width - 0x37) return 2;
+    return win_on_nc_hittest(&bw->win, x, y);
+}
+
+// The governor's buttons set from the current base: the governor's from its governor word's top bit, the four priorities' as
+// basewin_gov_button_on says. A priority button switched off whose group changed it is drawn again.
+static void UI_THIS basewin_update_gov_buttons(struct game_basewin *bw) {
+    int faction = (*game_current_base)->faction;
+    button_set(&bw->button[BW_BUTTON_GOVERNOR].base, (int)((*game_current_base)->governor >> 31));
+    uint8_t bit = (uint8_t)(1u << faction);
+    const int32_t *weights = &game_factions[faction].ai_growth;
+    for (int k = 0; k < 4; k++) {
+        struct game_button *b = &bw->button[BW_BUTTON_GOV_FIRST + k].base;
+        if (basewin_gov_button_on(k, (*game_current_base)->governor, (*game_human_factions & bit) != 0, weights[k])) {
+            button_set(b, 1);
+        } else {
+            button_set(b, 0);
+            if (b->changed) {
+                b->changed = 0;
+                vredraw(b);
+            }
+        }
+    }
+}
+
 // ---- Showing and hiding ------------------------------------------------------------------------------------------------------
 
 // Show and hide take the screen's interface mode, which brings the sub interface's on_status.
@@ -259,28 +699,1012 @@ static void UI_THIS basewin_on_status(void *iface, int shown) {
 
 // ---- Drawing -----------------------------------------------------------------------------------------------------------------
 
+// The panels rebuilt so far (below).
+static void UI_THIS basewin_draw_production(struct game_basewin *bw, int flag);
+static void UI_THIS basewin_draw_queue(struct game_basewin *bw, int flag);
+static void UI_THIS basewin_draw_info(struct game_basewin *bw, int flag);
+static void UI_THIS basewin_draw_misc(struct game_basewin *bw, int flag);
+static void UI_THIS basewin_draw_pop(struct game_basewin *bw, int flag);
+static void UI_THIS basewin_draw_facilities(struct game_basewin *bw, int flag);
+static void UI_THIS basewin_draw_commerce(struct game_basewin *bw, int flag);
+static void UI_THIS basewin_draw_nutrients(struct game_basewin *bw, int flag);
+static void UI_THIS basewin_draw_garrison(struct game_basewin *bw, int flag);
+
 // While the base screen is the interface's mode: the main window's background put back, the governor's buttons brought up to date,
 // the resource panel's three tab buttons set for the tab shown, every panel drawn, and the window and the main window put on screen.
 static void UI_THIS basewin_on_redraw(struct game_basewin *bw) {
     if (((int32_t *)game_at(MODE_TABLE))[word(MODE_INDEX)] != MODE_BASE) return;
     game_main_interface_restore_back(main_win(), 1);
-    game_basewin_update_gov_buttons(bw);
+    basewin_update_gov_buttons(bw);
     static const int tabs[] = {BW_TAB_BUTTON_0, BW_TAB_BUTTON_1, BW_TAB_BUTTON_2};
     for (int i = 0; i < 3; i++) button_set(&bw->button[tabs[i]].base, basewin_tab_button_state(tabs[i], bw->res_tab));
-    game_basewin_draw_production(bw, 0);
+    basewin_draw_production(bw, 0);
     game_basewin_draw_expenses(bw, 0);
-    game_basewin_draw_queue(bw, 0);
-    game_basewin_draw_info(bw, 0);
-    game_basewin_draw_misc(bw, 0);
+    basewin_draw_queue(bw, 0);
+    basewin_draw_info(bw, 0);
+    basewin_draw_misc(bw, 0);
     game_basewin_draw_farm(bw, 0);
-    game_basewin_draw_pop(bw, 0);
-    game_basewin_draw_facilities(bw, 0);
-    game_basewin_draw_commerce(bw, 0);
-    game_basewin_draw_nutrients(bw, 0);
+    basewin_draw_pop(bw, 0);
+    basewin_draw_facilities(bw, 0);
+    basewin_draw_commerce(bw, 0);
+    basewin_draw_nutrients(bw, 0);
     game_basewin_draw_supported(bw, 0);
-    game_basewin_draw_garrison(bw, 0);
+    basewin_draw_garrison(bw, 0);
     graphic_win_soft_update_2(&bw->win);
     graphic_win_soft_update_2(main_win());
+}
+
+enum {
+    FRAME_PANEL = 0x78d5a0,    // the frame round a panel
+    FRAME_HEADING = 0x78d618,  // the frame of a panel's heading
+    FRAME_INNER = 0x78d528,    // the frame of a panel's inside
+    COLORS_HEADING = 0x8c6ca4, // two words each: text colours
+    COLORS_NUTRIENTS = 0x8c6cfc,
+    STR_SPACE = 0x682e94, STR_SPACE_2 = 0x682820,  // short strings put between the words of a line
+    STR_OPEN = 0x682b20, STR_CLOSE = 0x682b24, STR_STARVING = 0x682b28,
+};
+enum { L_NUTRIENTS = 0x820, L_GROWTH = 0x2f, L_STARVATION = 0x33, L_STAGNANT = 0x32, L_TURN = 0x30, L_TURNS = 0x31 };
+enum { COLOR_BOX_FULL = 0x95, COLOR_BOX_EMPTY = 0x98, COLOR_MARK_LOSS = 0x6c, COLOR_MARK_GAIN = 0x95 };
+
+static int font_line_height(const struct font *f) { return f->first < 0 ? f->ascent : f->first + f->height; }
+static const char *str_at(uint32_t addr) { return game_at(addr); }
+static void cat(const char *s) { strcat(game_str_buffer, s); }
+static void cat_label_index(int i) { cat(game_label(i)); }
+// A panel finished: put on screen now (flag 1) or when the window is next brought up to date.
+static void win_done(struct game_win *w, int flag, struct ui_rect *r) {
+    if (flag) graphic_win_update_2(w, &r->left, 0);
+    else graphic_win_soft_update_3(w, &r->left);
+}
+static void panel_done(struct game_basewin *bw, int flag, struct ui_rect *r) { win_done(&bw->win, flag, r); }
+static struct game_buffer *main_buffer(void) { return &((struct game_button *)main_win())->buf; }
+
+enum {
+    COLORS_LABEL = 0x8c6cfc, COLORS_VALUE = 0x8c6d04,  // two words each
+    COLORS_CLEAN = 0x8c6ce4, COLORS_POLLUTED = 0x8c6cec,
+};
+enum { L_MISC_DATE = 0xb68, L_MISC_CREDITS = 0x90, L_MISC_ECO = 0xef8 };
+static void colors_at(struct game_buffer *b, uint32_t at) {
+    const int32_t *c = game_at(at);
+    buffer_set_text_color(b, c[0], c[1], 1, 1);
+}
+static int write_left(struct game_buffer *b, int x, int y) {
+    return buffer_write_l_3(b, game_str_buffer, x, y, (int)strlen(game_str_buffer));
+}
+
+// The panel below the governor's frame: three lines, centred in its height, of a label and a value: the date, the faction's energy
+// credits less what it owes for hurrying, and the base's ecological damage (green when none). The clip is left on the panel.
+static void UI_THIS basewin_draw_misc(struct game_basewin *bw, int flag) {
+    struct game_buffer *buf = &bw->buf;
+    struct ui_rect r = bw->rect_misc;
+    buffer_set_clip(buf, &r.left);
+    buffer_box_sprite(buf, &r.left, game_at(FRAME_PANEL));
+    shrink(&r, 3);
+    buffer_box_sprite(buf, &r.left, game_at(FRAME_INNER));
+    shrink(&r, 3);
+    struct font *f = game_find_font(0xc, 0);
+    buffer_set_font(buf, f, NULL, NULL, NULL);
+    int y = (r.bottom - 3 * font_line_height(f) - r.top) / 2 + r.top;
+    colors_at(buf, COLORS_LABEL);
+    label_text(L_MISC_DATE);
+    int x = write_left(buf, r.left, y);
+    colors_at(buf, COLORS_VALUE);
+    game_str_buffer[0] = 0;
+    cat(str_at(STR_SPACE_2));
+    say_year(game_str_buffer);
+    write_left(buf, x, y);
+
+    y += font_line_height(f);
+    int faction = (*game_current_base)->faction;
+    label_text(L_MISC_CREDITS);
+    cat(str_at(STR_SPACE));
+    colors_at(buf, COLORS_LABEL);
+    x = write_left(buf, r.left, y);
+    char number[16];
+    snprintf(number, sizeof number, "%d", game_factions[faction].energy_credits - game_factions[faction].hurry_cost_total);
+    game_str_buffer[0] = 0;
+    cat(number);
+    colors_at(buf, COLORS_VALUE);
+    write_left(buf, x, y);
+
+    y += font_line_height(f);
+    label_text(L_MISC_ECO);
+    cat(str_at(STR_SPACE));
+    cat(str_at(STR_SPACE_2));
+    snprintf(number, sizeof number, "%d", (*game_current_base)->eco_damage);
+    cat(number);
+    colors_at(buf, (*game_current_base)->eco_damage == 0 ? COLORS_CLEAN : COLORS_POLLUTED);
+    write_left(buf, r.left, y);
+    panel_done(bw, flag, &bw->rect_misc);
+}
+
+enum {
+    STACK_TILE = 0x78d6b0,     // the Buffer (a pointer here) the garrison's strip is tiled with
+    ICON_SCALE = 0x691e6c, ICON_SCALE_DIV = 0x691e70,  // the icons' scale, a numerator and a denominator
+    STRIP_AREA_LEFT = 0x7af2e4, STRIP_AREA_RIGHT = 0x7af2ec,  // the wider area the strip spreads over when its units don't fit
+    STRIP_ARROW_A = 0x7b5080, STRIP_ARROW_B = 0x7b5bcc, STRIP_ARROW_C = 0x7b6718,  // the main interface's three arrow windows
+    COLORS_GARRISON = 0x8c6d1c,
+    STR_NUMBER_OPEN = 0x682e9c, STR_NUMBER_CLOSE = 0x682e98,
+    DEBUG_IDS = 0x1040,        // the game's state bits that add the units' numbers to their names
+};
+enum { SPOT_GARRISON = 6, VT_WIN_SHOW = 0x4, VT_WIN_HIDE = 0x8 };
+static int icon_width(void) { return word(ICON_SCALE) > 0 ? word(ICON_SCALE) * 100 / word(ICON_SCALE_DIV) : 0x38; }
+
+// The units in the base on the main screen's panel: the strip tiled and framed, then from the first unit of the base square's stack,
+// as many as fit in a row, each unit's picture (its shadow, then itself) with its prototype's name below, and a hit rectangle of
+// kind 6 in the window's first Spot list. When more units are there than fit, the strip is spread over a wider area and two of the
+// main interface's arrow windows are shown (the first is hidden in any case, as soon as the square has a unit).
+static void UI_THIS basewin_draw_garrison(struct game_basewin *bw, int flag) {
+    struct font font;
+    font_ctor(&font);
+    struct game_buffer *mb = main_buffer();
+    struct ui_rect *place = &bw->rects[BW_RECT_GARRISON];
+    struct ui_rect clip_to = *place, saved;
+    memcpy(&saved, mb->clip, sizeof saved);
+    buffer_set_clip(mb, &clip_to.left);
+    font_init(&font, *game_font_face, 0xc, 0);
+    int lh = font_line_height(&font);
+    struct ui_rect r = *place;
+    buffer_tile(mb, *(struct game_buffer **)game_at(STACK_TILE), r.left, r.top, r.left, r.top, r.right - r.left, r.bottom - r.top);
+    buffer_box_sprite(mb, &r.left, game_at(FRAME_PANEL));
+    shrink(&r, 3);
+    spot_kill_type(&bw->spot_a, SPOT_GARRISON);
+    int unit_w = icon_width();
+    int veh = veh_at((*game_current_base)->x, (*game_current_base)->y);
+    int per_row = 0;
+    if (veh >= 0) {
+        int count = 0, u = veh;
+        while (game_vehs[u].prev_in_stack >= 0) u = game_vehs[u].prev_in_stack;
+        for (; u >= 0; u = game_vehs[u].next_in_stack) count++;
+        per_row = (r.right - r.left) / (unit_w + 5);
+        UI_VCALL(void(UI_THIS *)(void *), game_at(STRIP_ARROW_A), VT_WIN_HIDE);
+        if (count <= per_row) {
+            UI_VCALL(void(UI_THIS *)(void *), game_at(STRIP_ARROW_B), VT_WIN_HIDE);
+            UI_VCALL(void(UI_THIS *)(void *), game_at(STRIP_ARROW_C), VT_WIN_HIDE);
+        } else {
+            r.left = word(STRIP_AREA_LEFT) + 1;
+            r.right = word(STRIP_AREA_RIGHT) - 1;
+            unit_w = (r.right - r.left) / per_row - 5;
+            UI_VCALL(void(UI_THIS *)(void *, int), game_at(STRIP_ARROW_B), VT_WIN_SHOW, 0);
+            UI_VCALL(void(UI_THIS *)(void *, int), game_at(STRIP_ARROW_C), VT_WIN_SHOW, 0);
+        }
+    }
+    int x = r.left, y = r.top;
+    if (veh >= 0) {
+        while (game_vehs[veh].prev_in_stack >= 0) veh = game_vehs[veh].prev_in_stack;
+        for (int i = 0; veh >= 0 && i < per_row; i++) {
+            buffer_set_clip_2(mb, x, y, unit_w, r.bottom - r.top);
+            game_veh_draw(mb, veh, x, y, -7, 0x48, 0);
+            game_veh_draw(mb, veh, x, y, 0, 0x1800, 0);
+            game_str_buffer[0] = 0;
+            game_say_stats_3(game_str_buffer, game_vehs[veh].proto);
+            if ((*game_state & DEBUG_IDS) == DEBUG_IDS) {
+                char number[16];
+                snprintf(number, sizeof number, "%d", veh);
+                cat(str_at(STR_SPACE_2));
+                cat(str_at(STR_NUMBER_OPEN));
+                cat(number);
+                cat(str_at(STR_NUMBER_CLOSE));
+            }
+            buffer_set_font(mb, &font, NULL, NULL, NULL);
+            colors_at(mb, COLORS_GARRISON);
+            buffer_write_cent_l_5(mb, game_str_buffer, x, r.bottom - lh + 6, icon_width(), (int)strlen(game_str_buffer));
+            int next_x = x + unit_w + 5;
+            r.left = x, r.right = next_x;
+            spot_add(&bw->spot_a, veh, SPOT_GARRISON, x, y, next_x - x, r.bottom - y);
+            r.top = y;
+            x = next_x;
+            veh = game_vehs[veh].next_in_stack;
+        }
+    }
+    buffer_set_clip(mb, mb->full);
+    win_done(main_win(), flag, place);
+    buffer_set_clip(mb, &saved.left);
+    font_dtor(&font);
+}
+
+enum {
+    COLORS_WARNING = 0x8c6d14,
+    FACTION_TEXT_COLORS = 0x68fa30,  // a word per faction: its text colour
+    STR_ALIEN_OPEN = 0x682b0c, STR_TRADE_OPEN = 0x682b10, STR_GAP = 0x682b14, STR_PAREN_OPEN = 0x682b18, STR_PAREN_CLOSE = 0x682b1c,
+};
+enum {
+    L_COMMERCE = 0x4e4, L_COMMERCE_ALIEN = 0x114c, L_SANCTIONS = 0x1194, L_ENERGY = 0x90, L_PACT = 0xa14, L_TREATY = 0xa10,
+    L_POTENTIAL = 0xa20, L_SANCTIONS_TURNS = 0x708, L_NO_COMMERCE = 0x64,
+};
+enum { RULE_ALIEN_FLAG = 0x80, SECRET_PROJECTS = 64, FACILITY_COUNT_ALIEN = 0x46 };
+
+// The commerce panel (headed by the governor's frame's place): for a human-like faction, a line pair for each faction it has a pact
+// or treaty with that trades with this base (neither alien): the partner's noun in its colour with the energy this base gets from
+// it, and below, the kind of agreement and, when the base could get more, what (or, under sanctions, the turns they have left);
+// a progenitor faction's base shows its energy from its facilities and projects instead. With nothing to show, "no commerce".
+static void UI_THIS basewin_draw_commerce(struct game_basewin *bw, int flag) {
+    struct font font;
+    font_ctor(&font);
+    int index = -1;  // the original leaves it unset when the current base isn't in the table (it always is)
+    for (int i = 0; i < *game_base_count; i++)
+        if (&game_bases[i] == *game_current_base) index = i;
+    struct game_buffer *buf = &bw->buf;
+    struct ui_rect clip_to = bw->rects[BW_RECT_GOVERNOR], saved;
+    memcpy(&saved, buf->clip, sizeof saved);
+    buffer_set_clip(buf, &clip_to.left);
+    buffer_box_sprite(buf, &bw->rects[BW_RECT_GOVERNOR].left, game_at(FRAME_PANEL));
+    font_init(&font, *game_font_face, 0xa, 1);
+    struct ui_rect r = bw->rects[BW_RECT_COMMERCE];
+    buffer_box_sprite(buf, &r.left, game_at(FRAME_HEADING));
+    shrink(&r, 3);
+    buffer_set_font(buf, &bw->font, NULL, NULL, NULL);
+    colors_at(buf, COLORS_HEADING);
+    game_str_buffer[0] = 0;
+    if (game_faction_defs[game_bases[bw->base_id].faction].rule_flags & RULE_ALIEN_FLAG) {
+        cat(lab(L_COMMERCE_ALIEN));
+    } else {
+        cat(lab(L_COMMERCE));
+        (*game_char_upper)(game_str_buffer);
+    }
+    buffer_write_cent_l_7(buf, game_str_buffer, &r.left, (int)strlen(game_str_buffer));
+    buffer_set_font(buf, &font, NULL, NULL, NULL);
+    colors_at(buf, COLORS_LABEL);
+    r = bw->rects[BW_RECT_COMMERCE_LABEL];
+    buffer_box_sprite(buf, &r.left, game_at(FRAME_INNER));
+    shrink(&r, 3);
+    int faction = (*game_current_base)->faction;
+    int row_h = (r.bottom - r.top) / 6;
+    int any = 0;
+    char number[16];
+    struct faction_data *mine = &game_factions[faction];
+    if (game_faction_defs[faction].rule_flags & RULE_ALIEN_FLAG) {
+        buffer_set_font(buf, &bw->font, NULL, NULL, NULL);
+        int n = 0;
+        for (int i = 0; i < FACILITY_COUNT_ALIEN; i++)
+            if ((*game_current_base)->facilities_built[i >> 3] & (1 << (i & 7))) n++;
+        for (int i = 0; i < SECRET_PROJECTS; i++)
+            if (game_secret_projects[i] == index) n += 5;
+        n /= 2;
+        if (mine->sanction_turns == 0) {
+            if (n == 0) goto none;
+            game_str_buffer[0] = 0;
+            buffer_set_text_color(buf, 0xff, -1, 1, 1);
+            cat(str_at(STR_ALIEN_OPEN));
+            snprintf(number, sizeof number, "%d", n);
+            cat(number);
+            cat(str_at(STR_SPACE_2));
+            cat(lab(L_ENERGY));
+            (*game_char_upper)(game_str_buffer);
+            buffer_write_cent_l_7(buf, game_str_buffer, &r.left, (int)strlen(game_str_buffer));
+            buffer_set_font(buf, &font, NULL, NULL, NULL);
+        } else {
+            buffer_set_font(buf, &bw->font, NULL, NULL, NULL);
+            label_text(L_SANCTIONS);
+            colors_at(buf, COLORS_WARNING);
+            buffer_write_cent_l_7(buf, game_str_buffer, &r.left, (int)strlen(game_str_buffer));
+            buffer_set_font(buf, &font, NULL, NULL, NULL);
+        }
+        goto done;
+    }
+    int y = r.top;
+    for (int j = 1; j < FACTION_COUNT; j++) {
+        if (j == faction || !(mine->diplo_status[j] & 3)) continue;
+        if (!game_base_commerce_import[j] && !game_base_commerce_export[j]) continue;
+        const struct faction_def *def = &game_faction_defs[j];
+        if (def->rule_flags & RULE_ALIEN_FLAG) continue;
+        any = 1;
+        game_str_buffer[0] = 0;
+        *game_parse_gender = def->noun_gender;
+        *game_parse_plural = def->noun_plural;
+        cat(def->noun);
+        int color = word(FACTION_TEXT_COLORS + 4 * (uint32_t)j);
+        buffer_set_text_color(buf, color, -1, 1, 1);
+        (*game_char_upper)(game_str_buffer);
+        int open = mine->sanction_turns == 0 && game_factions[j].sanction_turns == 0;
+        if (open) {
+            cat(str_at(STR_SPACE));
+            cat(str_at(STR_TRADE_OPEN));
+            snprintf(number, sizeof number, "%d", game_base_commerce_import[j]);
+            cat(number);
+        }
+        write_left(buf, r.left, y);
+        game_str_buffer[0] = 0;
+        int y2 = font.height + y + 1, x2 = r.left + 5;
+        if (mine->sanction_turns == 0 && game_factions[j].sanction_turns == 0) {
+            cat(lab(game_factions[(*game_current_base)->faction].diplo_status[j] & 1 ? L_PACT : L_TREATY));
+            x2 = write_left(buf, x2, y2);
+            if (game_base_commerce_export[j] != game_base_commerce_import[j]) {
+                buffer_set_text_color(buf, color, -1, 1, 1);
+                game_str_buffer[0] = 0;
+                cat(str_at(STR_SPACE_2));
+                cat(str_at(STR_GAP));
+                cat(lab(L_POTENTIAL));
+                cat(str_at(STR_SPACE_2));
+                cat(str_at(STR_PAREN_OPEN));
+                snprintf(number, sizeof number, "%d", game_base_commerce_export[j]);
+                cat(number);
+                cat(str_at(STR_PAREN_CLOSE));
+                write_left(buf, x2, y2);
+            }
+        } else {
+            colors_at(buf, COLORS_WARNING);
+            cat(lab(L_SANCTIONS_TURNS));
+            cat(str_at(STR_SPACE_2));
+            cat(str_at(STR_NUMBER_OPEN));
+            int turns = game_factions[j].sanction_turns;
+            if (mine->sanction_turns > turns) turns = mine->sanction_turns;
+            snprintf(number, sizeof number, "%d", turns);
+            cat(number);
+            cat(str_at(STR_NUMBER_CLOSE));
+            (*game_char_upper)(game_str_buffer);
+            write_left(buf, x2, y2);
+        }
+        y += row_h;
+    }
+    if (any) goto done;
+none:
+    buffer_set_font(buf, &bw->font, NULL, NULL, NULL);
+    colors_at(buf, COLORS_LABEL);
+    label_text(L_NO_COMMERCE);
+    buffer_write_cent_l_7(buf, game_str_buffer, &bw->rects[BW_RECT_COMMERCE_LABEL].left, (int)strlen(game_str_buffer));
+done:
+    panel_done(bw, flag, &bw->rects[BW_RECT_GOVERNOR]);
+    buffer_set_clip(buf, &saved.left);
+    font_dtor(&font);
+}
+
+enum {
+    COLORS_FACILITY = 0x8c6d44, COLORS_REDUNDANT = 0x8c6d4c,
+    STR_REDUNDANT_MARK = 0x682b08,
+};
+enum { L_FACILITIES = 0x110, L_HQ_NOTE = 0x3a0, SPOT_FACILITY = 2, FAC_COUNT = 0x46, FAC_LISTED = 0x41 };
+enum { FAC_TOTAL = FAC_COUNT + SECRET_PROJECTS, FAC_NOTED = 8, BASE_STATE_NOTE = 0x400 };
+
+// Whether the facilities' list shows facility (or secret project, from 0x46) `id` for the current base: a facility it has (for
+// the first 0x41) or one made redundant for its faction; a project it holds.
+static int facility_listed(int id) {
+    if (id >= FAC_COUNT) return game_secret_projects[id - FAC_COUNT] == *game_current_base_id;
+    if (id < FAC_LISTED && game_has_facility(&game_bases[*game_current_base_id], id)) return 1;
+    return redundant(id, (*game_current_base)->faction) != 0;
+}
+
+// The facilities' list: its frame and heading, then a line for each facility the base has (the Pressure Dome, 26, first, in the
+// place of facility 0), each redundant one (marked, and in their own colours) and each secret project it holds, from the list's
+// first line (facility_scroll) as many as fit, each cut back word by word to the width and given a hit rectangle of kind 2 in
+// the window's second Spot list. When there are as many as fit or more, the first Scroll is set up beside it; otherwise closed.
+static void UI_THIS basewin_draw_facilities(struct game_basewin *bw, int flag) {
+    struct font font;
+    font_ctor(&font);
+    struct game_buffer *buf = &bw->buf;
+    struct ui_rect clip_to = bw->rects[BW_RECT_FACILITY_3], saved;
+    memcpy(&saved, buf->clip, sizeof saved);
+    buffer_set_clip(buf, &clip_to.left);
+    spot_kill_type(&bw->spot_b, SPOT_FACILITY);
+    font_init(&font, *game_font_face, word(SCREEN_W) != 800 ? 0xc : 0xa, 0);
+    buffer_box_sprite(buf, &bw->rects[BW_RECT_FACILITY_3].left, game_at(FRAME_PANEL));
+    game_str_buffer[0] = 0;
+    struct ui_rect r = bw->rects[BW_RECT_FACILITY_1];
+    buffer_box_sprite(buf, &r.left, game_at(FRAME_HEADING));
+    shrink(&r, 3);
+    buffer_set_font(buf, &bw->font, NULL, NULL, NULL);
+    cat(lab(L_FACILITIES));
+    colors_at(buf, COLORS_HEADING);
+    (*game_char_upper)(game_str_buffer);
+    buffer_write_cent_l_7(buf, game_str_buffer, &r.left, (int)strlen(game_str_buffer));
+    buffer_set_font(buf, &font, NULL, NULL, NULL);
+    colors_at(buf, COLORS_LABEL);
+    r = bw->rects[BW_RECT_FACILITY_2];
+    if (win_is_visible(&bw->button[21].base.win)) r.bottom = bw->button_rect[21].top;
+    buffer_box_sprite(buf, &r.left, game_at(FRAME_INNER));
+    shrink(&r, 3);
+    int lh = font_line_height(&font);
+    int visible = (r.bottom - r.top) / lh;
+    if (font_line_height(&font) * visible + font.height <= r.bottom - r.top) visible++;
+    int count = 0;
+    for (int i = 0; i < FAC_TOTAL; i++)
+        if (facility_listed(i)) count++;
+    struct game_scroll *bar = scroll(bw, 0);
+    if (count >= visible) {
+        struct ui_rect place = {r.right - 12, r.top, r.right, r.bottom};
+        game_scroll_look_basewin();
+        game_scroll_init_rect(bar, &place.left, bw, 1, 0);
+        scroll_set_range(bar, 0, count - 1);
+        scroll_set_pos(bar, bw->facility_scroll);
+        bar->paging = visible - 1;
+        vshow(bar, 0);
+        game_scroll_look_default();
+    } else {
+        scroll_close(bar);
+    }
+    int y = r.top, row = -1;
+    for (int i = 0; i < FAC_TOTAL; i++) {
+        int id = i == 0 ? FAC_PRESSURE_DOME : i == FAC_PRESSURE_DOME ? 0 : i;
+        if (!facility_listed(id)) continue;
+        if (++row < bw->facility_scroll || row >= bw->facility_scroll + visible) continue;
+        game_str_buffer[0] = 0;
+        if (redundant(id, (*game_current_base)->faction)) {
+            if (id < FAC_LISTED && game_has_facility(&game_bases[*game_current_base_id], id)) cat(str_at(STR_REDUNDANT_MARK));
+            colors_at(buf, COLORS_REDUNDANT);
+        } else {
+            colors_at(buf, COLORS_FACILITY);
+        }
+        cat(game_strings_get(game_strings, game_facilities[id].name));
+        if (id == FAC_NOTED && ((*game_current_base)->state & BASE_STATE_NOTE)) {
+            cat(str_at(STR_SPACE_2));
+            cat(str_at(STR_NUMBER_OPEN));
+            cat(lab(L_HQ_NOTE));
+            cat(str_at(STR_NUMBER_CLOSE));
+        }
+        int w = r.right - r.left;
+        while (font_width(&font, game_str_buffer) > w && strlen(game_str_buffer) != 0) {
+            char *space = strrchr(game_str_buffer, ' ');
+            if (space) *space = 0;
+            else game_str_buffer[strlen(game_str_buffer) - 1] = 0;
+        }
+        buffer_write_l_3(buf, game_str_buffer, r.left + 1, y, (int)strlen(game_str_buffer));
+        spot_add(&bw->spot_b, id, SPOT_FACILITY, r.left, y, r.right - r.left, lh);
+        y += lh;
+    }
+    panel_done(bw, flag, &bw->rects[BW_RECT_FACILITY_3]);
+    buffer_set_clip(buf, &saved.left);
+    font_dtor(&font);
+}
+
+enum {
+    QUEUE_TILE_A = 0x78d9d0, QUEUE_TILE_B = 0x78d980,  // Buffers (pointers here) the marked lines are tiled with
+    COLORS_QUEUE_ITEM = 0x8c6d7c, COLORS_QUEUE_EMPTY = 0x8c6d84,
+    STR_QUEUE_DOT = 0x682bac, STR_ARTICLE = 0x682bb0, STR_ELLIPSIS_MEASURE = 0x682bb8, STR_ELLIPSIS = 0x682bbc,
+    LANGUAGE = 0x9bc054,       // nonzero: not English (the article isn't dropped from names)
+};
+enum { L_QUEUE = 0x77c, L_QUEUE_EMPTY = 0x730, SPOT_QUEUE = 8, QUEUE_LINES = 8, COLOR_QUEUE_MARKED = 0x41 };
+
+// The production queue on the main screen's panel (unless `flag` and the window isn't shown): its frame and heading, then lines
+// 1 to 8, each a hit rectangle of kind 8 (id line + 2) in the window's first Spot list: the line's number and the item queued (a
+// prototype's name, without a leading "The " in English, or a facility's), or "empty" past the queue's end. The lines marked in
+// words_40b18[5] and [6] are tiled and written in their own colour. A line too wide is written in the smaller font, and if still
+// too wide, cut and ended with an ellipsis. Both fonts have their first set to 4 by hand after they are made.
+static void UI_THIS basewin_draw_queue(struct game_basewin *bw, int flag) {
+    struct font font, small;
+    font_ctor(&font);
+    font_ctor(&small);
+    if (flag && !win_is_visible(&bw->win)) goto out;
+    struct game_buffer *mb = main_buffer();
+    struct ui_rect clip_to = bw->rects[BW_RECT_QUEUE_PANEL], saved;
+    memcpy(&saved, mb->clip, sizeof saved);
+    buffer_set_clip(mb, &clip_to.left);
+    buffer_box_sprite(mb, &bw->rects[BW_RECT_QUEUE_PANEL].left, game_at(FRAME_PANEL));
+    int narrow = word(SCREEN_W) == 800;
+    font_init(&font, *game_font_face, narrow ? 0xa : 0xc, 0);
+    font.first = 4;
+    font_init(&small, *game_font_face, narrow ? 8 : 0xa, 0);
+    small.first = 4;
+    spot_kill_type(&bw->spot_a, SPOT_QUEUE);
+    struct ui_rect r = bw->rects[BW_RECT_QUEUE_TITLE];
+    buffer_box_sprite(mb, &r.left, game_at(FRAME_HEADING));
+    shrink(&r, 3);
+    buffer_set_font(mb, &bw->font, NULL, NULL, NULL);
+    colors_at(mb, COLORS_HEADING);
+    label_upper(L_QUEUE);
+    buffer_write_cent_l_7(mb, game_str_buffer, &r.left, (int)strlen(game_str_buffer));
+    buffer_set_font(mb, &font, NULL, NULL, NULL);
+    struct ui_rect *list = &bw->rects[BW_RECT_QUEUE_LIST];
+    r = *list;
+    buffer_box_sprite(mb, &r.left, game_at(FRAME_INNER));
+    int dy = narrow ? 5 : 2;
+    r.left += 5, r.right -= 5;
+    r.top += dy, r.bottom -= dy;
+    buffer_set_font(mb, &font, NULL, NULL, NULL);
+    int y = r.top;
+    for (int i = 1; i <= QUEUE_LINES; i++) {
+        int x = r.left;
+        buffer_set_font(mb, &font, NULL, NULL, NULL);
+        struct ui_rect row = {x, y, r.right - r.left + x, font_line_height(&font) + y};
+        spot_add(&bw->spot_a, i + 2, SPOT_QUEUE, x, y, row.right - x, row.bottom - y);
+        int marked = bw->words_40b18[5] == i || bw->words_40b18[6] == i;
+        if (bw->words_40b18[5] == i || bw->words_40b18[6] == i) {
+            uint32_t tile = bw->words_40b18[5] == i ? QUEUE_TILE_A : QUEUE_TILE_B;
+            buffer_tile(mb, *(struct game_buffer **)game_at(tile), x, y, x, y, row.right - x, row.bottom - y);
+        }
+        char number[16], item[256];
+        snprintf(number, sizeof number, "%d", i);
+        game_str_buffer[0] = 0;
+        cat(number);
+        cat(str_at(STR_QUEUE_DOT));
+        struct ui_rect cell = row;
+        item[0] = 0;
+        struct base *base = *game_current_base;
+        if (i > base->queue_size) {
+            colors_at(mb, COLORS_QUEUE_EMPTY);
+            strcat(item, lab(L_QUEUE_EMPTY));
+        } else {
+            colors_at(mb, COLORS_QUEUE_ITEM);
+            int q = (*game_current_base)->queue[i];
+            if (q >= 0) strcat(item, game_protos[q].name);
+            else strcat(item, game_strings_get(game_strings, game_facilities[-q].name));
+        }
+        if (marked) buffer_set_text_color(mb, COLOR_QUEUE_MARKED, -1, 1, 1);
+        const char *name = item;
+        if (word(LANGUAGE) == 0 && strncmp(item, str_at(STR_ARTICLE), 4) == 0) name = item + 4;
+        cat(name);
+        if (font_width(&font, game_str_buffer) <= cell.right - cell.left) {
+            buffer_set_clip(mb, &cell.left);
+            buffer_write_l_4(mb, game_str_buffer, &cell.left, (int)strlen(game_str_buffer));
+            buffer_set_clip(mb, mb->full);
+        } else {
+            buffer_set_font(mb, &small, NULL, NULL, NULL);
+            int cut = 0;
+            if (font_width(&small, game_str_buffer) > cell.right - cell.left) {
+                cut = 1;
+                cell.right -= font_width(&small, str_at(STR_ELLIPSIS_MEASURE));
+            }
+            buffer_set_clip(mb, &cell.left);
+            buffer_write_l_4(mb, game_str_buffer, &cell.left, (int)strlen(game_str_buffer));
+            buffer_set_clip(mb, mb->full);
+            if (cut) {
+                cell.left = cell.right;
+                buffer_write_l_4(mb, str_at(STR_ELLIPSIS), &cell.left, (int)strlen(str_at(STR_ELLIPSIS)));
+            }
+        }
+        y += font_line_height(&font);
+    }
+    win_done(main_win(), flag, list);
+    buffer_set_clip(mb, &saved.left);
+out:
+    font_dtor(&small);
+    font_dtor(&font);
+}
+
+enum {
+    SPRITES_CITIZEN = 0x78cad0,        // the citizens' faces: four moods, then the same again (two looks, chosen at random)
+    SPRITES_SPECIALIST = 0x7765c0,     // the specialists', by type
+    SPRITES_CITIZEN_ALIEN = 0x7ad1b0,  // Alien Crossfire's progenitor citizens (four moods) and specialists
+    SPRITES_SPECIALIST_ALIEN = 0x798cd0,
+};
+enum { SPOT_CITIZEN = 1, SPRITE_SIZE = 0x2c };
+
+int basewin_citizen_mood(int i, int pop, int specialists, int talents, int drones, int superdrones) {
+    int mood = i >= talents;
+    if (i >= pop - drones - specialists) mood = 2;
+    if (i >= pop - superdrones - specialists) mood = 3;
+    return mood;
+}
+
+int basewin_citizen_step(int pop, int w, int h) {
+    if (pop <= 1) return h;
+    int step = (w - h) / (pop - 1);
+    if (step < 1 || h < 1) return 1;
+    return step <= h ? step : h;
+}
+
+// The game's little random number generator (0x625730 .. 0x625770): a word of state, a linear congruence, and a number from lo
+// to hi (swapped if need be) taken from the low 16 bits of the state (never hi itself).
+static int rand_range(uint32_t *state, int lo, int hi) {
+    if (lo > hi) {
+        int t = lo;
+        lo = hi, hi = t;
+    }
+    *state = *state * 0x19660d + 0x3c6ef35f;
+    return (int)(((uint32_t)(hi - lo) * (*state & 0xffff)) >> 16) + lo;
+}
+static struct game_sprite *sprite_at(uint32_t table, int i) { return game_at(table + SPRITE_SIZE * (uint32_t)i); }
+
+// The base's citizens on the main screen's panel, left to right, overlapping as the width needs: workers by mood (talents, then
+// content, drones and superdrones; human-like faces in one of two looks at random, seeded from the clock), then the specialists by
+// type; each a hit rectangle of kind 1 in the window's first Spot list (id -1 for a worker, the specialist's place otherwise).
+static void UI_THIS basewin_draw_pop(struct game_basewin *bw, int flag) {
+    struct font font;
+    font_ctor(&font);
+    uint32_t random = 0;
+    random = game_time_get_time();
+    struct game_buffer *mb = main_buffer();
+    struct ui_rect *place = &bw->rects[BW_RECT_POP];
+    struct ui_rect clip_to = *place, saved;
+    memcpy(&saved, mb->clip, sizeof saved);
+    buffer_set_clip(mb, &clip_to.left);
+    buffer_box_sprite(mb, &place->left, game_at(FRAME_PANEL));
+    int counts[7] = {0};
+    font_init(&font, *game_font_face, 9, 1);
+    spot_kill_type(&bw->spot_a, SPOT_CITIZEN);
+    struct ui_rect r = *place;
+    shrink(&r, 3);
+    buffer_set_clip(mb, &r.left);
+    int pop = (*game_current_base)->pop_size;
+    int h = r.bottom - r.top;
+    int step = basewin_citizen_step(pop, r.right - r.left, h);
+    int x = r.left, right = r.left + h, top = r.top, bottom = r.top + h;
+    int alien = *game_expansion && (game_faction_defs[(*game_current_base)->faction].rule_flags & RULE_ALIEN_FLAG);
+    for (int i = 0; i < (*game_current_base)->pop_size; i++) {
+        struct base *base = *game_current_base;
+        int workers = pop - base->specialist_total;
+        int y = (bottom - top - 0x30) / 2 + top;
+        struct game_sprite *s;
+        int id = -1;
+        if (i < workers) {
+            int mood = basewin_citizen_mood(i, pop, base->specialist_total, base->talent_total, base->drone_total,
+                                            base->superdrone_total);
+            if (alien) s = sprite_at(SPRITES_CITIZEN_ALIEN, mood);
+            else s = sprite_at(SPRITES_CITIZEN, mood + rand_range(&random, 0, 2) * 4);
+        } else {
+            id = i - workers;
+            int type = id >= 16 ? game_best_specialist() : (int)(((*game_current_base)->specialist_types[id >> 3] >> ((id & 7) * 4)) & 0xf);
+            counts[type]++;
+            s = sprite_at(alien ? SPRITES_SPECIALIST_ALIEN : SPRITES_SPECIALIST, type);
+        }
+        sprite_draw_2(s, mb, s->key, x, y, 1, 1);
+        spot_add(&bw->spot_a, id, SPOT_CITIZEN, x, top, right - x, bottom - top);
+        right += step, x += step;
+    }
+    (void)counts;
+    win_done(main_win(), flag, place);
+    buffer_set_clip(mb, &saved.left);
+    font_dtor(&font);
+}
+
+enum {
+    SPRITES_FACILITY = 0x787200, SPRITES_PROJECT = 0x759320,  // the facilities' and projects' pictures (0x2c each)
+    COLORS_PROTOTYPE = 0x8c6d34, COLORS_FACILITY_NAME = 0x8c6d2c, COLORS_BUILT = 0x8c6d3c,
+    STR_PROTO_OPEN = 0x682b04, STR_PROTO_CLOSE = 0x682ea0,
+    MODEL_SCALE = 0x66aa30, MODEL_LIGHT_SCALE = 0x66aa2c,  // floats
+    BW_MODEL_DRAWN = 0x13cc,   // the model viewer's "drawn" flag
+};
+enum { L_PROTOTYPE = 0x2e4, L_TURNS_LEFT = 0xc4, L_STALLED = 0x10c, L_ALREADY_BUILT = 0x7a4, SPOT_PRODUCTION = 5 };
+enum { COLOR_MINERAL_FULL = 0x42, COLOR_MINERAL_EMPTY = 0x6c, COLOR_MINERAL_DONE = 0xdf, COLOR_MINERAL_LOSS = 0x6c, COLOR_MINERAL_GAIN = 0x42 };
+
+static float real_at(uint32_t addr) {
+    float f;
+    memcpy(&f, game_at(addr), 4);
+    return f;
+}
+static uint32_t float_bits(float f) {
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    return u;
+}
+
+// What the base builds, on the main screen's panel: the panel's frame (two of its edges left out; the queue's frame and the frame
+// round buttons 12 and 13 are drawn with it, one with a blank 6x6 sprite as its corner), then for a unit its picture and 3-D model,
+// name and (for a prototype not built yet) the prototype's extra cost, or for a facility its picture in the colour of its
+// category and its name; below, a grid of boxes for the minerals the item costs, filled as far as the base has them (with this
+// turn's gain or loss framed while not complete), and the turns left (or "stalled"), or for a facility the base already has, that.
+// The clip put back at the end is the main Buffer's, but it is put on the window's own Buffer (as the original does).
+static void UI_THIS basewin_draw_production(struct game_basewin *bw, int flag) {
+    struct font font, bold;
+    struct game_sprite blank;
+    font_ctor(&font);
+    font_ctor(&bold);
+    sprite_ctor(&blank);
+    int prototype = 0;
+    struct game_buffer *mb = main_buffer();
+    struct ui_rect *place = &bw->rects[BW_RECT_PRODUCTION];
+    struct ui_rect clip_to = *place, saved;
+    memcpy(&saved, mb->clip, sizeof saved);
+    buffer_set_clip(mb, mb->full);
+    struct game_box_frame frame;
+    memcpy(&frame, game_at(FRAME_PANEL), sizeof frame);
+    frame.right = NULL;
+    frame.bottom_right = NULL;
+    struct ui_rect r = *place;
+    buffer_box_sprite(mb, &r.left, &frame);
+    const struct ui_rect *q = &bw->rects[BW_RECT_QUEUE_PANEL];
+    r = (struct ui_rect){q->left - 5, q->top + 5, q->right - 5, q->bottom + 5};
+    frame.top_left = NULL;
+    frame.top = NULL;
+    frame.top_right = NULL;
+    buffer_box_sprite(mb, &r.left, &frame);
+    game_union_rect(&r.left, &bw->button_rect[12].left, &bw->button_rect[13].left);
+    shrink(&r, -3);
+    sprite_create_blank(&blank, 6, 6, *game_flat_fill);
+    memcpy(&frame, game_at(FRAME_PANEL), sizeof frame);
+    frame.top_left = &blank;
+    frame.left = NULL;
+    frame.bottom_left = NULL;
+    buffer_box_sprite(mb, &r.left, &frame);
+    buffer_set_clip(mb, &clip_to.left);
+    r = *place;
+    shrink(&r, 3);
+    buffer_box_sprite(mb, &r.left, game_at(FRAME_INNER));
+    shrink(&r, 3);
+    spot_kill_type(&bw->spot_a, SPOT_PRODUCTION);
+    spot_add(&bw->spot_a, 0, SPOT_PRODUCTION, place->left, place->top, place->right - place->left, place->bottom - place->top);
+    font_init(&font, *game_font_face, word(SCREEN_W) == 800 ? 0xa : 0xc, 0);
+    font_init(&bold, *game_font_face, 0xc, 1);
+    int item = (*game_current_base)->queue[0];
+    int proto = -1, fac = -1;
+    if (item >= 0) {
+        proto = item;
+        veh_cost(proto, *game_current_base_id, &prototype);
+    } else {
+        fac = -item;
+    }
+    int cx = (r.left + r.right) / 2, ytop = r.top + 0x28;
+    int total, minerals, mult;
+    if (proto >= 0) {
+        int w4 = (r.right - r.left) * 3 / 4;
+        int h = w4 * 75 / 100;
+        int veh = veh_fake(proto, (*game_current_base)->faction);
+        if (proto < 0x40 && game_weapons[game_protos[proto].weapon].offense < 0)
+            game_vehs[veh].morale = (uint8_t)(breed_mod(*game_current_base_id, (*game_current_base)->faction) + 1);
+        *(int32_t *)game_at(ICON_SCALE) = w4;
+        *(int32_t *)game_at(ICON_SCALE_DIV) = 100;
+        if (game_veh_draw(mb, veh, cx - w4 / 2, ytop - h / 2, 1, 0xcc, 0)) {
+            *(int32_t *)(bw->model + BW_MODEL_DRAWN) = 0;
+            game_vehdraw_construct_vehicle(veh, bw->model);
+            game_model_scale(bw->model, float_bits((float)((double)w4 * real_at(MODEL_SCALE))));
+            game_model_light(bw->model, float_bits((float)((double)(bw->f1e670 + 0x1e) * real_at(MODEL_LIGHT_SCALE))), 0, 0);
+            game_model_draw(bw->model, mb, cx, ytop, 0);
+        }
+        *(int32_t *)game_at(ICON_SCALE) = -1;
+        *(int32_t *)game_at(ICON_SCALE_DIV) = -1;
+        r.top += 0x41;
+        game_str_buffer[0] = 0;
+        cat(game_protos[proto].name);
+        (*game_char_upper)(game_str_buffer);
+        colors_at(mb, COLORS_HEADING);
+        buffer_set_font(mb, &bold, NULL, NULL, NULL);
+        int y = buffer_wrap_cent_6(mb, game_str_buffer, &r.left);
+        if (prototype) {
+            colors_at(mb, COLORS_PROTOTYPE);
+            label_text(L_PROTOTYPE);
+            buffer_set_font(mb, &font, NULL, NULL, NULL);
+            cat(str_at(STR_SPACE_2));
+            cat(str_at(STR_PROTO_OPEN));
+            char number[16];
+            snprintf(number, sizeof number, "%d", prototype_factor(proto));
+            cat(number);
+            cat(str_at(STR_PROTO_CLOSE));
+            y = buffer_wrap_cent_4(mb, game_str_buffer, cx, ytop, 0);
+        }
+        r.left += 2, r.right -= 2;
+        r.top = y + 2;
+        r.bottom = r.bottom - 2 - 2 * font_line_height(&font);
+        mult = cost_factor((*game_current_base)->faction, 1, -1);
+        minerals = (*game_current_base)->minerals;
+        total = veh_cost(proto, *game_current_base_id, &prototype) * mult;
+    } else {
+        struct game_sprite *s;
+        int color;
+        uint32_t size;
+        if (fac < FAC_COUNT) {
+            color = game_mandate_color(game_basewin_picker_fac_kind(bw->prodpicker, fac));
+            s = sprite_at(SPRITES_FACILITY, fac);
+            size = (uint32_t)word(SPRITES_FACILITY + 0x18);
+        } else {
+            color = game_mandate_color(1);
+            s = sprite_at(SPRITES_PROJECT, fac - FAC_COUNT);
+            size = (uint32_t)word(SPRITES_PROJECT + 0x18);
+        }
+        sprite_draw_mono(s, mb, s->key, cx - 20, ytop - 20, color, 0x28, (int)size);
+        r.top += 0x41;
+        game_str_buffer[0] = 0;
+        cat(game_strings_get(game_strings, game_facilities[fac].name));
+        (*game_char_upper)(game_str_buffer);
+        colors_at(mb, COLORS_FACILITY_NAME);
+        int y = buffer_wrap_cent_3(mb, &bold, game_str_buffer, &r.left);
+        r.top = y + 2;
+        r.left += 2, r.right -= 2;
+        r.bottom = r.bottom - 2 - 2 * font_line_height(&font);
+        mult = cost_factor((*game_current_base)->faction, 1, -1);
+        minerals = (*game_current_base)->minerals;
+        total = game_facilities[fac].cost * mult;
+    }
+    if (total == 0) goto done;
+    int surplus = (*game_current_base)->surplus[RESOURCE_MINERAL];
+    int filled = total < minerals ? total : minerals, count = total < minerals ? minerals : total;
+    int w = r.right - r.left, h = r.bottom - r.top;
+    int cols, rows;
+    basewin_box_grid(count, mult, w, h, &cols, &rows);
+    int cell_w = w / cols, cell_h = h / rows;
+    int x0 = (w - cell_w * cols) / 2 + r.left, y0 = (h - cell_h * rows) / 2 + r.top;
+    struct ui_rect first = {x0, y0, x0 + cell_w - 1, y0 + cell_h - 1};
+    if (cell_h >= 8) first.left++, first.top++;
+    struct ui_rect cell = first;
+    int i = 0;
+    for (int row = 0; row < rows; row++) {
+        for (int col = 0; col < cols; col++) {
+            int done = minerals >= total;
+            if (i < filled) {
+                if (cell_h < 8) game_graphic_win_fill_rect(main_win(), &cell.left, COLOR_MINERAL_FULL);
+                else buffer_tile_2(mb, &bw->sprite_b[1], cell.left, cell.top, cell.left, cell.top, cell.right - cell.left, cell.bottom - cell.top);
+            } else if (cell_h < 8) {
+                game_graphic_win_fill_rect(main_win(), &cell.left, done ? COLOR_MINERAL_EMPTY : COLOR_MINERAL_DONE);
+            } else {
+                buffer_tile_2(mb, done ? &bw->sprite_e : &bw->sprite_b[0], cell.left, cell.top, cell.left, cell.top,
+                              cell.right - cell.left, cell.bottom - cell.top);
+            }
+            if (!done) {
+                if (surplus < 0) {
+                    if (i >= filled + surplus && i < filled) buffer_box_rect(mb, &cell.left, COLOR_MINERAL_LOSS, COLOR_MINERAL_LOSS);
+                } else if (surplus > 0) {
+                    if (i + 1 <= filled + surplus && i + 1 > filled) buffer_box_rect(mb, &cell.left, COLOR_MINERAL_GAIN, COLOR_MINERAL_GAIN);
+                }
+            }
+            cell.left += cell_w, cell.right += cell_w;
+            if (++i > count) break;
+        }
+        first.top += cell_h, first.bottom += cell_h;
+        cell = first;
+        if (i > count) break;
+    }
+    int built = fac >= 0 && ((fac < FAC_LISTED && game_has_facility(&game_bases[*game_current_base_id], fac)) ||
+                             (fac >= FAC_COUNT && game_secret_projects[fac - FAC_COUNT] == *game_current_base_id));
+    if (built) {
+        label_text(L_ALREADY_BUILT);
+        colors_at(mb, COLORS_BUILT);
+        buffer_write_cent_l_2(mb, &bold, game_str_buffer, &r.left, (int)strlen(game_str_buffer));
+        goto done;
+    }
+    game_str_buffer[0] = 0;
+    if ((*game_current_base)->surplus[RESOURCE_MINERAL] > 0) {
+        label_upper(L_TURNS_LEFT);
+        cat(str_at(STR_SPACE));
+        cat(str_at(STR_SPACE_2));
+        int turns = 0;
+        if (total > minerals) {
+            int need = total - minerals, s = (*game_current_base)->surplus[RESOURCE_MINERAL];
+            int div = s < 1 ? 1 : s > 99999 ? 99999 : s;
+            turns = (s + need - 1) / div;
+            if (turns < 0) turns = 0;
+            else if (turns > 999999) turns = 999999;
+        }
+        char number[16];
+        snprintf(number, sizeof number, "%d", turns);
+        cat(number);
+    } else {
+        label_text(L_STALLED);
+    }
+    r.top = r.bottom;
+    r.bottom += 2 * font.height;
+    colors_at(mb, COLORS_LABEL);
+    buffer_write_cent_l_2(mb, &font, game_str_buffer, &r.left, (int)strlen(game_str_buffer));
+done:
+    win_done(main_win(), flag, place);
+    buffer_set_clip(&bw->buf, &saved.left);
+    sprite_close(&blank);
+    font_dtor(&bold);
+    font_dtor(&font);
+}
+
+enum { STR_FACTION_OPEN = 0x682e9c, STR_FACTION_CLOSE = 0x682e98 };
+
+// The base's name on the main screen's panel (and the frame round button 16 beside it): for another faction's base, followed by the
+// faction's noun (which sets the grammar of the next noun), in capitals, in the largest of the sizes 32, 30, ... that fits, in the
+// faction's colour. The clip it puts back is the main Buffer's whole surface (the original saves the clip after setting it so).
+static void UI_THIS basewin_draw_info(struct game_basewin *bw, int flag) {
+    struct game_buffer *mb = main_buffer();
+    struct ui_rect r = bw->button_rect[16];
+    shrink(&r, -3);
+    buffer_set_clip(mb, mb->full);
+    buffer_box_sprite(mb, &r.left, game_at(FRAME_PANEL));
+    struct ui_rect *place = &bw->rects[BW_RECT_BASE_NAME];
+    struct ui_rect clip_to = *place, saved;
+    memcpy(&saved, mb->clip, sizeof saved);
+    buffer_set_clip(mb, &clip_to.left);
+    r = *place;
+    buffer_box_sprite(mb, &r.left, game_at(FRAME_PANEL));
+    int d = -6 - bw->sprite_h[6].full_w;
+    r.left -= d, r.right += d;
+    r.top += 3, r.bottom -= 3;
+    buffer_box_sprite(mb, &r.left, game_at(FRAME_INNER));
+    shrink(&r, 3);
+    game_str_buffer[0] = 0;
+    cat((*game_current_base)->name);
+    int faction = (*game_current_base)->faction;
+    if (faction != *game_current_faction) {
+        cat(str_at(STR_SPACE_2));
+        cat(str_at(STR_FACTION_OPEN));
+        const struct faction_def *def = &game_faction_defs[(*game_current_base)->faction];
+        *game_parse_gender = def->noun_gender;
+        *game_parse_plural = def->noun_plural;
+        cat(def->noun);
+        cat(str_at(STR_FACTION_CLOSE));
+    }
+    (*game_char_upper)(game_str_buffer);
+    int size = 0x20;
+    while (font_width(game_find_font(size, 1), game_str_buffer) > r.right - r.left) {
+        size -= 2;
+        if (size <= 0) break;
+    }
+    buffer_set_text_color(mb, word(FACTION_TEXT_COLORS + 4 * (uint32_t)(*game_current_base)->faction), -1, 1, 1);
+    buffer_set_font(mb, game_find_font(size, 1), NULL, NULL, NULL);
+    buffer_write_cent_l_7(mb, game_str_buffer, &r.left, (int)strlen(game_str_buffer));
+    win_done(main_win(), flag, place);
+    buffer_set_clip(mb, &saved.left);
+}
+
+// The nutrients panel: its frame and heading, a grid of boxes (one per nutrient the base needs to grow, filled as far as it has
+// stored them; with this turn's surplus or loss framed), and below them the turns until the base grows (or starves, or "stagnant").
+static void UI_THIS basewin_draw_nutrients(struct game_basewin *bw, int flag) {
+    struct font font;
+    font_ctor(&font);
+    struct game_buffer *buf = &bw->buf;
+    struct ui_rect area = bw->rects[BW_RECT_NUTRIENT_3];
+    struct ui_rect clip;
+    memcpy(&clip, buf->clip, sizeof clip);
+    buffer_set_clip(buf, &area.left);
+    buffer_box_sprite(buf, &bw->rects[BW_RECT_NUTRIENT_3].left, game_at(FRAME_PANEL));
+    font_init(&font, *game_font_face, word(SCREEN_W) == 800 ? 0xa : 0xc, 0);
+
+    struct ui_rect head = bw->rects[BW_RECT_NUTRIENT_2];
+    buffer_box_sprite(buf, &head.left, game_at(FRAME_HEADING));
+    shrink(&head, 3);
+    buffer_set_font(buf, &bw->font, NULL, NULL, NULL);
+    const int32_t *colors = game_at(COLORS_HEADING);
+    buffer_set_text_color(buf, colors[0], colors[1], 1, 1);
+    label_upper(L_NUTRIENTS);
+    buffer_write_cent_l_7(buf, game_str_buffer, &head.left, (int)strlen(game_str_buffer));
+
+    struct ui_rect in = bw->rects[BW_RECT_NUTRIENT_1];
+    buffer_box_sprite(buf, &in.left, game_at(FRAME_INNER));
+    shrink(&in, 3);
+    buffer_set_font(buf, &font, NULL, NULL, NULL);
+    colors = game_at(COLORS_NUTRIENTS);
+    buffer_set_text_color(buf, colors[0], colors[1], 1, 1);
+    area = in;
+    area.bottom -= 2 * font_line_height(&font);
+
+    struct base *base = *game_current_base;
+    int stored = base->nutrients;
+    int factor = cost_factor(base->faction, 0, *game_current_base_id);
+    int total = ((*game_current_base)->pop_size + 1) * factor;
+    int surplus = (*game_current_base)->surplus[RESOURCE_NUTRIENT];
+    int w = area.right - area.left, h = area.bottom - area.top;
+    int cols, rows;
+    basewin_box_grid(total, factor, w, h, &cols, &rows);
+    int cell_w = w / cols, cell_h = h / rows;
+    int x0 = (w - cell_w * cols) / 2 + area.left, y0 = (h - cell_h * rows) / 2 + area.top;
+    struct ui_rect first = {x0, y0, x0 + cell_w - 1, y0 + cell_h - 1};
+    if (cell_h >= 8) first.left++, first.top++;
+    struct ui_rect cell = first;
+    int i = 0;
+    for (int row = 0; row < rows; row++) {
+        for (int col = 0; col < cols; col++) {
+            int full = i < stored;
+            if (cell_h < 8) {
+                game_graphic_win_fill_rect(&bw->win, &cell.left, full ? COLOR_BOX_FULL : COLOR_BOX_EMPTY);
+            } else {
+                buffer_tile_2(buf, full ? &bw->sprite_c[1] : &bw->sprite_c[0], cell.left, cell.top, cell.left, cell.top,
+                              cell.right - cell.left, cell.bottom - cell.top);
+            }
+            if (surplus < 0) {
+                if (i >= stored + surplus && i < stored) buffer_box_rect(buf, &cell.left, COLOR_MARK_LOSS, COLOR_MARK_LOSS);
+            } else if (surplus > 0) {
+                if (i + 1 <= stored + surplus && i + 1 > stored) buffer_box_rect(buf, &cell.left, COLOR_MARK_GAIN, COLOR_MARK_GAIN);
+            }
+            cell.left += cell_w, cell.right += cell_w;
+            // The original draws one box more than the base needs (it stops only once past the count).
+            if (++i > total) break;
+        }
+        first.top += cell_h, first.bottom += cell_h;
+        cell = first;
+        if (i > total) break;
+    }
+
+    base = *game_current_base;
+    int need = cost_factor(base->faction, 0, *game_current_base_id) * ((*game_current_base)->pop_size + 1) - base->nutrients;
+    base = *game_current_base;
+    int turns = basewin_growth_turns(need, base->surplus[RESOURCE_NUTRIENT], base->nutrients, flag);
+    game_str_buffer[0] = 0;
+    cat_label_index(base->surplus[RESOURCE_NUTRIENT] >= 0 ? L_GROWTH : L_STARVATION);
+    surplus = (*game_current_base)->surplus[RESOURCE_NUTRIENT];
+    if (surplus <= 0 && need > 0) {
+        if (surplus == 0) {
+            cat(str_at(STR_SPACE));
+            cat(str_at(STR_OPEN));
+            cat_label_index(L_STAGNANT);
+            cat(str_at(STR_CLOSE));
+        } else {
+            cat(str_at(STR_STARVING));
+        }
+    } else {
+        if (turns < 0) turns = 0;
+        else if (turns > 9999) turns = 9999;
+        char number[16];
+        cat(str_at(STR_SPACE));
+        snprintf(number, sizeof number, "%d", turns);
+        cat(number);
+        cat(str_at(STR_SPACE_2));
+        cat_label_index(turns == 1 ? L_TURN : L_TURNS);
+    }
+    int y = in.bottom - font_line_height(&font) - 2;
+    buffer_write_cent_l_5(buf, game_str_buffer, in.left, y, area.right - area.left, (int)strlen(game_str_buffer));
+    panel_done(bw, flag, &bw->rects[BW_RECT_NUTRIENT_3]);
+    buffer_set_clip(buf, &clip.left);
+    font_dtor(&font);
 }
 
 // ---- The window's input ------------------------------------------------------------------------------------------------------
@@ -306,7 +1730,7 @@ static void UI_THIS basewin_on_mouse_leave(struct game_basewin *bw, int x, int y
 static void UI_THIS basewin_on_scrolled(struct game_basewin *bw, int id, int pos) {
     if (id != 1) return;
     bw->facility_scroll = pos;
-    game_basewin_draw_facilities(bw, 1);
+    basewin_draw_facilities(bw, 1);
 }
 
 static void UI_THIS basewin_on_scrolling(struct game_basewin *bw, int id, int pos) {
@@ -405,6 +1829,18 @@ static const struct hook basewin_hooks[] = {
     // UI_HOOK(0x41e4f0, basewin_iface_right_double_click, PROLOGUE, CLICK_ARGS, 0x6a, 0x01, 0x6a, 0x01),
     // UI_HOOK(0x41e510, basewin_iface_button_clicked, PROLOGUE, 0x8b, 0x55, 0x08, 0x8b, 0x81, 0xec, 0xf5, 0xff, 0xff),
     // UI_HOOK(0x41e530, basewin_iface_button_toggled, PROLOGUE, 0x8b, 0x55, 0x0c, 0x8b, 0x81, 0xec, 0xf5, 0xff, 0xff),
+    UI_HOOK(0x41e560, basewin_update_gov_buttons, PROLOGUE, 0x51, 0xa1, 0x30, 0xea, 0x90, 0x00),  // ...; push ecx; mov eax, [base]
+    UI_HOOK(0x41e8d0, basewin_init, SEH_PROLOGUE, 0x9f, 0x2a, 0x65, 0x00),
+    UI_HOOK(0x420a40, basewin_on_nc_hittest, PROLOGUE, 0x8b, 0x45, 0x08),
+    UI_HOOK(0x411240, basewin_draw_nutrients, SEH_PROLOGUE, 0x42, 0x1b, 0x65, 0x00),
+    UI_HOOK(0x40e360, basewin_draw_production, SEH_PROLOGUE, 0xee, 0x1a, 0x65, 0x00),
+    UI_HOOK(0x414b40, basewin_draw_pop, SEH_PROLOGUE, 0x89, 0x1b, 0x65, 0x00),
+    UI_HOOK(0x415080, basewin_draw_queue, SEH_PROLOGUE, 0xa6, 0x1b, 0x65, 0x00),
+    UI_HOOK(0x40fcc0, basewin_draw_facilities, SEH_PROLOGUE, 0x03, 0x1b, 0x65, 0x00),
+    UI_HOOK(0x410870, basewin_draw_commerce, SEH_PROLOGUE, 0x2d, 0x1b, 0x65, 0x00),
+    UI_HOOK(0x4103b0, basewin_draw_garrison, SEH_PROLOGUE, 0x18, 0x1b, 0x65, 0x00),
+    UI_HOOK(0x415730, basewin_draw_misc, PROLOGUE, 0x83, 0xec, 0x6c),  // ...; sub esp, 0x6c
+    UI_HOOK(0x415b20, basewin_draw_info, PROLOGUE, 0x83, 0xec, 0x30),
     UI_HOOK(0x41e790, basewin_on_redraw, 0xa1, 0x2c, 0x39, 0x7d, 0x00, 0x56, 0x8b, 0xf1),  // mov eax, [0x7d392c]; push esi; mov esi, ecx
     UI_HOOK_CALL(0x41e890, basewin_show, 0x56, 0x8b, 0xf1, 0xe8, 0xf8, 0x95, 0x1d, 0x00),  // push esi; mov esi, ecx; call Win_is_visible
     // UI_HOOK_CALL(0x41e8b0, basewin_hide, 0x56, 0x8b, 0xf1, 0xe8, 0xd8, 0x95, 0x1d, 0x00),
