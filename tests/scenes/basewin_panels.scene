@@ -3,7 +3,8 @@
 # prototypes (+0x4c the count, +0x54 on the items; a poke takes no negative number, so no facility) and most facilities (+0x8c on,
 # a bit each), and the tab buttons make the screen draw itself again: the facilities' list needs its Scroll, the citizens overlap
 # and the queue has lines.
-mask 130 625 310 715     # the leader's portrait (and the first citizen's face, chosen at random)
+mask 130 625 310 715     # the leader's portrait (and the first citizen's face)
+mask 310 625 420 680     # the other citizens' faces: each of the two looks is chosen at random, seeded from the clock
 mask 318 98 708 295      # the map of the base screen, whose terrain can come out in two looks
 25 load
 48 click 362 734         # the note's Close
