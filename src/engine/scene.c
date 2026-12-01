@@ -641,6 +641,8 @@ static const struct open_entry open_table[] = {
     {"tut_draw_terrain", 0, {0, 0, 150, 60}, .host = tut_draw},  // the three picture callbacks, called with a note up
     {"tut_draw_veh", 0, {1, 0, 150, 60}, .host = tut_draw},
     {"tut_draw_base", 0, {2, -2, 150, 60}, .host = tut_draw},
+    // The reports (src/ui/reportif.c): ReportIf's on_redraw, the panel drawn again (only the satellite attack calls it).
+    {"report_if_redraw", 0x4a3fc0, {0}, 0x885f38, .discard = 1},
 };
 
 // ---- Steps for the status panel (src/ui/statuswin.c) ----
@@ -836,6 +838,33 @@ static int plan_mono(int dx, int dy, int force, int d) {
     ((mono_call)game_at(0x48b8e0))(game_at(0x834d70), game_vehs[0].x + dx, game_vehs[0].y + dy, force);
     return 0;
 }
+// `plan_drawn dx1 dy1 dx2 dy2`: a line drawn by hand between those squares (draw_line, colour 12) and one between the last two bases
+// (draw_line_base, colour 13), then the window's Buffer copied to the class's (unk1), all in one step, so that no redraw comes between
+// (the main screen's blink timer redraws the window, copying the class's Buffer over the hand-drawn lines).
+static int plan_drawn(int dx1, int dy1, int dx2, int dy2) {
+    plan_draw(dx1, dy1, dx2, dy2);
+    typedef void(__attribute__((thiscall)) * base_call)(void *, int, int, int);
+    ((base_call)game_at(0x48bab0))(game_at(0x834d70), *game_base_count - 2, *game_base_count - 1, 13);
+    ((void(__attribute__((thiscall)) *)(void *))game_at(0x48b3c0))(game_at(0x834d70));
+    return 0;
+}
+// `plan_view x1 x2 x3 x4`: PlanWin_find_view on two lines with those columns (as given, so the map's wrap is reached) and rows 0, 2, 4
+// and 6 below the first unit's.
+static int plan_view(int x1, int x2, int x3, int x4) {
+    typedef void(__attribute__((thiscall)) * view_call)(void *, int, int, int, int, int, int, int, int);
+    int y = game_vehs[0].y;
+    ((view_call)game_at(0x48b450))(game_at(0x834d70), x1, y, x2, y + 2, x3, y + 4, x4, y + 6);
+    return 0;
+}
+// `plan_opti dx1 dy1 dx2 dy2` and `plan_optif ...`: PlanWin_opticenter on the squares that far from the first unit's, unforced and forced.
+static int plan_opti_(int dx1, int dy1, int dx2, int dy2, int force) {
+    typedef void(__attribute__((thiscall)) * opti_call)(void *, int, int, int, int, int);
+    int x = game_vehs[0].x, y = game_vehs[0].y;
+    ((opti_call)game_at(0x48b630))(game_at(0x834d70), x + dx1, y + dy1, x + dx2, y + dy2, force);
+    return 0;
+}
+static int plan_opti(int a, int b, int c, int d) { return plan_opti_(a, b, c, d, 0); }
+static int plan_optif(int a, int b, int c, int d) { return plan_opti_(a, b, c, d, 1); }
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
@@ -851,7 +880,8 @@ static const struct {
     {"mw_select", mw_select},
     {"mw_select_tile", mw_select_tile},
     // PlanWin
-    {"plan_line", plan_line}, {"plan_draw", plan_draw}, {"plan_mono", plan_mono}};
+    {"plan_line", plan_line}, {"plan_draw", plan_draw}, {"plan_mono", plan_mono}, {"plan_drawn", plan_drawn}, {"plan_view", plan_view},
+    {"plan_opti", plan_opti}, {"plan_optif", plan_optif}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {
