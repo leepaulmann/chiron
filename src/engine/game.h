@@ -3290,6 +3290,8 @@ extern void(__attribute__((thiscall)) * game_basewin_mapwin_dtor)(void *mapwin);
 extern void(__attribute__((thiscall)) * game_worldwin_hide_all)(void *world);
 extern int(__attribute__((thiscall)) * game_wave_is_playing)(void *wave);
 extern int(__attribute__((thiscall)) * game_sound_fade_all)(void *sound);
+extern void (*game_say_stats)(char *text, int proto, int mode);  // a design's statistics (attack, defence, moves), added to text
+extern void(__attribute__((thiscall)) * game_worldwin_show_all)(void *world);  // the world windows (the map's parts) shown again
 extern void(__attribute__((thiscall)) * game_basewin_click)(void *bw, int x, int y, int right, int twice);
 extern void(__attribute__((thiscall)) * game_basewin_iface_click)(void *bw, int x, int y, int right, int twice);
 extern void(__attribute__((thiscall)) * game_basewin_update_gov_buttons)(void *bw);

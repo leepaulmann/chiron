@@ -1,0 +1,40 @@
+# The military report (ReportWin's draw_security, see reportwin.c), from F2 and its sixth tab. Before it opens, faction 1 (the
+# player's) is given one unit lost of each of the designs 0 to 19 (the words poked), so that more designs are listed than
+# the window holds. Then the report's filter (ReportIf's picked, which the panel's buttons set) poked to land units (0) and
+# to the non-combat ones (3) and back to all (4), rows 0 and 2 marked (the window's set of marked rows), each drawn again by
+# the scroll bar's callback, the list scrolled down a row, and Close. The panel under it (ReportIf's half) is drawn as the
+# report opens.
+25 load
+40 state rw_work 0x876e8c 0x24
+40 state rw_marks 0x87be6c 0x10
+40 state rw_scroll 0x882570 0x14
+40 state if_picked 0x8a417c 4
+42 click 362 734         # the tutorial note's Close
+44 poke 0x96f704 0x10001
+44.5 poke 0x96f708 0x10001
+45 poke 0x96f70c 0x10001
+45.5 poke 0x96f710 0x10001
+46 poke 0x96f714 0x10001
+46.5 poke 0x96f718 0x10001
+47 poke 0x96f71c 0x10001
+47.5 poke 0x96f720 0x10001
+48 poke 0x96f724 0x10001
+48.5 poke 0x96f728 0x10001
+60 key F2
+64 click 486 731        # the military tab
+68 snap military
+70 poke 0x8a417c 0
+71 open report_scrolling
+74 snap land
+76 poke 0x8a417c 3
+77 open report_scrolling
+80 snap noncombat
+82 poke 0x8a417c 4
+83 poke 0x87be6c 0x5
+84 open report_scrolling
+87 snap marked
+89 open report_scrolled
+92 snap scrolled
+94 click 636 520        # Close
+97 snap closed
+100 close

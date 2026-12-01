@@ -43,7 +43,8 @@ struct game_reportwin {
     struct ui_rect frame;    // 0x5974: the drawing area inside the frame; on_redraw clips to it
     struct ui_rect title;    // 0x5984: the frame round the whole window, drawn by reset
     struct game_spot spot;   // 0x5994: hot spots of the report (256)
-    GAME_PAD(0x59a0, 0x59ac);
+    int32_t cell_w, cell_h;  // 0x59a0: the size of a box of the secret projects report (draw_projects)
+    GAME_PAD(0x59a8, 0x59ac);
     int32_t hover;           // 0x59ac: put to -1 by every redraw (the spot the mouse is over?)
     GAME_PAD(0x59b0, 0x59b4);
     int32_t zeroed[16];      // 0x59b4: put to 0 by init
@@ -197,6 +198,18 @@ struct reportwin_layout {
     int32_t win_x, win_y, win_w, win_h;
 };
 void reportwin_layout(struct reportwin_layout *l, int big, int screen_w, int screen_h);
+
+// The secret projects report's boxes: how many rows of them the frame holds below the heading (54 pixels a row, after 5),
+// a box's width (two columns in the frame, 6 in from its sides, less 1), and where box k (counted across, two to a row)
+// of the rows from `scroll` down goes: 2 apart across, 56 down, from the heading's bottom left.
+int reportwin_projects_rows(int frame_bottom, int head_bottom);
+int reportwin_projects_cell_w(int frame_left, int frame_right);
+void reportwin_projects_cell(int k, int scroll, int head_left, int head_bottom, int cell_w, int32_t *x, int32_t *y);
+
+// The military report: the rows of boxes the frame holds (43 pixels a row from the first box's top), and the design row i
+// of its list is about (the 64 basic designs, then the faction's own 64).
+int reportwin_security_rows(int frame_bottom, int box_top);
+int reportwin_security_proto(int i, int faction);
 
 // The left ends of the seven tabs along ReportIf's panel before init moves them right (by panel[3].left, plus 0x2b
 // more on a wide screen, plus 0x2e): 0x25 apart on an 800-wide screen (wide 0), else 0x2a.

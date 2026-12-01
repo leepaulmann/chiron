@@ -636,6 +636,8 @@ void(__attribute__((thiscall)) * game_basewin_mapwin_dtor)(void *mapwin);
 void(__attribute__((thiscall)) * game_worldwin_hide_all)(void *world);
 int(__attribute__((thiscall)) * game_wave_is_playing)(void *wave);
 int(__attribute__((thiscall)) * game_sound_fade_all)(void *sound);
+void (*game_say_stats)(char *text, int proto, int mode);
+void(__attribute__((thiscall)) * game_worldwin_show_all)(void *world);
 void(__attribute__((thiscall)) * game_basewin_click)(void *bw, int x, int y, int right, int twice);
 void(__attribute__((thiscall)) * game_basewin_iface_click)(void *bw, int x, int y, int right, int twice);
 void(__attribute__((thiscall)) * game_basewin_update_gov_buttons)(void *bw);
@@ -2065,4 +2067,6 @@ void game_bind(struct pe_image *exe) {
     game_numdlg_ctor = (void *)code_at(exe, 0x5c8da0);
     game_numdlg_run = (void *)code_at(exe, 0x5c8e60);
     game_numdlg_dtor = (void *)code_at(exe, 0x456110);
+    game_say_stats = (void *)code_at(exe, 0x57daa0);
+    game_worldwin_show_all = (void *)code_at(exe, 0x4c39d0);
 }

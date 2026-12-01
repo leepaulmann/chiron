@@ -88,6 +88,30 @@ int main(void) {
     EXPECT(reportif_fonts[12][1], 2);
     EXPECT(reportif_fonts[14][0], 0x20);
 
+    // The secret projects report on an 800 by 600 screen: the frame {0x1a, 3, 0x29e, 0x140}, a line 13 high (heading's
+    // bottom 3 + 13 + 9 = 25).
+    EXPECT(reportwin_projects_rows(0x140, 25), 5);  // 320 - 25 - 5 = 290, / 54
+    EXPECT(reportwin_projects_rows(25 + 5 + 53, 25), 0);
+    EXPECT(reportwin_projects_cell_w(0x1a, 0x29e), 318);  // (644 - 6) / 2 - 1
+    EXPECT(reportwin_projects_cell_w(0, 9), 0);           // (9 - 6) / 2 - 1
+    int32_t cx, cy;
+    reportwin_projects_cell(0, 0, 0x1d, 25, 318, &cx, &cy);
+    EXPECT(cx, 0x1d);
+    EXPECT(cy, 27);
+    reportwin_projects_cell(3, 0, 0x1d, 25, 318, &cx, &cy);
+    EXPECT(cx, 0x1d + 320);
+    EXPECT(cy, 27 + 56);
+    reportwin_projects_cell(4, 1, 0x1d, 25, 318, &cx, &cy);  // row 2, the list scrolled by a row
+    EXPECT(cx, 0x1d);
+    EXPECT(cy, 27 + 56);
+    // The military report: rows of 43 from the first box's top (27).
+    EXPECT(reportwin_security_rows(0x140, 27), 6);  // 293 / 43
+    EXPECT(reportwin_security_rows(27 + 42, 27), 0);
+    EXPECT(reportwin_security_proto(0, 3), 0);
+    EXPECT(reportwin_security_proto(63, 3), 63);
+    EXPECT(reportwin_security_proto(64, 3), 192);
+    EXPECT(reportwin_security_proto(127, 1), 127);
+
     if (failures) return 1;
     printf("ui_reportwin: all passed\n");
     return 0;
