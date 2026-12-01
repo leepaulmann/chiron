@@ -55,11 +55,13 @@
 // empty boxes swapped), draw_misc (the lines a pixel lower), draw_info (the name's frame a few pixels narrower), draw_garrison (the
 // strip's tile a row off), draw_commerce (the "no commerce" line in the warning colours), draw_facilities (the lines a pixel to the
 // right), draw_queue (the lines' numbers one more), draw_pop (the citizens moved right: the first face is under the scenes' mask,
-// since it is chosen at random) and draw_production (the picture and model a pixel to the right). Written from the disassembly but
-// reached by no scene: init's 800-pixel-wide layout, the commerce lines of trading partners and the progenitor factions' branches,
-// the queue's marked lines, production of a facility. Still the original's (the rest of phase 3): draw_expenses,
-// draw_energy_alloc, draw_farm (pfncDrawCityMap: its map is masked in the scenes, its terrain comes out in two looks),
-// draw_supported, draw_flash, draw_psych, psych_row, draw_support and their helpers.
+// since it is chosen at random), draw_production (the picture and model a pixel to the right) and draw_supported (its heading in
+// the warning colours). tests/scenes/basewin_panels.scene also draws them for a base with a longer facilities' list (its Scroll),
+// more citizens, a queue and another faction's name. Written from the disassembly but reached by no scene: init's 800-pixel-wide
+// layout, the commerce lines of trading partners and the progenitor factions' branches, the queue's marked lines, production of a
+// facility, the supported units and their icons. Still the original's (the rest of phase 3): draw_expenses (8 KB, 0x412aa0 ..
+// 0x414b40), draw_energy_alloc (4 KB, called from it), draw_farm (pfncDrawCityMap: its map is masked in the scenes, its terrain
+// comes out in two looks), draw_flash, draw_psych, psych_row, draw_support and their helpers.
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): CHIRON_SKIP=basewin gives the functions
 // rebuilt so far back. The object keeps the original's layout (basewin.h), the toolkit is called directly, and what is not
@@ -702,6 +704,7 @@ static void UI_THIS basewin_on_status(void *iface, int shown) {
 // The panels rebuilt so far (below).
 static void UI_THIS basewin_draw_production(struct game_basewin *bw, int flag);
 static void UI_THIS basewin_draw_queue(struct game_basewin *bw, int flag);
+static void UI_THIS basewin_draw_supported(struct game_basewin *bw, int flag);
 static void UI_THIS basewin_draw_info(struct game_basewin *bw, int flag);
 static void UI_THIS basewin_draw_misc(struct game_basewin *bw, int flag);
 static void UI_THIS basewin_draw_pop(struct game_basewin *bw, int flag);
@@ -728,7 +731,7 @@ static void UI_THIS basewin_on_redraw(struct game_basewin *bw) {
     basewin_draw_facilities(bw, 0);
     basewin_draw_commerce(bw, 0);
     basewin_draw_nutrients(bw, 0);
-    game_basewin_draw_supported(bw, 0);
+    basewin_draw_supported(bw, 0);
     basewin_draw_garrison(bw, 0);
     graphic_win_soft_update_2(&bw->win);
     graphic_win_soft_update_2(main_win());
@@ -1559,6 +1562,165 @@ done:
     font_dtor(&font);
 }
 
+enum {
+    DRAW_SCALE = 0x696d18, DRAW_SCALE_DIV = 0x696d1c,  // the scale the unit pictures are drawn at
+    ICON_FREE = 0x75af10, ICON_DRONE = 0x75af3c, ICON_MINERAL = 0x75b52c,  // the icons below a supported unit (Sprites)
+    ICON_CONVOY_BASE = 0x75b47c, ICON_CONVOY = 0x75b4a8,  // a supply convoy's: 0xb0 apart by the resource it carries
+    VEH_TOTAL = 0x9a64c8,      // how many units there are
+};
+enum { L_SUPPORT = 0x100, SPOT_SUPPORT = 7, SE_SUPPORT_AT = 2, SE_POLICE_AT = 5 };
+
+void basewin_support_grid(int count, int area_w, int unit_w, int *cols, int *rows) {
+    int c = (area_w - 12) / unit_w;
+    c = c < 1 ? 1 : c > 3 ? 3 : c;
+    int r = (c + count - 1) / c;
+    r = r < 1 ? 1 : r > 3 ? 3 : r;
+    *cols = c, *rows = r;
+}
+
+static void set_draw_scale(void) {
+    int num = word(ICON_SCALE);
+    *(int32_t *)game_at(DRAW_SCALE) = num > 0 ? num : 10;
+    *(int32_t *)game_at(DRAW_SCALE_DIV) = num > 0 ? word(ICON_SCALE_DIV) : 16;
+}
+static int scaled(int n, int fallback) { return word(ICON_SCALE) > 0 ? word(ICON_SCALE) * n / word(ICON_SCALE_DIV) : fallback; }
+static void icon(struct game_buffer *mb, uint32_t sprite, int x, int y) {
+    struct game_sprite *s = game_at(sprite);
+    sprite_draw_3(s, mb, s->key, x, y);
+}
+// The drones a unit away from home makes: the faction's police rating (2 more with a Brood Pit at the base) at -5 or less doubles it.
+static int pacifism_drones(int faction) {
+    int pit = game_has_facility(&game_bases[*game_current_base_id], FAC_BROOD_PIT);
+    return (game_factions[faction].se_pending[SE_POLICE_AT] + pit * 2 <= -5) + 1;
+}
+// A supply convoy at work on a square of a base of a faction (bit 0 of the square's bits, an owner below 8) shows one icon;
+// elsewhere, as many as the resources it brings in.
+static int convoy_at_base(const struct veh *v) {
+    const struct map_tile *t = &(*game_map)[v->y * *game_map_half_width + v->x / 2];
+    int owner = t->owner_site & 0xf;
+    return (t->bits & 1) && owner < 8;
+}
+
+// The units the base supports, on the main screen's panel: up to three columns and three rows of unit pictures (the second Scroll
+// set up beside them, at the main window, when there are more), each with a row of icons for what it costs (minerals, drones from
+// being away, a convoy's cargo) and a hit rectangle of kind 7 in the window's first Spot list. The icons are spaced by the step
+// worked out for the unit; the first ones are placed with the step left from the unit before (the original's first unit uses an
+// unset word there; here it starts at 0).
+static void UI_THIS basewin_draw_supported(struct game_basewin *bw, int flag) {
+    struct font font;
+    font_ctor(&font);
+    struct game_buffer *mb = main_buffer();
+    struct ui_rect *panel = &bw->rects[BW_RECT_SUPPORT_TAB];
+    struct ui_rect clip_to = *panel, saved;
+    memcpy(&saved, mb->clip, sizeof saved);
+    buffer_set_clip(mb, &clip_to.left);
+    buffer_box_sprite(mb, &panel->left, game_at(FRAME_PANEL));
+    font_init(&font, *game_font_face, 0xa, 1);
+    spot_kill_type(&bw->spot_a, SPOT_SUPPORT);
+    struct ui_rect r = bw->rects[BW_RECT_SUPPORT_1];
+    buffer_box_sprite(mb, &r.left, game_at(FRAME_HEADING));
+    shrink(&r, 3);
+    buffer_set_font(mb, &bw->font, NULL, NULL, NULL);
+    colors_at(mb, COLORS_HEADING);
+    label_upper(L_SUPPORT);
+    buffer_write_cent_l_7(mb, game_str_buffer, &r.left, (int)strlen(game_str_buffer));
+    buffer_set_font(mb, &font, NULL, NULL, NULL);
+    r = bw->rects[BW_RECT_SUPPORT_2];
+    buffer_box_sprite(mb, &r.left, game_at(FRAME_INNER));
+    shrink(&r, 3);
+    int faction = (*game_current_base)->faction;
+    set_draw_scale();
+    int unit_w = scaled(100, 0x3e), unit_h = scaled(75, 0x2e), icon_w = scaled(22, 0xd), icon_h = scaled(22, 0xd);
+    int count = 0;
+    for (int i = 0; i < word(VEH_TOTAL); i++)
+        if (game_vehs[i].faction == (*game_current_base)->faction && game_vehs[i].home_base == *game_current_base_id) count++;
+    int cols, rows;
+    basewin_support_grid(count, r.right - r.left, unit_w, &cols, &rows);
+    int shown = count < cols ? count : cols;
+    int x_off;
+    struct game_scroll *bar = scroll(bw, 2);
+    if (count > rows * cols) {
+        x_off = (r.right - shown * unit_w - r.left - 12) / 2;
+        struct ui_rect place = {r.right - 12, r.top, r.right, r.bottom};
+        game_scroll_look_basewin();
+        game_scroll_init_rect(bar, &place.left, main_win(), 2, 0);
+        scroll_set_range(bar, 0, rows - 1);
+        scroll_set_pos(bar, bw->support_scroll);
+        bar->paging = (cols - 1) * rows;
+        vshow(bar, 0);
+        game_scroll_look_default();
+        bw->words_40b18[2] = 1;
+    } else {
+        x_off = (r.right - shown * unit_w - r.left) / 2;
+        scroll_close(bar);
+        bw->words_40b18[2] = 0;
+    }
+    int y = (r.bottom - rows * unit_h - r.top) / 2 + r.top;
+    int x0 = x_off + r.left, x = x0;
+    int n = 0, row = 0, idx = -1, step = 0;
+    for (int i = 0; i < word(VEH_TOTAL); i++) {
+        struct veh *v = &game_vehs[i];
+        if (v->faction != (*game_current_base)->faction || v->home_base != *game_current_base_id) continue;
+        idx++;
+        if (bw->words_40b18[2] &&
+            (idx < bw->support_scroll * cols || idx >= (bw->support_scroll + rows) * cols)) continue;
+        game_veh_draw(mb, i, x, y, -6, 0x48, 0);
+        set_draw_scale();
+        int iy = y - icon_h + unit_h;
+        int icons = 0, minerals = 0, yield = 0;
+        if (v->state & VEH_STATE_SUPPORTED) {
+            if (game_has_abil(v->proto, ABILITY_CLEAN_REACTOR)) minerals = icons = 0;
+            else minerals = icons = (game_factions[faction].se_pending[SE_SUPPORT_AT] <= -4) + 1;
+        }
+        if (v->state & (VEH_STATE_PACIFISM_DRONE | VEH_STATE_PACIFISM_FREE)) icons += pacifism_drones(faction);
+        int convoy = game_protos[v->proto].plan == PLAN_SUPPLY && v->order == ORDER_CONVOY;
+        if (convoy) {
+            if (convoy_at_base(v)) icons++;
+            else icons += yield = resource_yield(v->order_auto_type, faction, *game_current_base_id, v->x, v->y);
+        }
+        if (icons) {
+            int ix = x;
+            if (v->state & VEH_STATE_PACIFISM_FREE) {
+                icon(mb, ICON_FREE, ix, iy);
+                ix += step;
+            } else if (v->state & VEH_STATE_PACIFISM_DRONE) {
+                for (int k = 0; k < pacifism_drones(faction); k++) {
+                    icon(mb, ICON_DRONE, ix, iy);
+                    ix += step;
+                }
+            }
+            step = basewin_citizen_step(icons, unit_w, icon_w);
+            for (int k = 0; k < minerals; k++) {
+                icon(mb, ICON_MINERAL, ix, iy);
+                ix += step;
+            }
+            if (convoy) {
+                uint32_t kind = 0xb0 * (uint32_t)v->order_auto_type;
+                if (convoy_at_base(v)) {
+                    icon(mb, ICON_CONVOY_BASE + kind, ix, iy);
+                } else {
+                    for (int k = 0; k < yield; k++) {
+                        icon(mb, ICON_CONVOY + kind, ix, iy);
+                        ix += step;
+                    }
+                }
+            }
+        }
+        spot_add(&bw->spot_a, i, SPOT_SUPPORT, x, y, unit_w, unit_h);
+        x += unit_w;
+        if (++n % cols == 0) {
+            x = x0;
+            y += unit_h;
+            if (++row >= rows) break;
+        }
+    }
+    *(int32_t *)game_at(DRAW_SCALE) = 1;
+    *(int32_t *)game_at(DRAW_SCALE_DIV) = 1;
+    win_done(main_win(), flag, panel);
+    buffer_set_clip(mb, &saved.left);
+    font_dtor(&font);
+}
+
 enum { STR_FACTION_OPEN = 0x682e9c, STR_FACTION_CLOSE = 0x682e98 };
 
 // The base's name on the main screen's panel (and the frame round button 16 beside it): for another faction's base, followed by the
@@ -1746,7 +1908,7 @@ static void UI_THIS basewin_iface_scrolled(void *iface, int id, int pos) {
     if (id != 2) return;
     struct game_basewin *bw = from_iface(iface);
     bw->support_scroll = pos;
-    game_basewin_draw_supported(bw, 1);
+    basewin_draw_supported(bw, 1);
 }
 
 // Passed to the sub interface's own scrolled (its slot 4).
@@ -1833,6 +1995,7 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x41e8d0, basewin_init, SEH_PROLOGUE, 0x9f, 0x2a, 0x65, 0x00),
     UI_HOOK(0x420a40, basewin_on_nc_hittest, PROLOGUE, 0x8b, 0x45, 0x08),
     UI_HOOK(0x411240, basewin_draw_nutrients, SEH_PROLOGUE, 0x42, 0x1b, 0x65, 0x00),
+    UI_HOOK(0x40c850, basewin_draw_supported, SEH_PROLOGUE, 0x98, 0x1a, 0x65, 0x00),
     UI_HOOK(0x40e360, basewin_draw_production, SEH_PROLOGUE, 0xee, 0x1a, 0x65, 0x00),
     UI_HOOK(0x414b40, basewin_draw_pop, SEH_PROLOGUE, 0x89, 0x1b, 0x65, 0x00),
     UI_HOOK(0x415080, basewin_draw_queue, SEH_PROLOGUE, 0xa6, 0x1b, 0x65, 0x00),

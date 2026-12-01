@@ -3294,7 +3294,6 @@ extern void(__attribute__((thiscall)) * game_basewin_click)(void *bw, int x, int
 extern void(__attribute__((thiscall)) * game_basewin_iface_click)(void *bw, int x, int y, int right, int twice);
 extern void(__attribute__((thiscall)) * game_basewin_draw_expenses)(void *bw, int flag);
 extern void(__attribute__((thiscall)) * game_basewin_draw_farm)(void *bw, int flag);
-extern void(__attribute__((thiscall)) * game_basewin_draw_supported)(void *bw, int flag);
 // BaseWin's init: a Wave loaded with flags (0x4c6db0), a Wave given to a channel of the mixer (0x4c5240, thiscall on 0x90d978) and a
 // Wave's pan (0x4c6ee0, clamped to -1200 .. 1200).
 extern int(__attribute__((thiscall)) * game_wave_load_flags)(void *wave, const char *file, int flags);

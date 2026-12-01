@@ -158,3 +158,6 @@ int basewin_growth_turns(int need, int surplus, int stored, int fallback);
 // room left after one over the others, at least 1 and at most the height.
 int basewin_citizen_mood(int i, int pop, int specialists, int talents, int drones, int superdrones);
 int basewin_citizen_step(int pop, int w, int h);
+// The units-supported panel (draw_supported, 0x40c850): its columns (as many units as fit in the width less the Scroll's 12, 1 to
+// 3) and rows (enough for `count`, 1 to 3).
+void basewin_support_grid(int count, int area_w, int unit_w, int *cols, int *rows);

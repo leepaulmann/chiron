@@ -141,6 +141,21 @@ int main(void) {
     EXPECT(basewin_citizen_step(9, 40, 48), 1);     // no room: 1
     EXPECT(basewin_citizen_step(3, 100, 0), 1);
 
+    // The units-supported panel (draw_supported, 0x40c850).
+    basewin_support_grid(0, 200, 62, &cols, &rows);  // (200 - 12) / 62 = 3 columns; no unit: one row
+    EXPECT(cols, 3);
+    EXPECT(rows, 1);
+    basewin_support_grid(7, 200, 62, &cols, &rows);
+    EXPECT(rows, 3);
+    basewin_support_grid(20, 200, 62, &cols, &rows);  // at most three rows
+    EXPECT(rows, 3);
+    basewin_support_grid(5, 100, 62, &cols, &rows);   // one column at least
+    EXPECT(cols, 1);
+    EXPECT(rows, 3);
+    basewin_support_grid(2, 1000, 62, &cols, &rows);  // at most three columns
+    EXPECT(cols, 3);
+    EXPECT(rows, 1);
+
     if (failures) printf("%d failures\n", failures);
     else printf("ui_basewin: all passed\n");
     return failures != 0;

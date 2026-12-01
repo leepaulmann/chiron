@@ -640,7 +640,6 @@ void(__attribute__((thiscall)) * game_basewin_click)(void *bw, int x, int y, int
 void(__attribute__((thiscall)) * game_basewin_iface_click)(void *bw, int x, int y, int right, int twice);
 void(__attribute__((thiscall)) * game_basewin_draw_expenses)(void *bw, int flag);
 void(__attribute__((thiscall)) * game_basewin_draw_farm)(void *bw, int flag);
-void(__attribute__((thiscall)) * game_basewin_draw_supported)(void *bw, int flag);
 int(__attribute__((thiscall)) * game_wave_load_flags)(void *wave, const char *file, int flags);
 int(__attribute__((thiscall)) * game_mixer_set_channel)(void *mixer, int channel, void *wave);
 int(__attribute__((thiscall)) * game_wave_set_pan)(void *wave, int pan);
@@ -2031,7 +2030,6 @@ void game_bind(struct pe_image *exe) {
     game_basewin_iface_click = (void *)code_at(exe, 0x4160f0);
     game_basewin_draw_expenses = (void *)code_at(exe, 0x412aa0);
     game_basewin_draw_farm = (void *)code_at(exe, 0x40f0f0);
-    game_basewin_draw_supported = (void *)code_at(exe, 0x40c850);
     game_wave_load_flags = (void *)code_at(exe, 0x4c6db0);
     game_mixer_set_channel = (void *)code_at(exe, 0x4c5240);
     game_wave_set_pan = (void *)code_at(exe, 0x4c6ee0);

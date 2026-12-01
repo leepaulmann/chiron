@@ -1,0 +1,28 @@
+# The base screen's panels with more in them than a new base has. The colony pod founds the first base (base 0, at 0x97d040) and
+# its screen opens; the base is then given three citizens (the size byte at +6, or'ed in the word at +4), a queue of three
+# prototypes (+0x4c the count, +0x54 on the items; a poke takes no negative number, so no facility) and most facilities (+0x8c on,
+# a bit each), and the tab buttons make the screen draw itself again: the facilities' list needs its Scroll, the citizens overlap
+# and the queue has lines.
+mask 130 625 310 715     # the leader's portrait (and the first citizen's face, chosen at random)
+mask 318 98 708 295      # the map of the base screen, whose terrain can come out in two looks
+25 load
+48 click 362 734         # the note's Close
+55 key b                 # found a base where the colony pod stands
+64 key Return            # its base screen
+66 poke 0x97d044 0x20000 or
+67 poke 0x97d08c 3
+68 poke 0x97d094 2
+69 poke 0x97d098 3
+70 poke 0x97d09c 1
+71 poke 0x97d0cc 0x7ffffffe
+72 poke 0x97d0d0 0x0000ffff
+73 state bw_fields 0x6e811c 0x398
+73 state base0 0x97d040 0x134
+74 click 512 308         # the SUPPORT tab: the screen drawn again
+80 snap support
+82 click 380 308         # back to the RESOURCE tab
+88 snap resource
+89 poke 0x7ad34c 1       # the info panel's clock held still
+90 key Escape
+96 snap closed
+98 close
