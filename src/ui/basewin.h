@@ -25,6 +25,15 @@ enum {
 
 // The button whose place the alien factions' button takes, and the one shown only in the scenario editor's mode.
 enum { BW_BUTTON_ALIEN_SWAP = 16, BW_BUTTON_EDITOR = 21 };
+// The governor's buttons: its four priorities (explore, discover, build, conquer: 4 to 7) and the governor itself (8).
+enum { BW_BUTTON_GOV_FIRST = 4, BW_BUTTON_GOVERNOR = 8 };
+// The panels' frames, by their place in `rects` (Thinker's names, not all checked against the drawing yet).
+enum {
+    BW_RECT_SUPPORT_1, BW_RECT_SUPPORT_2, BW_RECT_SUPPORT_TAB, BW_RECT_RES_WINDOW, BW_RECT_FACILITY_1, BW_RECT_FACILITY_2,
+    BW_RECT_FACILITY_3, BW_RECT_COMMERCE, BW_RECT_COMMERCE_LABEL, BW_RECT_GOVERNOR, BW_RECT_NUTRIENT_1, BW_RECT_NUTRIENT_2,
+    BW_RECT_NUTRIENT_3, BW_RECT_GARRISON, BW_RECT_ENERGY_ALLOC, BW_RECT_EXPENSES, BW_RECT_POP, BW_RECT_PRODUCTION,
+    BW_RECT_QUEUE_TITLE, BW_RECT_QUEUE_LIST, BW_RECT_QUEUE_PANEL, BW_RECT_BASE_NAME, BW_RECT_INEFFIC, BW_RECTS
+};
 // The three tabs of the resource panel (buttons 10, 11 and 9 for tabs 0, 1 and 2).
 enum { BW_TAB_BUTTON_0 = 10, BW_TAB_BUTTON_1 = 11, BW_TAB_BUTTON_2 = 9 };
 
@@ -49,26 +58,28 @@ struct game_basewin {
     int32_t words_1d048[64];                 // 0x1d048
     struct game_time timer;                  // 0x1d148
     uint8_t model[BW_MODEL_SIZE];            // 0x1d170
-    GAME_PAD(0x1e640, 0x1e674);
+    float angles[3];                         // 0x1e640: the model's view, as angles (init: 0, 0, 0.785)
+    float matrix[9];                         // 0x1e64c: the view's matrix made from them (its last row turned round)
+    int32_t f1e670;
     uint8_t render[BW_RENDER_SIZE];          // 0x1e674
-    int32_t f40af4, f40af8;
+    int32_t f40af4, f40af8;                  // init puts 0 in both
     int32_t res_tab;                         // 0x40afc: the resource panel's tab (0, 1 or 2), which on_redraw shows on buttons 10, 11 and 9
-    int32_t hover_tile_id, hover_tile_state; // 0x40b00 (Thinker)
+    int32_t hover_tile_id, hover_tile_state; // 0x40b00 (Thinker; init puts -1 in the first)
     int32_t f40b08;
     int32_t base_id;                         // 0x40b0c: the base shown
     int32_t facility_scroll;                 // 0x40b10: the facility list's first line (on_scrolled sets it)
     int32_t support_scroll;                  // 0x40b14: the supported units' first (on_iface_scrolled sets it)
-    int32_t words_40b18[15];                 // 0x40b18 .. 0x40b50 (Thinker: support_overflow_flag, zoom_active, queue_count, ...)
+    int32_t words_40b18[15];                 // 0x40b18 .. 0x40b50 (Thinker: support_overflow_flag, zoom_active, queue_count, ...);
+                                             // init puts -1 in 1, 2 and 3 and 0 in 5, 6 and 10
     int32_t hover;                           // 0x40b54: what the mouse is over; on_status puts -1 in it
-    int32_t f40b58;
-    struct ui_rect rects[23];                // 0x40b5c: the panels' frames (Thinker names them rcSupport1 .. rcIneffic)
+    int32_t f40b58;                          // init puts 0xdf in it
+    struct ui_rect rects[BW_RECTS];          // 0x40b5c: the panels' frames (BW_RECT_*), laid out by init
     int32_t words_40ccc[4];
     struct ui_rect rect_tut_support;         // 0x40cdc (Thinker)
     int32_t words_40cec[12];
-    struct ui_rect rect_misc;                // 0x40d1c (Thinker)
-    struct ui_rect rect_button[14];          // 0x40d2c (Thinker: the buttons' places, rcFlatButton1 .. 14)
-    int32_t words_40e0c[8];
-    struct ui_rect rect_button_b[6];         // 0x40e2c (Thinker: rcFlatButton17 .. 22)
+    struct ui_rect rect_misc;                // 0x40d1c (Thinker), laid out by init
+    struct ui_rect button_rect[BW_BUTTONS];  // 0x40d2c: where init puts each button (those of 14 and 15 are left alone, and 17's is
+                                             // set only on an 800-pixel-wide screen); the alien button takes 16's
     struct font font;                        // 0x40e8c
     struct game_spot spot_a, spot_b;         // 0x40eb4
     struct game_buffer buffer_b;             // 0x40ecc
@@ -102,8 +113,10 @@ GAME_AT(struct game_basewin, rects, 0x40b5c);
 GAME_AT(struct game_basewin, words_40ccc, 0x40ccc);
 GAME_AT(struct game_basewin, rect_tut_support, 0x40cdc);
 GAME_AT(struct game_basewin, rect_misc, 0x40d1c);
-GAME_AT(struct game_basewin, rect_button, 0x40d2c);
-GAME_AT(struct game_basewin, rect_button_b, 0x40e2c);
+GAME_AT(struct game_basewin, button_rect, 0x40d2c);
+GAME_AT(struct game_basewin, angles, 0x1e640);
+GAME_AT(struct game_basewin, matrix, 0x1e64c);
+GAME_AT(struct game_basewin, words_40b18, 0x40b18);
 GAME_AT(struct game_basewin, font, 0x40e8c);
 GAME_AT(struct game_basewin, spot_a, 0x40eb4);
 GAME_AT(struct game_basewin, spot_b, 0x40ec0);
@@ -120,3 +133,31 @@ int basewin_status_shows(int i, int alien_faction, int editor_mode);
 
 // The state on_redraw gives the resource panel's tab button `button` (9, 10 or 11) for the tab shown: 1 for the tab's own button.
 int basewin_tab_button_state(int button, int tab);
+
+// Whether the governor's priority button `k` (0 to 3: explore, discover, build, conquer) is shown set: for a human faction's base,
+// when the base's governor word has the priority's bit (0x1000000 << k) and is on (its top bit); for an AI's, when the faction's
+// AI weight for it (ai_growth, ai_tech, ai_wealth, ai_power) is nonzero.
+int basewin_gov_button_on(int k, uint32_t governor, int human, int32_t ai_weight);
+
+// The main interface's panels the layout is fitted to (0x7af5a0, 0x7af5b0, 0x7af5c0 and 0x7af5d0).
+enum { BW_PANEL_A, BW_PANEL_B, BW_PANEL_C, BW_PANEL_D, BW_PANELS };
+// Init's layout: the panels' frames (rects, rect_misc) and the places of buttons 0, 1, 12, 13, 16, 20 and 21, for a screen 800
+// pixels wide (`wide` 0) or wider, the main interface's panels and the room above its top (`room`, used only when 800 wide). Also
+// zeroes words_40b18[5] and [6], as init does at that point. Returns the window's height.
+int basewin_layout(struct game_basewin *bw, int wide, const struct ui_rect panel[BW_PANELS], int room);
+
+// The nutrients panel's grid (draw_nutrients, 0x411240): the columns and rows of boxes for `total` boxes (the base's growth cost) in
+// an area w by h, `factor` being the faction's cost factor. Narrow boxes: as many columns as the factor, doubled until the rows fit
+// twice over in the height; otherwise the smallest square that holds them, and two more columns.
+void basewin_box_grid(int total, int factor, int w, int h, int *cols, int *rows);
+// The turns shown below the grid: 1 when the base needs nothing more; with a surplus, the turns to fill the rest and one more; with a
+// loss, the turns to empty the store and one more; with neither, `fallback` (the original uses its flag argument there).
+int basewin_growth_turns(int need, int surplus, int stored, int fallback);
+// The citizens' panel (draw_pop, 0x414b40): the mood of worker `i` (0 talent, 1 content, 2 drone, 3 superdrone; the specialists
+// are counted out of the drones and superdrones), and how far apart the citizens are drawn: the panel's height for one, else the
+// room left after one over the others, at least 1 and at most the height.
+int basewin_citizen_mood(int i, int pop, int specialists, int talents, int drones, int superdrones);
+int basewin_citizen_step(int pop, int w, int h);
+// The units-supported panel (draw_supported, 0x40c850): its columns (as many units as fit in the width less the Scroll's 12, 1 to
+// 3) and rows (enough for `count`, 1 to 3).
+void basewin_support_grid(int count, int area_w, int unit_w, int *cols, int *rows);

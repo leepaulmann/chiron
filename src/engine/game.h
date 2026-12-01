@@ -3292,16 +3292,16 @@ extern int(__attribute__((thiscall)) * game_wave_is_playing)(void *wave);
 extern int(__attribute__((thiscall)) * game_sound_fade_all)(void *sound);
 extern void(__attribute__((thiscall)) * game_basewin_click)(void *bw, int x, int y, int right, int twice);
 extern void(__attribute__((thiscall)) * game_basewin_iface_click)(void *bw, int x, int y, int right, int twice);
-extern void(__attribute__((thiscall)) * game_basewin_update_gov_buttons)(void *bw);
-extern void(__attribute__((thiscall)) * game_basewin_draw_production)(void *bw, int flag);
 extern void(__attribute__((thiscall)) * game_basewin_draw_expenses)(void *bw, int flag);
-extern void(__attribute__((thiscall)) * game_basewin_draw_queue)(void *bw, int flag);
-extern void(__attribute__((thiscall)) * game_basewin_draw_info)(void *bw, int flag);
-extern void(__attribute__((thiscall)) * game_basewin_draw_misc)(void *bw, int flag);
 extern void(__attribute__((thiscall)) * game_basewin_draw_farm)(void *bw, int flag);
-extern void(__attribute__((thiscall)) * game_basewin_draw_pop)(void *bw, int flag);
-extern void(__attribute__((thiscall)) * game_basewin_draw_facilities)(void *bw, int flag);
-extern void(__attribute__((thiscall)) * game_basewin_draw_commerce)(void *bw, int flag);
-extern void(__attribute__((thiscall)) * game_basewin_draw_nutrients)(void *bw, int flag);
-extern void(__attribute__((thiscall)) * game_basewin_draw_supported)(void *bw, int flag);
-extern void(__attribute__((thiscall)) * game_basewin_draw_garrison)(void *bw, int flag);
+// BaseWin's init: a Wave loaded with flags (0x4c6db0), a Wave given to a channel of the mixer (0x4c5240, thiscall on 0x90d978) and a
+// Wave's pan (0x4c6ee0, clamped to -1200 .. 1200).
+extern int(__attribute__((thiscall)) * game_wave_load_flags)(void *wave, const char *file, int flags);
+extern int(__attribute__((thiscall)) * game_mixer_set_channel)(void *mixer, int channel, void *wave);
+extern int(__attribute__((thiscall)) * game_wave_set_pan)(void *wave, int pan);
+// The Scroll's look for the base screen (0x5883d0) and back to the default (0x588340), and a Scroll made from a rectangle (0x605840:
+// rect, parent, id, flags).
+extern void (*game_scroll_look_basewin)(void), (*game_scroll_look_default)(void);
+extern int(__attribute__((thiscall)) * game_scroll_init_rect)(void *scroll, const int32_t *rect, void *parent, int id, int flags);
+// The production picker's category of a facility (0x493b70, thiscall on the picker; its colour is game_mandate_color's).
+extern int(__attribute__((thiscall)) * game_basewin_picker_fac_kind)(void *picker, int fac);
