@@ -13,7 +13,10 @@
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): all its functions are here and
 // CHIRON_SKIP=messagewin gives them all back. The object keeps the original's layout, the toolkit is called directly, and what it draws,
-// in what order, and what it writes are the original's.
+// in what order, and what it writes are the original's. Every hooked function that a scene can reach was switched on after a
+// planted wrong value in it changed a snap (messagewin.scene, messagewin_select.scene). Written but NOT hooked: the two
+// empty slots (a lone ret 0x14 and ret 4, which nothing a scene does calls) and the destructor (run as the game exits,
+// after a scene's last snap): no plant in them can change a snap, so they stay with the original.
 //
 // Differences from the original that can't be seen: the exception frames are not reproduced; init gives the Font its face the same
 // way on every screen width (the original tests for 800 and reads the same word in both cases). The three places where the original
@@ -143,10 +146,10 @@ static void list_changed(struct game_listbox *lb) {
 // ---- Adding lines ------------------------------------------------------------------------------------------
 
 // Two slots of the class that do nothing (ret 0x14 with five arguments, and ret 4 with one).
-static void UI_THIS messagewin_unk1(struct game_messagewin *mw, int a, int b, int c, int d, int e) {
+static __attribute__((unused)) void UI_THIS messagewin_unk1(struct game_messagewin *mw, int a, int b, int c, int d, int e) {
     (void)mw, (void)a, (void)b, (void)c, (void)d, (void)e;
 }
-static void UI_THIS messagewin_unk4(struct game_messagewin *mw, int a) { (void)mw, (void)a; }
+static __attribute__((unused)) void UI_THIS messagewin_unk4(struct game_messagewin *mw, int a) { (void)mw, (void)a; }
 
 // A line for a base: its id is the base's number with bit 30. In a game of players taking turns by mail, a line for another
 // faction's base is put in that faction's own queue instead. (`unused`: the original takes three arguments and uses two.)
@@ -384,7 +387,7 @@ static void *UI_THIS messagewin_ctor(struct game_messagewin *mw) {
     return mw;
 }
 
-static void UI_THIS messagewin_dtor(struct game_messagewin *mw) {
+static __attribute__((unused)) void UI_THIS messagewin_dtor(struct game_messagewin *mw) {
     stringbox_dtor(mw->sbox);
     uint8_t *lb = (uint8_t *)&mw->lb;
     listbox_dtor(lb + 0x48);
@@ -401,7 +404,7 @@ static void UI_THIS messagewin_dtor(struct game_messagewin *mw) {
 
 static const struct hook messagewin_hooks[] = {
     // The two empty slots are a lone `ret`, hooked by their bytes (nothing the scenes reach calls them).
-    UI_HOOK(0x4713a0, messagewin_unk1, 0xc2, 0x14, 0x00, 0x90, 0x90),
+    // NOT HOOKED (see the header): UI_HOOK(0x4713a0, messagewin_unk1, 0xc2, 0x14, 0x00, 0x90, 0x90),
     UI_HOOK(0x4713b0, messagewin_add_base, PROLOGUE, 0xa1, 0x5c, 0xa9, 0x93, 0x00),  // ...; mov eax, [0x93a95c]
     UI_HOOK(0x471470, messagewin_add_current_base, PROLOGUE, 0xa1, 0x70, 0x93, 0x68, 0x00),  // ...; mov eax, [0x689370]
     UI_HOOK(0x4714d0, messagewin_add_tile, PROLOGUE, 0xa1, 0x70, 0x98, 0x94, 0x00),  // ...; mov eax, [0x949870]
@@ -409,11 +412,11 @@ static const struct hook messagewin_hooks[] = {
     UI_HOOK(0x4717a0, messagewin_clear, PROLOGUE, 0x51, 0x53),
     UI_HOOK(0x471870, messagewin_listbox_draw, PROLOGUE, 0x8b, 0x45, 0x08),
     UI_HOOK(0x4718c0, messagewin_on_selected, SEH_PROLOGUE),
-    UI_HOOK(0x471d40, messagewin_unk4, 0xc2, 0x04, 0x00, 0x90, 0x90),
+    // NOT HOOKED (see the header): UI_HOOK(0x471d40, messagewin_unk4, 0xc2, 0x04, 0x00, 0x90, 0x90),
     UI_HOOK(0x471d50, messagewin_init, SEH_PROLOGUE),
     UI_HOOK(0x471f70, messagewin_listbox_fill, PROLOGUE, 0x83, 0xec, 0x10),
     UI_HOOK(0x471fd0, messagewin_listbox_write, PROLOGUE, 0x8b, 0x45, 0x08),
-    UI_HOOK(0x472020, messagewin_dtor, SEH_PROLOGUE),
+    // NOT HOOKED (see the header): UI_HOOK(0x472020, messagewin_dtor, SEH_PROLOGUE),
     UI_HOOK(0x472190, messagewin_ctor, SEH_PROLOGUE),
 };
 

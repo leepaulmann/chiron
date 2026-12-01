@@ -9,6 +9,7 @@
 46 state mw_box 0x7f6870 0x24
 46 state mw_dlg 0x7f732c 0x8
 46 state mw_sel 0x7f734c 0x4
+46 state mw_sprite 0x7f67f8 0x2c
 50 snap empty
 52 host mw_message 0 0
 54 snap one
