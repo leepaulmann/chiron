@@ -59,9 +59,15 @@
 // the warning colours). tests/scenes/basewin_panels.scene also draws them for a base with a longer facilities' list (its Scroll),
 // more citizens, a queue and another faction's name. Written from the disassembly but reached by no scene: init's 800-pixel-wide
 // layout, the commerce lines of trading partners and the progenitor factions' branches, the queue's marked lines, production of a
-// facility, the supported units and their icons. Still the original's (the rest of phase 3): draw_expenses (8 KB, 0x412aa0 ..
-// 0x414b40), draw_energy_alloc (4 KB, called from it), draw_farm (pfncDrawCityMap: its map is masked in the scenes, its terrain
-// comes out in two looks), draw_flash, draw_psych, psych_row, draw_support and their helpers.
+// facility, the supported units and their icons.
+// Later, in tests/scenes/basewin_psych.scene (the PSYCH tab): draw_psych (its labels a pixel lower) and psych_row (the faces
+// moved right, out of the mask over their random looks); in tests/scenes/prodpicker_slot_ok.scene: add_queue (prototype 1 queued
+// in the place of the item chosen by a double click). delete_queue is written but stays the original's: nothing in the game
+// calls it directly (no call of 0x416fb0 in the executable), so no scene reaches it. Still the original's: draw_expenses (8 KB,
+// 0x412aa0 .. 0x414b40), draw_energy_alloc (4 KB, called from it), draw_flash (0x40d250 .. 0x40e360, 4 KB: the unit under the
+// mouse over the production panel, from on_iface_mouse_move), draw_farm (pfncDrawCityMap: its map is masked in the scenes, its
+// terrain comes out in two looks), draw_support (0x408eb0, the map view's) and the rest of the production queue (production,
+// hurry, ...).
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): CHIRON_SKIP=basewin gives the functions
 // rebuilt so far back. The object keeps the original's layout (basewin.h), the toolkit is called directly, and what is not
@@ -1721,6 +1727,174 @@ static void UI_THIS basewin_draw_supported(struct game_basewin *bw, int flag) {
     font_dtor(&font);
 }
 
+enum {
+    FACES_ROW_SIZE = 0x776438, FACES_ROW_H = 0x77643c,  // a psych row's face size and height (each less one)
+    FACES_ALIEN = 0x75b180,    // the progenitors' faces: talent, worker, drone, superdrone (0x2c apart)
+    FACES_ALIEN_SPECIALIST = 0x75b710,
+    FACES_TALENT = 0x776420, FACES_WORKER = 0x77644c,  // the faces' looks, 0xb0 apart (three of each, chosen at random)
+    FACES_SPECIALIST = 0x779b78,
+    COLORS_PSYCH = 0x8c6d24,
+};
+enum { L_PSYCH_ASSIMILATED = 0xf28, L_PSYCH_STAPLED = 0xf2c, L_PSYCH_BASE = 0x508, L_PSYCH_FACILITIES = 0x50c, L_PSYCH_EXPAND = 0x510,
+       L_PSYCH_POLICE = 0x145, L_PSYCH_NERVE = 0x51c, PSYCH_ROWS = 5 };
+
+static struct game_buffer *buffer_of(struct game_basewin *bw) { return bw ? &bw->buf : NULL; }
+static void face(struct game_buffer *b, struct game_sprite *s, int x, int y) { sprite_draw_3(s, b, s->key, x, y); }
+static int specialist_type(int k) {
+    if (k >= 16) return game_best_specialist();
+    return (int)(((*game_current_base)->specialist_types[k >> 3] >> ((k & 7) * 4)) & 0xf);
+}
+
+// A row of the psych panel: the base's citizens as faces from (x, y), `size` wide each and spread over `w` (as draw_pop spreads
+// them): the talents, the content workers, the drones (the last `superdrones` of them as superdrones), then the specialists.
+// Human-like faces take one of three looks at random (seeded from the clock); progenitors' faces have one look.
+static void UI_THIS basewin_psych_row(struct game_basewin *bw, int x, int y, int w, int size, int talents, int drones,
+                                      int superdrones) {
+    uint32_t random = 0;
+    int step = basewin_citizen_step((*game_current_base)->pop_size, w, size);
+    random = game_time_get_time();
+    int alien = *game_expansion && (game_faction_defs[(*game_current_base)->faction].rule_flags & RULE_ALIEN_FLAG);
+    for (int k = 0; k < talents; k++, x += step)
+        face(buffer_of(bw), alien ? sprite_at(FACES_ALIEN, 0) : game_at(FACES_TALENT + 0xb0 * (uint32_t)rand_range(&random, 0, 2)), x, y);
+    for (int k = 0; k < (*game_current_base)->pop_size - (*game_current_base)->specialist_total - talents - drones; k++, x += step)
+        face(buffer_of(bw), alien ? sprite_at(FACES_ALIEN, 1) : game_at(FACES_WORKER + 0xb0 * (uint32_t)rand_range(&random, 0, 2)), x, y);
+    int plain = drones - superdrones;
+    for (int k = 0; k < drones; k++, x += step) {
+        int kind = (k >= plain) + 2;
+        face(buffer_of(bw), alien ? sprite_at(FACES_ALIEN, kind) : sprite_at(FACES_TALENT, kind + 4 * rand_range(&random, 0, 2)), x, y);
+    }
+    for (int k = 0; k < (*game_current_base)->specialist_total; k++, x += step)
+        face(buffer_of(bw), sprite_at(alien ? FACES_ALIEN_SPECIALIST : FACES_SPECIALIST, specialist_type(k)), x, y);
+}
+
+// The PSYCH tab, in the resource panel's place (draw_farm calls it): up to five rows (base, facilities, expansion, police and
+// nerve stapling; each label on the right, for police whether the rating is low), each with the citizens as they stand after
+// that step (psych_row). A row the same as the one before it is left out and the next different one drawn in its place, the
+// places still counting five (the original's quirk). Nothing is put on screen here: the caller does.
+static void UI_THIS basewin_draw_psych(struct game_basewin *bw) {
+    struct font font;
+    font_ctor(&font);
+    struct game_buffer *buf = &bw->buf;
+    struct ui_rect *res = &bw->rects[BW_RECT_RES_WINDOW];
+    struct ui_rect saved;
+    memcpy(&saved, buf->clip, sizeof saved);
+    buffer_set_clip(buf, &res->left);
+    graphic_win_fill(&bw->win, 0);
+    font_init(&font, *game_font_face, 0xc, 1);
+    int faction = (*game_current_base)->faction;
+    int left = res->left, right = res->right, w = res->right - res->left;
+    int row_h = word(FACES_ROW_H) + 1;
+    buffer_set_font(buf, &font, NULL, NULL, NULL);
+    *(int32_t *)game_at(ICON_SCALE) = 0x1e;
+    *(int32_t *)game_at(ICON_SCALE_DIV) = 0x26;
+    int text_dy = row_h / 2 - font.height / 2;
+    int y = res->top + 2;
+    int i = 0;
+    for (int n = PSYCH_ROWS; n > 0; n--, y += row_h, i++) {
+        if (i != 0) {
+            if (i >= PSYCH_ROWS) continue;
+            while (game_psych_talents[i] == game_psych_talents[i - 1] && game_psych_drones[i] == game_psych_drones[i - 1] &&
+                   game_psych_superdrones[i] == game_psych_superdrones[i - 1])
+                if (++i >= PSYCH_ROWS) break;
+        }
+        if (i >= PSYCH_ROWS) continue;
+        int lw = w / 2 - 4;
+        int x = right - lw - 2;
+        game_str_buffer[0] = 0;
+        struct base *base = *game_current_base;
+        switch (i) {
+        case 0:
+            if (base->assimilation_turns > 0 && base->faction_former != base->faction) cat(lab(L_PSYCH_ASSIMILATED));
+            else if (base->nerve_staple_turns) cat(lab(L_PSYCH_STAPLED));
+            else cat(lab(L_PSYCH_BASE));
+            break;
+        case 1: cat(lab(L_PSYCH_FACILITIES)); break;
+        case 2: cat(lab(L_PSYCH_EXPAND)); break;
+        case 3: {
+            int pit = game_has_facility(&game_bases[*game_current_base_id], FAC_BROOD_PIT);
+            cat_label_index(L_PSYCH_POLICE + (game_factions[faction].se_pending[SE_POLICE_AT] + pit * 2 <= -2));
+            break;
+        }
+        default: cat(lab(L_PSYCH_NERVE)); break;
+        }
+        colors_at(buf, COLORS_PSYCH);
+        buffer_write_cent_l_5(buf, game_str_buffer, x, text_dy + y - 2, lw, (int)strlen(game_str_buffer));
+        basewin_psych_row(bw, left + 2, y, lw, word(FACES_ROW_SIZE) + 1, game_psych_talents[i], game_psych_drones[i],
+                          game_psych_superdrones[i]);
+    }
+    *(int32_t *)game_at(ICON_SCALE) = -1;
+    *(int32_t *)game_at(ICON_SCALE_DIV) = -1;
+    buffer_set_clip(buf, &saved.left);
+    font_dtor(&font);
+}
+
+// ---- The production queue ----------------------------------------------------------------------------------------------------
+
+enum { QUEUE_SLOTS = 9, QUEUE_STOCKPILE = -0x45, FAC_SPECIAL_FIRST = 0x41, FAC_SPECIAL_LAST = 0x44 };
+
+// The queue's lines below `k` moved up one, from k to 8 (the tenth word is kept, so the ninth gets it).
+static void queue_pull(struct base *b, int k) {
+    for (int m = k; m < QUEUE_SLOTS; m++) b->queue[m] = b->queue[m + 1];
+}
+static int at_least_one(int n) { return n > 1 ? n : 1; }
+
+// Puts `item` (a prototype, or a facility as a negative number) on the queue's marked line (words_40b18[5]; line 0 is what the
+// base builds, 9 is past the queue): nothing when it is there already. A facility (other than the four special projects
+// 0x41..0x44) already queued elsewhere is taken out first (the mark following it up). With `insert` the lines from the mark down
+// move down to make room (the queue grows, at most to 9) and the mark goes past the queue's end; else the line is replaced (the
+// queue grows when the mark was past its end). Then each Stockpile Energy line before the last is taken out (the queue drawn
+// again each time) and the production panel is drawn again for each line looked at; at the end the queue is drawn.
+static void UI_THIS basewin_add_queue(struct game_basewin *bw, int item, int insert) {
+    int k = bw->words_40b18[5];
+    if (k == 0 || k == QUEUE_SLOTS) return;
+    struct base *b = *game_current_base;
+    if (!insert && b->queue[k] == item && k <= b->queue_size) return;
+    if (item < 0 && !(-item >= FAC_SPECIAL_FIRST && -item <= FAC_SPECIAL_LAST)) {
+        int j = 1;
+        while (j < QUEUE_SLOTS && b->queue[j] != item) j++;
+        if (j < QUEUE_SLOTS) {
+            if (k > j) bw->words_40b18[5] = --k;
+            b->queue_size--;
+            for (int m = j; m < 8; m++) b->queue[m] = b->queue[m + 1];
+        }
+    }
+    if (insert) {
+        for (int m = QUEUE_SLOTS; m > bw->words_40b18[5]; m--) b->queue[m] = b->queue[m - 1];
+        if (b->queue_size < QUEUE_SLOTS) b->queue_size++;
+    }
+    b->queue[bw->words_40b18[5]] = item;
+    if (bw->words_40b18[5] > b->queue_size) b->queue_size++;
+    if (insert) {
+        bw->words_40b18[6] = 0;
+        bw->words_40b18[5] = b->queue_size + 1;
+    }
+    for (int i = 0; i < (*game_current_base)->queue_size + 1; i++) {
+        b = *game_current_base;
+        if (b->queue[i] == QUEUE_STOCKPILE && i < b->queue_size) {
+            queue_pull(b, i);
+            b->queue_size--;
+            if (bw->words_40b18[5] > b->queue_size) bw->words_40b18[5] = at_least_one(b->queue_size);
+            basewin_draw_queue(bw, 1);
+        }
+        basewin_draw_production(bw, 1);
+    }
+    basewin_draw_queue(bw, 1);
+}
+
+// Takes line `k` out of the queue (the lines below moving up) and keeps the mark within it; for a line past the queue's end only
+// the mark moves up one (to 1 at least) and nothing is drawn.
+static void UI_THIS basewin_delete_queue(struct game_basewin *bw, int k) {
+    struct base *b = *game_current_base;
+    if (k > b->queue_size) {
+        bw->words_40b18[5] = at_least_one(bw->words_40b18[5] - 1);
+        return;
+    }
+    queue_pull(b, k);
+    b->queue_size--;
+    if (bw->words_40b18[5] > b->queue_size) bw->words_40b18[5] = at_least_one(b->queue_size);
+    basewin_draw_queue(bw, 1);
+}
+
 enum { STR_FACTION_OPEN = 0x682e9c, STR_FACTION_CLOSE = 0x682e98 };
 
 // The base's name on the main screen's panel (and the frame round button 16 beside it): for another faction's base, followed by the
@@ -1944,6 +2118,7 @@ static void UI_THIS basewin_iface_button_toggled(void *iface, int a, int b) {
 // The functions written but not hooked yet (commented out in the table: no plant in them was caught by a scene, see STATUS at
 // the top), kept referenced so that they compile.
 static void *const basewin_unhooked[] __attribute__((unused)) = {
+    (void *)basewin_delete_queue,
     (void *)basewin_close,
     (void *)basewin_unk5,
     (void *)basewin_timer_callback,
@@ -1995,6 +2170,10 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x41e8d0, basewin_init, SEH_PROLOGUE, 0x9f, 0x2a, 0x65, 0x00),
     UI_HOOK(0x420a40, basewin_on_nc_hittest, PROLOGUE, 0x8b, 0x45, 0x08),
     UI_HOOK(0x411240, basewin_draw_nutrients, SEH_PROLOGUE, 0x42, 0x1b, 0x65, 0x00),
+    UI_HOOK(0x416de0, basewin_add_queue, PROLOGUE, 0x53, 0x56, 0x8b, 0xf1),  // ...; push ebx; push esi; mov esi, ecx
+    // UI_HOOK(0x416fb0, basewin_delete_queue, PROLOGUE, 0x8b, 0x15, 0x30, 0xea, 0x90, 0x00),  // no caller reaches it (see STATUS)
+    UI_HOOK(0x408720, basewin_psych_row, SEH_PROLOGUE, 0x6f, 0x15, 0x65, 0x00),
+    UI_HOOK(0x408b20, basewin_draw_psych, SEH_PROLOGUE, 0x81, 0x15, 0x65, 0x00),
     UI_HOOK(0x40c850, basewin_draw_supported, SEH_PROLOGUE, 0x98, 0x1a, 0x65, 0x00),
     UI_HOOK(0x40e360, basewin_draw_production, SEH_PROLOGUE, 0xee, 0x1a, 0x65, 0x00),
     UI_HOOK(0x414b40, basewin_draw_pop, SEH_PROLOGUE, 0x89, 0x1b, 0x65, 0x00),
