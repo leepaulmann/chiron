@@ -24,7 +24,8 @@
 // fonts from 0x8a40b8 (font[], which the other screens use, 0x8a40bc above all).
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): this file's functions are one hook
-// module, CHIRON_SKIP=reportif gives them back. The panels of the reports and the report switch are still the original's
+// module, CHIRON_SKIP=reportif gives them back. The panels of the score, secret projects and military reports are
+// rebuilt here; the other panels and the report switch are still the original's
 // (game_reportif_draw, game_reportif_report).
 //
 // Differences from the original that can't be seen: the exception frames of the constructor, destructor and init are not
@@ -36,6 +37,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../engine/buffer.h"
 #include "../engine/bufimg.h"
 #include "../engine/bufobj.h"
 #include "../engine/button.h"
@@ -45,6 +47,7 @@
 #include "../engine/score.h"
 #include "../engine/scroll.h"
 #include "../engine/sprite.h"
+#include "../engine/strlist.h"
 #include "../engine/text.h"
 #include "../engine/win.h"
 
@@ -353,37 +356,299 @@ static __attribute__((unused)) int UI_THIS reportif_dialog_item_back_draw(struct
     return 1;
 }
 
+// ---- The military report's panel -----------------------------------------------------------------------------
+
+enum {
+    T_TYPES = 0x6873c0, T_TYPES_END = 0x6873c4, T_SEP_1 = 0x6873c8, T_SEP_2 = 0x6873cc, T_AUTO = 0x6873d0, T_AUTO_END = 0x6873d4,
+    L_UNIT_TYPES = 0x38a, L_KIND = 0x38b, L_MILITARY = 0x2b6, L_AUTOMATE = 0x3bb,
+};
+
+// Two boxes in an area of the panel: the heading's box (a line and 6 high) at the area's top, and under it (2 apart) a box
+// down to the bottom of the first area less 6 (the first area's, whichever area it is: the original's quirk); the working
+// rectangle is left 3 inside the second.
+static void heading_boxes(struct game_reportif *ri, struct game_buffer *b, const struct ui_rect *r) {
+    buffer_set_clip(b, (const int32_t *)r);
+    ri->x = r->left + 6;
+    ri->y = r->top + 6;
+    ri->w = r->right - r->left - 0xc;
+    ri->h = r->bottom - r->top - 0xc;
+    ri->box = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + ri->line_h + 6};
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+    ri->box.top = ri->box.bottom + 2;
+    ri->box.bottom = ri->panel[0].bottom - 6;
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+    ri->box.left += 3, ri->box.top += 3, ri->box.right -= 3, ri->box.bottom -= 3;
+}
+
+static void heading(struct game_reportif *ri, struct game_buffer *b, int font, uint32_t pre, int label, uint32_t post) {
+    buffer_set_font(b, ri->font[font], ri->font[5], ri->font[6], NULL);
+    game_str_buffer[0] = 0;
+    strcat(game_str_buffer, text(pre));
+    strcat(game_str_buffer, game_label(label));
+    strcat(game_str_buffer, text(post));
+    buffer_write_cent_l_5(b, game_str_buffer, ri->x, ri->y + 4, ri->w, (int)strlen(game_str_buffer));
+}
+
+// The military report's panel: in the first area, the unit types (land, sea, air, non-combat, all; the one the report is
+// filtered by in the second colour) with how many of the faction's units of that kind are active, being built and lost
+// (counts of 250 and over left out), each line a hot spot, and a rule under the fourth; in the fourth area the heading;
+// in the second, the automation heading and its three buttons shown.
+static void UI_THIS reportif_draw_security(struct game_reportif *ri) {
+    struct game_buffer *b = game_at(MAIN_BUF);
+    heading_boxes(ri, b, &ri->panel[0]);
+    heading(ri, b, 1, T_TYPES, L_UNIT_TYPES, T_TYPES_END);
+    buffer_set_font(b, ri->font[3], NULL, NULL, NULL);
+    buffer_set_text_color(b, 0x99, -1, 1, 1);
+    ri->y = ri->box.top + 3;
+    ri->x += 4;
+    ri->w -= 8;
+    int f = ri->report_a;
+    const struct faction_data *fd = &game_factions[f];
+    char num[16];
+    for (int k = 0; k < 5; k++) {
+        int active = 0, queued = 0, lost = 0;
+        buffer_set_text_color(b, k == ri->picked ? 0xf2 : 0x99, -1, 1, 1);
+        for (int i = 0; i < 128; i++) {
+            int p = i < 64 ? i : f * 64 + i - 64;
+            const struct unit_proto *u = &game_protos[p];
+            if (!(u->flags & PROTO_FLAG_ACTIVE)) continue;
+            if (k < 3) {
+                if (game_chassis[u->chassis].triad != k || game_weapons[u->weapon].offense == 0) continue;
+            } else if (k == 3 && game_weapons[u->weapon].offense != 0) {
+                continue;
+            }
+            if (fd->units_active[p] < 250) active += fd->units_active[p];
+            if (fd->units_queue[p] < 250) queued += fd->units_queue[p];
+            lost += fd->units_lost[p];
+        }
+        game_str_buffer[0] = 0;
+        strcat(game_str_buffer, game_label(L_KIND + k));
+        buffer_write_l_3(b, game_str_buffer, ri->x, ri->y, (int)strlen(game_str_buffer));
+        game_str_buffer[0] = 0;
+        snprintf(num, sizeof num, "%d", active);
+        strcat(game_str_buffer, num);
+        strcat(game_str_buffer, text(T_SEP_1));
+        snprintf(num, sizeof num, "%d", queued);
+        strcat(game_str_buffer, num);
+        strcat(game_str_buffer, text(T_SEP_2));
+        snprintf(num, sizeof num, "%d", lost);
+        strcat(game_str_buffer, num);
+        buffer_write_right_l_5(b, game_str_buffer, ri->x + ri->w, ri->y, (int)strlen(game_str_buffer));
+        ri->box = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + ri->line_h};
+        spot_add(&ri->spot, k, 0, ri->box.left, ri->box.top, ri->box.right - ri->box.left, ri->box.bottom - ri->box.top);
+        if (k == 3) {
+            ri->y += ri->line_h - 1;
+            buffer_line(b, ri->x - 1, ri->y, ri->x + ri->w, ri->y, 0x99);
+            ri->y += 5;
+        } else {
+            ri->y += ri->line_h;
+        }
+    }
+    buffer_set_clip(b, b->full);
+
+    const struct ui_rect *r = &ri->panel[3];
+    buffer_set_clip(b, (const int32_t *)r);
+    int off = ri->big ? 0x4c : 0;
+    ri->x = r->left + off;
+    ri->y = r->top;
+    ri->w = r->right - off - r->left;
+    ri->h = r->bottom - r->top;
+    game_str_buffer[0] = 0;
+    buffer_set_font(b, ri->font[4], ri->font[5], ri->font[6], NULL);
+    buffer_set_text_color(b, 0xe1, -1, 1, 1);
+    strcat(game_str_buffer, game_faction_defs[f].adjective);
+    (*game_char_upper)(game_str_buffer);
+    strcat(game_str_buffer, text(S_SPACE));
+    strcat(game_str_buffer, game_label(L_MILITARY));
+    if (ri->big) {
+        strcat(game_str_buffer, text(S_DASH));
+        strcat(game_str_buffer, text(S_SPACE));
+        strcat(game_str_buffer, game_label(L_YEAR));
+        strcat(game_str_buffer, text(S_SPACE));
+        say_year(game_str_buffer);
+    }
+    buffer_write_cent_l_5(b, game_str_buffer, ri->x, ri->y + 10, ri->w, (int)strlen(game_str_buffer));
+    buffer_set_font(b, ri->font[0], ri->font[0], ri->font[0], NULL);
+    buffer_set_text_color(b, 0x99, -1, 1, 1);
+    ri->y += 2 * ri->line_h;
+    buffer_set_clip(b, b->full);
+
+    heading_boxes(ri, b, &ri->panel[1]);
+    heading(ri, b, 1, T_AUTO, L_AUTOMATE, T_AUTO_END);
+    UI_VCALL(void(UI_THIS *)(void *, int), &ri->button_f[0], 4, 0);
+    UI_VCALL(void(UI_THIS *)(void *, int), &ri->button_f[2], 4, 0);
+    UI_VCALL(void(UI_THIS *)(void *, int), &ri->button_f[1], 4, 0);
+    buffer_set_clip(b, b->full);
+}
+
+// ---- The secret projects report's panel ----------------------------------------------------------------------
+
+// A StringList on the stack, as the original builds it in place (its constructor and destructor inlined).
+enum { SL_VTABLE = 0x6698c4, SL_PART_VTABLE = 0x6698c0, SL_BASE_VTABLE = 0x6693a4, SL_BASE_PART = 0x6693a0, SL_VBPTR = 0x66b0ec,
+       SL_VB_VTABLE = 0x6693ac, SL_HEAD = 0x9b3374 };
+static void list_set_part(uint8_t *o, uint32_t vtable) {
+    const int32_t *vbtable = (const int32_t *)(uintptr_t)((struct game_strlist *)o)->vbptr;
+    *(uint32_t *)(o + 4 + vbtable[1]) = vtable;
+}
+static void list_open(uint8_t *sl) {
+    memset(sl, 0, 0x40);
+    uint32_t *head = game_at(SL_HEAD);
+    *(uint32_t *)(sl + 4) = game_va(SL_VBPTR);
+    *(uint32_t *)(sl + 0x28) = game_va(SL_VB_VTABLE);
+    *(uint32_t *)(sl + 0x2c) = *head;
+    *head = 0;
+    strlist_ctor((struct game_strlist *)sl, 0);
+    *(uint32_t *)sl = game_va(SL_VTABLE);
+    list_set_part(sl, game_va(SL_PART_VTABLE));
+}
+static void list_close(uint8_t *sl) {
+    struct game_strlist *l = (struct game_strlist *)sl;
+    *(uint32_t *)sl = game_va(SL_VTABLE);
+    list_set_part(sl, game_va(SL_PART_VTABLE));
+    strlist_remove_all(l);
+    l->idx = 0;
+    *(uint32_t *)sl = game_va(SL_BASE_VTABLE);
+    list_set_part(sl, game_va(SL_BASE_PART));
+    strlist_remove_all(l);
+    l->idx = 0;
+    *(uint32_t *)game_at(SL_HEAD) = *(uint32_t *)(sl + 0x2c);
+}
+
+enum {
+    RW_HOVER = 0x87be24,        // ReportWin's hover: the box the mouse is over (a project, or a base's number plus 0x400)
+    PROJECT_FILE = 0x691b00,    // the file of the projects' descriptions
+    WIN_C = 0x7b39e8, WIN_D = 0x7b4534,  // the two windows over the map the report hides (as BattleWin does)
+    T_PROJ_LIST = 0x68737c, T_PROJ_LIST_END = 0x687380, T_PROJ_ITEM = 0x687384, T_PROJ_B = 0x687390, T_PROJ_B_END = 0x687394,
+    L_PROJ_HEAD = 0x32a, L_PROJ_NONE = 0x32b, L_PROJECTS = 0x2b4, L_PROJ_B = 0x3c3,
+};
+
+// The secret projects report's panel. Unless the report before it was the base operations or the secret projects
+// report, the world windows are shown and the two windows over the map told (slot 4). In the first area: the heading,
+// and the description of the project in the box the mouse is over in the report (a project built, or the one a base is
+// building), read from the projects' file, in smaller fonts when it doesn't fit; with no box under the mouse, a line that
+// says so. The fourth area's heading; the second area framed, with its heading. The main interface's date line emptied.
+// (The original also copies two of the game's strings to its stack and never uses the copies.)
+static void UI_THIS reportif_draw_projects(struct game_reportif *ri) {
+    uint8_t sl[0x40] __attribute__((aligned(4)));
+    list_open(sl);
+    if (ri->history[1] != REPORT_OPS && ri->history[1] != REPORT_PROJECTS) {
+        game_worldwin_show_all(game_world_win);
+        for (uint32_t w = WIN_C; w <= WIN_D; w += 0xb4c) UI_VCALL(void(UI_THIS *)(void *, int), game_at(w), 4, 0);
+    }
+    struct game_buffer *b = game_at(MAIN_BUF);
+    heading_boxes(ri, b, &ri->panel[0]);
+    heading(ri, b, 1, T_PROJ_LIST, L_PROJ_HEAD, T_PROJ_LIST_END);
+    int hover = word(RW_HOVER);
+    int id = hover < 0x400 ? hover : -70 - game_bases[hover - 0x400].queue[0];
+    struct ui_rect *bx = &ri->box;
+    if (id != -1) {
+        char num[16];
+        game_str_buffer[0] = 0;
+        strcat(game_str_buffer, text(T_PROJ_ITEM));
+        snprintf(num, sizeof num, "%d", id);
+        strcat(game_str_buffer, num);
+        if (!game_stringlist_load(sl, *(char **)game_at(PROJECT_FILE), game_str_buffer, 1, 0)) {
+            int h = buffer_write_strings_height(b, (struct str_list *)sl, bx->right - bx->left, 0);
+            if (bx->bottom - bx->top < h) {
+                void *f3 = game_find_font(10, 1), *f2 = game_find_font(10, 2), *f1 = game_find_font(10, 0);
+                buffer_set_font(b, f1, f2, f3, NULL);
+            }
+            buffer_set_text_color(b, 0xe1, -1, 1, 1);
+            buffer_write_strings(b, (struct str_list *)sl, bx->left, bx->top, bx->right - bx->left, 0);
+        }
+    } else if (hover == -1) {
+        game_str_buffer[0] = 0;
+        strcat(game_str_buffer, game_label(L_PROJ_NONE));
+        buffer_set_text_color(b, 0xe1, -1, 1, 1);
+        buffer_wrap_3(b, game_str_buffer, bx->left, bx->top, bx->right - bx->left);
+    }
+    buffer_set_clip(b, b->full);
+
+    const struct ui_rect *r = &ri->panel[3];
+    buffer_set_clip(b, (const int32_t *)r);
+    int off = ri->big ? 0x4c : 0;
+    ri->y = r->top;
+    ri->x = r->left + off;
+    ri->w = r->right - r->left - off;
+    ri->h = r->bottom - r->top;
+    game_str_buffer[0] = 0;
+    buffer_set_font(b, ri->font[4], ri->font[5], ri->font[6], NULL);
+    buffer_set_text_color(b, 0xe1, -1, 1, 1);
+    strcat(game_str_buffer, game_faction_defs[ri->report_a].adjective);
+    (*game_char_upper)(game_str_buffer);
+    strcat(game_str_buffer, text(S_SPACE));
+    strcat(game_str_buffer, game_label(L_PROJECTS));
+    if (ri->big) {
+        strcat(game_str_buffer, text(S_DASH));
+        strcat(game_str_buffer, text(S_SPACE));
+        strcat(game_str_buffer, game_label(L_YEAR));
+        strcat(game_str_buffer, text(S_SPACE));
+        say_year(game_str_buffer);
+    }
+    buffer_write_cent_l_5(b, game_str_buffer, ri->x, ri->y + 10, ri->w, (int)strlen(game_str_buffer));
+    buffer_set_font(b, ri->font[0], ri->font[0], ri->font[0], NULL);
+    buffer_set_text_color(b, 0x99, -1, 1, 1);
+    ri->y += 2 * ri->line_h;
+    buffer_set_clip(b, b->full);
+
+    r = &ri->panel[1];
+    buffer_set_clip(b, (const int32_t *)r);
+    ri->x = r->left + 6;
+    ri->y = r->top + 6;
+    ri->w = r->right - r->left - 0xc;
+    ri->h = r->bottom - r->top - 0xc;
+    buffer_box_sprite(b, (const int32_t *)r, game_at(FRAME_A));
+    *bx = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + ri->line_h + 6};
+    bx->right += 3, bx->left -= 3, bx->bottom += 3, bx->top -= 3;
+    buffer_box_sprite(b, (const int32_t *)bx, game_at(FRAME_B));
+    bx->left += 3, bx->right -= 3, bx->top += 3, bx->bottom -= 3;
+    buffer_box_sprite(b, (const int32_t *)bx, game_at(FRAME_C));
+    heading(ri, b, 4, T_PROJ_B, L_PROJ_B, T_PROJ_B_END);
+    buffer_set_clip(b, b->full);
+    game_str_buffer[0] = 0;
+    game_main_interface_set_date(game_at(MAIN_IFACE), (int)(intptr_t)game_str_buffer);
+    list_close(sl);
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 #define PROLOGUE 0x55, 0x8b, 0xec  // push ebp; mov ebp, esp
 #define SEH_PROLOGUE PROLOGUE, 0x6a, 0xff  // push -1 (the exception frame's)
 #define RET8 0xc2, 0x08, 0x00, 0x90, 0x90
 
+// Each hooked entry was switched on after a planted wrong value in it changed a snap. NOT hooked: done (the window's
+// modal loop not let go of changed no snap of reportwin_hand.scene), on_iface_left_click and on_iface_left_down (no
+// scene's click reaches the panel's own handlers: the tabs are buttons), dialog_item_back_draw (answering 0 changed no
+// snap of reportwin_score.scene), on_redraw (only the satellite attack calls it; called by hand, the panel it draws
+// into the main interface's Buffer is not shown until something else updates the screen, so leaving the panel out
+// changed no snap), and the destructor (run as the game exits).
 static const struct hook reportif_hooks[] = {
     UI_HOOK(0x4a3460, reportif_init, SEH_PROLOGUE, 0x68, 0x8b, 0x95, 0x65, 0x00),
-    // UI_HOOK(0x4a3930, reportif_done, 0x56, 0x8b, 0xf1, 0xb9, 0x78, 0x64, 0x87, 0x00),  // push esi; mov esi, ecx; mov ecx, ReportWin
-    // UI_HOOK(0x4a3d20, reportif_reset, PROLOGUE, 0x51, 0x53, 0x56),
-    // UI_HOOK_CALL(0x4a3fc0, reportif_on_redraw, 0x56, 0x8b, 0xf1, 0xe8, 0x58, 0xfd, 0xff, 0xff),  // push esi; mov esi, ecx; call reset
-    // UI_HOOK(0x4a5f40, reportif_on_iface_left_click, PROLOGUE, 0x56, 0x8b, 0xf1),
-    // UI_HOOK(0x4a5fe0, reportif_on_iface_right_click, RET8),
-    // UI_HOOK(0x4a5ff0, reportif_stub_8, RET8),
-    // UI_HOOK(0x4a6000, reportif_stub_8, RET8),
-    // UI_HOOK(0x4a6010, reportif_on_iface_left_down, RET8),
-    // UI_HOOK(0x4a6020, reportif_stub_8, RET8),
-    // UI_HOOK(0x4a6030, reportif_on_iface_mouse_move, RET8),
-    // UI_HOOK(0x4a6040, reportif_stub_8, RET8),
-    // UI_HOOK(0x4a6320, reportif_dialog_item_back_draw, 0xb8, 0x01, 0x00, 0x00, 0x00),  // mov eax, 1 (then ret 0x10)
-    // UI_HOOK(0x4a6d60, reportif_stub_8, RET8),
+    // NOT HOOKED (see above): UI_HOOK(0x4a3930, reportif_done, 0x56, 0x8b, 0xf1, 0xb9, 0x78, 0x64, 0x87, 0x00),  // push esi; mov esi, ecx; mov ecx, ReportWin
+    UI_HOOK(0x4a3d20, reportif_reset, PROLOGUE, 0x51, 0x53, 0x56),
+    // NOT HOOKED (see above): UI_HOOK_CALL(0x4a3fc0, reportif_on_redraw, 0x56, 0x8b, 0xf1, 0xe8, 0x58, 0xfd, 0xff, 0xff),  // push esi; mov esi, ecx; call reset
+    // NOT HOOKED (see above): UI_HOOK(0x4a5f40, reportif_on_iface_left_click, PROLOGUE, 0x56, 0x8b, 0xf1),
+    UI_HOOK(0x4a5fe0, reportif_on_iface_right_click, RET8),
+    UI_HOOK(0x4a5ff0, reportif_stub_8, RET8),
+    UI_HOOK(0x4a6000, reportif_stub_8, RET8),
+    // NOT HOOKED (see above): UI_HOOK(0x4a6010, reportif_on_iface_left_down, RET8),
+    UI_HOOK(0x4a6020, reportif_stub_8, RET8),
+    UI_HOOK(0x4a6030, reportif_on_iface_mouse_move, RET8),
+    UI_HOOK(0x4a6040, reportif_stub_8, RET8),
+    // NOT HOOKED (see above): UI_HOOK(0x4a6320, reportif_dialog_item_back_draw, 0xb8, 0x01, 0x00, 0x00, 0x00),  // mov eax, 1 (then ret 0x10)
+    UI_HOOK(0x4a6d60, reportif_stub_8, RET8),
+    // draw_projects: proved by the second area's frame left out with the no-box line in another colour (the panel from
+    // "projects" in reportwin_projects.scene)
+    UI_HOOK(0x4aa0b0, reportif_draw_projects, SEH_PROLOGUE, 0x68, 0xbf, 0x95, 0x65, 0x00),  // push -1; push handler
+    UI_HOOK(0x4ab600, reportif_draw_security, PROLOGUE, 0x81, 0xec, 0x08, 0x01, 0x00, 0x00),  // sub esp, 0x108
     UI_HOOK(0x4abe70, reportif_draw_score, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
     // UI_HOOK(0x4acda0, reportif_dtor, SEH_PROLOGUE, 0x68, 0x6a, 0x8f, 0x65, 0x00),
     UI_HOOK(0x4ad170, reportif_ctor, SEH_PROLOGUE, 0x68, 0x2a, 0x91, 0x65, 0x00),
 };
 
-// VERIFIED (a planted wrong value changed the state of reportwin_tabs.scene, or a snap of reportwin_score.scene, on both
-// of snapcheck's attempts): the constructor, init, and draw_score (the heading in another colour). Commented out, written but not verified: done
-// (its plant, the modal loop not let go of, changed no snap of reportwin_hand.scene: the window closes anyway), reset and
-// the interface's mouse move, right click and left button down (their plants not yet run), on_redraw (only the satellite
-// attack calls it), the military report's panel click (no scene reaches a spot of it yet), the interface calls no scene
-// makes (left and right double clicks, right button down, mouse leave, button toggled, dialog_item_back_draw), and the
-// destructor (run at exit).
+// Proved by plants: the constructor, init, draw_score (the round before), reset (the first area's box left out:
+// reportwin_score.scene from "labs"), the interface's mouse move and right click (a word of the object written:
+// reportwin_tabs.scene at "move-panel" and "rclick-panel"), the interface's empty slots (one function: a word counted up,
+// from "labs"), draw_security (the rule 2 px lower: reportwin_security.scene from "military") and draw_projects (see
+// its entry in the table).
 struct hook_module reportif_module = {"reportif", reportif_hooks, UI_HOOK_COUNT(reportif_hooks), NULL, NULL, -1};

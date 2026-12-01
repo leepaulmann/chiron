@@ -539,9 +539,17 @@ static int UI_THIS setupwin_do_menu_2(struct game_setupwin *sw, struct game_win 
 #define SEH_PROLOGUE PROLOGUE, 0x6a, 0xff  // push -1 (the exception frame's)
 
 static const struct hook setupwin_hooks[] = {
-    // The entries marked UNVERIFIED matched in both scenes with every hook on, but no planted bug in them was seen in a snap
-    // (the constructor, close, the scaling slots and the destructors are not reached by the scenes, or not visibly; do_menu_2
-    // and close were not planted in the time available), so they are left with the original until a scene covers them.
+    // The entries marked UNVERIFIED are left with the original: no planted wrong value in them can be seen by a scene.
+    // - The constructor: its fields are all set again before they are used (do_menu_rightside clears the counts and takes
+    //   the screen's size; top_menu sets the parent window itself, after the constructor), so a constructor that left
+    //   the parent empty changed no snap of setupwin.scene.
+    // - close: what it clears, do_menu_rightside clears again before the next list.
+    // - The two scaling slots and the two zero slots: virtual slots nothing in the scenes calls (planted ones that wrote
+    //   to the log never did).
+    // - do_menu_2 (the list of a combo box's Dialog): an initial line one further changed no snap of setupwin_start.scene,
+    //   whose lists may not come through it at all.
+    // - The destructors and the delete operator: run when a setup screen's function returns, after which nothing that
+    //   a scene sees depends on them.
     // UNVERIFIED: UI_HOOK(0x4ad880, setupwin_ctor, SEH_PROLOGUE),
     // UNVERIFIED: UI_HOOK(0x4ad9c0, setupwin_close, PROLOGUE, 0x51, 0x53),
     // UNVERIFIED: UI_HOOK(0x4ada80, setupwin_scale_x_fn, PROLOGUE, 0x8b, 0x81),

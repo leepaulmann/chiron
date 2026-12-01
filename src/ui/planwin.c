@@ -9,9 +9,20 @@
 // four lines (x1, y1, x2, y2: squares). The MapWin's own words used here: 0x1dd70 (the drawing flags), 0x1dd78, 0x1dd98 (the zoom, set to
 // -14), and 0x1ddbc and 0x1ddc0 (the offset of the map on the window).
 //
-// Rebuilt from the original (see "Rebuilding a screen" in CLAUDE.md). Not rebuilt: find_view and opticenter (the functions that
-// centre the view on a line), the constructor and destructor (which build and take down the MapWin's many parts, with exception frames)
-// and the delete operator and the scalar destructor; they run as the original has them. CHIRON_SKIP=planwin gives all of them back.
+// Rebuilt from the original (see "Rebuilding a screen" in CLAUDE.md): the whole class is here; CHIRON_SKIP=planwin gives it back.
+// Each hooked function was switched on after a planted wrong value in it changed a snap of planwin.scene or planwin_mono.scene.
+// Written but NOT hooked: the destructor, the scalar deleting destructor and the two deleting entries of the virtual tables. The
+// game reaches the destructor only from the atexit handler (0x48ae20), as the game exits, after a scene's last snap, and the
+// deleting entries never (nothing deletes the global object), so no plant in them can change a snap; they stay with the
+// original. (A plant that wrote to the log from the destructor printed nothing in a scene's run: a scene ends before it runs.)
+// Also NOT hooked: blink. The main screen's blink timer (0x50ea9e) calls it on every tick while the window is up, so whatever
+// it does shows as pixels that change within a snap's burst, which snapcheck leaves out as animated: a planted blink that
+// never flips changed no snap. It stays with the original.
+// Also NOT hooked: draw_line, draw_line_base and unk1 (the window's Buffer copied to the class's). The plan window lies under
+// the main map's window: only a sliver of it shows (about (782..789, 599..605), and where its bases are drawn, at the
+// panel's right), so what these three put into its Buffer never reaches a snap. Planted wrong values (the line in another
+// colour and moved by four squares, a line across the map from (-30, -24) to (30, 24) squares off the first unit, the copy
+// left out) changed no snap on any attempt; they stay with the original.
 // Differences from the original that can't be seen: the "is it a window" test of the GraphicWin's address (never null) is left out.
 // Differences from OpenSMACX/Thinker: they have none of these bodies; the names of the fields are our own.
 #include "planwin.h"
@@ -22,6 +33,8 @@
 #include "../engine/buffer.h"
 #include "../engine/bufobj.h"
 #include "../engine/button.h"
+#include "../engine/font.h"
+#include "../engine/win.h"
 #include "../engine/game.h"
 #include "../engine/veh.h"
 
@@ -44,6 +57,19 @@ int planwin_on_line(const int32_t *lines, int count, int x, int y) {
 }
 
 uint32_t planwin_marker_flags(int blink_on, int on_line) { return (blink_on && on_line ? 0x200u : 0u) | 0x100u; }
+
+int planwin_mid_x(int a, int b, int width, int flat) {
+    int d = b - a < 0 ? a - b : b - a;
+    if (!flat && d > width / 2) {
+        int m = (d - width / 2) / 2 + (a > b ? a : b);
+        if (m < 0) return m + width;
+        return m >= width ? m - width : m;
+    }
+    int m = d / 2 + (a < b ? a : b);
+    if (flat) return m;
+    if (m < 0) return m + width;
+    return m >= width ? m - width : m;
+}
 
 // ---- The object ------------------------------------------------------------------------------------------
 
@@ -104,11 +130,11 @@ static void draw_between(void *obj, int tx1, int ty1, int tx2, int ty2, int colo
     buffer_pat_line(win_buffer(obj), p1x + ox, p1y + oy, p2x + ox, p2y + oy, 0, color, 4, 4, *game_line_phase);
 }
 
-static void UI_THIS planwin_draw_line_base(void *obj, int base_a, int base_b, int color) {
+static __attribute__((unused)) void UI_THIS planwin_draw_line_base(void *obj, int base_a, int base_b, int color) {
     draw_between(obj, game_bases[base_a].x, game_bases[base_a].y, game_bases[base_b].x, game_bases[base_b].y, color);
 }
 
-static void UI_THIS planwin_draw_line(void *obj, int x1, int y1, int x2, int y2, int color) { draw_between(obj, x1, y1, x2, y2, color); }
+static __attribute__((unused)) void UI_THIS planwin_draw_line(void *obj, int x1, int y1, int x2, int y2, int color) { draw_between(obj, x1, y1, x2, y2, color); }
 
 // ---- The window ------------------------------------------------------------------------------------------
 
@@ -170,7 +196,7 @@ static void UI_THIS planwin_on_redraw(void *win) {
 }
 
 // The window's Buffer copied into the class's own (the map as it is, before the lines).
-static void UI_THIS planwin_unk1(void *obj) {
+static __attribute__((unused)) void UI_THIS planwin_unk1(void *obj) {
     struct game_buffer *wbuf = win_buffer(obj);
     buffer_copy(wbuf, &tail_of(obj)->back, 0, 0, wbuf->width, -wbuf->neg_height);
 }
@@ -184,38 +210,42 @@ static void UI_THIS planwin_back_redraw(void *obj) {
     buffer_copy(wbuf, &tail_of(obj)->back, 0, 0, wbuf->width, -wbuf->neg_height);
 }
 
-// Monocenter moves nothing but picks the zoom: it tries -13, -12, -11 and -10 in turn and keeps the last at which every square of the
-// 81-square radius table around (x, y) that lies on the map falls inside the squares the window shows (MapWin's top row 0x1dda8 and
-// the rows below it, 0x1ddd0 + 0x1ddd8; its left column 0x1dda4 and the columns after it, 0x1ddcc + 0x1ddd4, with the map's wrap when it
-// isn't flat); at the first zoom where one doesn't fit it steps back one (to -14 when even -13 doesn't fit). MapWin's view is worked out
-// again for each zoom tried and for the one kept. When `force` is set or anything changed (the zoom, or MapWin's 0x1dd9c and 0x1dda0),
+// Whether every square of the first `n` of the radius table around (x, y) that lies on the map falls inside the squares the window shows
+// (MapWin's top row 0x1dda8 and the rows below it, 0x1ddd0 + 0x1ddd8; its left column 0x1dda4 and the columns after it, 0x1ddcc + 0x1ddd4,
+// with the map's wrap when it isn't flat). Monocenter and opticenter share it.
+static int fits_around(void *obj, int x, int y, int n) {
+    int wrap = !(*game_map_flat & 1), w = *game_map_width;
+    for (int k = 0; k < n; k++) {
+        int ax = game_radius_x[k] + x;
+        if (wrap) {
+            if (ax < 0) ax += w;
+            else if (ax >= w) ax -= w;
+        }
+        int ay = game_radius_y[k] + y;
+        if (ay < 0 || ay >= *game_map_height || ax < 0 || ax >= w) continue;
+        int top = *map_word(obj, 0x1dda8);
+        if (ay < top || ay >= top + *map_word(obj, 0x1ddd0) + *map_word(obj, 0x1ddd8)) return 0;
+        int left = *map_word(obj, 0x1dda4), right = left + *map_word(obj, 0x1ddcc) + *map_word(obj, 0x1ddd4);
+        if (wrap) {
+            if (ax < left) ax += w;
+            if (ax >= right) ax -= w;
+        }
+        if (ax < left || ax >= right) return 0;
+    }
+    return 1;
+}
+
+// The zoom search both centring functions end with: -13, -12, -11 and -10 in turn, keeping the last at which `fit` holds; at the first
+// zoom where it doesn't, one step back (to -14 when even -13 doesn't fit). MapWin's view is worked out again for each zoom tried and for
+// the one kept. When `force` is set or anything changed (the zoom, or MapWin's view centre 0x1dd9c and 0x1dda0 against the saved ones),
 // the map is drawn again and copied to the class's Buffer, as back_redraw does.
-static void UI_THIS planwin_monocenter(void *obj, int x, int y, int force) {
+static void pick_zoom(void *obj, int x1, int y1, int x2, int y2, int n, int two, int force, int32_t zoom0, int32_t a0, int32_t b0) {
     int32_t *zoom = map_word(obj, 0x1dd98);
-    int32_t zoom0 = *zoom, a0 = *map_word(obj, 0x1dd9c), b0 = *map_word(obj, 0x1dda0);
     *zoom = -14;
     for (;;) {
         ++*zoom;
         game_map_win_calc_view(obj);
-        int wrap = !(*game_map_flat & 1), w = *game_map_width, fits = 1;
-        for (int k = 0; k < 81 && fits; k++) {
-            int ax = game_radius_x[k] + x;
-            if (wrap) {
-                if (ax < 0) ax += w;
-                else if (ax >= w) ax -= w;
-            }
-            int ay = game_radius_y[k] + y;
-            if (ay < 0 || ay >= *game_map_height || ax < 0 || ax >= w) continue;
-            int top = *map_word(obj, 0x1dda8);
-            if (ay < top || ay >= top + *map_word(obj, 0x1ddd0) + *map_word(obj, 0x1ddd8)) fits = 0;
-            int left = *map_word(obj, 0x1dda4), right = left + *map_word(obj, 0x1ddcc) + *map_word(obj, 0x1ddd4);
-            if (fits && wrap) {
-                if (ax < left) ax += w;
-                if (ax >= right) ax -= w;
-            }
-            if (fits && (ax < left || ax >= right)) fits = 0;
-        }
-        if (!fits) {
+        if (!fits_around(obj, x1, y1, n) || (two && !fits_around(obj, x2, y2, n))) {
             --*zoom;
             break;
         }
@@ -226,8 +256,32 @@ static void UI_THIS planwin_monocenter(void *obj, int x, int y, int force) {
     planwin_back_redraw(obj);
 }
 
+// Monocenter moves nothing but picks the zoom at which the 81-square radius around (x, y) fits.
+static void UI_THIS planwin_monocenter(void *obj, int x, int y, int force) {
+    pick_zoom(obj, x, y, 0, 0, 81, 0, force, *map_word(obj, 0x1dd98), *map_word(obj, 0x1dd9c), *map_word(obj, 0x1dda0));
+}
+
+// Opticenter centres the view on the first square (the original works out the middle of the two squares' columns, then sets the view on
+// (x1, y1) all the same: the middle is never used) and picks the zoom at which the 25-square radius around both squares fits.
+static void UI_THIS planwin_opticenter(void *obj, int x1, int y1, int x2, int y2, int force) {
+    int32_t zoom0 = *map_word(obj, 0x1dd98), a0 = *map_word(obj, 0x1dd9c), b0 = *map_word(obj, 0x1dda0);
+    *map_word(obj, 0x1dd9c) = x1;
+    *map_word(obj, 0x1dda0) = y1;
+    pick_zoom(obj, x1, y1, x2, y2, 25, 1, force, zoom0, a0, b0);
+}
+
+// Find_view sets MapWin's view centre (0x1dd9c, 0x1dda0) to the middle of two lines' middles: the rows are plain halves, the columns
+// planwin_mid_x's. Nothing is drawn.
+static void UI_THIS planwin_find_view(void *obj, int x1, int y1, int x2, int y2, int x3, int y3, int x4, int y4) {
+    int w = *game_map_width, flat = *game_map_flat & 1;
+    int ya = (y2 + y1) / 2, xa = planwin_mid_x(x1, x2, w, flat);
+    int yb = (y4 + y3) / 2, xb = planwin_mid_x(x3, x4, w, flat);
+    *map_word(obj, 0x1dd9c) = planwin_mid_x(xa, xb, w, flat);
+    *map_word(obj, 0x1dda0) = (ya + yb) / 2;
+}
+
 // The blink: the lit half flips, and the GraphicWin base is asked (virtual slot 0x30) to show what changed.
-static int UI_THIS planwin_blink(void *obj) {
+static __attribute__((unused)) int UI_THIS planwin_blink(void *obj) {
     struct planwin_tail *t = tail_of(obj);
     if (!t->active) return 0;
     t->blink_on = t->blink_on == 0;
@@ -252,6 +306,75 @@ static void UI_THIS planwin_init(void *obj, int unused) {
     buffer_init(&t->back, wbuf->width, -wbuf->neg_height, 0, 0);
 }
 
+// ---- Life cycle ------------------------------------------------------------------------------------------
+
+// The constructor (`most_derived` is the flag the compiler passes: set for the global object, whose virtual bases it builds first): the
+// GraphicWin base, then the MapWin part, the class's Buffer, the GraphicWin's and its Buffer's tables of this class, the word before the
+// GraphicWin (its displacement from where MapWin expects it), and the window off.
+static void *UI_THIS planwin_ctor(void *obj, int most_derived) {
+    if (most_derived) {
+        *(uint32_t *)obj = game_va(0x66d414);
+        graphic_win_ctor((struct game_win *)((char *)obj + PLANWIN_WIN));
+    }
+    game_basewin_render_ctor(obj, 0);
+    buffer_ctor(&tail_of(obj)->back);
+    int32_t vb = (*(int32_t **)obj)[1];
+    *(uint32_t *)((char *)obj + vb) = game_va(0x66d2ac);
+    *(uint32_t *)((char *)obj + vb + 0x444) = game_va(0x66d2a4);
+    *(int32_t *)((char *)obj + vb - 4) = vb - PLANWIN_WIN;
+    tail_of(obj)->blink_on = 0;
+    tail_of(obj)->active = 0;
+    return obj;
+}
+
+// The two small objects' destructor the MapWin part's arrays use (0x6252b0): it sets their first two words to 3 and 0.
+static void small_dtor(void *o) {
+    ((int32_t *)o)[0] = 3;
+    ((int32_t *)o)[1] = 0;
+}
+
+// The destructor (`win` is the GraphicWin base): the class's Buffer, then the MapWin part as the compiler inlined its destructor (MapWin's
+// tables put back, its clear_all(0), and its members from the last: four image buttons, three fonts, three Buffers, and the small objects
+// of its two arrays and the one between them, each array from its last element).
+static void UI_THIS planwin_dtor(void *win) {
+    char *obj = (char *)win - PLANWIN_WIN;
+    buffer_dtor(&tail_of(obj)->back);
+    int32_t vb = (*(int32_t **)obj)[1];
+    *(uint32_t *)(obj + vb) = game_va(0x66a57c);
+    *(uint32_t *)(obj + vb + 0x444) = game_va(0x66a574);
+    *(int32_t *)(obj + vb - 4) = vb - PLANWIN_TAIL - 4;
+    game_map_win_clear_all(obj, 0);
+    for (int i = 3; i >= 0; i--) image_button_dtor((struct game_button *)(obj + 0x1ef54 + i * 0xabc));
+    font_dtor((struct font *)(obj + 0x1ef20));
+    font_dtor((struct font *)(obj + 0x1eef4));
+    font_dtor((struct font *)(obj + 0x1eec8));
+    buffer_dtor((struct game_buffer *)(obj + 0x1e938));
+    buffer_dtor((struct game_buffer *)(obj + 0x1e3b0));
+    buffer_dtor((struct game_buffer *)(obj + 0x1de28));
+    small_dtor(obj + 0x1db0c);
+    for (int i = 0xc4 - 1; i >= 0; i--) small_dtor(obj + 0x98c + i * 0x260);
+    for (int i = 4 - 1; i >= 0; i--) small_dtor(obj + 0xc + i * 0x260);
+}
+
+// The scalar deleting destructor (`win` is the GraphicWin base): the destructor, the GraphicWin's, and the object freed when bit 0 is set.
+static void *UI_THIS planwin_scalar_dtor(void *win, int flags) {
+    char *obj = (char *)win - PLANWIN_WIN;
+    planwin_dtor(win);
+    graphic_win_dtor((struct game_win *)win);
+    if (flags & 1) game_free(obj);
+    return obj;
+}
+
+// The deleting entries of the virtual tables: the GraphicWin's (`this` less the displacement word before it) and its Buffer's (0x444
+// further, and its own displacement word).
+static __attribute__((unused)) void *UI_THIS planwin_operator_delete(void *win, int flags) {
+    return planwin_scalar_dtor((char *)win - ((int32_t *)win)[-1], flags);
+}
+static __attribute__((unused)) void *UI_THIS planwin_buffer_delete(void *buf, int flags) {
+    char *win = (char *)buf - *(int32_t *)((char *)buf - 0x448);
+    return planwin_scalar_dtor(win - 0x444, flags);
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 static const struct hook planwin_hooks[] = {
@@ -259,14 +382,21 @@ static const struct hook planwin_hooks[] = {
     UI_HOOK(0x48ae90, planwin_add_line_2, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c, 0x53, 0x56),  // push ebp; mov ebp, esp; mov eax, [ebp+12]
     UI_HOOK(0x48af20, planwin_clear_lines, 0xc7, 0x81, 0xf8, 0x1f, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00),  // mov [ecx+0x21ff8], 0
     UI_HOOK(0x48af30, planwin_on_redraw, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x2c, 0x57, 0x8b, 0xf9),  // push ebp; mov ebp, esp; sub esp, 0x2c; push edi; mov edi, ecx
-    UI_HOOK(0x48b3c0, planwin_unk1, 0x8b, 0x01, 0x8b, 0x50, 0x04, 0x8d, 0x04, 0x0a),  // mov eax, [ecx]; mov edx, [eax+4]; lea eax, [edx+ecx]
+    // NOT HOOKED (see the header): UI_HOOK(0x48b3c0, planwin_unk1, 0x8b, 0x01, 0x8b, 0x50, 0x04, 0x8d, 0x04, 0x0a),  // mov eax, [ecx]; mov edx, [eax+4]; lea eax, [edx+ecx]
     UI_HOOK(0x48b3f0, planwin_back_redraw, 0x56, 0x8b, 0xf1, 0x6a, 0x00),  // push esi; mov esi, ecx; push 0
     UI_HOOK(0x48b8e0, planwin_monocenter, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x14, 0x53, 0x56),  // push ebp; mov ebp, esp; sub esp, 0x14; push ebx; push esi
-    UI_HOOK(0x48bab0, planwin_draw_line_base, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x0c, 0x8b, 0x45, 0x08),
-    UI_HOOK(0x48bb80, planwin_draw_line, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08, 0x8b, 0x55, 0x0c),
-    UI_HOOK(0x48bc20, planwin_blink, 0x8b, 0x81, 0x68, 0x1a, 0x02, 0x00, 0x85, 0xc0),  // mov eax, [ecx+0x21a68]; test eax, eax
+    // NOT HOOKED (see the header): UI_HOOK(0x48bab0, planwin_draw_line_base, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x0c, 0x8b, 0x45, 0x08),
+    // NOT HOOKED (see the header): UI_HOOK(0x48bb80, planwin_draw_line, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08, 0x8b, 0x55, 0x0c),
+    // NOT HOOKED (see the header): UI_HOOK(0x48bc20, planwin_blink, 0x8b, 0x81, 0x68, 0x1a, 0x02, 0x00, 0x85, 0xc0),  // mov eax, [ecx+0x21a68]; test eax, eax
     UI_HOOK(0x48bc50, planwin_close, 0xc7, 0x81, 0x68, 0x1a, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00),  // mov [ecx+0x21a68], 0 (then a jump to MapWin_close)
     UI_HOOK(0x48bc60, planwin_init, 0x56, 0x8b, 0xf1, 0xb8, 0x01, 0x00, 0x00, 0x00),  // push esi; mov esi, ecx; mov eax, 1
+    UI_HOOK(0x48b450, planwin_find_view, 0x55, 0x8b, 0xec, 0x51, 0x8b, 0x45, 0x14),  // push ebp; mov ebp, esp; push ecx; mov eax, [ebp+20]
+    UI_HOOK(0x48b630, planwin_opticenter, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x14, 0x53),  // push ebp; mov ebp, esp; sub esp, 0x14; push ebx
+    UI_HOOK(0x48bcd0, planwin_ctor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xfb, 0x81, 0x65, 0x00),  // push ebp; mov ebp, esp; push -1; push handler
+    // NOT HOOKED (reached only at exit, see the header): UI_HOOK(0x48bd80, planwin_dtor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xd4, 0x82, 0x65, 0x00),  // push ebp; mov ebp, esp; push -1; push handler
+    // NOT HOOKED (reached only at exit, see the header): UI_HOOK(0x48bf20, planwin_scalar_dtor, 0x55, 0x8b, 0xec, 0x56, 0x8d, 0xb1, 0xb0, 0xdf, 0xfd, 0xff),  // push ebp; mov ebp, esp; push esi; lea esi, [ecx-0x22050]
+    // NOT HOOKED (reached only at exit, see the header): UI_HOOK_CALL(0x48bf10, planwin_operator_delete, 0x2b, 0x49, 0xfc, 0xe9, 0x08, 0x00, 0x00, 0x00),  // sub ecx, [ecx-4]; jmp the scalar destructor
+    // NOT HOOKED (reached only at exit, see the header): UI_HOOK(0x48c040, planwin_buffer_delete, 0x2b, 0x89, 0xb8, 0xfb, 0xff, 0xff),  // sub ecx, [ecx-0x448] (then sub ecx, 0x444 and a jump)
 };
 
 struct hook_module planwin_module = {"planwin", planwin_hooks, UI_HOOK_COUNT(planwin_hooks), NULL, NULL, -1};

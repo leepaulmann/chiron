@@ -41,6 +41,19 @@ int main(void) {
     EXPECT(planwin_marker_flags(1, 0), 0x100);
     EXPECT(planwin_marker_flags(1, 1), 0x300);
 
+    // The middle column (worked out from PlanWin_find_view's three copies of it).
+    EXPECT(planwin_mid_x(10, 20, 80, 0), 15);
+    EXPECT(planwin_mid_x(20, 10, 80, 0), 15);
+    EXPECT(planwin_mid_x(11, 20, 80, 0), 15);   // 9 / 2 = 4
+    EXPECT(planwin_mid_x(2, 78, 80, 0), 96 - 80);  // d 76 > 40: 36 / 2 + 78 = 96, wrapped
+    EXPECT(planwin_mid_x(2, 78, 80, 1), 40);    // a flat map: 76 / 2 + 2
+    EXPECT(planwin_mid_x(0, 41, 80, 0), 41);    // d 41 > 40: 1 / 2 + 41
+    EXPECT(planwin_mid_x(0, 40, 80, 0), 20);    // d 40 is not more than half
+    EXPECT(planwin_mid_x(-6, -2, 80, 0), 76);   // the smaller side's middle, wrapped
+    EXPECT(planwin_mid_x(-6, -2, 80, 1), -4);   // not wrapped on a flat map
+    EXPECT(planwin_mid_x(81, 85, 80, 0), 3);
+    EXPECT(planwin_mid_x(1, 79, 81, 0), 17);    // d 78 > 40: 38 / 2 + 79 = 98, wrapped
+
     if (failures) {
         printf("%d failures\n", failures);
         return 1;

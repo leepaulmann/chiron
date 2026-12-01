@@ -12,6 +12,10 @@
 40 state if_head 0x885f38 0x80
 40 state if_strip 0x8901d0 0x38
 40 state if_tail 0x8a4100 0x8c
+40 state if_f234 0x8a416c 4
+40 state if_f238 0x8a4170 4
+40 state if_f240 0x8a4178 4
+40 state if_picked 0x8a417c 4
 42 click 362 734         # the tutorial note's Close
 44 snap map
 47 key F2

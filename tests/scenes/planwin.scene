@@ -2,11 +2,14 @@
 # game's screens reaches it by a click that fits a scene, so the functions are called by hand (open entries of the object at 0x834d70, whose
 # GraphicWin base is at 0x856dc0, and host steps for the five-argument ones): init and show, two lines (one from a square, ending on a base
 # of the player's faction, and a unit's symbol at the other end), a line between bases, the blink's two halves, lines drawn by hand
-# (draw_line, draw_line_base), the map's copy and redraw, the lines cleared, the omniscient flag (every base drawn), and close.
+# (draw_line, draw_line_base, and the copy to the class's Buffer, unk1, in one host step; the window lies under the main map's,
+# so these lines don't reach a snap and those three stay with the original), the map's copy and redraw,
+# the lines cleared, the omniscient flag (every base drawn), and close.
 # The regions are the class's words: active (not the blink's word: the main screen's blink timer flips it while the window is on, at
 # whatever moment the run is at), the lines' count, colours and squares, the map words it sets (flags, zoom, the
 # offsets) and the width and height of its Buffer.
 25 load
+42 click 362 734         # the tutorial note's Close (it covers the window's lower left)
 43 state plan_active 0x8567d8 4
 43 state plan_lines 0x856d68 0x54
 43 state plan_map_a 0x852ae0 4
@@ -31,9 +34,8 @@
 64 open plan_blink
 65 open plan_redraw
 68 snap blink_dark
-69 host plan_draw 4 0 0 4
-70 open plan_drawb
-71 open plan_unk1
+69 host plan_drawn -30 -24 30 24
+70 open plan_redraw
 74 snap drawn
 75 open plan_back
 78 snap back
@@ -47,3 +49,4 @@
 90 open plan_close
 91 open plan_blink
 94 snap closed
+97 close

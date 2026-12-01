@@ -20,3 +20,8 @@ int planwin_on_line(const int32_t *lines, int count, int x, int y);
 // The flags a base or a unit is drawn with: 0x100 always, and 0x200 when the window is in the blink's lit half (for a base, only if it is
 // an end of a line).
 uint32_t planwin_marker_flags(int blink_on, int on_line);
+
+// The column halfway between columns a and b on a map `width` wide, as PlanWin_find_view works it out: d = |b - a|; when the map wraps
+// and d is more than half the width, d loses half the width (not the width: the original's own arithmetic) and the middle is taken from
+// the larger column, wrapped onto the map; otherwise from the smaller, wrapped only when the map wraps. Halves are C's (towards zero).
+int planwin_mid_x(int a, int b, int width, int flat);
