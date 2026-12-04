@@ -133,6 +133,25 @@ int main(void) {
     EXPECT(reportwin_ops_labels[0], 0x28);
     EXPECT(reportwin_ops_labels[7], 0x2ae);
 
+    // The orbital report on an 800 by 600 screen (the frame's corner 0x1a, 3 and size 0x284 by 0x13d).
+    struct reportwin_sat_table st;
+    reportwin_sat_table(&st, 3, 0x284, 0x13d, 0);
+    EXPECT(st.y, 0x35);
+    EXPECT(st.h, 0x10b);
+    EXPECT(st.row_h, 26);    // (0x10b - 0x35 - 2) / 8
+    EXPECT(st.name_w, 214);  // a third
+    EXPECT(st.cols, 4);
+    EXPECT(st.col_w, 106);   // (0x280 - 214) / 4
+    reportwin_sat_table(&st, 3, 0x284, 0x13d, 1);
+    EXPECT(st.name_w, 128);  // a fifth
+    EXPECT(st.cols, 5);
+    EXPECT(st.col_w, 102);
+    struct ui_rect frame = {0x1a, 3, 0x29e, 0x140};
+    int vx, vy;
+    reportwin_sat_view(&vx, &vy, &frame);
+    EXPECT(vx, 60);
+    EXPECT(vy, 76);
+
     if (failures) return 1;
     printf("ui_reportwin: all passed\n");
     return 0;

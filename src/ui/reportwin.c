@@ -35,10 +35,10 @@
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): this file's functions are one hook
 // module, CHIRON_SKIP=reportwin gives them back. The object keeps the original's layout, the toolkit is called directly,
 // and what is drawn, in what order, and what is written are the original's. Of the reports' drawing functions, the score,
-// secret projects, military, base operations, energy and labs reports are rebuilt here (draw_score,
-// draw_projects, draw_security, draw_ops, draw_energy, draw_labs with labs_line, each checked by its own scene:
-// reportwin_score_states, reportwin_projects, reportwin_security, reportwin_ops, reportwin_energy, reportwin_labs); the
-// others are still the original's
+// secret projects, military, base operations, energy, labs and orbital reports are rebuilt here
+// (draw_score, draw_projects, draw_security, draw_ops, draw_energy, draw_labs with labs_line, draw_sat with sat_anim,
+// each checked by its own scene: reportwin_score_states, reportwin_projects, reportwin_security, reportwin_ops,
+// reportwin_energy, reportwin_labs, reportwin_sat); the others are still the original's
 // (game_reportwin_draw), called from the redraw as the original calls them. A function is hooked only once a planted wrong
 // value in it has changed a snap of a scene; see the hook table for what is not.
 //
@@ -1650,7 +1650,7 @@ static void sat_setup(struct game_reportwin *rw, struct sat_tail *t) {
 // the window (keyed on 9), a 2 by 2 square at each shown dot, and the view handed to the screen. The loop counter field
 // is left at 16.
 // OPTIONAL: draw_sat only needs it through the pointer game_reportwin_sat_anim (0x49fe40) if it is not rebuilt.
-__attribute__((unused)) static void UI_THIS reportwin_sat_anim(struct game_reportwin *rw) {
+static void UI_THIS reportwin_sat_anim(struct game_reportwin *rw) {
     struct sat_tail *t = sat_tail(rw);
     game_graphic_win_fill_rect(rw, (const int32_t *)&rw->sat_rect, SAT_BACKGROUND);
     for (int i = 0; i < SAT_DOTS; i++) {
@@ -1687,7 +1687,7 @@ __attribute__((unused)) static void UI_THIS reportwin_sat_anim(struct game_repor
 // into a new Buffer, made again by every redraw), sets the loop counter field, draws the first step itself and
 // starts the animation timer every time it runs, whether it is running or not; the view reuses the projects report's
 // box size fields (0x59a0, 0x59a4).
-__attribute__((unused)) static void UI_THIS reportwin_draw_sat(struct game_reportwin *rw) {
+static void UI_THIS reportwin_draw_sat(struct game_reportwin *rw) {
     struct game_buffer *b = &rw->buf;
     int f = word(SCORE_FACTION);
     const struct ui_rect *fr = &rw->frame;
@@ -2610,8 +2610,8 @@ static const struct hook reportwin_hooks[] = {
     UI_HOOK(0x49bcd0, reportwin_draw_energy, PROLOGUE, 0x81, 0xec, 0x10, 0x01, 0x00, 0x00),  // sub esp, 0x110
     UI_HOOK(0x49d540, reportwin_draw_ops, SEH_PROLOGUE, 0x68, 0x3d, 0x94, 0x65, 0x00),
     UI_HOOK(0x49eb10, reportwin_draw_projects, PROLOGUE, 0x83, 0xec, 0x40),  // sub esp, 0x40
-    // PENDING UI_HOOK(0x49f350, reportwin_draw_sat, PROLOGUE, 0x81, 0xec, 0x64, 0x01, 0x00, 0x00),  // sub esp, 0x164
-    // PENDING UI_HOOK(0x49fe40, reportwin_sat_anim, 0x56, 0x8b, 0xf1, 0x57, 0x6a, 0x41),  // push esi; mov esi, ecx; push edi; push 0x41
+    UI_HOOK(0x49f350, reportwin_draw_sat, PROLOGUE, 0x81, 0xec, 0x64, 0x01, 0x00, 0x00),  // sub esp, 0x164
+    UI_HOOK(0x49fe40, reportwin_sat_anim, 0x56, 0x8b, 0xf1, 0x57, 0x6a, 0x41),  // push esi; mov esi, ecx; push edi; push 0x41
     UI_HOOK(0x4a08e0, reportwin_draw_security, PROLOGUE, 0x81, 0xec, 0x38, 0x01, 0x00, 0x00),  // sub esp, 0x138
     UI_HOOK(0x4a1140, reportwin_draw_score, PROLOGUE, 0x81, 0xec, 0x80, 0x01, 0x00, 0x00),  // sub esp, 0x180
     UI_HOOK(0x4ad6b0, reportwin_ctor, SEH_PROLOGUE, 0x68, 0x0f, 0x94, 0x65, 0x00),
@@ -2628,5 +2628,7 @@ static const struct hook reportwin_hooks[] = {
 // citizens 2 px right: from "citizens"; the garrison 2 px lower: "garrison"; the facility's picture 2 px right:
 // "facility") and draw_energy (the sanctions' turns one more: reportwin_energy.scene from "energy"; the facility's name
 // with an X added: from "facility"), draw_labs (the tech's icon 2 px right: reportwin_labs.scene from "labs", and in the
-// Datalinks' page, "datalinks") and labs_line (the arrow 2 px lower: from "dep").
+// Datalinks' page, "datalinks"), labs_line (the arrow 2 px lower: from "dep"), draw_sat (a kind's colour one more:
+// reportwin_sat.scene at "table"; the orbits' radius 2 less, which goes through the x87 set-up of the dots: the dots'
+// state and pixels from "orbit") and sat_anim (its loop counter left one more: the state from "orbit").
 struct hook_module reportwin_module = {"reportwin", reportwin_hooks, UI_HOOK_COUNT(reportwin_hooks), NULL, NULL, -1};

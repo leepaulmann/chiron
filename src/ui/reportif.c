@@ -25,7 +25,7 @@
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): this file's functions are one hook
 // module, CHIRON_SKIP=reportif gives them back. The panels of the score, secret projects, military, base operations,
-// energy and labs reports are rebuilt here, with close_ops and the labs list's colour callback; the other panels and the report switch are still the original's
+// energy, labs and orbital reports are rebuilt here, with close_ops, close_sat and the labs list's colour callback; the other panels and the report switch are still the original's
 // (game_reportif_draw, game_reportif_report).
 //
 // Differences from the original that can't be seen: the exception frames of the constructor, destructor and init are not
@@ -1166,7 +1166,7 @@ static void sati_head_boxes(struct game_reportif *ri, struct game_buffer *b, con
 // back; the busy word (0x1e234) is 1 while the buttons are made, left 0 on the paths that skip them; with nothing
 // picked in group_d the attack's button (0x881a24) is hidden unless it is held; the first area's heading box ends at the
 // first area's bottom for both areas.
-__attribute__((unused)) static void UI_THIS reportif_draw_sat(struct game_reportif *ri) {
+static void UI_THIS reportif_draw_sat(struct game_reportif *ri) {
     struct game_buffer *b = game_at(MAIN_BUF);
     struct ui_rect *p0 = &ri->panel[0];
     buffer_set_clip(b, (const int32_t *)p0);
@@ -1285,7 +1285,7 @@ __attribute__((unused)) static void UI_THIS reportif_draw_sat(struct game_report
 // The orbital panel closed (by report, before another is drawn): the faction buttons other than the player's and the
 // five kind buttons hidden, and ReportWin's three buttons (the attack's, the table's and the orbit view's) hidden, each told
 // it is no longer pressed unless it is in a group; ReportWin's two timers stopped (the first is the dots' animation).
-__attribute__((unused)) static void UI_THIS reportif_close_sat(struct game_reportif *ri) {
+static void UI_THIS reportif_close_sat(struct game_reportif *ri) {
     for (int f = 1; f < 8; f++)
         if (f != *game_current_faction) sati_hide(&ri->button_d[f - 1]);
     for (int k = 0; k < 5; k++) sati_hide(&ri->button_e[k]);
@@ -1523,8 +1523,8 @@ static const struct hook reportif_hooks[] = {
     UI_HOOK(0x4a9050, reportif_draw_ops, PROLOGUE, 0x83, 0xec, 0x6c),  // sub esp, 0x6c
     UI_HOOK(0x4a9f90, reportif_close_ops, 0x56, 0x8b, 0xf1, 0x8d, 0x8e, 0xd0, 0xa2, 0x00, 0x00),  // push esi; mov esi, ecx; lea ecx, [esi+0xa2d0]
     UI_HOOK(0x4aa0b0, reportif_draw_projects, SEH_PROLOGUE, 0x68, 0xbf, 0x95, 0x65, 0x00),  // push -1; push handler
-    // PENDING UI_HOOK(0x4aa970, reportif_draw_sat, PROLOGUE, 0x81, 0xec, 0x24, 0x05, 0x00, 0x00),  // sub esp, 0x524
-    // PENDING UI_HOOK(0x4ab550, reportif_close_sat, 0x53, 0x8b, 0xd9, 0x56, 0x57, 0xbe),  // push ebx; mov ebx, ecx; push esi; push edi; mov esi, 1
+    UI_HOOK(0x4aa970, reportif_draw_sat, PROLOGUE, 0x81, 0xec, 0x24, 0x05, 0x00, 0x00),  // sub esp, 0x524
+    UI_HOOK(0x4ab550, reportif_close_sat, 0x53, 0x8b, 0xd9, 0x56, 0x57, 0xbe),  // push ebx; mov ebx, ecx; push esi; push edi; mov esi, 1
     UI_HOOK(0x4ab600, reportif_draw_security, PROLOGUE, 0x81, 0xec, 0x08, 0x01, 0x00, 0x00),  // sub esp, 0x108
     UI_HOOK(0x4abe70, reportif_draw_score, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
     // UI_HOOK(0x4acda0, reportif_dtor, SEH_PROLOGUE, 0x68, 0x6a, 0x8f, 0x65, 0x00),
@@ -1540,5 +1540,6 @@ static const struct hook reportif_hooks[] = {
 // (ReportWin's three mode buttons left shown: from "energy") and draw_energy (the heading 2 px lower:
 // reportwin_energy.scene from "energy"; a base's difference one more: from "energy"), draw_labs (the categories' lines 2
 // px lower: reportwin_labs.scene from "labs") and its list's colour callback (each tech in the next category's colour:
-// the list's category column, from "labs").
+// the list's category column, from "labs"), draw_sat (the kind buttons 2 px lower: reportwin_sat.scene from "kinds")
+// and close_sat (the kind buttons left shown: the button's state from "away").
 struct hook_module reportif_module = {"reportif", reportif_hooks, UI_HOOK_COUNT(reportif_hooks), NULL, NULL, -1};

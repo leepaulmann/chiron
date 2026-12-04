@@ -1,0 +1,41 @@
+# The orbital report (ReportWin's draw_sat and sat_anim, ReportIf's draw_sat and close_sat, see reportwin.c and
+# reportif.c), from F2 and its fifth tab: first while no faction has the satellites' technology, then with every tech given
+# and satellites poked for the player and the Pirates; the table view, the orbit view (the dots' places and speeds are
+# part of the state compared), the panel's kinds of satellite for the player's faction picked by a poke of its group,
+# a kind picked (the attack button shows), another tab (the panel closed), the table again, and Close.
+25 load
+40 state rw_work 0x876e8c 0x24
+40 state rw_sat 0x884714 0x24
+40 state rw_step 0x8852a8 4
+40 state rw_dots 0x885d90 0x1a0
+40 state if_work 0x885f44 0x14
+40 state if_kind0 0x89e6f0 8   # the panel's first kind button's flags (shown or hidden)
+42 click 362 734         # the tutorial note's Close
+44 key F2
+48 click 444 731        # the orbital tab, before anyone has the satellites' tech
+52 snap none
+53 open give_techs_all
+53.5 open give_techs_2
+54 poke 0x96f2b4 2
+54.5 poke 0x96f2b8 1
+55 poke 0x96f2bc 3
+55.5 poke 0x96f2c0 1
+56 poke 0x971380 1
+57 click 444 731        # the tab again
+61 snap table
+63 click 671 41         # the orbit view
+67 snap orbit
+69 poke 0x8996a0 1      # the panel's faction picked: the player's own (its satellites' kinds listed)
+70 click 444 731        # the tab again: both halves drawn
+74 snap kinds
+75 poke 0x89e648 0x43   # the third kind picked
+76 click 444 731
+80 snap picked
+82 click 318 731        # the energy tab: the orbital panel closed
+86 snap away
+88 click 444 731        # back to the orbital report
+90 click 352 41         # the table again
+94 snap back
+96 click 636 520        # Close
+100 snap closed
+103 close
