@@ -69,8 +69,9 @@
 // another colour, the line below 4 pixels to the right, in tests/scenes/basewin_expenses.scene, which sets the base's numbers to
 // losses, a negative intake, inefficiency and Stockpile Energy, then to large surpluses). Written but reached by no scene:
 // draw_expenses' 800-pixel-wide paths (the allocation in its place while 0x1a1e4 is set, the first label from 0xbf).
-// draw_flash (0x40d250 .. 0x40e360, the unit under the mouse) is written and stays the original's until tests/scenes/basewin_flash.scene
-// has caught a plant in it.
+// Then draw_flash (0x40d250 .. 0x40e360, the unit under the mouse, drawn over the production panel; its lines a pixel to the
+// right, in tests/scenes/basewin_flash.scene, which hovers the garrison's unit, then gives it damage); reached by no scene: its
+// lines for another faction's unit, a flier's range, cargo and a terraforming's turns.
 // Still the original's: draw_farm (pfncDrawCityMap: its map is masked in the scenes, its terrain comes out in two looks),
 // draw_support (0x408eb0, the map view's) and the rest of the production queue (production, hurry, ...).
 //
@@ -2797,7 +2798,6 @@ static void UI_THIS basewin_iface_button_toggled(void *iface, int a, int b) {
 // the top), kept referenced so that they compile.
 static void *const basewin_unhooked[] __attribute__((unused)) = {
     (void *)basewin_delete_queue,
-    (void *)basewin_draw_flash,
     (void *)basewin_close,
     (void *)basewin_unk5,
     (void *)basewin_timer_callback,
@@ -2851,7 +2851,7 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x411240, basewin_draw_nutrients, SEH_PROLOGUE, 0x42, 0x1b, 0x65, 0x00),
     UI_HOOK(0x411980, basewin_draw_energy_alloc, SEH_PROLOGUE, 0x57, 0x1b, 0x65, 0x00),
     UI_HOOK(0x412aa0, basewin_draw_expenses, SEH_PROLOGUE, 0x6c, 0x1b, 0x65, 0x00),
-    // UI_HOOK(0x40d250, basewin_draw_flash, SEH_PROLOGUE, 0xc3, 0x1a, 0x65, 0x00),
+    UI_HOOK(0x40d250, basewin_draw_flash, SEH_PROLOGUE, 0xc3, 0x1a, 0x65, 0x00),
     UI_HOOK(0x416de0, basewin_add_queue, PROLOGUE, 0x53, 0x56, 0x8b, 0xf1),  // ...; push ebx; push esi; mov esi, ecx
     // UI_HOOK(0x416fb0, basewin_delete_queue, PROLOGUE, 0x8b, 0x15, 0x30, 0xea, 0x90, 0x00),  // no caller reaches it (see STATUS)
     UI_HOOK(0x408720, basewin_psych_row, SEH_PROLOGUE, 0x6f, 0x15, 0x65, 0x00),

@@ -1,0 +1,26 @@
+# The unit under the mouse on the base screen (draw_flash, over the production panel of the main screen's panel): the colony
+# pod founds a base, its screen opens and the mouse rests on the garrison's unit (the strip on the main screen's panel); then
+# the first units are given damage (the byte at +0x10 of each of the first four, or'ed in) and the mouse comes back to it.
+mask 130 625 310 715     # the leader's portrait
+mask 702 624 760 680
+mask 318 98 708 295      # the map of the base screen, whose terrain can come out in two looks
+25 load
+48 click 362 734         # the note's Close
+55 key b                 # found a base where the colony pod stands
+64 key Return            # its base screen
+66 state bw_fields 0x6e811c 0x398
+66 state vehs 0x952828 0xd0
+68 move 265 722          # the garrison's unit
+70 snap unit
+74 move 600 420          # away
+75 poke 0x952838 3 or
+75.5 poke 0x95286c 3 or
+76 poke 0x9528a0 3 or
+76.5 poke 0x9528d4 3 or
+78 move 265 722          # back on the unit
+80 snap damaged
+84 move 600 420
+85 poke 0x7ad34c 1       # the info panel's clock held still
+86 key Escape
+92 snap closed
+94 close
