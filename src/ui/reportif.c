@@ -24,8 +24,8 @@
 // fonts from 0x8a40b8 (font[], which the other screens use, 0x8a40bc above all).
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): this file's functions are one hook
-// module, CHIRON_SKIP=reportif gives them back. The panels of the score, secret projects and military reports are
-// rebuilt here; the other panels and the report switch are still the original's
+// module, CHIRON_SKIP=reportif gives them back. The panels of the score, secret projects, military and base operations
+// reports are rebuilt here, and close_ops; the other panels and the report switch are still the original's
 // (game_reportif_draw, game_reportif_report).
 //
 // Differences from the original that can't be seen: the exception frames of the constructor, destructor and init are not
@@ -37,6 +37,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../engine/base.h"
 #include "../engine/buffer.h"
 #include "../engine/bufimg.h"
 #include "../engine/bufobj.h"
@@ -610,6 +611,403 @@ static void UI_THIS reportif_draw_projects(struct game_reportif *ri) {
     list_close(sl);
 }
 
+// ---- The energy report's panel ------------------------------------------------------------------------------------
+
+enum {
+    EN_RW_HAS_BASE = 0x87be28,   // ReportWin's word at 0x59b0: 1 when the faction has a base
+    EN_PER_BASE = 0x7492e0,      // energy_compute's per base figures (one word a base), what each base's economy is held to
+    EN_PER_FAC = 0x749aec,       // energy_compute's per facility count (one word for each of the 70 facilities)
+    EN_T_LIST_A = 0x687320, EN_T_LIST_A_END = 0x687324,
+    EN_T_BASE_BAR = 0x687328, EN_T_BASE_OPEN = 0x68732c, EN_T_BASE_MID = 0x687330, EN_T_BASE_MID_2 = 0x687334,
+    EN_T_BASE_CLOSE = 0x687338, EN_T_BASE_PLUS = 0x68733c,
+    EN_T_LIST_B = 0x687340, EN_T_LIST_B_END = 0x687344,
+    EN_T_FAC_BAR = 0x687348, EN_T_FAC_OPEN = 0x68734c, EN_T_FAC_HALF = 0x687350,
+    EN_L_LIST_A = 0xbe, EN_L_LIST_A_2 = 0x2e6, EN_L_PANEL = 0x2b2, EN_L_CREDITS = 0x39, EN_L_LIST_B = 0x3c2, EN_L_UNIT = 0x17b,
+    EN_FAC_COUNT = 70, EN_SECRET_PROJECT_HALVER = 25,
+};
+enum { EN_DLG_ROW_HEIGHT = 0x48, EN_DLG_ITEM_COUNT = 0xb4, EN_DLG_ATTACH_A = 0x24, EN_DLG_ATTACH_B = 0x28, EN_LISTBOX_DIALOG = 0xa60 };
+
+static void en_cat(const char *t) { strcat(game_str_buffer, t); }
+static void en_cat_num(int v) {
+    char num[16];
+    snprintf(num, sizeof num, "%d", v);
+    strcat(game_str_buffer, num);
+}
+static int en_halved(int f) {
+    int holder = game_secret_projects[EN_SECRET_PROJECT_HALVER];
+    return holder >= 0 && game_bases[holder].faction == f;
+}
+
+// A list of the panel over the box `r` (the caller has already shrunk it 3 on every side): closed and made again with the
+// main font (font[1]) in the one colour, its own word at 0x10 put to 0xf2.
+static void en_list_open(struct game_reportif *ri, uint8_t *list, const struct ui_rect *r) {
+    struct game_listbox *l = (struct game_listbox *)list;
+    struct game_dialog *dlg = (struct game_dialog *)list_part(list, 2);
+    listbox_close(list);
+    dialog_init_3(dlg, (const int32_t *)r, 0);
+    DLG_F(dlg, EN_DLG_ROW_HEIGHT) = ri->line_h + 3;
+    dialog_set_font(dlg, ri->font[1], (int)(uintptr_t)ri->font[1], (int)(uintptr_t)ri->font[1]);
+    dialog_set_text_color(dlg, 0x99, -1, 1, 1);
+    dialog_set_text_color2(dlg, 0x99, -1, 1, 1);
+    dialog_set_text_color3(dlg, 0x99, -1, 1, 1);
+    l->f10 = 0xf2;
+}
+// The list finished: nothing counted, attached to the main interface's window (flags 0x80020).
+static void en_list_attach(uint8_t *list) {
+    struct game_listbox *l = (struct game_listbox *)list;
+    struct game_dialog *dlg = (struct game_dialog *)list_part(list, 2);
+    l->f2c = 0;
+    l->f14 = -1;
+    DLG_F(dlg, EN_DLG_ITEM_COUNT) = 0;
+    game_listbox_attach(list + EN_LISTBOX_DIALOG, game_at(MAIN_IFACE), DLG_F(dlg, EN_DLG_ATTACH_A), DLG_F(dlg, EN_DLG_ATTACH_B), 0x80020);
+}
+static void en_list_show(uint8_t *list) { UI_VCALL(void(UI_THIS *)(void *, int), list_part(list, 1), 0x4, 0); }
+
+// The energy report's panel (its two lists are the faction's bases, and the facilities by how many the faction has):
+// energy_compute is run for the report's faction; in the first area a heading box (in the fourth font) with a line of
+// two labels, under it the list of the faction's bases, each as "name | economy | figure (+ when the economy is at least
+// the figure) difference unit" with the id of the base plus 0x400; in the fourth area, the heading (the faction's adjective in
+// capitals, a label, and on a wide screen the year), then below it the faction's energy reserves; in the second area the
+// heading box with the second list's heading, and the list of the facilities of which energy_compute counted any, each as
+// "count facility | upkeep unit" (the upkeep halved, ".5" when odd, when the project in slot 25 belongs to the faction), the
+// id the facility's number. ReportWin's hover (0x87be24, and the word at 0x87be28, which says it is a base's number) picks
+// what is selected: when the faction has a base, the first list selects the hovered base (the first row when the hover is
+// under 0x400, else the row of that id) and the second none; otherwise the first none and the second the row of the hover.
+// Quirks kept: the heading's text colour and the list text's are whatever the panel before left; the second list's box is
+// from the first area's heading's bottom (the first box's bottom, the original's box variable) +2 down to the
+// area's bottom, as the military report's is; list ids and counts are read straight from energy_compute's words.
+__attribute__((unused)) static void UI_THIS reportif_draw_energy(struct game_reportif *ri) {
+    struct game_buffer *b = game_at(MAIN_BUF);
+    game_energy_compute(ri->report_a, 0);
+    const struct ui_rect *p0 = &ri->panel[0];
+    buffer_set_clip(b, (const int32_t *)p0);
+    ri->x = p0->left + 6;
+    ri->y = p0->top + 6;
+    ri->w = p0->right - p0->left - 0xc;
+    ri->h = p0->bottom - p0->top - 0xc;
+    buffer_set_font(b, ri->font[4], ri->font[5], ri->font[6], NULL);
+    ri->box = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + ri->line_h + 6};
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+
+    char *s = game_str_buffer;
+    s[0] = 0;
+    en_cat(text(EN_T_LIST_A));
+    en_cat(game_label(EN_L_LIST_A));
+    en_cat(text(S_SPACE));
+    en_cat(game_label(EN_L_LIST_A_2));
+    en_cat(text(EN_T_LIST_A_END));
+    buffer_write_cent_l_5(b, s, ri->x, ri->y + 4, ri->w, (int)strlen(s));
+
+    int top = ri->box.bottom + 2;
+    ri->box = (struct ui_rect){ri->x, top, ri->x + ri->w, ri->y + ri->h};
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+    ri->box.left += 3, ri->box.top += 3, ri->box.right -= 3, ri->box.bottom -= 3;
+    game_scroll_look_basewin();
+
+    // The bases.
+    en_list_open(ri, ri->list_a, &ri->box);
+    const int32_t *per_base = game_at(EN_PER_BASE);
+    for (int j = 0; j < *game_base_count; j++) {
+        if (game_bases[j].faction != ri->report_a) continue;
+        s[0] = 0;
+        say_base(s, j);
+        en_cat(text(EN_T_BASE_BAR));
+        en_cat(text(EN_T_BASE_OPEN));
+        en_cat_num(game_bases[j].economy_total);
+        en_cat(text(EN_T_BASE_MID));
+        en_cat(text(EN_T_BASE_MID_2));
+        en_cat_num(per_base[j]);
+        en_cat(text(EN_T_BASE_CLOSE));
+        if (game_bases[j].economy_total >= per_base[j]) en_cat(text(EN_T_BASE_PLUS));
+        en_cat_num(game_bases[j].economy_total - per_base[j]);
+        en_cat(game_label(EN_L_UNIT));
+        game_listbox_item(ri->list_a, s, j + 0x400);
+    }
+    en_list_attach(ri->list_a);
+    struct game_listbox *la = (struct game_listbox *)ri->list_a;
+    if (word(EN_RW_HAS_BASE) != 0) {
+        int hover = word(RW_HOVER);
+        if (hover < 0x400) listbox_set_selected_pos(la, 0, 1);
+        else listbox_set_selected_id(la, hover);
+    } else {
+        listbox_set_selected_pos(la, -1, 1);
+    }
+    en_list_show(ri->list_a);
+    game_scroll_look_default();
+    buffer_set_clip(b, b->full);
+
+    // The fourth area: the heading, and the energy reserves under it.
+    const struct ui_rect *r = &ri->panel[3];
+    buffer_set_clip(b, (const int32_t *)r);
+    int off = ri->big ? 0x4c : 0;
+    ri->y = r->top;
+    ri->x = r->left + off;
+    ri->w = r->right - off - r->left;
+    ri->h = r->bottom - r->top;
+    s[0] = 0;
+    buffer_set_font(b, ri->font[4], ri->font[5], ri->font[6], NULL);
+    buffer_set_text_color(b, 0xe1, -1, 1, 1);
+    en_cat(game_faction_defs[ri->report_a].adjective);
+    (*game_char_upper)(s);
+    en_cat(text(S_SPACE));
+    en_cat(game_label(EN_L_PANEL));
+    if (ri->big) {
+        en_cat(text(S_DASH));
+        en_cat(text(S_SPACE));
+        en_cat(game_label(L_YEAR));
+        en_cat(text(S_SPACE));
+        say_year(s);
+    }
+    buffer_write_cent_l_5(b, s, ri->x, ri->y + 10, ri->w, (int)strlen(s));
+    buffer_set_font(b, ri->font[0], ri->font[0], ri->font[0], NULL);
+    buffer_set_text_color(b, 0x99, -1, 1, 1);
+    ri->y += 2 * ri->line_h;
+    s[0] = 0;
+    en_cat(game_label(EN_L_CREDITS));
+    en_cat(text(0x682e94));  // ": "
+    en_cat_num(game_factions[ri->report_a].energy_credits);
+    buffer_write_cent_l_5(b, s, ri->x, ri->y, ri->w, (int)strlen(s));
+    buffer_set_font(b, ri->font[4], ri->font[5], ri->font[6], NULL);
+    buffer_set_clip(b, b->full);
+
+    // The second area: its heading box and the facilities.
+    r = &ri->panel[1];
+    buffer_set_clip(b, (const int32_t *)r);
+    ri->x = r->left + 6;
+    ri->y = r->top + 6;
+    ri->w = r->right - r->left - 0xc;
+    ri->h = r->bottom - r->top - 0xc;
+    ri->box = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + ri->line_h + 6};
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+    s[0] = 0;
+    en_cat(text(EN_T_LIST_B));
+    en_cat(game_label(EN_L_LIST_B));
+    en_cat(text(EN_T_LIST_B_END));
+    buffer_write_cent_l_5(b, s, ri->x, ri->y + 4, ri->w, (int)strlen(s));
+    top = ri->box.bottom + 2;
+    ri->box = (struct ui_rect){ri->x, top, ri->x + ri->w, ri->y + ri->h};
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+    ri->box.left += 3, ri->box.top += 3, ri->box.right -= 3, ri->box.bottom -= 3;
+    game_scroll_look_basewin();
+    en_list_open(ri, ri->list_b, &ri->box);
+    const int32_t *per_fac = game_at(EN_PER_FAC);
+    for (int i = 0; i < EN_FAC_COUNT; i++) {
+        int cnt = per_fac[i];
+        if (cnt == 0) continue;
+        s[0] = 0;
+        en_cat_num(cnt);
+        en_cat(text(S_SPACE));
+        en_cat(game_strings_get(game_strings, game_facilities[i].name));
+        en_cat(text(EN_T_FAC_BAR));
+        en_cat(text(EN_T_FAC_OPEN));
+        if (en_halved(ri->report_a)) {
+            int odd = (fac_maint(i, ri->report_a) * cnt) & 1;
+            en_cat_num(fac_maint(i, ri->report_a) * cnt / 2);
+            if (odd) en_cat(text(EN_T_FAC_HALF));
+        } else {
+            en_cat_num(fac_maint(i, ri->report_a) * cnt);
+        }
+        en_cat(game_label(EN_L_UNIT));
+        game_listbox_item(ri->list_b, s, i);
+    }
+    en_list_attach(ri->list_b);
+    struct game_listbox *lb = (struct game_listbox *)ri->list_b;
+    if (word(EN_RW_HAS_BASE) != 0) listbox_set_selected_pos(lb, -1, 1);
+    else listbox_set_selected_id(lb, word(RW_HOVER));
+    en_list_show(ri->list_b);
+    game_scroll_look_default();
+    buffer_set_clip(b, b->full);
+}
+
+// ---- The base operations report's panel -----------------------------------------------------------------------
+
+enum {
+    BEST_BASES = 0xd0b,         // group_b's id for the panel's list of best bases (the other button shows the governor's)
+    T_BEST_1 = 0x687354,        // the texts between each of the eight lines' label and its base (4 bytes apart)
+    T_GOV_HEAD = 0x687374, T_GOV_HEAD_END = 0x687378, T_COLON_2 = 0x682e94,
+    L_OPS = 0x2b3, L_RESERVES = 0x39, L_GOVERNOR = 0x3c3,
+    LIST_DIALOG = 0xa60,        // the list's dialog part as listbox_attach takes it
+    DLG_ROW_H = 0x48, DLG_ATTACH_A = 0x24, DLG_ATTACH_B = 0x28, DLG_ITEMS = 0xb4,
+    RW_OPS_SORT = 0x87be80,     // ReportWin's ops_sort: the line selected in the list
+    RW_BUTTON_B = 0x87e114,     // ReportWin's three buttons over the base operations report (0xb4c apart)
+};
+
+// What a base scores on line k of the best bases (the current base, worked out): the surplus of minerals, of
+// nutrients, the economy, the labs, the psych, the population, the units on its square, and its facilities (5 for
+// each secret project).
+static int best_value(int k, int base) {
+    const struct base *cb = *game_current_base;
+    switch (k) {
+    case 0: return cb->surplus[1];
+    case 1: return cb->surplus[0];
+    case 2: return cb->economy_total;
+    case 3: return cb->labs_total;
+    case 4: return cb->psych_total;
+    case 5: return cb->pop_size;
+    case 6: {
+        int veh = game_veh_at(cb->x, cb->y), n = 0;
+        if (veh >= 0) {
+            while (game_vehs[veh].prev_in_stack >= 0) veh = game_vehs[veh].prev_in_stack;
+            for (; veh >= 0; veh = game_vehs[veh].next_in_stack) n++;
+        }
+        return n;
+    }
+    default: {
+        int n = 0;
+        for (int j = 0; j < 0x46; j++)
+            if (cb->facilities_built[j / 8] & (1 << (j % 8))) n++;
+        for (int j = 0; j < 64; j++)
+            if (game_secret_projects[j] == base) n += 5;
+        return n;
+    }
+    }
+}
+
+// The base operations report's panel. Unless the report before it was the base operations or the secret projects
+// report, the world windows are shown and the two windows over the map told (slot 4). The first area: two boxes, and the
+// two buttons that choose what it shows. With the best bases chosen, a list (made again over the area) of the faction's
+// best base by each of eight measures (the first base to score highest; each base is made the current base and worked
+// out), with the report's sort selected and in the base screen's scroll bar look; with the governor's chosen, its seven
+// buttons. The fourth area's heading and the faction's energy reserves; the second area framed, with the governor's
+// heading. The main interface's date line emptied.
+// Quirks kept: only the first two lines' labels are put in capitals; a base scoring 0 or less is still taken when no
+// base is yet (the first of the faction's bases when all do).
+static void UI_THIS reportif_draw_ops(struct game_reportif *ri) {
+    if (ri->history[1] != REPORT_OPS && ri->history[1] != REPORT_PROJECTS) {
+        game_worldwin_show_all(game_world_win);
+        for (uint32_t w = WIN_C; w <= WIN_D; w += 0xb4c) UI_VCALL(void(UI_THIS *)(void *, int), game_at(w), 4, 0);
+    }
+    struct game_buffer *b = game_at(MAIN_BUF);
+    const struct ui_rect *p = &ri->panel[0];
+    buffer_set_clip(b, (const int32_t *)p);
+    ri->x = p->left + 9;
+    ri->y = p->top + 0x28;
+    ri->w = p->right - p->left - 0x12;
+    ri->h = p->bottom - p->top - 0x2e;
+    struct ui_rect *bx = &ri->box;
+    *bx = (struct ui_rect){p->left + 6, p->top + 6, p->left + 6 + (p->right - p->left - 0xc), p->top + 6 + 0x1a};
+    buffer_box_sprite(b, (const int32_t *)bx, game_at(FRAME_B));
+    bx->top = bx->bottom;
+    bx->bottom = ri->panel[0].bottom - 6;
+    buffer_box_sprite(b, (const int32_t *)bx, game_at(FRAME_B));
+    UI_VCALL(void(UI_THIS *)(void *, int), &ri->button_c[0], 4, 0);
+    UI_VCALL(void(UI_THIS *)(void *, int), &ri->button_c[1], 4, 0);
+
+    if (ri->group_b.sel == BEST_BASES) {
+        game_scroll_look_basewin();
+        *bx = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + ri->h};
+        uint8_t *list = ri->list_a;
+        listbox_close(list);
+        struct game_dialog *dlg = (struct game_dialog *)list_part(list, 2);
+        dialog_init_3(dlg, (const int32_t *)bx, 0);
+        DLG_F(dlg, DLG_ROW_H) = ri->line_h + 3;
+        dialog_set_font((struct game_dialog *)list_part(list, 2), ri->font[1], (int)(intptr_t)ri->font[1], (int)(intptr_t)ri->font[1]);
+        dialog_set_text_color((struct game_dialog *)list_part(list, 2), 0x99, -1, 1, 1);
+        dialog_set_text_color2((struct game_dialog *)list_part(list, 2), 0x99, -1, 1, 1);
+        dialog_set_text_color3((struct game_dialog *)list_part(list, 2), 0x99, -1, 1, 1);
+        ((struct game_listbox *)list)->f10 = 0xf2;
+        for (int k = 0; k < 8; k++) {
+            game_str_buffer[0] = 0;
+            strcat(game_str_buffer, game_label(reportwin_ops_labels[k]));
+            if (k < 2) (*game_char_upper)(game_str_buffer);
+            strcat(game_str_buffer, text(T_COLON_2));
+            int best = -1, most = 0;
+            for (int i = 0; i < *game_base_count; i++) {
+                if (game_bases[i].faction != ri->report_a) continue;
+                set_base(i);
+                base_compute(0);
+                int v = best_value(k, i);
+                if (v > most || best == -1) most = v, best = i;
+            }
+            strcat(game_str_buffer, text(T_BEST_1 + 4 * k));
+            say_base(game_str_buffer, best);
+            game_listbox_item(list, game_str_buffer, k + 1);
+        }
+        struct game_listbox *l = (struct game_listbox *)list;
+        l->f2c = 0;
+        l->f14 = -1;
+        DLG_F(list_part(list, 2), DLG_ITEMS) = 0;
+        uint8_t *d = list_part(list, 2);
+        game_listbox_attach(list + LIST_DIALOG, game_at(MAIN_IFACE), DLG_F(d, DLG_ATTACH_A), DLG_F(d, DLG_ATTACH_B), 0x80020);
+        listbox_set_selected_id(l, word(RW_OPS_SORT));
+        UI_VCALL(void(UI_THIS *)(void *, int), list_part(list, 1), 4, 0);
+        game_scroll_look_default();
+        buffer_set_clip(b, b->full);
+    } else {
+        listbox_close(ri->list_a);
+        for (int i = 2; i < 9; i++) UI_VCALL(void(UI_THIS *)(void *, int), &ri->button_c[i], 4, 0);
+    }
+
+    const struct ui_rect *r = &ri->panel[3];
+    buffer_set_clip(b, (const int32_t *)r);
+    int off = ri->big ? 0x4c : 0;
+    ri->y = r->top;
+    ri->x = r->left + off;
+    ri->w = r->right - off - r->left;
+    ri->h = r->bottom - r->top;
+    game_str_buffer[0] = 0;
+    buffer_set_font(b, ri->font[4], ri->font[5], ri->font[6], NULL);
+    buffer_set_text_color(b, 0xe1, -1, 1, 1);
+    strcat(game_str_buffer, game_faction_defs[ri->report_a].adjective);
+    (*game_char_upper)(game_str_buffer);
+    strcat(game_str_buffer, text(S_SPACE));
+    strcat(game_str_buffer, game_label(L_OPS));
+    if (ri->big) {
+        strcat(game_str_buffer, text(S_DASH));
+        strcat(game_str_buffer, text(S_SPACE));
+        strcat(game_str_buffer, game_label(L_YEAR));
+        strcat(game_str_buffer, text(S_SPACE));
+        say_year(game_str_buffer);
+    }
+    buffer_write_cent_l_5(b, game_str_buffer, ri->x, ri->y + 10, ri->w, (int)strlen(game_str_buffer));
+    buffer_set_font(b, ri->font[0], ri->font[0], ri->font[0], NULL);
+    buffer_set_text_color(b, 0x99, -1, 1, 1);
+    ri->y += 2 * ri->line_h;
+    game_str_buffer[0] = 0;
+    strcat(game_str_buffer, game_label(L_RESERVES));
+    strcat(game_str_buffer, text(T_COLON_2));
+    char num[16];
+    snprintf(num, sizeof num, "%d", game_factions[ri->report_a].energy_credits);
+    strcat(game_str_buffer, num);
+    buffer_write_cent_l_5(b, game_str_buffer, ri->x, ri->y, ri->w, (int)strlen(game_str_buffer));
+    buffer_set_clip(b, b->full);
+
+    r = &ri->panel[1];
+    buffer_set_clip(b, (const int32_t *)r);
+    ri->x = r->left + 6;
+    ri->y = r->top + 6;
+    ri->w = r->right - r->left - 0xc;
+    ri->h = r->bottom - r->top - 0xc;
+    buffer_box_sprite(b, (const int32_t *)r, game_at(FRAME_A));
+    *bx = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + ri->line_h + 6};
+    bx->right += 3, bx->left -= 3, bx->bottom += 3, bx->top -= 3;
+    buffer_box_sprite(b, (const int32_t *)bx, game_at(FRAME_B));
+    bx->left += 3, bx->top += 3, bx->right -= 3, bx->bottom -= 3;
+    buffer_box_sprite(b, (const int32_t *)bx, game_at(FRAME_C));
+    heading(ri, b, 4, T_GOV_HEAD, L_GOVERNOR, T_GOV_HEAD_END);
+    buffer_set_clip(b, b->full);
+    game_str_buffer[0] = 0;
+    game_main_interface_set_date(game_at(MAIN_IFACE), (int)(intptr_t)game_str_buffer);
+}
+
+// The base operations panel closed (by report, before another panel is drawn): the list closed, the nine buttons hidden
+// (slot 8), ReportWin's three buttons over the report hidden (each told it is no longer pressed unless it holds), and
+// unless the report now shown is the base operations or the secret projects report, the world windows hidden and the two
+// windows over the map told (slot 8).
+static void UI_THIS reportif_close_ops(struct game_reportif *ri) {
+    listbox_close(ri->list_a);
+    for (int i = 0; i < 9; i++) UI_VCALL(void(UI_THIS *)(void *), &ri->button_c[i], 8);
+    for (int i = 0; i < 3; i++) {
+        uint8_t *btn = (uint8_t *)game_at(RW_BUTTON_B) + 0xb4c * i;
+        if (!*(int32_t *)(btn + 0xaa8)) *(int32_t *)(btn + 0xa9c) = 0;
+        game_win_hide(btn);
+    }
+    if (ri->report != REPORT_OPS && ri->report != REPORT_PROJECTS) {
+        game_worldwin_hide_all(game_world_win);
+        for (uint32_t w = WIN_C; w <= WIN_D; w += 0xb4c) UI_VCALL(void(UI_THIS *)(void *), game_at(w), 8);
+    }
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 #define PROLOGUE 0x55, 0x8b, 0xec  // push ebp; mov ebp, esp
@@ -639,6 +1037,9 @@ static const struct hook reportif_hooks[] = {
     UI_HOOK(0x4a6d60, reportif_stub_8, RET8),
     // draw_projects: proved by the second area's frame left out with the no-box line in another colour (the panel from
     // "projects" in reportwin_projects.scene)
+    // PENDING UI_HOOK(0x4a84a0, reportif_draw_energy, PROLOGUE, 0x81, 0xec, 0xfc, 0x00, 0x00, 0x00),  // sub esp, 0xfc
+    UI_HOOK(0x4a9050, reportif_draw_ops, PROLOGUE, 0x83, 0xec, 0x6c),  // sub esp, 0x6c
+    UI_HOOK(0x4a9f90, reportif_close_ops, 0x56, 0x8b, 0xf1, 0x8d, 0x8e, 0xd0, 0xa2, 0x00, 0x00),  // push esi; mov esi, ecx; lea ecx, [esi+0xa2d0]
     UI_HOOK(0x4aa0b0, reportif_draw_projects, SEH_PROLOGUE, 0x68, 0xbf, 0x95, 0x65, 0x00),  // push -1; push handler
     UI_HOOK(0x4ab600, reportif_draw_security, PROLOGUE, 0x81, 0xec, 0x08, 0x01, 0x00, 0x00),  // sub esp, 0x108
     UI_HOOK(0x4abe70, reportif_draw_score, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
@@ -650,5 +1051,6 @@ static const struct hook reportif_hooks[] = {
 // reportwin_score.scene from "labs"), the interface's mouse move and right click (a word of the object written:
 // reportwin_tabs.scene at "move-panel" and "rclick-panel"), the interface's empty slots (one function: a word counted up,
 // from "labs"), draw_security (the rule 2 px lower: reportwin_security.scene from "military") and draw_projects (see
-// its entry in the table).
+// its entry in the table), draw_ops (the reserves line 2 px lower: reportwin_ops.scene from "ops"; a plant putting the
+// third of the best bases' lines in capitals changed nothing, as the game's labels there are capitals already) and close_ops (ReportWin's three mode buttons left shown: from "energy").
 struct hook_module reportif_module = {"reportif", reportif_hooks, UI_HOOK_COUNT(reportif_hooks), NULL, NULL, -1};

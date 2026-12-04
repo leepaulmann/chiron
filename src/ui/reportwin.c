@@ -35,8 +35,9 @@
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): this file's functions are one hook
 // module, CHIRON_SKIP=reportwin gives them back. The object keeps the original's layout, the toolkit is called directly,
 // and what is drawn, in what order, and what is written are the original's. Of the reports' drawing functions, the score,
-// secret projects and military reports are rebuilt here (draw_score, draw_projects, draw_security, each checked by its own
-// scene: reportwin_score_states, reportwin_projects, reportwin_security); the others are still the original's
+// secret projects, military and base operations reports are rebuilt here (draw_score, draw_projects, draw_security,
+// draw_ops, each checked by its own scene: reportwin_score_states, reportwin_projects, reportwin_security,
+// reportwin_ops); the others are still the original's
 // (game_reportwin_draw), called from the redraw as the original calls them. A function is hooked only once a planted wrong
 // value in it has changed a snap of a scene; see the hook table for what is not.
 //
@@ -62,6 +63,7 @@
 #include "../engine/text.h"
 #include "../engine/veh.h"
 #include "../engine/win.h"
+#include "prodpicker.h"
 
 // ---- Pure parts ------------------------------------------------------------------------------------------
 
@@ -94,6 +96,21 @@ void reportwin_projects_cell(int k, int scroll, int head_left, int head_bottom, 
 
 int reportwin_security_rows(int frame_bottom, int box_top) { return (frame_bottom - box_top) / 43; }
 int reportwin_security_proto(int i, int faction) { return i < 64 ? i : faction * 64 + i - 64; }
+
+int reportwin_ops_rows(int body_top, int body_bottom, int step) { return (body_bottom - body_top - 6) / step; }
+int reportwin_ops_spacing(int span, int count, int full) {
+    if (count <= 1) return full;
+    int step = span / (count - 1);
+    return step < 1 ? 1 : step > full ? full : step;
+}
+int reportwin_ops_turns(int total, int stored, int surplus) {
+    if (total <= stored) return 0;
+    int div = surplus < 1 ? 1 : surplus > 99999 ? 99999 : surplus;
+    int turns = (surplus + total - stored - 1) / div;
+    return turns < 0 ? 0 : turns > 999999 ? 999999 : turns;
+}
+
+const int16_t reportwin_ops_labels[8] = {0x28, 0x29, 0x39, 0x2ab, 0x2ac, 0x2ad, 0x3f, 0x2ae};
 
 // ---- The game's data -------------------------------------------------------------------------------------
 
@@ -808,6 +825,775 @@ static void UI_THIS reportwin_draw_security(struct game_reportwin *rw) {
     }
 }
 
+// ---- The energy report ----------------------------------------------------------------------------------------
+
+// The game's words, texts and labels the energy report reads, by address. (The names of the globals the original's
+// energy_compute fills in are guesses from where infowin.c shows them.)
+enum {
+    EN_INCOME = 0x749c0c,    // energy_compute's answer for the faction's income (infowin's "(+N energy)")
+    EN_EXPENSE = 0x749ae8,   // another of its answers: the maintenance (infowin's second line)
+    EN_FIGURE_A = 0x7492dc,  // two more of its answers, written in the left column's third and fourth lines
+    EN_FIGURE_B = 0x749c04,
+    EN_LIST_NONE = 0x5f5e0fe, EN_LIST_END = 0x5f5e0ff,  // the ids of the list's heading and total lines
+
+    EN_T_HEAD = 0x686f9c, EN_T_HEAD_END = 0x686fa0, EN_T_SUB = 0x686fa4, EN_T_SUB_END = 0x686fa8,
+    EN_T_CREDITS = 0x686fac, EN_T_CREDITS_END = 0x686fb0, EN_T_CREDITS_NUM = 0x686fb4, EN_T_CREDITS_NUM_END = 0x686fb8,
+    EN_T_LINE_B = 0x686fbc, EN_T_LINE_B_END = 0x686fc0, EN_T_NUM_B = 0x686fc4, EN_T_NUM_B_END = 0x686fc8,
+    EN_T_LINE_C = 0x686fcc, EN_T_LINE_C_END = 0x686fd0, EN_T_NUM_C = 0x686fd4, EN_T_NUM_C_MINUS = 0x686fd8,
+    EN_T_NUM_C_END = 0x686fdc, EN_T_LINE_D = 0x686fe0, EN_T_LINE_D_END = 0x686fe4, EN_T_NUM_D = 0x686fe8,
+    EN_T_NUM_D_PLUS = 0x686fec, EN_T_NUM_D_END = 0x686ff0, EN_T_SANCTION = 0x686ff4, EN_T_SANCTION_END = 0x686ff8,
+    EN_T_SANCTION_NUM = 0x686ffc, EN_T_SANCTION_NUM_END = 0x687000,
+    EN_T_INTEREST = 0x687004, EN_T_INTEREST_BON = 0x687010, EN_T_INTEREST_BON2 = 0x687014, EN_T_INTEREST_PEN = 0x687018,
+    EN_T_MARK_A = 0x68701c, EN_T_MARK_B = 0x687020,   // what goes before a faction's loan line's label (both "*")
+    EN_T_LOAN_PAYMENT = 0x687024, EN_T_LOAN_INCOME = 0x687030,
+    EN_T_INCOME_LINE = 0x68703c, EN_T_INCOME_LINE_END = 0x687040, EN_T_INCOME_NUM = 0x687044, EN_T_INCOME_PLUS = 0x687048,
+    EN_T_INCOME_NUM_END = 0x68704c,
+    EN_T_BASE_HEAD = 0x687050, EN_T_BASE_HEAD_END = 0x687054, EN_T_ROW_BAR = 0x687058, EN_T_ROW_OPEN = 0x68705c,
+    EN_T_HALF = 0x687060, EN_T_ROW_CLOSE = 0x687064, EN_T_LIST_HEAD = 0x687068, EN_T_TOTAL_OPEN = 0x68706c,
+    EN_T_TOTAL_BAR = 0x687070, EN_T_TOTAL_HALF = 0x687074, EN_T_TOTAL_CLOSE = 0x687078,
+    EN_T_FAC_HEAD = 0x68707c, EN_T_FAC_HEAD_END = 0x687080, EN_T_BASE_BAR = 0x687084, EN_T_BASE_OPEN = 0x687088,
+    EN_T_BASE_HALF = 0x68708c, EN_T_BASE_CLOSE = 0x687090, EN_T_LIST_HEAD_2 = 0x687094, EN_T_TOTAL2_OPEN = 0x687098,
+    EN_T_TOTAL2_BAR = 0x68709c, EN_T_TOTAL2_HALF = 0x6870a0, EN_T_TOTAL2_CLOSE = 0x6870a4,
+    EN_T_COLON = 0x682e94,   // ": "
+};
+enum {
+    EN_L_TITLE = 0x2a6, EN_L_SUB = 0x2e7, EN_L_CREDITS = 0x39, EN_L_B = 0x17d, EN_L_C = 0x17e, EN_L_D = 0x17f,
+    EN_L_SANCTION_A = 0x465, EN_L_SANCTION_B = 0x1c2, EN_L_SANCTION_NUM = 0x1c7, EN_L_INCOME = 0x3bf, EN_L_UNIT = 0x17b,
+    EN_L_LOAN_A = 0x181, EN_L_LOAN_B = 0x1c2, EN_L_BASES_HEAD = 0x2a6, EN_L_BASES_TOTAL = 0x2a7, EN_L_FAC_TITLE = 0x58,
+};
+// Fields of the faction records and the list's Dialog the report reads by offset.
+enum { EN_RULE_NO_INTEREST_BIT = 0x4000, EN_RULE_SANCTION_BIT = 0x80, EN_TREATY_BIT = 0x10 };
+enum { EN_DLG_ROW_HEIGHT = 0x48, EN_DLG_ITEM_COUNT = 0xb4, EN_DLG_ATTACH_A = 0x24, EN_DLG_ATTACH_B = 0x28, EN_LISTBOX_DIALOG = 0xa60 };
+enum { EN_MAINT_HALVER_PROJECT = 25 };  // game_secret_projects[25] (0x9a6578): a project that halves facilities' upkeep
+
+static void en_cat(const char *t) { strcat(game_str_buffer, t); }
+static void en_cat_num(int v) {
+    char num[16];
+    snprintf(num, sizeof num, "%d", v);  // the original's itoa(v, num, 10)
+    strcat(game_str_buffer, num);
+}
+// The text written at the working place (left, or ending at its right edge), as the report's lines are.
+static void en_write_left(struct game_reportwin *rw) {
+    buffer_write_l_3(&rw->buf, game_str_buffer, rw->x, rw->y, (int)strlen(game_str_buffer));
+}
+static void en_write_right(struct game_reportwin *rw) {
+    buffer_write_right_l_4(&rw->buf, game_str_buffer, rw->x, rw->y, rw->w, (int)strlen(game_str_buffer));
+}
+static void en_list_show(struct game_reportwin *rw) {
+    UI_VCALL(void(UI_THIS *)(void *, int), list_part(rw, 1), 0x4, 0);  // the ListBox's Win part: show (slot 4)
+}
+
+// Does the project that halves facilities' upkeep belong to a base of faction f? (Read at every use, as the original does.)
+static int en_halved(int f) {
+    int holder = game_secret_projects[EN_MAINT_HALVER_PROJECT];
+    return holder >= 0 && game_bases[holder].faction == f;
+}
+
+// The report's list (the right half's ListBox, over `r` shrunk 3 on every side): closed and made again with the main font
+// in the one colour, and the list's own word at 0x10 put to 0xf2.
+static void en_list_open(struct game_reportwin *rw, const struct ui_rect *r) {
+    struct game_listbox *l = (struct game_listbox *)rw->list;
+    struct game_dialog *dlg = (struct game_dialog *)list_part(rw, 2);
+    struct ui_rect in = {r->left + 3, r->top + 3, r->right - 3, r->bottom - 3};
+    listbox_close(rw->list);
+    dialog_init_3(dlg, (const int32_t *)&in, 0);
+    DLG_F(dlg, EN_DLG_ROW_HEIGHT) = rw->line_h + 3;
+    struct font *f = font_in(FONT_MAIN);
+    dialog_set_font(dlg, f, (int)(uintptr_t)f, (int)(uintptr_t)f);
+    dialog_set_text_color(dlg, 0x99, -1, 1, 1);
+    dialog_set_text_color2(dlg, 0x99, -1, 1, 1);
+    dialog_set_text_color3(dlg, 0x99, -1, 1, 1);
+    l->f10 = 0xf2;
+}
+
+// The list finished and shown: nothing selected, no items counted, the list attached to the window with the flags
+// 0x81020 (the picker's and rating screen's lists have 0x80020), the "end" line selected by its id.
+static void en_list_close(struct game_reportwin *rw) {
+    struct game_listbox *l = (struct game_listbox *)rw->list;
+    struct game_dialog *dlg = (struct game_dialog *)list_part(rw, 2);
+    l->f2c = 0;
+    l->f14 = -1;
+    DLG_F(dlg, EN_DLG_ITEM_COUNT) = 0;
+    game_listbox_attach(rw->list + EN_LISTBOX_DIALOG, rw, DLG_F(dlg, EN_DLG_ATTACH_A), DLG_F(dlg, EN_DLG_ATTACH_B), 0x81020);
+    listbox_set_selected_id(l, EN_LIST_END);
+    en_list_show(rw);
+}
+
+// The energy report (F3): in the frame, a heading box over two columns, each with a heading box over a body.
+// Left body (text, from its top left corner 6 in): the faction's energy reserves; the two lines energy_compute's income
+// and expense come to (the first labelled by its own words, the figure at the right edge); a third and fourth line of its
+// answers (the fourth with a plus when above 0); a line of sanctions when the faction is under them; the interest rule's
+// note (a bonus or a penalty, the script's paragraph, wrapped) when the faction has the rule; and for every other living
+// faction that lends it or borrows from it, a paragraph of the script (a payment or an income, with the leader and the
+// faction) after a line giving the net income and the faction's figures. Right body: a ListBox of what the mouse is over
+// in the report (ReportWin's hover). When hover is -1 it is first looked up as the faction's first base. For a base (the
+// faction has one): the facilities of that base with their upkeep, a heading line and a total; otherwise the hover is a
+// facility, and the list is the faction's bases that have it, each with the upkeep it costs there, and the total.
+// The list is rebuilt and shown at every redraw. When no faction has a base and hover is -1 the report ends after the left
+// column (the right body's box is drawn, nothing is put in it).
+//
+// Quirks kept: the strcat of the closing text of the credits, expense, third and fourth lines (0x686fb0, 0x686fc0, 0x686fd0,
+// 0x686fe4, 0x687040) is made after the line is written and before the buffer is cleared, so it has no effect; the
+// interest rule's script is read with the text of the label itself in the buffer; the faction's own record is read for the
+// project-halved upkeep through the base number the project's slot holds, whose faction must be the report's (the slot is
+// read again at every use); upkeep halved is `n / 2` toward zero with ".5" appended when n is odd; the heading of a hovered
+// facility reads its name from the facility table whatever the hover is (the list then has no row when it is 0x41 or
+// more); the loop over bases and facilities
+// does not stop early when the base's faction is not the report's (it checks at every step); the total of a base's
+// facilities (and of the bases, when the hover is a facility) is kept in a local that starts at 0; the box of the right
+// column's heading is moved a pixel up and back as the left one's is.
+__attribute__((unused)) static void UI_THIS reportwin_draw_energy(struct game_reportwin *rw) {
+    struct game_buffer *b = &rw->buf;
+    int f = word(SCORE_FACTION);
+    const struct ui_rect *fr = &rw->frame;
+    int lh = rw->line_h;
+    int total = 0;
+    char *s = game_str_buffer;
+
+    struct ui_rect head = {fr->left + 3, fr->top + 3, fr->right - 3, lh + fr->top + 9};
+    int mid = (fr->left + fr->right) / 2 - 1;
+    struct ui_rect sub_l = {fr->left + 3, head.bottom + 2, mid, lh + head.bottom + 9};
+    struct ui_rect col_l = {fr->left + 3, sub_l.bottom + 2, mid, fr->bottom - 3};
+    struct ui_rect col_r = {mid + 3, sub_l.bottom + 2, fr->right - 3, fr->bottom - 3};
+    struct ui_rect sub_r = {mid + 3, head.bottom + 2, fr->right - 3, sub_l.bottom};
+    buffer_box_sprite(b, (const int32_t *)fr, game_at(FRAME_INNER));
+    buffer_box_sprite(b, (const int32_t *)&head, game_at(FRAME_SCORE_BOX));
+    buffer_box_sprite(b, (const int32_t *)&sub_l, game_at(FRAME_SCORE_BOX));
+    buffer_box_sprite(b, (const int32_t *)&sub_r, game_at(FRAME_SCORE_BOX));
+    buffer_box_sprite(b, (const int32_t *)&col_l, game_at(FRAME_SCORE));
+    buffer_box_sprite(b, (const int32_t *)&col_r, game_at(FRAME_SCORE));
+    buffer_set_text_color(b, 0x99, -1, 1, 1);
+    buffer_set_text_color2(b, 0xf2, -1, 1, 1);
+    buffer_set_text_color3(b, 0xe1, -1, 1, 1);
+    game_energy_compute(f, 0);
+
+    // The heading: "[" the faction's formal name in capitals, " ", a label, "]", centred in the heading box a pixel up.
+    const struct faction_def *d = &game_faction_defs[f];
+    s[0] = 0;
+    en_cat(rtext(EN_T_HEAD));
+    *game_parse_gender = d->noun_gender;
+    *game_parse_plural = d->noun_plural;
+    en_cat(d->formal_name);
+    (*game_char_upper)(s);
+    en_cat(rtext(T_SPACE));
+    en_cat(game_label(EN_L_TITLE));
+    en_cat(rtext(EN_T_HEAD_END));
+    head.top--, head.bottom--;
+    buffer_write_cent_l_7(b, s, (const int32_t *)&head, (int)strlen(s));
+    head.top++, head.bottom++;
+
+    s[0] = 0;
+    en_cat(rtext(EN_T_SUB));
+    en_cat(game_label(EN_L_SUB));
+    en_cat(rtext(EN_T_SUB_END));
+    sub_l.top--, sub_l.bottom--;
+    buffer_write_cent_l_7(b, s, (const int32_t *)&sub_l, (int)strlen(s));
+    sub_l.top++, sub_l.bottom++;
+
+    // The left body.
+    rw->x = col_l.left + 6;
+    rw->y = col_l.top + 6;
+    rw->w = col_l.right - col_l.left - 0xc;
+
+    s[0] = 0;
+    en_cat(rtext(EN_T_CREDITS));
+    en_cat(game_label(EN_L_CREDITS));
+    en_cat(rtext(EN_T_COLON));
+    en_write_left(rw);
+    en_cat(rtext(EN_T_CREDITS_END));  // (no effect: the buffer is cleared next)
+    s[0] = 0;
+    en_cat(rtext(EN_T_CREDITS_NUM));
+    en_cat_num(game_factions[f].energy_credits);
+    en_cat(rtext(EN_T_CREDITS_NUM_END));
+    en_write_right(rw);
+
+    rw->y += 2 * lh;
+    s[0] = 0;
+    en_cat(rtext(EN_T_LINE_B));
+    en_cat(game_label(EN_L_B));
+    en_cat(rtext(EN_T_COLON));
+    en_write_left(rw);
+    en_cat(rtext(EN_T_LINE_B_END));  // (no effect)
+    s[0] = 0;
+    en_cat(rtext(EN_T_NUM_B));
+    en_cat_num(word(EN_EXPENSE));
+    en_cat(rtext(EN_T_NUM_B_END));
+    en_write_right(rw);
+
+    rw->y += lh;
+    s[0] = 0;
+    en_cat(rtext(EN_T_LINE_C));
+    en_cat(game_label(EN_L_C));
+    en_cat(rtext(EN_T_COLON));
+    en_write_left(rw);
+    en_cat(rtext(EN_T_LINE_C_END));  // (no effect)
+    s[0] = 0;
+    en_cat(rtext(EN_T_NUM_C));
+    en_cat(rtext(EN_T_NUM_C_MINUS));
+    en_cat_num(word(EN_FIGURE_A));
+    en_cat(rtext(EN_T_NUM_C_END));
+    en_write_right(rw);
+
+    rw->y += lh;
+    s[0] = 0;
+    en_cat(rtext(EN_T_LINE_D));
+    en_cat(game_label(EN_L_D));
+    en_cat(rtext(EN_T_COLON));
+    en_write_left(rw);
+    en_cat(rtext(EN_T_LINE_D_END));  // (no effect)
+    s[0] = 0;
+    en_cat(rtext(EN_T_NUM_D));
+    if (word(EN_FIGURE_B) > 0) en_cat(rtext(EN_T_NUM_D_PLUS));
+    en_cat_num(word(EN_FIGURE_B));
+    en_cat(rtext(EN_T_NUM_D_END));
+    en_write_right(rw);
+
+    const struct faction_data *me = &game_factions[f];
+    if (me->sanction_turns != 0) {
+        rw->y += 2 * lh;
+        s[0] = 0;
+        en_cat(rtext(EN_T_SANCTION));
+        en_cat(game_label((d->rule_flags & EN_RULE_SANCTION_BIT) ? EN_L_SANCTION_A : EN_L_SANCTION_B));
+        en_cat(rtext(EN_T_COLON));
+        en_cat(rtext(EN_T_SANCTION_END));
+        (*game_char_upper)(s);
+        en_write_left(rw);
+        s[0] = 0;
+        en_cat(rtext(EN_T_SANCTION_NUM));
+        en_cat_num(me->sanction_turns);
+        en_cat(rtext(T_SPACE));
+        en_cat(game_label(EN_L_SANCTION_NUM));
+        en_cat(rtext(EN_T_SANCTION_NUM_END));
+        en_write_right(rw);
+    }
+
+    // The interest rule's note, if the faction has the rule: the script's paragraph, wrapped, and two lines below it.
+    int shown = 0;
+    if (d->rule_flags & EN_RULE_NO_INTEREST_BIT) {
+        rw->y += lh;
+        shown = 1;
+        int bonus = d->rule_interest;
+        game_parse_num(0, bonus);
+        s[0] = 0;
+        en_cat(rtext(EN_T_INTEREST));
+        if (bonus >= 0) {
+            en_cat(rtext(EN_T_INTEREST_BON));
+            if (bonus == 0) en_cat(rtext(EN_T_INTEREST_BON2));
+        } else {
+            en_cat(rtext(EN_T_INTEREST_PEN));
+        }
+        game_parse_it(*game_script_file, s);
+        buffer_wrap_flying(b, s, rw->x, rw->y, rw->w);
+        buffer_wrap_flying_flush(b);
+        rw->y += 2 * lh;
+    }
+
+    // A paragraph for every other living faction with a loan to or from the faction.
+    for (int i = 1; i < 8; i++) {
+        uint32_t alive = *game_factions_alive;
+        if (i == f || !(alive & (1u << i)) || !(alive & (1u << f))) continue;
+        const struct faction_data *other = &game_factions[i];
+        if (me->loan_balance[i] == 0 && other->loan_balance[f] == 0) continue;
+        const struct faction_def *od = &game_faction_defs[i];
+        if (!shown) {
+            rw->y += 10;
+            shown = 1;
+        }
+        rw->y += 2 * lh;
+        s[0] = 0;
+        if (me->diplo_status[i] & EN_TREATY_BIT) {
+            en_cat(rtext(EN_T_MARK_A));
+            en_cat(game_label(EN_L_LOAN_A));
+            en_cat(rtext(T_SPACE));
+        } else if ((me->loan_balance[i] != 0 && other->sanction_turns != 0) ||
+                   (other->loan_balance[f] != 0 && me->sanction_turns != 0)) {
+            en_cat(rtext(EN_T_MARK_B));
+            en_cat(game_label(EN_L_LOAN_B));
+            en_cat(rtext(T_SPACE));
+        }
+        game_parse_says(3, s, -1, -1);
+        *game_parse_gender = od->leader_female;
+        *game_parse_plural = 0;
+        game_parse_says(0, (char *)od->leader_title, -1, -1);
+        *game_parse_gender = od->leader_female;
+        *game_parse_plural = 0;
+        game_parse_says(1, (char *)od->leader_name, -1, -1);
+        *game_parse_gender = od->noun_gender;
+        *game_parse_plural = od->noun_plural;
+        game_parse_says(2, (char *)od->noun, -1, -1);
+        game_parse_num(1, me->loan_balance[i] != 0 ? me->loan_balance[i] : other->loan_balance[f]);
+        game_parse_num(0, me->loan_balance[i] != 0 ? me->loan_payment[i] : other->loan_payment[f]);
+        game_parse_it(*game_script_file, rtext(me->loan_balance[i] != 0 ? EN_T_LOAN_PAYMENT : EN_T_LOAN_INCOME));
+        buffer_wrap_flying(b, s, rw->x, rw->y, rw->w);
+        buffer_wrap_flying_flush(b);
+    }
+
+    // The income line, last in the left column.
+    rw->y += 2 * lh;
+    s[0] = 0;
+    en_cat(rtext(EN_T_INCOME_LINE));
+    en_cat(game_label(EN_L_INCOME));
+    en_cat(rtext(EN_T_COLON));
+    en_write_left(rw);
+    en_cat(rtext(EN_T_INCOME_LINE_END));  // (no effect)
+    s[0] = 0;
+    en_cat(rtext(EN_T_INCOME_NUM));
+    if (word(EN_INCOME) > 0) en_cat(rtext(EN_T_INCOME_PLUS));
+    en_cat_num(word(EN_INCOME));
+    en_cat(game_label(EN_L_UNIT));
+    en_cat(rtext(EN_T_INCOME_NUM_END));
+    en_write_right(rw);
+
+    // What the right body shows is chosen by the hover. With none (-1), look for the faction's first base.
+    if (rw->hover == -1) {
+        rw->hover_base = 0;
+        for (int k = 0; k < *game_base_count; k++) {
+            if (game_bases[k].faction == word(SCORE_FACTION)) {
+                rw->hover_base = 1;
+                rw->hover = k;
+                break;
+            }
+        }
+    }
+    if (rw->hover == -1) return;
+
+    int has_base = rw->hover_base;
+    rw->x = col_r.left + 6;
+    rw->y = col_r.top + 6;
+    rw->w = col_r.right - col_r.left - 0xc;
+    en_list_open(rw, &col_r);
+
+    if (has_base) {
+        // The hover is a base: its name over the list, then each facility it has with its upkeep.
+        int base = rw->hover;
+        s[0] = 0;
+        en_cat(rtext(EN_T_BASE_HEAD));
+        say_base(s, base);
+        (*game_char_upper)(s);
+        en_cat(rtext(T_SPACE));
+        en_cat(game_label(EN_L_BASES_HEAD));
+        en_cat(rtext(EN_T_BASE_HEAD_END));
+        sub_r.top--, sub_r.bottom--;
+        buffer_write_cent_l_7(b, s, (const int32_t *)&sub_r, (int)strlen(s));
+        sub_r.top++, sub_r.bottom++;
+        for (int j = 0; j < 0x41; j++) {
+            if (game_bases[base].faction != word(SCORE_FACTION)) continue;
+            int off;
+            uint32_t mask;
+            bitmask(j, &off, &mask);
+            if (!(game_bases[base].facilities_built[off] & (uint8_t)mask)) continue;
+            s[0] = 0;
+            game_say_fac(s, j, 0);
+            en_cat(rtext(EN_T_ROW_BAR));
+            en_cat(rtext(EN_T_ROW_OPEN));
+            int cost = fac_maint(j, word(SCORE_FACTION));
+            if (en_halved(word(SCORE_FACTION))) {
+                total += cost;
+                en_cat_num(cost / 2);
+                if (cost & 1) en_cat(rtext(EN_T_HALF));
+            } else {
+                en_cat_num(cost);
+                total += cost;
+            }
+            en_cat(rtext(EN_T_ROW_CLOSE));
+            game_listbox_item(rw->list, s, j);
+        }
+        game_listbox_item(rw->list, rtext(EN_T_LIST_HEAD), EN_LIST_NONE);
+        s[0] = 0;
+        en_cat(rtext(EN_T_TOTAL_OPEN));
+        en_cat(game_label(EN_L_BASES_TOTAL));
+        en_cat(rtext(EN_T_COLON));
+        en_cat(rtext(EN_T_TOTAL_BAR));
+        if (en_halved(word(SCORE_FACTION))) {
+            en_cat_num(total / 2);
+            if (total & 1) en_cat(rtext(EN_T_TOTAL_HALF));
+        } else {
+            en_cat_num(total);
+        }
+        en_cat(rtext(EN_T_TOTAL_CLOSE));
+        game_listbox_item(rw->list, s, EN_LIST_END);
+    } else {
+        // The hover is a facility: its name over the list, then each base of the faction that has it, with the upkeep.
+        int fac = rw->hover;
+        s[0] = 0;
+        en_cat(rtext(EN_T_FAC_HEAD));
+        game_say_fac(s, fac, 0);
+        (*game_char_upper)(s);
+        en_cat(rtext(T_SPACE));
+        en_cat(game_label(EN_L_FAC_TITLE));
+        en_cat(rtext(EN_T_FAC_HEAD_END));
+        (*game_char_upper)(s);
+        sub_r.top--, sub_r.bottom--;
+        buffer_write_cent_l_7(b, s, (const int32_t *)&sub_r, (int)strlen(s));
+        sub_r.top++, sub_r.bottom++;
+        for (int k = 0; k < *game_base_count; k++) {
+            if (game_bases[k].faction != word(SCORE_FACTION) || fac >= 0x41) continue;
+            int off;
+            uint32_t mask;
+            bitmask(fac, &off, &mask);
+            if (!(game_bases[k].facilities_built[off] & (uint8_t)mask)) continue;
+            s[0] = 0;
+            say_base(s, k);
+            en_cat(rtext(EN_T_BASE_BAR));
+            en_cat(rtext(EN_T_BASE_OPEN));
+            int cost = fac_maint(fac, word(SCORE_FACTION));
+            if (en_halved(word(SCORE_FACTION))) {
+                total += cost;
+                en_cat_num(cost / 2);
+                if (cost & 1) en_cat(rtext(EN_T_BASE_HALF));
+            } else {
+                en_cat_num(cost);
+                total += cost;
+            }
+            en_cat(rtext(EN_T_BASE_CLOSE));
+            game_listbox_item(rw->list, s, k + 0x400);
+        }
+        game_listbox_item(rw->list, rtext(EN_T_LIST_HEAD_2), EN_LIST_NONE);
+        s[0] = 0;
+        en_cat(rtext(EN_T_TOTAL2_OPEN));
+        en_cat(game_label(EN_L_BASES_TOTAL));
+        en_cat(rtext(EN_T_COLON));
+        en_cat(rtext(EN_T_TOTAL2_BAR));
+        if (en_halved(word(SCORE_FACTION))) {
+            en_cat_num(total / 2);
+            if (total & 1) en_cat(rtext(EN_T_TOTAL2_HALF));
+        } else {
+            en_cat_num(total);
+        }
+        en_cat(rtext(EN_T_TOTAL2_CLOSE));
+        game_listbox_item(rw->list, s, EN_LIST_END);
+    }
+    en_list_close(rw);
+}
+
+// ---- The base operations report -------------------------------------------------------------------------------
+
+enum {
+    OPS_ORDER = 0x8a418c,       // ReportIf's pairs: the first word of each four is a base, in the order the report lists them
+    RIOT_BASE = 0x9a658c,       // a base the game keeps: a riot is not marked while it is one of the faction's
+    ICON_SCALE = 0x691e6c, ICON_SCALE_DIV = 0x691e70,  // the icons' scale, a numerator and a denominator (none when not above 0)
+    FAC_PICS = 0x787200, FAC_PIC_H = 0x78721c,  // the facilities' pictures (0x2c each) and the first one's height
+    FRAME_GOVERNOR = 0x78dac8,  // a box frame for each of the governor's four modes, 0x78 bytes apart
+    FACES_ALIEN = 0x75b180,     // the progenitors' faces: talent, worker, drone, superdrone (0x2c apart)
+    FACES_ALIEN_SPECIALIST = 0x75b710,
+    FACES_TALENT = 0x776420,    // the faces' looks, 0xb0 apart (four faces each: talent, worker, drone, superdrone)
+    FACES_SPECIALIST = 0x779b78,
+    OBJECTIVE_COLORS = 0x68f9f0,  // a text colour for each faction
+    T_OPS_HEAD = 0x6870a8, T_OPS_SORT = 0x6870ac, T_OPS_HEAD_END = 0x6870b0, T_GOLDEN = 0x6870b4, T_OF = 0x6870b8,
+    T_COLON = 0x682e94,
+    L_OPS = 0x2b3, L_OBJECTIVE = 0x382, L_GOVERNOR = 0x209, L_GOVERNOR_OFF = 0x2ff, L_TURNS = 0x31, L_NOTHING = 0x43,
+    STOCKPILE = 0x45,           // the facility whose minerals so far are shown as none
+    OPS_PRODUCTION = 0x8b3, OPS_CITIZENS = 0x8b4, OPS_UNITS = 0x8b5,  // the three buttons over the report (group_a's ids)
+};
+
+// The game's little random number generator (0x625730 .. 0x625770): a word of state, a linear congruence, and a number from
+// lo to hi (swapped if need be) taken from the low 16 bits of the state (never hi itself).
+static int rand_range(uint32_t *state, int lo, int hi) {
+    if (lo > hi) {
+        int t = lo;
+        lo = hi, hi = t;
+    }
+    *state = *state * 0x19660d + 0x3c6ef35f;
+    return (int)(((uint32_t)(hi - lo) * (*state & 0xffff)) >> 16) + lo;
+}
+
+static struct game_sprite *sprite_at(uint32_t table, int i) { return (struct game_sprite *)game_at(table) + i; }
+static void face(struct game_buffer *b, struct game_sprite *s, int x, int y) { sprite_draw_3(s, b, s->key, x, y); }
+
+// The governor's mode a base's governor word has on (bits 24 to 27, the first one set), or -1 when the governor is off or
+// has none.
+static int governor_mode(uint32_t gov) {
+    if (!(gov & 0x80000000u)) return -1;
+    for (int c = 0; c < 4; c++)
+        if (gov & (0x1000000u << c)) return c;
+    return -1;
+}
+
+// The k-th specialist of the current base, from the last: the type its word holds, or for the 17th on the best one.
+static int specialist_type(const struct base *cb, int k) {
+    if (k >= 16) return game_best_specialist();
+    return (int)(cb->specialist_types[k >> 3] >> ((k & 7) * 4)) & 0xf;
+}
+
+// A row of the base's citizens, right to left from the window's working place: the specialists, the drones (the
+// superdrones first), the workers and the talents, each `step` further left and each a hot spot of the list's index
+// `index` (a box `step` wide and `h` high). The progenitors' faces are one set; the others are one of three looks at
+// random for each face but the specialists.
+static void ops_citizens(struct game_reportwin *rw, int index, int step, int h, int alien, uint32_t *random) {
+    struct game_buffer *b = &rw->buf;
+    for (int j = 0; j < (*game_current_base)->specialist_total; j++) {
+        rw->x -= step;
+        spot_add(&rw->spot, index, 0, rw->x, rw->y, step, h);
+        int t = specialist_type(*game_current_base, (*game_current_base)->specialist_total - j - 1);
+        face(b, sprite_at(alien ? FACES_ALIEN_SPECIALIST : FACES_SPECIALIST, t), rw->x, rw->y);
+    }
+    for (int j = 0; j < (*game_current_base)->drone_total; j++) {
+        rw->x -= step;
+        spot_add(&rw->spot, index, 0, rw->x, rw->y, step, h);
+        int look = alien ? 0 : rand_range(random, 0, 2) * 4;
+        face(b, sprite_at(alien ? FACES_ALIEN : FACES_TALENT, look + 2 + (j < (*game_current_base)->superdrone_total)), rw->x, rw->y);
+    }
+    for (int j = 0;; j++) {
+        const struct base *cb = *game_current_base;
+        int drones = cb->drone_total < 0 ? 0 : cb->drone_total;
+        if (j >= cb->pop_size - cb->talent_total - cb->specialist_total - drones) break;
+        rw->x -= step;
+        spot_add(&rw->spot, index, 0, rw->x, rw->y, step, h);
+        int look = alien ? 0 : rand_range(random, 0, 2) * 4;
+        face(b, sprite_at(alien ? FACES_ALIEN : FACES_TALENT, look + 1), rw->x, rw->y);
+    }
+    for (int j = 0; j < (*game_current_base)->talent_total; j++) {
+        rw->x -= step;
+        spot_add(&rw->spot, index, 0, rw->x, rw->y, step, h);
+        int look = alien ? 0 : rand_range(random, 0, 2) * 4;
+        face(b, sprite_at(alien ? FACES_ALIEN : FACES_TALENT, look), rw->x, rw->y);
+    }
+}
+
+// A box for each of the faction's bases, in the order of ReportIf's sorted list, a page at a time with the scroll bar when
+// they are more than the window holds; the three buttons over it (production, citizens, garrison) are shown. A base's
+// box has its picture in a small box at the left (framed in the governor's mode colour when the governor is on), its
+// name (in red in a drone riot, unless the base the game keeps at 0x9a658c is one of the faction's; marked with the
+// golden age's text and colour when it has no drones, more than 2 citizens and at least half of them talents), under it
+// whether it is an objective or else the governor's mode (or that it is off), and then by the button chosen: what it
+// builds (the picture, the name, the minerals so far of the cost, and the turns left), its citizens, or the units on its
+// square. The two boxes are hot spots (the base's number plus 0x400 and plus 0xc00; the faces are spots of the list's
+// index, a unit one of the base's number plus 0x800 with the unit as its kind), and both are drawn highlighted when the
+// base's bit in the window's set of marked bases is set. Each base is made the current base (and worked out) as it is
+// drawn.
+// Quirks kept: the faction compared for each base is read from the game again (not the one the heading names); the
+// objective's colour is that of the faction of the base whose number is the list's index, not the listed base; the
+// minerals so far of a row that builds a unit show as none when the last row before it that builds a facility builds the
+// energy stockpile (the original keeps the facility in a slot a unit's row never sets: here it starts at 0, where the
+// original's holds whatever the stack had); the scroll bar is wanted when the bases fill the window exactly; the faces are seeded from the clock.
+static void UI_THIS reportwin_draw_ops(struct game_reportwin *rw) {
+    struct game_buffer *b = &rw->buf;
+    int f = word(SCORE_FACTION);
+    uint32_t random = 0;
+    random = game_time_get_time();
+    rw->cell_w = rw->cell_h = 0x28;
+    const struct ui_rect *fr = &rw->frame;
+    int lh = rw->line_h;
+    struct ui_rect top = {fr->left, fr->top, fr->right, fr->top + lh + 0x22};
+    struct ui_rect head = {fr->left + 3, fr->top + 3, fr->right - 3, fr->top + lh + 9};
+    struct ui_rect body = {fr->left, fr->top + lh + 0x24, fr->right, fr->bottom};
+    struct ui_rect pic = {fr->left + 3, body.top + 3, fr->left + 0x2b, body.top + 3 + 0x28};
+    struct ui_rect row = {fr->left + 0x2d, body.top + 3, fr->right - 3, body.top + 3 + 0x28};
+    buffer_box_sprite(b, (const int32_t *)&top, game_at(FRAME_SCORE));
+    buffer_box_sprite(b, (const int32_t *)&head, game_at(FRAME_SCORE_BOX));
+    buffer_box_sprite(b, (const int32_t *)&body, game_at(FRAME_SCORE));
+    int step = rw->cell_h + 2;
+    int rows = reportwin_ops_rows(body.top, body.bottom, step);
+    for (int i = 0; i < 3; i++) UI_VCALL(void(UI_THIS *)(void *, int), &rw->button_b[i], 4, 0);
+
+    int count = game_factions[f].base_count;
+    struct game_scroll *sc = (struct game_scroll *)rw->scroll;
+    if (!rw->scroll_shown) {
+        if (count >= rows) rw->scroll_wanted = 1;
+    } else if (count < rows) {
+        game_scroll_hide(rw, sc);
+        rw->scroll_shown = 0;
+    }
+    if (rw->changed) {
+        rw->scroll_page = rows - 1;
+        rw->scroll_pos = 0;
+        rw->scroll_lo = 0;
+        rw->scroll_hi = count - 1;
+        scroll_set_range(sc, 0, count - 1);
+        sc->paging = rw->scroll_page;
+        scroll_set_pos(sc, rw->scroll_pos);
+        rw->changed = 0;
+    }
+    spot_kill_type(&rw->spot, 0);
+    rw->spot.count = 0;
+
+    char *s = game_str_buffer;
+    s[0] = 0;
+    strcat(s, rtext(T_OPS_HEAD));
+    strcat(s, game_faction_defs[f].adjective);
+    strcat(s, rtext(T_SPACE));
+    strcat(s, game_label(L_OPS));
+    if (rw->ops_sort) {
+        strcat(s, rtext(T_SPACE));
+        strcat(s, rtext(T_OPS_SORT));
+        strcat(s, rtext(T_SPACE));
+        if ((unsigned)(rw->ops_sort - 1) < 8) strcat(s, game_label(reportwin_ops_labels[rw->ops_sort - 1]));
+    }
+    (*game_char_upper)(s);
+    strcat(s, rtext(T_OPS_HEAD_END));
+    head.top--, head.bottom--;
+    buffer_write_cent_l_7(b, s, (const int32_t *)&head, (int)strlen(s));
+    head.top++, head.bottom++;
+
+    const struct game_reportif *ri = game_at(REPORTIF);
+    char num[16];
+    int shown = -1, last_id = 0;
+    for (int i = 0; i < *game_base_count; i++) {
+        int base = ri->pairs[i][0];
+        if (game_bases[base].faction != word(SCORE_FACTION)) continue;
+        shown++;
+        if (shown < rw->scroll_pos || shown >= rw->scroll_pos + rows) continue;
+        if (shown > rw->scroll_pos) {
+            row.top += step, row.bottom += step;
+            pic.top += step, pic.bottom += step;
+        }
+        struct ui_rect *fc = &rw->frame_copy;
+        *fc = (struct ui_rect){pic.left, row.top, row.right - row.left + pic.right + 3, row.bottom};
+        spot_add(&rw->spot, base + 0x400, 0, fc->left, fc->top, fc->right - fc->left, fc->bottom - fc->top);
+        spot_add(&rw->spot, base + 0xc00, 0, pic.left, pic.top, pic.right - pic.left, pic.bottom - pic.top);
+        if (rw->zeroed[base / 32] & (1u << (base % 32))) {
+            buffer_box_sprite(b, (const int32_t *)&row, game_at(FRAME_HILITE));
+            buffer_box_sprite(b, (const int32_t *)&row, game_at(FRAME_HILITE_2));
+            buffer_box_sprite(b, (const int32_t *)&pic, game_at(FRAME_HILITE));
+            buffer_box_sprite(b, (const int32_t *)&pic, game_at(FRAME_HILITE_2));
+        } else {
+            buffer_box_sprite(b, (const int32_t *)&row, game_at(FRAME_SCORE_BOX));
+            buffer_box_sprite(b, (const int32_t *)&pic, game_at(FRAME_SCORE_BOX));
+        }
+        int mode = governor_mode(game_bases[base].governor);
+        if (mode >= 0) {
+            pic.left++, pic.right--, pic.top++, pic.bottom--;
+            buffer_box_sprite(b, (const int32_t *)&pic, (void *)((uint8_t *)game_at(FRAME_GOVERNOR) + 0x78 * mode));
+            pic.left--, pic.right++, pic.top--, pic.bottom++;
+        }
+        int half = step / 2;
+        int text_y = half - rw->line_h / 2 + row.top;
+
+        int pw = word(ICON_SCALE) > 0 ? word(ICON_SCALE) * 100 / word(ICON_SCALE_DIV) : 0x3e;
+        rw->x = (rw->cell_w - pw) / 2 + pic.left + 1;
+        int ph = word(ICON_SCALE) > 0 ? word(ICON_SCALE) * 75 / word(ICON_SCALE_DIV) : 0x2e;
+        rw->y = (rw->cell_h - ph) / 2 + pic.top + 1;
+        game_base_draw(b, base, rw->x, rw->y, -6, 0x40);
+        buffer_set_text_color(b, 0xe1, -1, 1, 1);
+        buffer_set_font(b, font_in(FONT_UNITS), font_in(FONT_MAIN), font_in(FONT_UNITS), NULL);
+        set_base(base);
+        base_compute(0);
+        s[0] = 0;
+        say_base(s, base);
+        const struct base *cb = *game_current_base;
+        int talents = cb->talent_total;
+        if (cb->drone_total > talents) {
+            int kept = word(RIOT_BASE);
+            if (!(kept >= 0 && game_bases[kept].faction == f)) {
+                buffer_set_text_color(b, 0xf9, -1, 1, 1);
+                goto named;
+            }
+        }
+        if (cb->drone_total == 0 && cb->pop_size > 2 && talents >= (cb->pop_size + 1) / 2) {
+            strcat(s, rtext(T_GOLDEN));
+            buffer_set_text_color(b, 0xff, -1, 1, 1);
+        }
+    named:
+        rw->x = row.left + 5;
+        (*game_char_upper)(s);
+        buffer_write_l_3(b, s, rw->x, row.top + 5, (int)strlen(s));
+
+        s[0] = 0;
+        if (is_objective(base) && !(*game_rules & 0x20000000)) {
+            buffer_set_text_color(b, word(OBJECTIVE_COLORS + 4 * game_bases[i].faction), -1, 1, 1);
+            strcat(s, game_label(L_OBJECTIVE));
+            (*game_char_upper)(s);
+        } else if (game_bases[base].governor & 0x80000000u) {
+            int c = governor_mode(game_bases[base].governor);
+            if (c >= 0) {
+                buffer_set_text_color(b, game_mandate_color(c), -1, 1, 1);
+                strcat(s, game_label(L_GOVERNOR + c));
+            }
+        } else {
+            buffer_set_text_color(b, 0xe1, -1, 1, 1);
+            strcat(s, game_label(L_GOVERNOR_OFF));
+        }
+        buffer_write_l_3(b, s, rw->x + 0x14, row.bottom - rw->line_h - 1, (int)strlen(s));
+        rw->x += 0xc0;
+
+        int show = rw->group_a.sel;
+        if (show == OPS_PRODUCTION) {
+            int q = (*game_current_base)->queue[0];
+            if (q >= 0) {
+                int veh = veh_fake(q, (*game_current_base)->faction);
+                game_veh_draw(b, veh, rw->x, rw->y + 4, -8, 0x4c, 0);
+            } else {
+                last_id = -q;
+                struct game_sprite *p;
+                int den, colour;
+                if (last_id < 0x46) {
+                    den = word(FAC_PIC_H);
+                    p = sprite_at(FAC_PICS, last_id);
+                    colour = game_mandate_color(prodpicker_facility_kind(last_id));
+                } else {
+                    den = word(PIC_H);
+                    p = sprite_at(SECRET_PICS, last_id - 70);
+                    colour = game_mandate_color(1);
+                }
+                sprite_draw_mono(p, b, p->key, rw->x + 8, rw->y + 4, colour, row.bottom - row.top - 2, den);
+            }
+            struct font *fu = font_in(FONT_UNITS);
+            buffer_set_font(b, fu, fu, fu, NULL);
+            s[0] = 0;
+            int cost, id;
+            if (q >= 0) {
+                strcat(s, game_protos[q].name);
+                int unused;
+                cost = game_veh_cost(q, *game_current_base_id, &unused);
+                const struct unit_proto *u = &game_protos[q];
+                buffer_set_text_color(b, game_mandate_color(prodpicker_unit_kind(q, u->flags, u->plan)), -1, 1, 1);
+                id = last_id;
+            } else {
+                last_id = -q;
+                cost = game_facilities[last_id].cost;
+                strcat(s, game_strings_get(game_strings, game_facilities[last_id].name));
+                buffer_set_text_color(b, game_mandate_color(prodpicker_facility_kind(last_id)), -1, 1, 1);
+                id = last_id;
+            }
+            rw->x += 0x3c;
+            buffer_write_l_3(b, s, rw->x, text_y, (int)strlen(s));
+            buffer_set_text_color(b, 0xf2, -1, 1, 1);
+            s[0] = 0;
+            strcat(s, rtext(T_OPEN));
+            snprintf(num, sizeof num, "%d", id == STOCKPILE ? 0 : (*game_current_base)->minerals);
+            strcat(s, num);
+            strcat(s, rtext(T_OF));
+            int total = cost_factor((*game_current_base)->faction, 1, -1) * cost;
+            snprintf(num, sizeof num, "%d", total);
+            strcat(s, num);
+            strcat(s, rtext(T_CLOSE));
+            for (int k = 0; k < 4; k++) strcat(s, rtext(T_SPACE));
+            cb = *game_current_base;
+            if (cb->surplus[1] <= 0) {
+                strcat(s, game_label(L_NOTHING));
+            } else {
+                strcat(s, game_label(L_TURNS));
+                strcat(s, rtext(T_COLON));
+                strcat(s, rtext(T_SPACE));
+                snprintf(num, sizeof num, "%d", reportwin_ops_turns(total, cb->minerals, cb->surplus[1]));
+                strcat(s, num);
+            }
+            buffer_write_right_l_5(b, s, row.right - 4, text_y, (int)strlen(s));
+        } else if (show == OPS_CITIZENS) {
+            int across = reportwin_ops_spacing(row.right - row.left - 0xe2, (*game_current_base)->pop_size, 0x22);
+            rw->x = across + row.right - 0x20;
+            rw->y = row.bottom - half - 0x12;
+            int alien = *game_expansion && (game_faction_defs[f].rule_flags & RULE_FLAG_ALIEN);
+            ops_citizens(rw, i, across, step, alien, &random);
+        } else if (show == OPS_UNITS) {
+            const struct base *cb = *game_current_base;
+            int veh = game_veh_at(cb->x, cb->y);
+            int across = reportwin_ops_spacing(row.right - row.left - 0xe8, game_stack_check(veh, 1, -1, -1, -1), 0x28);
+            rw->x = across + row.right - 0x2d;
+            rw->y = row.top;
+            if (veh < 0) continue;
+            while (game_vehs[veh].prev_in_stack >= 0) veh = game_vehs[veh].prev_in_stack;
+            if (veh < 0) continue;
+            do {
+                rw->x -= across;
+                game_veh_draw(b, veh, rw->x, rw->y, -8, 8, 0);
+                spot_add(&rw->spot, base + 0x800, veh, rw->x, rw->y, across, step);
+                veh = game_vehs[veh].next_in_stack;
+            } while (veh >= 0);
+        }
+    }
+}
+
 // ---- Showing ------------------------------------------------------------------------------------------------
 
 // Shown, the window makes ReportIf the main interface's sub interface (nothing else: the original's show is no more).
@@ -887,6 +1673,8 @@ static const struct hook reportwin_hooks[] = {
     UI_HOOK_CALL(0x4a5f00, reportwin_show, 0xe8, 0x8b, 0x1f, 0x15, 0x00),  // call win_is_visible
     // NOT HOOKED (see above): UI_HOOK_CALL(0x4a5f20, reportwin_hide, 0xe8, 0x6b, 0x1f, 0x15, 0x00),
     // UI_HOOK(0x4ad3b0, reportwin_dtor, SEH_PROLOGUE, 0x68, 0xe4, 0x92, 0x65, 0x00),
+    // PENDING UI_HOOK(0x49bcd0, reportwin_draw_energy, PROLOGUE, 0x81, 0xec, 0x10, 0x01, 0x00, 0x00),  // sub esp, 0x110
+    UI_HOOK(0x49d540, reportwin_draw_ops, SEH_PROLOGUE, 0x68, 0x3d, 0x94, 0x65, 0x00),
     UI_HOOK(0x49eb10, reportwin_draw_projects, PROLOGUE, 0x83, 0xec, 0x40),  // sub esp, 0x40
     UI_HOOK(0x4a08e0, reportwin_draw_security, PROLOGUE, 0x81, 0xec, 0x38, 0x01, 0x00, 0x00),  // sub esp, 0x138
     UI_HOOK(0x4a1140, reportwin_draw_score, PROLOGUE, 0x81, 0xec, 0x80, 0x01, 0x00, 0x00),  // sub esp, 0x180
@@ -900,5 +1688,7 @@ static const struct hook reportwin_hooks[] = {
 // interface not set: from "labs"), on_scrolled and on_scrolling (the position one more: rw_scroll in reportwin_hand.scene
 // at "scrolled" and "scrolling"), draw_score (the total one more: reportwin_score_states.scene from "score"),
 // draw_projects (boxes 4 wider: reportwin_projects.scene from "projects") and draw_security (the rows' text 2 px lower:
-// reportwin_security.scene from "military").
+// reportwin_security.scene from "military"), draw_ops (the base's name 2 px lower: reportwin_ops.scene from "ops"; the
+// citizens 2 px right: from "citizens"; the garrison 2 px lower: "garrison"; the facility's picture 2 px right:
+// "facility").
 struct hook_module reportwin_module = {"reportwin", reportwin_hooks, UI_HOOK_COUNT(reportwin_hooks), NULL, NULL, -1};

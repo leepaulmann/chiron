@@ -668,6 +668,7 @@ void (*game_model_build_reactor)(int owner, int chassis, int weapon, int reactor
 void (*game_matrix_from_angles)(const float *angles, float *matrix);
 void(__attribute__((thiscall)) *game_scroll_init)(void *scroll, int x, int y, int w, int h, void *parent, void *owner, int last);
 void (*game_energy_compute)(int faction, int unk);
+void (*game_say_fac)(char *text, int facility, int with_kind);
 void (*game_comm_check)(int faction, int other);
 void (*game_enemies_war)(int faction, int other);
 void (*game_enemies_treaty)(int faction, int other, int trade);
@@ -1414,6 +1415,7 @@ void game_bind(struct pe_image *exe) {
     game_tut_win = code_at(exe, 0x8c6e68);
     game_pop_wait = code_at(exe, 0x5398e0);
     game_energy_compute = (void *)code_at(exe, 0x445130);
+    game_say_fac = (void *)code_at(exe, 0x590910);
     game_comm_check = (void *)code_at(exe, 0x55c430);
     game_enemies_war = (void *)code_at(exe, 0x55c840);
     game_enemies_treaty = (void *)code_at(exe, 0x55d760);

@@ -46,11 +46,12 @@ struct game_reportwin {
     int32_t cell_w, cell_h;  // 0x59a0: the size of a box of the secret projects report (draw_projects)
     GAME_PAD(0x59a8, 0x59ac);
     int32_t hover;           // 0x59ac: put to -1 by every redraw (the spot the mouse is over?)
-    GAME_PAD(0x59b0, 0x59b4);
+    int32_t hover_base;      // 0x59b0: 1 when `hover` is a base's number (the energy report: else a facility's)
     int32_t zeroed[16];      // 0x59b4: put to 0 by init
     int32_t zeroed2[4];      // 0x59f4: put to 0 by init
     GAME_PAD(0x5a04, 0x5a08);
-    int32_t f5a08;           // 0x5a08: put to 0 by ReportIf's init (by address, 0x87be80)
+    int32_t ops_sort;        // 0x5a08: how the base operations report is sorted (0 none, else a reportwin_ops_labels entry
+                             // less one); put to 0 by ReportIf's init (by address, 0x87be80)
     uint8_t list[RW_LISTBOX_SIZE];  // 0x5a0c: a ListBox (see scroll.c)
     struct game_flat_button button_a[2];  // 0x6560
     struct ui_rect inner;    // 0x7bf8: a framed box (reset draws a frame 3 outside it)
@@ -82,6 +83,7 @@ GAME_AT(struct game_reportwin, frame, 0x5974);
 GAME_AT(struct game_reportwin, title, 0x5984);
 GAME_AT(struct game_reportwin, spot, 0x5994);
 GAME_AT(struct game_reportwin, hover, 0x59ac);
+GAME_AT(struct game_reportwin, hover_base, 0x59b0);
 GAME_AT(struct game_reportwin, zeroed, 0x59b4);
 GAME_AT(struct game_reportwin, zeroed2, 0x59f4);
 GAME_AT(struct game_reportwin, list, 0x5a0c);
@@ -210,6 +212,16 @@ void reportwin_projects_cell(int k, int scroll, int head_left, int head_bottom, 
 // of its list is about (the 64 basic designs, then the faction's own 64).
 int reportwin_security_rows(int frame_bottom, int box_top);
 int reportwin_security_proto(int i, int faction);
+
+// The base operations report: the rows of boxes the body holds (a box and 2 a row, 6 left over), the spacing of the
+// pictures of a row (the citizens' faces or the units, `count` of them over `span`: `full` apart when one or none, else
+// shared out, between 1 and `full`), the turns left to build what costs `total` with `stored` minerals and the surplus
+// (the surplus taken as between 1 and 99999 for the division, the answer between 0 and 999999), and the labels the
+// report's sorting is named by (the sort's number less one; ReportIf's list of best bases uses them too).
+int reportwin_ops_rows(int body_top, int body_bottom, int step);
+int reportwin_ops_spacing(int span, int count, int full);
+int reportwin_ops_turns(int total, int stored, int surplus);
+extern const int16_t reportwin_ops_labels[8];
 
 // The left ends of the seven tabs along ReportIf's panel before init moves them right (by panel[3].left, plus 0x2b
 // more on a wide screen, plus 0x2e): 0x25 apart on an 800-wide screen (wide 0), else 0x2a.

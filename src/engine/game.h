@@ -1434,6 +1434,7 @@ extern void (*game_model_build_reactor)(int owner, int chassis, int weapon, int 
 extern void (*game_matrix_from_angles)(const float *angles, float *matrix);
 extern void(__attribute__((thiscall)) *game_scroll_init)(void *scroll, int x, int y, int w, int h, void *parent, void *owner, int last);
 extern void (*game_energy_compute)(int faction, int unk);
+extern void (*game_say_fac)(char *text, int facility, int with_kind);  // a facility's name added to text (and its kind, when asked)
 extern void (*game_comm_check)(int faction, int other);
 extern void (*game_enemies_war)(int faction, int other);
 extern void (*game_enemies_treaty)(int faction, int other, int trade);

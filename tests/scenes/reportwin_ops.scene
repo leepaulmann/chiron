@@ -1,0 +1,74 @@
+# The base operations report (ReportWin's draw_ops and ReportIf's draw_ops and close_ops, see reportwin.c and reportif.c),
+# from F2 and its third tab. Before it opens, the report's list is made to hold the player's base (base 0) fourteen times:
+# the game's base count poked to 14 and ReportIf's sorted list (its pairs) pointed at base 0 throughout, and the faction's
+# own count of bases poked to 14 too, so that the rows are more than the window holds and the scroll bar is wanted. The
+# base is given 2 specialists, and the report a sort (3: the title names it, and the panel's list selects it). (Poking
+# the base's population instead empties the list, in the original's runs too.) Then: the list scrolled down a row; the base marked (all its
+# rows highlighted) with its governor on; building a facility and then a secret project (the base's first queue word
+# poked; the map's label of the base prints garbage for these in the original's runs too, so it is masked); the citizens
+# (the player's faction made one of the progenitors, whose faces are not chosen at random); the garrison; production
+# again; the panel's best bases list and back to the governor's buttons; another tab (the panel closed by close_ops); and
+# Close. The working numbers, the box sizes, the scroll words and ReportIf's working numbers and box are part of the
+# state compared.
+mask 505 333 552 356      # the line under Alpha Prime's name on the map (garbage for the poked production)
+25 load
+40 state rw_work 0x876e8c 0x24
+40 state rw_cells 0x87be18 0x8
+40 state rw_scroll 0x882570 0x14
+40 state rw_framecopy 0x8846d0 0x10
+40 state if_work 0x885f44 0x14
+40 state if_box 0x8a4100 0x10
+40 state if_list 0x890208 0x48
+42 click 362 734         # the tutorial note's Close
+44 poke 0x9a64cc 14
+44.5 poke 0x8a419c 0
+45 poke 0x8a41ac 0
+45.5 poke 0x8a41bc 0
+46 poke 0x8a41cc 0
+46.5 poke 0x8a41dc 0
+47 poke 0x8a41ec 0
+47.5 poke 0x8a41fc 0
+48 poke 0x8a420c 0
+48.5 poke 0x8a421c 0
+49 poke 0x8a422c 0
+49.5 poke 0x8a423c 0
+50 poke 0x8a424c 0
+50.5 poke 0x8a425c 0
+52 poke 0x96fb08 14
+52.5 poke 0x87be80 3
+53.5 poke 0x97d0bc 2
+54 poke 0x97d0c4 0x21
+58 key F2
+62 click 360 731        # the base operations tab
+66 snap ops
+68 open report_scrolled
+71 snap scrolled
+73 poke 0x87be2c 1
+73.5 poke 0x97d078 -2113929216   # 0x82000000: the governor on, in mode 1
+74 open report_scrolling
+77 snap marked
+79 poke 0x87be2c 0
+79.5 poke 0x97d078 0
+80 poke 0x97d090 -10   # facility 10
+81 open report_scrolling
+84 snap facility
+86 poke 0x97d090 -77   # secret project 7
+87 open report_scrolling
+90 snap project
+92 poke 0x9474f4 0x80 or
+92.5 poke 0x9a6488 1
+93 click 510 41           # Citizens
+97 snap citizens
+99 click 724 41           # Garrison
+103 snap garrison
+105 click 297 41          # Production
+109 snap production
+111 click 180 585         # the panel's best bases
+115 snap best
+117 click 67 585          # the governor's buttons
+121 snap governor
+123 click 318 731         # the energy tab: the panel closed
+127 snap energy
+129 click 636 520         # Close
+133 snap closed
+136 close
