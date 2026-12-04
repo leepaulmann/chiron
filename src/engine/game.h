@@ -1434,6 +1434,7 @@ extern void (*game_model_build_reactor)(int owner, int chassis, int weapon, int 
 extern void (*game_matrix_from_angles)(const float *angles, float *matrix);
 extern void(__attribute__((thiscall)) *game_scroll_init)(void *scroll, int x, int y, int w, int h, void *parent, void *owner, int last);
 extern void (*game_energy_compute)(int faction, int unk);
+extern void (*game_say_fac)(char *text, int facility, int with_kind);  // a facility's name added to text (and its kind, when asked)
 extern void (*game_comm_check)(int faction, int other);
 extern void (*game_enemies_war)(int faction, int other);
 extern void (*game_enemies_treaty)(int faction, int other, int trade);
@@ -1868,7 +1869,7 @@ GAME_AT(struct palette_cycle, saved, 12);
 extern uint32_t *game_palette_handle;
 // The game's C runtime sin and cos (the x87 instructions, answering in 80 bits), and the double it
 // multiplies degrees by to get radians (a little off pi / 180, so read, not computed).
-extern long double (*game_crt_sin)(double), (*game_crt_cos)(double);
+extern long double (*game_crt_sin)(double), (*game_crt_cos)(double), (*game_crt_sqrt)(double);
 extern double *game_palette_rad;
 
 // The game's Buffer class (OpenSMACX calls it so): a drawing surface that is

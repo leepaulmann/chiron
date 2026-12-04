@@ -112,6 +112,46 @@ int main(void) {
     EXPECT(reportwin_security_proto(64, 3), 192);
     EXPECT(reportwin_security_proto(127, 1), 127);
 
+    // The base operations report on a 1024 by 768 screen: the frame's top 3 and bottom 0x1f4, a line 13 high (the body's
+    // top 3 + 13 + 0x24 = 52), boxes 0x28 high and 2 apart.
+    EXPECT(reportwin_ops_rows(52, 0x1f4, 0x2a), 10);  // (500 - 52 - 6) / 42
+    EXPECT(reportwin_ops_rows(52, 52 + 6 + 41, 0x2a), 0);
+    // The citizens across a row 0x30b wide less 0xe2 (553): 9 citizens 69 apart at most 0x22; one or none 0x22.
+    EXPECT(reportwin_ops_spacing(553, 9, 0x22), 0x22);
+    EXPECT(reportwin_ops_spacing(553, 1, 0x22), 0x22);
+    EXPECT(reportwin_ops_spacing(553, 0, 0x22), 0x22);
+    EXPECT(reportwin_ops_spacing(553, 30, 0x22), 19);  // 553 / 29
+    EXPECT(reportwin_ops_spacing(10, 30, 0x28), 1);    // 10 / 29 = 0, at least 1
+    EXPECT(reportwin_ops_spacing(-20, 3, 0x28), 1);
+    // Turns left: 30 to build with 17 stored and 2 a turn: (2 + 13 - 1) / 2 = 7.
+    EXPECT(reportwin_ops_turns(30, 17, 2), 7);
+    EXPECT(reportwin_ops_turns(30, 30, 2), 0);   // built already
+    EXPECT(reportwin_ops_turns(30, 17, 0), 12);  // a surplus of 0 divides by 1: (0 + 13 - 1)
+    EXPECT(reportwin_ops_turns(30, 17, -5), 7);  // (-5 + 12) / 1
+    EXPECT(reportwin_ops_turns(30, 17, -20), 0); // below 0: none
+    EXPECT(reportwin_ops_turns(3000000, 0, 1), 999999);
+    EXPECT(reportwin_ops_labels[0], 0x28);
+    EXPECT(reportwin_ops_labels[7], 0x2ae);
+
+    // The orbital report on an 800 by 600 screen (the frame's corner 0x1a, 3 and size 0x284 by 0x13d).
+    struct reportwin_sat_table st;
+    reportwin_sat_table(&st, 3, 0x284, 0x13d, 0);
+    EXPECT(st.y, 0x35);
+    EXPECT(st.h, 0x10b);
+    EXPECT(st.row_h, 26);    // (0x10b - 0x35 - 2) / 8
+    EXPECT(st.name_w, 214);  // a third
+    EXPECT(st.cols, 4);
+    EXPECT(st.col_w, 106);   // (0x280 - 214) / 4
+    reportwin_sat_table(&st, 3, 0x284, 0x13d, 1);
+    EXPECT(st.name_w, 128);  // a fifth
+    EXPECT(st.cols, 5);
+    EXPECT(st.col_w, 102);
+    struct ui_rect frame = {0x1a, 3, 0x29e, 0x140};
+    int vx, vy;
+    reportwin_sat_view(&vx, &vy, &frame);
+    EXPECT(vx, 60);
+    EXPECT(vy, 76);
+
     if (failures) return 1;
     printf("ui_reportwin: all passed\n");
     return 0;

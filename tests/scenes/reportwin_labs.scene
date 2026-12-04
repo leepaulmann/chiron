@@ -1,0 +1,33 @@
+# The labs report (ReportWin's draw_labs and labs_line, ReportIf's draw_labs and its list's colour callback, see
+# reportwin.c and reportif.c), from F2: the research's tech, a tech it leads to picked (with two before it), a button
+# hovered, the panel's bases and techs (after the first 40 techs are given), a tech picked from the panel's list, the
+# Datalinks' page of that tech and back, and Close.
+25 load
+40 state rw_work 0x876e8c 0x24
+40 state rw_labs 0x87bdc4 0x30
+40 state rw_sel 0x885f30 4
+40 state if_work 0x885f44 0x14
+40 state if_list 0x890208 0x48
+42 click 362 734         # the tutorial note's Close
+45 key F2
+49 snap labs
+51 click 733 261        # a tech the research leads to
+55 snap dep
+57 move 733 317
+62 snap hover
+64 click 180 585        # the panel's bases
+68 snap bases
+70 open give_techs
+71 click 277 731        # the labs tab again: both halves drawn again
+75 snap techs
+77 click 67 585         # the panel's techs
+81 snap techlist
+83 click 60 613         # the list's first tech
+87 snap picked
+89 click 387 520        # Datalinks: its page of the tech (draw_labs in the Datalinks' own mode)
+94 snap datalinks
+96 key Escape
+100 snap back
+102 click 636 520       # Close
+106 snap closed
+109 close

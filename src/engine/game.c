@@ -107,7 +107,7 @@ void(__attribute__((thiscall)) * game_path_init)(void *path);
 void (*game_check_tamper)(void);
 void(__attribute__((thiscall)) * game_string_list_add)(void *list, int id);
 uint32_t *game_palette_handle;
-long double (*game_crt_sin)(double), (*game_crt_cos)(double);
+long double (*game_crt_sin)(double), (*game_crt_cos)(double), (*game_crt_sqrt)(double);
 double *game_palette_rad;
 void *(__attribute__((stdcall)) * game_select_object)(void *dc, void *obj);
 int(__attribute__((stdcall)) * game_set_bk_mode)(void *dc, int mode);
@@ -668,6 +668,7 @@ void (*game_model_build_reactor)(int owner, int chassis, int weapon, int reactor
 void (*game_matrix_from_angles)(const float *angles, float *matrix);
 void(__attribute__((thiscall)) *game_scroll_init)(void *scroll, int x, int y, int w, int h, void *parent, void *owner, int last);
 void (*game_energy_compute)(int faction, int unk);
+void (*game_say_fac)(char *text, int facility, int with_kind);
 void (*game_comm_check)(int faction, int other);
 void (*game_enemies_war)(int faction, int other);
 void (*game_enemies_treaty)(int faction, int other, int trade);
@@ -1417,6 +1418,7 @@ void game_bind(struct pe_image *exe) {
     game_tut_win = code_at(exe, 0x8c6e68);
     game_pop_wait = code_at(exe, 0x5398e0);
     game_energy_compute = (void *)code_at(exe, 0x445130);
+    game_say_fac = (void *)code_at(exe, 0x590910);
     game_comm_check = (void *)code_at(exe, 0x55c430);
     game_enemies_war = (void *)code_at(exe, 0x55c840);
     game_enemies_treaty = (void *)code_at(exe, 0x55d760);
@@ -1739,6 +1741,7 @@ void game_bind(struct pe_image *exe) {
     game_palette_handle = (uint32_t *)code_at(exe, 0x9b8178);
     game_crt_sin = (void *)code_at(exe, 0x6463e4);
     game_crt_cos = (void *)code_at(exe, 0x646494);
+    game_crt_sqrt = (void *)code_at(exe, 0x646544);
     game_palette_rad = (double *)code_at(exe, 0x670280);
     game_fill_gap = (int32_t *)code_at(exe, 0x9b3a10);
     game_copy_rem = (int32_t *)code_at(exe, 0x9b39e4);
