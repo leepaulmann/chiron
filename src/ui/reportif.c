@@ -24,8 +24,8 @@
 // fonts from 0x8a40b8 (font[], which the other screens use, 0x8a40bc above all).
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): this file's functions are one hook
-// module, CHIRON_SKIP=reportif gives them back. The panels of the score, secret projects, military, base operations and
-// energy reports are rebuilt here, and close_ops; the other panels and the report switch are still the original's
+// module, CHIRON_SKIP=reportif gives them back. The panels of the score, secret projects, military, base operations,
+// energy and labs reports are rebuilt here, with close_ops and the labs list's colour callback; the other panels and the report switch are still the original's
 // (game_reportif_draw, game_reportif_report).
 //
 // Differences from the original that can't be seen: the exception frames of the constructor, destructor and init are not
@@ -49,6 +49,7 @@
 #include "../engine/scroll.h"
 #include "../engine/sprite.h"
 #include "../engine/strlist.h"
+#include "../engine/tech.h"
 #include "../engine/text.h"
 #include "../engine/win.h"
 
@@ -819,6 +820,485 @@ static void UI_THIS reportif_draw_energy(struct game_reportif *ri) {
     buffer_set_clip(b, b->full);
 }
 
+
+// ReportIf's draw_labs has two reads of its own, both in the pad around 0x1e1d8 (the pad GAME_PAD(0x1e1d8,0x1e1dc)): a
+// flag that says the panel lists techs (non-zero) or bases (zero), and in the tech listing the selected tech is the word at
+// 0x885f30 (ReportWin's, past that object).
+#define LABS_IF_TECHS(ri) (*(int32_t *)((uint8_t *)(ri) + 0x1e1d8))
+enum {
+    LABS_IF_SELECTED = 0x885f30,
+    LABS_IF_T_BAR = 0x6872cc, LABS_IF_T_OPEN = 0x6872d0, LABS_IF_T_CLOSE = 0x6872d4,  // the tech list's item: "|" "[" "]"
+    LABS_IF_T_BAR_B = 0x6872d8, LABS_IF_T_PLUS = 0x6872dc, LABS_IF_T_DOT = 0x6872e0,  // the base list's item
+    LABS_IF_T_POINT = 0x6872e4,                                                      // the "." before the energy's tenths
+    LABS_IF_T_HEAD_OPEN = 0x6872e8, LABS_IF_T_HEAD_CLOSE = 0x6872ec,                 // around the research heading
+    LABS_IF_T_BAR_0 = 0x6872f0,                                                      // the four bars' texts, 12 bytes apart: 3 each
+    LABS_IF_FACTION_NAMES = 0x946d54, LABS_IF_FACTION_STEP = 0x59c,                  // a faction's name in this table
+    LABS_IF_TECH_PREQ2 = 0x94f380, LABS_IF_TECH_PREQ2_END = 0x9502a0,                // the 88 techs' second prerequisite, 0x2c apart
+};
+
+// The callback the tech list hands each item before it is drawn (0x4a8440, cdecl): the list's window's Buffer gets the
+// colour of the tech's category. a is the window (the list's owner), b the item's id (the tech). Answers 0.
+static int __attribute__((cdecl)) labs_item_colour(uint8_t *win, int tech) {
+    buffer_set_text_color3((struct game_buffer *)(win + 0x444), game_mandate_color(tech_category(tech)), 0, 1, 1);
+    return 0;
+}
+
+// The labs report's panel. The first area: its heading boxes (frames 0x78d5a0 then 0x78d528) and below them a list over
+// the rest. The list is of techs when the pad word at 0x1e1d8 is set (the techs the faction has, the least costly first:
+// "NAME|[Category depth]", the item's id the tech, each drawn in its category's colour by the callback, the selected tech
+// the one at 0x885f30) or of the faction's bases ("name|+labs (labs-with-the-research-setting)unit", the id the base's
+// number plus 0x400, none selected). The fourth area: the faction's name, label 0x2b1 and on a wide screen ", label 0x2da,
+// year", centred; then the tech rate, the labs gathered, and the faction's labs a turn (energy_compute's) as a percentage
+// and tenths. The second area: a heading box of the current research ("[NAME n]", or label 0x2c0 without a count), and four
+// bars (frames by category) with how many of the techs of each category the faction has, as a percentage.
+// Quirks kept: the heading's research name is written when the faction's transcendent count (the word at faction + 0x368)
+// is NOT zero, and followed by that count, in the colour of category 1; the list's callback is the original's own code (its
+// address is stored as the original stores it); the faction's name comes from a table 0x59c apart; the bars' text is placed
+// by a row height a quarter of the area's remainder less 15; tech_category's answer above 3 skips a tech in the count.
+static void UI_THIS reportif_draw_labs(struct game_reportif *ri) {
+    struct game_buffer *b = game_at(MAIN_BUF);
+    int fac = ri->report_a;
+    const struct ui_rect *p0 = &ri->panel[0];
+    buffer_set_clip(b, (const int32_t *)p0);
+    ri->x = p0->left + 6;
+    ri->y = p0->top + 6;
+    ri->w = p0->right - p0->left - 0xc;
+    ri->h = p0->bottom - p0->top - 0xc;
+    UI_VCALL(void(UI_THIS *)(void *, int), &ri->button_b[0], 4, 0);
+    UI_VCALL(void(UI_THIS *)(void *, int), &ri->button_b[1], 4, 0);
+    ri->box = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + 0x1a};
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_B));
+    ri->box.top = ri->box.bottom + 2;
+    ri->box.bottom = p0->bottom - 6;
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+    ri->y += 0x20;
+    ri->h -= 0x20;
+    ri->box = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + ri->h};
+    ri->box.left += 3, ri->box.right -= 3, ri->box.top += 3, ri->box.bottom -= 3;
+    game_scroll_look_basewin();
+    en_list_open(ri, ri->list_a, &ri->box);
+    ((struct game_listbox *)ri->list_a)->f34 = (int32_t)(uintptr_t)game_va(0x4a8440);  // labs_item_colour's original
+
+    char *s = game_str_buffer;
+    if (LABS_IF_TECHS(ri)) {
+        int32_t tmp[0x5a];
+        for (int t = 0; t < 0x59; t++) {
+            if (has_tech(t, fac)) {
+                int depth = tech_recurse(t, 0);
+                tmp[t] = tech_category(t) + 4 * depth;
+            } else {
+                tmp[t] = 0;
+            }
+        }
+        tmp[0x59] = 999999;
+        for (int pass = 0; pass < 0x59; pass++) {
+            int best = 0x59;
+            for (int t = 0; t < 0x59; t++)
+                if (tmp[t] != 0 && tmp[t] < tmp[best]) best = t;
+            if (best >= 0x59) break;
+            s[0] = 0;
+            say_tech(s, best, 0);
+            en_cat(text(LABS_IF_T_BAR));
+            en_cat(text(LABS_IF_T_OPEN));
+            int v = tmp[best];
+            en_cat(game_label(0x275 + (v & 3)));
+            en_cat(text(S_SPACE));
+            en_cat_num(v >> 2);
+            en_cat(text(LABS_IF_T_CLOSE));
+            game_listbox_item(ri->list_a, s, best);
+            tmp[best] = 0;
+        }
+    } else {
+        for (int i = 0; i < *game_base_count; i++) {
+            if (game_bases[i].faction != fac) continue;
+            s[0] = 0;
+            say_base(s, i);
+            en_cat(text(LABS_IF_T_BAR_B));
+            en_cat(text(LABS_IF_T_PLUS));
+            en_cat_num(game_bases[i].labs_total);
+            en_cat(text(S_SPACE));
+            en_cat(text(0x682e9c));  // "("
+            int v = game_factions[fac].se_pending[SE_RESEARCH];
+            v = v < -5 ? -5 : v > 5 ? 5 : v;
+            int x = (v + 10) * game_bases[i].labs_total * 10;
+            en_cat_num(x / 100);
+            int rem = x % 100;
+            if (rem != 0) {
+                en_cat(text(LABS_IF_T_DOT));
+                en_cat_num(rem / 10);
+            }
+            en_cat(text(0x682e98));  // ")"
+            en_cat(game_label(0x17b));
+            game_listbox_item(ri->list_a, s, i + 0x400);
+        }
+    }
+    en_list_attach(ri->list_a);
+    struct game_listbox *la = (struct game_listbox *)ri->list_a;
+    if (LABS_IF_TECHS(ri)) listbox_set_selected_id(la, word(LABS_IF_SELECTED));
+    else listbox_set_selected_pos(la, -1, 1);
+    en_list_show(ri->list_a);
+    game_scroll_look_default();
+    buffer_set_clip(b, b->full);
+
+    // The fourth area: the heading and the three figures.
+    const struct ui_rect *p3 = &ri->panel[3];
+    buffer_set_clip(b, (const int32_t *)p3);
+    int inset = ri->big ? 0x4c : 0;
+    ri->x = p3->left + inset;
+    ri->y = p3->top;
+    ri->w = p3->right - inset - p3->left;
+    ri->h = p3->bottom - p3->top;
+    s[0] = 0;
+    buffer_set_font(b, ri->font[4], ri->font[5], ri->font[6], NULL);
+    buffer_set_text_color(b, 0xe1, -1, 1, 1);
+    en_cat((char *)game_at(LABS_IF_FACTION_NAMES + LABS_IF_FACTION_STEP * fac));
+    (*game_char_upper)(s);
+    en_cat(text(S_SPACE));
+    en_cat(game_label(0x2b1));
+    if (ri->big) {
+        en_cat(text(S_DASH));
+        en_cat(text(S_SPACE));
+        en_cat(game_label(L_YEAR));
+        en_cat(text(S_SPACE));
+        say_year(s);
+    }
+    buffer_write_cent_l_5(b, s, ri->x, ri->y + 10, ri->w, (int)strlen(s));
+    buffer_set_font(b, ri->font[0], ri->font[0], ri->font[0], NULL);
+    buffer_set_text_color(b, 0x99, -1, 1, 1);
+    ri->y += 2 * ri->line_h;
+    s[0] = 0;
+    en_cat(game_label(0x178));
+    en_cat(text(0x682e94));  // ": "
+    en_cat_num(tech_rate(fac));
+    for (int i = 0; i < 4; i++) en_cat(text(S_SPACE));
+    en_cat(game_label(0x179));
+    en_cat(text(0x682e94));
+    en_cat_num(*(int32_t *)((uint8_t *)&game_factions[fac] + 0x3c8));
+    if (ri->big) {
+        for (int i = 0; i < 4; i++) en_cat(text(S_SPACE));
+    } else {
+        buffer_write_cent_l_5(b, s, ri->x, ri->y, ri->w, (int)strlen(s));
+        ri->y += ri->line_h;
+        s[0] = 0;
+    }
+    en_cat(game_label(0x17a));
+    en_cat(text(0x682e94));
+    game_energy_compute(fac, 0);
+    en_cat_num(word(0x749ae0) / 100);
+    if (word(0x749ae0) % 100 != 0) {
+        en_cat(text(LABS_IF_T_POINT));
+        en_cat_num((word(0x749ae0) % 100) / 10);
+    }
+    buffer_write_cent_l_5(b, s, ri->x, ri->y, ri->w, (int)strlen(s));
+
+    // The second area: the research heading and the four bars.
+    buffer_set_clip(b, b->full);
+    const struct ui_rect *p1 = &ri->panel[1];
+    buffer_set_clip(b, (const int32_t *)p1);
+    ri->x = p1->left + 6;
+    ri->y = p1->top + 6;
+    ri->w = p1->right - p1->left - 0xc;
+    ri->h = p1->bottom - p1->top - 0xc;
+    buffer_set_font(b, ri->font[1], ri->font[3], ri->font[6], NULL);
+    ri->box = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + ri->line_h + 6};
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+    ri->box.top = ri->box.bottom + 2;
+    ri->box.bottom = p1->bottom - 6;
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+    s[0] = 0;
+    en_cat(text(LABS_IF_T_HEAD_OPEN));
+    if (game_factions[fac].transcendent_techs != 0) {
+        buffer_set_text_color3(b, game_mandate_color(1), -1, 1, 1);
+        say_tech(s, game_factions[fac].tech_research_id, 0);
+        (*game_char_upper)(s);
+        en_cat(text(S_SPACE));
+        en_cat_num(game_factions[fac].transcendent_techs);
+    } else {
+        buffer_set_text_color3(b, 0xe1, -1, 1, 1);
+        en_cat(game_label(0x2c0));
+    }
+    en_cat(text(LABS_IF_T_HEAD_CLOSE));
+    ri->h -= 4;
+    ri->y += 4;
+    buffer_write_cent_l_5(b, s, ri->x, ri->y, ri->w, (int)strlen(s));
+    ri->h -= ri->line_h;
+    ri->y += ri->line_h;
+    buffer_set_text_color3(b, 0xe1, -1, 1, 1);
+    ri->h -= 2;
+    ri->x += 3;
+    int step = ri->h / 4 - 15;
+    ri->w -= 6;
+
+    // How many of the techs of each category there are (those with a prerequisite of -2 are left out) and how many the faction has.
+    int count[4] = {0, 0, 0, 0}, have[4] = {0, 0, 0, 0};
+    for (uint32_t a = LABS_IF_TECH_PREQ2, t = 0; a < LABS_IF_TECH_PREQ2_END; a += 0x2c, t++) {
+        if (word(a - 4) + 2 == 0 || word(a) + 2 == 0) continue;
+        unsigned cat = (unsigned)tech_category((int)t);
+        if (cat > 3) continue;
+        count[cat]++;
+        if (has_tech((int)t, fac)) have[cat]++;
+    }
+    static const uint32_t back[4] = {0x78db18, 0x78db90, 0x78dc08, 0x78dc80};
+    static const uint32_t fill[4] = {0x78dac8, 0x78db40, 0x78dbb8, 0x78dc30};
+    for (int c = 0; c < 4; c++) {
+        ri->y += c == 0 ? 8 : step;
+        s[0] = 0;
+        ri->box = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + 0xf};
+        buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(back[c]));
+        ri->box.right = ri->w * have[c] / count[c] + ri->x;
+        buffer_set_clip(b, (const int32_t *)&ri->box);
+        ri->box.right = ri->w + ri->x;
+        buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(fill[c]));
+        buffer_set_clip(b, b->full);
+        ri->y += 0xf;
+        buffer_set_text_color3(b, game_mandate_color(c), -1, 1, 1);
+        en_cat(text(LABS_IF_T_BAR_0 + 12 * c));
+        en_cat(game_label(0x209 + c));
+        en_cat(text(S_SPACE));
+        en_cat(text(S_SPACE));
+        en_cat(text(S_SPACE));
+        en_cat_num(have[c] * 100 / count[c]);
+        en_cat(text(LABS_IF_T_BAR_0 + 12 * c + 4));
+        en_cat(text(LABS_IF_T_BAR_0 + 12 * c + 8));
+        buffer_write_l_3(b, s, ri->x + 2, (step - ri->line_h) / 2 + ri->y, (int)strlen(s));
+    }
+}
+
+
+enum {
+    SATI_SEL = 0x88037c,             // ReportWin's group_b.sel (rw + 0x9f04): which view
+    SATI_VIEW_TABLE = 0xd3c,
+    SATI_BUTTON_C2 = 0x881a24, SATI_BUTTON_C0 = 0x88038c, SATI_BUTTON_C1 = 0x880ed8,  // ReportWin's button_c[2], [0], [1]
+    SATI_TIMER_A = 0x884738, SATI_TIMER_B = 0x884760,  // ReportWin's timer_b[0], [1]
+    SATI_T_TAG_A = 0x687398, SATI_T_JOIN_A = 0x6873a0,   // the first panel's text: "SAT0", and " " between its lines
+    SATI_T_HEAD_A = 0x6873a4, SATI_T_HEAD_A_END = 0x6873a8,
+    SATI_T_TAG_B = 0x6873ac, SATI_T_JOIN_B = 0x6873b4,
+    SATI_T_HEAD_B = 0x6873b8, SATI_T_HEAD_B_END = 0x6873bc,
+    SATI_TEXT_INIT_A1 = 0x8a6254, SATI_TEXT_INIT_A2 = 0x8a6258, SATI_TEXT_INIT_B1 = 0x8a625c, SATI_TEXT_INIT_B2 = 0x8a6260,
+    SATI_BUTTON_FONT = 0x6e84b4,     // a Font object of the game's, the choice buttons' text
+    SATI_L_ORBITAL = 0x2b5, SATI_L_HEAD_A = 0x3c6, SATI_L_HEAD_B = 0x3c7,
+    SATI_GROUP_USER = 0xce,
+    SATI_VT_SHOW = 4, SATI_VT_HIDE = 8, SATI_VT_REDRAW = 0xf8,
+};
+
+static void sati_show(void *w) { UI_VCALL(void(UI_THIS *)(void *, int), w, SATI_VT_SHOW, 0); }
+static void sati_hide(void *w) { UI_VCALL(void(UI_THIS *)(void *), w, SATI_VT_HIDE); }
+static char *sati_text_get(void) { return ((char *(*)(void))game_text_get)(); }
+
+// How many satellites (of all four kinds) and bases with a survey pod a faction has: what makes its button shown.
+static int sati_total(int f) {
+    const struct faction_data *fd = &game_factions[f];
+    return fd->satellites[0] + fd->satellites[1] + fd->satellites[3] + fd->satellites[2] + reportwin_sat_bases(f);
+}
+
+// The area as one box (framed with the third frame), the working rectangle 4 inside it (left, top and width; the height
+// is the box's).
+static void sati_text_box(struct game_reportif *ri, struct game_buffer *b, const struct ui_rect *r) {
+    ri->x = r->left + 6;
+    ri->y = r->top + 6;
+    ri->w = r->right - r->left - 0xc;
+    ri->h = r->bottom - r->top - 0xc;
+    ri->box = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + ri->h};
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+    ri->x += 4;
+    ri->y += 4;
+    ri->w -= 8;
+}
+
+// The help text of the script (its section `tag`, read up to the first empty line, each line parsed and joined with
+// `join`) wrapped into the working rectangle in the main font and the colour 0xe1. Quirks kept: a section that fails to
+// open is closed anyway; a section that ends before an empty line leaves the text unwritten (no flush).
+static void sati_read_text(struct game_reportif *ri, struct game_buffer *b, uint32_t init1, uint32_t init2, uint32_t tag, uint32_t join) {
+    char s1[0x400], s2[0x100];
+    strcpy(s1, text(init1));
+    strcpy(s2, text(init2));
+    game_str_buffer[0] = 0;
+    strcat(game_str_buffer, text(tag));
+    if (game_x_text_open(*game_script_file, game_str_buffer)) {
+        game_text_close();
+        return;
+    }
+    buffer_set_font(b, ri->font[1], NULL, NULL, NULL);
+    buffer_wrap_flying(b, s1, ri->x, ri->y, ri->w);
+    buffer_set_text_color(b, 0xe1, -1, 1, 1);
+    for (;;) {
+        char *line = sati_text_get();
+        if (!line) break;
+        if (*line == 0) {
+            if (strlen(s1) > 0) buffer_wrap_flying_2(b, s1);
+            buffer_wrap_flying_flush(b);
+            break;
+        }
+        s2[0] = 0;
+        game_parse_string(line, s2);
+        strcat(s1, s2);
+        strcat(s1, text(join));
+    }
+    game_text_close();
+}
+
+// The two boxes of a heading area (as heading_boxes does but without setting the clip, which is already set): the heading's
+// box and under it (2 apart) a box down to the FIRST area's bottom less 6 (the original's quirk), the working rectangle 3
+// inside the second.
+static void sati_head_boxes(struct game_reportif *ri, struct game_buffer *b, const struct ui_rect *r) {
+    ri->x = r->left + 6;
+    ri->y = r->top + 6;
+    ri->w = r->right - r->left - 0xc;
+    ri->h = r->bottom - r->top - 0xc;
+    ri->box = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + ri->line_h + 6};
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+    ri->box.top = ri->box.bottom + 2;
+    ri->box.bottom = ri->panel[0].bottom - 6;
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+    ri->box.left += 3, ri->box.top += 3, ri->box.right -= 3, ri->box.bottom -= 3;
+}
+
+// The orbital report's panel. All four areas are worked: the first and second (the second drawn last) by the view ReportWin shows
+// (its first button's id, 0xd3c, the table): with the table, each is a box of the script's help text (the first the section
+// SAT0, the second SAT1), the faction buttons (first area) and the satellite buttons (second) hidden; with the orbit
+// view, the first holds the heading "[" label "]" and, in its second box, the faction buttons (one for each faction but the
+// player's whose satellites and survey-pod bases are more than none, each of the others hidden), and the second holds
+// the heading and, for the faction picked (group_c) the kinds of satellite it has as buttons one under the other (made
+// again every time, the picked kind put back), its choice given to the attack. The fourth area's heading is
+// the faction's adjective in capitals, the report's label and on a wide screen the year.
+// Quirks kept: both text panels are not drawn at all when the script section fails to open (it is closed anyway); the
+// kind buttons' loop ends at the fifth button when the expansion is not played, which skips putting the picked kind
+// back; the busy word (0x1e234) is 1 while the buttons are made, left 0 on the paths that skip them; with nothing
+// picked in group_d the attack's button (0x881a24) is hidden unless it is held; the first area's heading box ends at the
+// first area's bottom for both areas.
+__attribute__((unused)) static void UI_THIS reportif_draw_sat(struct game_reportif *ri) {
+    struct game_buffer *b = game_at(MAIN_BUF);
+    struct ui_rect *p0 = &ri->panel[0];
+    buffer_set_clip(b, (const int32_t *)p0);
+    int table = word(SATI_SEL) == SATI_VIEW_TABLE;
+
+    // The first area.
+    if (table) {
+        sati_text_box(ri, b, p0);
+        for (int f = 1; f < 8; f++)
+            if (f != *game_current_faction) sati_hide(&ri->button_d[f - 1]);
+        sati_read_text(ri, b, SATI_TEXT_INIT_A1, SATI_TEXT_INIT_A2, SATI_T_TAG_A, SATI_T_JOIN_A);
+    } else {
+        sati_head_boxes(ri, b, p0);
+        heading(ri, b, 1, SATI_T_HEAD_A, SATI_L_HEAD_A, SATI_T_HEAD_A_END);
+        for (int f = 1; f < 8; f++) {
+            if (f == *game_current_faction) continue;
+            if (sati_total(f) != 0) sati_show(&ri->button_d[f - 1]);
+            else sati_hide(&ri->button_d[f - 1]);
+        }
+    }
+
+    // The fourth area: the heading.
+    buffer_set_clip(b, b->full);
+    const struct ui_rect *r = &ri->panel[3];
+    buffer_set_clip(b, (const int32_t *)r);
+    int off = ri->big ? 0x4c : 0;
+    ri->y = r->top;
+    ri->x = r->left + off;
+    ri->w = r->right - off - r->left;
+    ri->h = r->bottom - r->top;
+    game_str_buffer[0] = 0;
+    buffer_set_font(b, ri->font[4], ri->font[5], ri->font[6], NULL);
+    buffer_set_text_color(b, 0xe1, -1, 1, 1);
+    strcat(game_str_buffer, game_faction_defs[ri->report_a].adjective);
+    (*game_char_upper)(game_str_buffer);
+    strcat(game_str_buffer, text(S_SPACE));
+    strcat(game_str_buffer, game_label(SATI_L_ORBITAL));
+    if (ri->big) {
+        strcat(game_str_buffer, text(S_DASH));
+        strcat(game_str_buffer, text(S_SPACE));
+        strcat(game_str_buffer, game_label(L_YEAR));
+        strcat(game_str_buffer, text(S_SPACE));
+        say_year(game_str_buffer);
+    }
+    buffer_write_cent_l_5(b, game_str_buffer, ri->x, ri->y + 10, ri->w, (int)strlen(game_str_buffer));
+    buffer_set_font(b, ri->font[0], ri->font[0], ri->font[0], NULL);
+    buffer_set_text_color(b, 0x99, -1, 1, 1);
+    ri->y += 2 * ri->line_h;
+    buffer_set_clip(b, b->full);
+
+    // The second area.
+    const struct ui_rect *p1 = &ri->panel[1];
+    buffer_set_clip(b, (const int32_t *)p1);
+    if (table) {
+        sati_text_box(ri, b, p1);
+        for (int k = 0; k < 5; k++) sati_hide(&ri->button_e[k]);
+        sati_read_text(ri, b, SATI_TEXT_INIT_B1, SATI_TEXT_INIT_B2, SATI_T_TAG_B, SATI_T_JOIN_B);
+        buffer_set_clip(b, b->full);
+        return;
+    }
+    sati_head_boxes(ri, b, p1);
+    heading(ri, b, 1, SATI_T_HEAD_B, SATI_L_HEAD_B, SATI_T_HEAD_B_END);
+    ri->x = p1->left + 9;
+    ri->y = p1->top + 0x20;
+    ri->w = p1->right - p1->left - 0x12;
+    int faction = ri->group_c.sel;
+    if (faction < 1 || faction >= 8) faction = -1;
+    if (faction == -1) {
+        buffer_set_clip(b, b->full);
+        return;
+    }
+    ri->f1e234[0] = 1;
+    int picked = ri->group_d.sel;
+    if (picked < 0x41 || picked >= 0x46) picked = -1;
+    button_group_init(&ri->group_d, SATI_GROUP_USER, 0);
+    int bases = 0, expansion = *game_expansion != 0, restore = 1;
+    for (int k = 0; k < 5; k++) {
+        game_str_buffer[0] = 0;
+        if (k == 4 && !expansion) {
+            sati_hide(&ri->button_e[4]);
+            restore = 0;
+            break;
+        }
+        int fac = k == 4 ? FAC_GEOSYNC_SURVEY_POD : FAC_SKY_HYDRO_LAB + k;
+        strcat(game_str_buffer, game_strings_get(game_strings, game_facilities[fac].name));
+        ri->box = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + 0x14};
+        struct game_flat_button *btn = &ri->button_e[k];
+        game_base_button_init(btn, game_str_buffer, 0x41 + k, ri->box.left, ri->box.top, ri->box.right - ri->box.left,
+                              ri->box.bottom - ri->box.top, game_at(MAIN_IFACE), 0);
+        buffer_set_font(&btn->base.buf, game_at(SATI_BUTTON_FONT), NULL, NULL, NULL);
+        UI_VCALL(void(UI_THIS *)(void *), btn, SATI_VT_REDRAW);
+        sati_hide(btn);
+        bases = reportwin_sat_bases(faction);
+        int have = k == 4 ? bases != 0 : game_factions[faction].satellites[k] != 0;
+        if (have) {
+            sati_show(btn);
+            button_group_add(&ri->group_d, &btn->base);
+            ri->y += 0x16;
+        }
+    }
+    if (restore) {
+        int k = picked - 0x41;
+        int keep = picked != -1 && (k == 4 ? bases != 0 : k < 4 && game_factions[faction].satellites[k] != 0);
+        if (keep) {
+            button_group_set(&ri->group_d, picked, 1);
+        } else {
+            struct game_flat_button *held = game_at(SATI_BUTTON_C2);
+            if (!held->base.group) held->base.pressed = 0;
+            game_win_hide(held);
+        }
+    }
+    ri->f1e234[0] = 0;
+    buffer_set_clip(b, b->full);
+}
+
+// The orbital panel closed (by report, before another is drawn): the faction buttons other than the player's and the
+// five kind buttons hidden, and ReportWin's three buttons (the attack's, the table's and the orbit view's) hidden, each told
+// it is no longer pressed unless it is in a group; ReportWin's two timers stopped (the first is the dots' animation).
+__attribute__((unused)) static void UI_THIS reportif_close_sat(struct game_reportif *ri) {
+    for (int f = 1; f < 8; f++)
+        if (f != *game_current_faction) sati_hide(&ri->button_d[f - 1]);
+    for (int k = 0; k < 5; k++) sati_hide(&ri->button_e[k]);
+    static const uint32_t buttons[3] = {SATI_BUTTON_C2, SATI_BUTTON_C0, SATI_BUTTON_C1};
+    for (int i = 0; i < 3; i++) {
+        struct game_flat_button *btn = game_at(buttons[i]);
+        if (!btn->base.group) btn->base.pressed = 0;
+        game_win_hide(btn);
+    }
+    time_stop(game_at(SATI_TIMER_A));
+    time_stop(game_at(SATI_TIMER_B));
+}
+
 // ---- The base operations report's panel -----------------------------------------------------------------------
 
 enum {
@@ -1037,10 +1517,14 @@ static const struct hook reportif_hooks[] = {
     UI_HOOK(0x4a6d60, reportif_stub_8, RET8),
     // draw_projects: proved by the second area's frame left out with the no-box line in another colour (the panel from
     // "projects" in reportwin_projects.scene)
+    UI_HOOK(0x4a7000, reportif_draw_labs, PROLOGUE, 0x81, 0xec, 0x80, 0x02, 0x00, 0x00),  // sub esp, 0x280
+    UI_HOOK(0x4a8440, labs_item_colour, PROLOGUE, 0x8b, 0x45, 0x0c),  // mov eax, [ebp+0xc]
     UI_HOOK(0x4a84a0, reportif_draw_energy, PROLOGUE, 0x81, 0xec, 0xfc, 0x00, 0x00, 0x00),  // sub esp, 0xfc
     UI_HOOK(0x4a9050, reportif_draw_ops, PROLOGUE, 0x83, 0xec, 0x6c),  // sub esp, 0x6c
     UI_HOOK(0x4a9f90, reportif_close_ops, 0x56, 0x8b, 0xf1, 0x8d, 0x8e, 0xd0, 0xa2, 0x00, 0x00),  // push esi; mov esi, ecx; lea ecx, [esi+0xa2d0]
     UI_HOOK(0x4aa0b0, reportif_draw_projects, SEH_PROLOGUE, 0x68, 0xbf, 0x95, 0x65, 0x00),  // push -1; push handler
+    // PENDING UI_HOOK(0x4aa970, reportif_draw_sat, PROLOGUE, 0x81, 0xec, 0x24, 0x05, 0x00, 0x00),  // sub esp, 0x524
+    // PENDING UI_HOOK(0x4ab550, reportif_close_sat, 0x53, 0x8b, 0xd9, 0x56, 0x57, 0xbe),  // push ebx; mov ebx, ecx; push esi; push edi; mov esi, 1
     UI_HOOK(0x4ab600, reportif_draw_security, PROLOGUE, 0x81, 0xec, 0x08, 0x01, 0x00, 0x00),  // sub esp, 0x108
     UI_HOOK(0x4abe70, reportif_draw_score, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
     // UI_HOOK(0x4acda0, reportif_dtor, SEH_PROLOGUE, 0x68, 0x6a, 0x8f, 0x65, 0x00),
@@ -1054,5 +1538,7 @@ static const struct hook reportif_hooks[] = {
 // its entry in the table), draw_ops (the reserves line 2 px lower: reportwin_ops.scene from "ops"; a plant putting the
 // third of the best bases' lines in capitals changed nothing, as the game's labels there are capitals already), close_ops
 // (ReportWin's three mode buttons left shown: from "energy") and draw_energy (the heading 2 px lower:
-// reportwin_energy.scene from "energy"; a base's difference one more: from "energy").
+// reportwin_energy.scene from "energy"; a base's difference one more: from "energy"), draw_labs (the categories' lines 2
+// px lower: reportwin_labs.scene from "labs") and its list's colour callback (each tech in the next category's colour:
+// the list's category column, from "labs").
 struct hook_module reportif_module = {"reportif", reportif_hooks, UI_HOOK_COUNT(reportif_hooks), NULL, NULL, -1};

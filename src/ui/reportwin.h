@@ -69,11 +69,14 @@ struct game_reportwin {
     int32_t scroll_wanted;   // 0xe26c: set when the report wants the scroll bar shown (0x8846e4)
     int32_t changed;         // 0xe270: set when the report changes (0x8846e8, written by ReportIf by address); put to 0 by set_scroll
     struct game_time timer_a;   // 0xe274
-    GAME_PAD(0xe29c, 0xe2c0);
+    int32_t sat_cur;         // 0xe29c: the orbital report's loop counter (a field: left at 16 after the orbit view, 4 or 5 after the table)
+    int32_t sat_pic_x, sat_pic_y;  // 0xe2a0: where the orbit view's movie picture (pic[1]) is drawn
+    int32_t sat_cx, sat_cy;  // 0xe2a8: the orbit view's centre (the orbits' origin)
+    struct ui_rect sat_rect; // 0xe2b0: the orbit view, later 3 smaller on each side
     struct game_time timer_b[2];  // 0xe2c0
     GAME_PAD(0xe310, 0xe320);
     struct game_buffer pic[2];  // 0xe320
-    GAME_PAD(0xee30, 0xee34);
+    float sat_step;          // 0xee30: the orbit view's step (0.02), set by draw_sat
     uint8_t flic[RW_FLIC_SIZE];  // 0xee34: a movie player (its Buffer at 4 and palette at 0x5bc)
 };
 _Static_assert(sizeof(struct game_reportwin) == 0xf914, "layout of the game's ReportWin");
@@ -221,6 +224,31 @@ int reportwin_security_proto(int i, int faction);
 int reportwin_ops_rows(int body_top, int body_bottom, int step);
 int reportwin_ops_spacing(int span, int count, int full);
 int reportwin_ops_turns(int total, int stored, int surplus);
+
+// The orbital report: the object goes on past the struct (ReportIf is 0xfac0 after it); the orbit view's dots are at
+// rw + 0xf918.
+struct sat_tail {             // at rw + 0xf918
+    int32_t total;            // 0xf918: the satellites of factions 1 to 7 (all four kinds) added up; the first `total` of the
+                              //         16 dots are drawn
+    uint8_t unused[0x1c];     // 0xf91c: never touched by the code read so far
+    float x[16];              // 0xf938: the dots' positions (relative to the centre) ...
+    float y[16];              // 0xf978
+    float vx[16];             // 0xf9b8: ... and their velocities
+    float vy[16];             // 0xf9f8
+    float k[16];              // 0xfa38: first the orbit radius, then the angular speed, finally speed squared times the step
+    int32_t shown[16];        // 0xfa78: 1 for dot i when i < total
+};
+_Static_assert(offsetof(struct sat_tail, x) == 0x20, "sat_tail x");      // 0xf938
+_Static_assert(offsetof(struct sat_tail, y) == 0x60, "sat_tail y");      // 0xf978
+_Static_assert(offsetof(struct sat_tail, vx) == 0xa0, "sat_tail vx");    // 0xf9b8
+_Static_assert(offsetof(struct sat_tail, vy) == 0xe0, "sat_tail vy");    // 0xf9f8
+_Static_assert(offsetof(struct sat_tail, k) == 0x120, "sat_tail k");     // 0xfa38
+_Static_assert(offsetof(struct sat_tail, shown) == 0x160, "sat_tail shown");  // 0xfa78
+_Static_assert(sizeof(struct sat_tail) == 0x1a0, "sat_tail");            // ends at 0xfab8
+struct reportwin_sat_table { int y, h, row_h, name_w, col_w, cols; };
+void reportwin_sat_table(struct reportwin_sat_table *t, int y, int w, int h, int expansion);
+void reportwin_sat_view(int *x, int *y, const struct ui_rect *frame);
+int reportwin_sat_bases(int faction);
 extern const int16_t reportwin_ops_labels[8];
 
 // The left ends of the seven tabs along ReportIf's panel before init moves them right (by panel[3].left, plus 0x2b

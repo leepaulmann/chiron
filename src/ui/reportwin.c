@@ -35,9 +35,10 @@
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): this file's functions are one hook
 // module, CHIRON_SKIP=reportwin gives them back. The object keeps the original's layout, the toolkit is called directly,
 // and what is drawn, in what order, and what is written are the original's. Of the reports' drawing functions, the score,
-// secret projects, military, base operations and energy reports are rebuilt here (draw_score, draw_projects,
-// draw_security, draw_ops, draw_energy, each checked by its own scene: reportwin_score_states, reportwin_projects,
-// reportwin_security, reportwin_ops, reportwin_energy); the others are still the original's
+// secret projects, military, base operations, energy and labs reports are rebuilt here (draw_score,
+// draw_projects, draw_security, draw_ops, draw_energy, draw_labs with labs_line, each checked by its own scene:
+// reportwin_score_states, reportwin_projects, reportwin_security, reportwin_ops, reportwin_energy, reportwin_labs); the
+// others are still the original's
 // (game_reportwin_draw), called from the redraw as the original calls them. A function is hooked only once a planted wrong
 // value in it has changed a snap of a scene; see the hook table for what is not.
 //
@@ -52,6 +53,8 @@
 
 #include "../engine/base.h"
 #include "../engine/bufobj.h"
+#include "../engine/buffer.h"
+#include "../engine/bufdraw.h"
 #include "../engine/button.h"
 #include "../engine/dialog.h"
 #include "../engine/game.h"
@@ -59,6 +62,7 @@
 #include "../engine/score.h"
 #include "../engine/scroll.h"
 #include "../engine/sprite.h"
+#include "../engine/tech.h"
 #include "../engine/strlist.h"
 #include "../engine/text.h"
 #include "../engine/veh.h"
@@ -823,6 +827,934 @@ static void UI_THIS reportwin_draw_security(struct game_reportwin *rw) {
         buffer_write_right_l_5(b, s, rw->w - 2, ty, (int)strlen(s));
         rw->y += 0x2b;
     }
+}
+
+// ---- The labs report ----------------------------------------------------------------------------------
+
+enum {
+    LABS_MODES = 0x7ae778,         // the main interface's stack of sub interface modes, indexed by LABS_MODE_TOP
+    LABS_MODE_TOP = 0x7d392c,
+    LABS_MODE_DATALINKS = 8,       // the Datalinks' labs page: the same drawing, into the Datalinks window
+    LABS_DL_WIN = 0x703ea0,        // the Datalinks window (its Buffer is at +0x444, = 0x7042e4)
+    LABS_DL_RECT = 0x714244,       // its rectangle as four words: left, top, right, bottom
+    LABS_FLAGS = 0x9a64c0,         // game flags byte
+    LABS_STATE = 0x9a649c,         // game state word
+    LABS_TURN = 0x9a64d4,
+    LABS_RATE_NOW = 0x749ae0,      // energy_compute's output: labs a turn
+    LABS_SURPLUS = 0x749ae4,       // energy_compute's second output
+    LABS_NAME_ID = 0x7591a4, LABS_NAME_KIND = 0x7591a8,  // globals the chassis, weapon and armour lists write
+    LABS_FONT_FIGURES = 0x8a40d4,  // a struct font * (the same variable as the original's)
+    LABS_BUTTON_FONT = 0x6e84b4,   // a struct font itself (passed by address)
+    LABS_DL_FONT_A = 0x7141ac, LABS_DL_FONT_B = 0x714184,  // the Datalinks' two fonts (structs themselves)
+    LABS_ARROW = 0x75afd0,         // arrow sprites 44 bytes each: +0 plain, +88 highlighted
+    LABS_CAT_NAME = 0x94b4a4,      // 8 bytes a category: the word at +0 is its name's string
+    LABS_SCREEN_W = 0x9b7b1c, LABS_FULL_W = 0x320,
+};
+// Frames (box_sprite's last argument).
+enum {
+    LABS_FRAME_BOX = 0x78d5a0, LABS_FRAME_HILITE = 0x78d5f0, LABS_FRAME_NOTE = 0x78d550, LABS_FRAME_INNER = 0x78d528,
+    LABS_FRAME_BTN_0 = 0x78d960, LABS_FRAME_BTN_1 = 0x78d988, LABS_FRAME_BTN_2 = 0x78d9b0,
+};
+// The bar's frames by category 0..3 (a category above 3 draws nothing): the empty look, then the filled one.
+static const uint32_t labs_frame_empty[4] = {0x78db18, 0x78db90, 0x78dc08, 0x78dc80};
+static const uint32_t labs_frame_full[4] = {0x78dac8, 0x78db40, 0x78dbb8, 0x78dc30};
+// Texts (by address).
+enum {
+    LABS_T_BR_OPEN = 0x686f5c, LABS_T_BR_CLOSE = 0x686f60, LABS_T_BR_OPEN_2 = 0x686f64, LABS_T_BR_CLOSE_2 = 0x686f68,
+    LABS_T_BR_OPEN_3 = 0x686f6c, LABS_T_BR_CLOSE_3 = 0x686f70, LABS_T_BR_CLOSE_4 = 0x686f74,
+    LABS_T_DISCOV = 0x686f78, LABS_T_NEXTDISCOV = 0x686f80,
+    LABS_T_SEL_OPEN = 0x686f8c, LABS_T_SEL_CLOSE = 0x686f90, LABS_T_CAT_OPEN = 0x686f94, LABS_T_CAT_CLOSE = 0x686f98,
+    LABS_T_COMMA = 0x682e90, LABS_T_COLON = 0x682e94, LABS_T_CLOSE = 0x682e98, LABS_T_OPEN = 0x682e9c, LABS_T_SPACE = 0x682820,
+    LABS_T_LINK = 0x683544, LABS_T_EQ = 0x683540, LABS_T_GT = 0x68353c,
+};
+// The tables the nine lists read (all in game memory).
+enum {
+    LABS_TERRAIN = 0x9527f8, LABS_TERRAIN_END = 0x952828,       // 4 of 12 bytes: the name's string, ..., a word at +8 = the tech
+    LABS_CHASSIS = 0x94a330, LABS_CHASSIS_END = 0x94a840,       // 9 of 0x90: name string, half at +0x8e = tech, byte at +0x48
+    LABS_WEAPON = 0x94ae60, LABS_WEAPON_END = 0x94b000,         // 26 of 0x10: name string, half at +0xc = tech, bytes +8, +0xa
+    LABS_ARMOUR = 0x94f278, LABS_ARMOUR_END = 0x94f358,         // 14 of 0x10: name string, half at +0xc = tech, byte +8
+    LABS_ABILITY = 0x9ab538, LABS_ABILITY_END = 0x9ab864,       // 29 of 0x1c: name string, half at +0x18 = tech
+    LABS_DESIGN = 0x9ab868, LABS_DESIGN_END = 0x9ac568,         // 64 of 0x34: the name inline, byte +0x30 bit 0, half +0x32 = tech
+    LABS_FACILITY = 0x9a4bb0, LABS_FACILITY_END = 0x9a64a0,     // 0x30 apart: the entry's pointer p: name string at p-0x18, techs at p-4 and p
+    LABS_FACILITY_SPLIT = 0x9a58a0,                             // from here on the entries are projects (link kind 0xb)
+    LABS_FLAGS_A = 0x94b014, LABS_FLAGS_A_END = 0x94b364,       // 4 rows of 0xd4 bytes, 4 entries of 4 each: name string at p, tech at p-0x10
+    LABS_FLAGS_A_ROW = 0xd4,
+    LABS_SPECIAL = 0x946020, LABS_SPECIAL_END = 0x9460e4,       // 7 of 0x1c: name string at +0, tech word at +8
+};
+
+#define LABS_N(rw) ((int32_t *)((uint8_t *)(rw) + 0x594c))           // ReportWin's ten layout numbers (the pad 0x594c..0x5974)
+#define LABS_TEXT_W(rw) (*(int32_t *)((uint8_t *)(rw) + 0x59a8))    // the text column's width (the pad word at 0x59a8)
+#define LABS_SELECTED(rw) (*(int32_t *)((uint8_t *)(rw) + 0xfab8))  // the selected tech: the word at 0x885f30, past the object
+#define LABS_ACCUM(fac) (*(int32_t *)((uint8_t *)&game_factions[fac] + 0x3c8))  // labs gathered for the tech being researched
+
+static int32_t labs_s16(uint32_t addr) { return *(int16_t *)game_at(addr); }
+static void labs_set(uint32_t addr, int32_t v) { *(int32_t *)game_at(addr) = v; }
+static int32_t labs_u8(uint32_t addr) { return *(uint8_t *)game_at(addr); }
+static int32_t labs_s8(uint32_t addr) { return *(int8_t *)game_at(addr); }
+static char *labs_str(uint32_t addr) { return game_strings_get(game_strings, *(char **)game_at(addr)); }  // a name the table holds as a string
+static void labs_cat(const char *s) { strcat(game_str_buffer, s); }
+static void labs_cat_t(uint32_t addr) { strcat(game_str_buffer, (char *)game_at(addr)); }
+static void labs_cat_num(int v) {
+    char num[16];
+    snprintf(num, sizeof num, "%d", v);
+    strcat(game_str_buffer, num);
+}
+static void labs_upper(void) { (*game_char_upper)(game_str_buffer); }
+static struct game_sprite *labs_icon(int tech) { return (struct game_sprite *)(game_tech_sprites + (intptr_t)tech * 44); }
+static int32_t *labs_preq(int tech) { return (int32_t *)((uint8_t *)game_tech + (intptr_t)tech * 44 + 0x24); }  // preq1, preq2 (tech may be -1)
+static void labs_grow(struct ui_rect *r, int d) { r->left -= d, r->top -= d, r->right += d, r->bottom += d; }
+
+// The Datalinks' link around a name: "$LINK<name=ID>", ID being the kind times 10000 plus the id (what 0x42a080 writes:
+// a pure itoa of that, read from its disassembly). Outside the Datalinks the name stands alone.
+static void labs_name(int dl, const char *name, int kind, int id) {
+    if (!dl) {
+        labs_cat(name);
+        return;
+    }
+    char out[16];
+    snprintf(out, sizeof out, "%d", kind * 10000 + id);
+    labs_cat_t(LABS_T_LINK);
+    labs_cat(name);
+    labs_cat_t(LABS_T_EQ);
+    labs_cat(out);
+    labs_cat_t(LABS_T_GT);
+}
+
+// What the nine lists share: the Buffer, the pass (0 only measures, fa24[0] gathers the height; 1 draws), and where the
+// text goes (pass 1: tx is the left, ty the running top).
+struct labs_ctx {
+    struct game_reportwin *rw;
+    struct game_buffer *buf;
+    int dl, pass, tx, ty;
+};
+
+// An entry opens with the label and ": " when the text is empty, else with ", ".
+static void labs_lead(int label) {
+    if (game_str_buffer[0] == 0) {
+        labs_cat(game_label(label));
+        labs_cat_t(LABS_T_COLON);
+    } else {
+        labs_cat_t(LABS_T_COMMA);
+    }
+}
+// The text so far is written (pass 1: wrapped from the left + 3 down from ty) or only measured (pass 0).
+static void labs_flush(struct labs_ctx *c) {
+    int w = LABS_TEXT_W(c->rw) - 6;
+    if (c->pass) c->ty = buffer_wrap_3(c->buf, game_str_buffer, c->tx + 3, c->ty, w);
+    else c->rw->fa24[0] += buffer_wrap_height(c->buf, game_str_buffer, w);
+}
+// What ends each of the first seven lists: flushed when there is any text, then emptied.
+static void labs_end_list(struct labs_ctx *c) {
+    if (game_str_buffer[0]) labs_flush(c);
+    game_str_buffer[0] = 0;
+}
+
+// A prerequisite's or dependent's button, made in slot `btn` of the window's tab buttons: the tech's name in capitals,
+// drawn in the report's button frames, in the "have it" colour when the faction has the tech, and a box 3 round it in
+// the window's Buffer.
+static void labs_tech_button(struct game_reportwin *rw, struct game_flat_button *btn, uint8_t *win, int id, int tech, int x,
+                             int y, int fac) {
+    game_str_buffer[0] = 0;
+    say_tech(game_str_buffer, tech, 0);
+    labs_upper();
+    game_base_button_init(btn, game_str_buffer, id, x, y, rw->cell_w, rw->cell_h, win, 0);
+    buffer_set_font((struct game_buffer *)((uint8_t *)btn + 0x444), game_at(LABS_BUTTON_FONT), NULL, NULL, NULL);
+    redraw(btn);
+    if (has_tech(tech, fac)) button_set_text_color(&btn->base, 0xff, -1, 1, 1);
+    btn->frame[0] = game_at(LABS_FRAME_BTN_0);
+    btn->frame[1] = game_at(LABS_FRAME_BTN_1);
+    btn->frame[2] = game_at(LABS_FRAME_BTN_2);
+    redraw(btn);
+    struct ui_rect r = {x - 3, y - 3, 0, 0};
+    r.right = rw->cell_w + r.left + 6;
+    r.bottom = rw->cell_h + r.top + 6;
+    buffer_box_sprite((struct game_buffer *)(win + 0x444), (const int32_t *)&r, game_at(LABS_FRAME_BOX));
+}
+
+static void UI_THIS labs_line(struct game_reportwin *rw, int a1, int a2, int a3, int a4, int a5, int a6, int a7);
+
+// ReportWin's labs report (F2), also drawn into the Datalinks window (mode 8: then no research heading, only the tree and
+// the lists, in the Datalinks' fonts and colours, the names as links).
+//  * The research heading (report only): box A (frame 0x78d5a0) the width of the window and 0x46 tall, holding on a small
+//    box B (frame 0x78d550) the word "[RESEARCH  ]" (label 0x95), then the tech being researched in capitals with its
+//    category's name and depth in the category's colour ("[EXPLORE 5"), the tech's icon at the left in the category's
+//    colour; the whole box A is one hot spot (id 0x29a). Under it a bar D (the category's frame): the empty look, then the
+//    labs gathered over the cost (accumulated / tech_rate) in the filled look, then the stretch the labs a turn add, drawn
+//    as a ghost (the framed bar clipped to it and grown 7 each side); then the line "DISCOV" (the surplus) and
+//    "NEXTDISCOV" (turns left and the year of that turn). When the game is blind (flag 0x80 clear and state 0x200 set) box
+//    B shows label 0x2b1 centred instead, and there is no hot spot.
+//  * The layout numbers n[0..9] in ReportWin's pad: three columns (n[0] the prerequisites', n[1] the middle's, n[2] the
+//    dependents') and rows (n[3] the middle row, n[4], n[5] above and below it, n[6..9] four rows for four dependents).
+//  * The tree around the selected tech (the word at 0x885f30): up to two prerequisites at the left (buttons 1 and 2, ids
+//    0x379 and 0x37a), and up to four techs that need it at the right (buttons 3 to 6, ids 0x37b on), each joined by
+//    labs_line's elbow lines.
+//  * The selected tech's text in the middle column, in two passes (pass 0 measures into fa24[0], pass 1 draws it centred
+//    down the column in a framed box): its name, its category and depth, its icon, then nine lists of what it allows.
+// Quirks kept: box B's bottom and bar D's top are literal rows 0x2f and 0x31 (not relative to the window); D's right and
+// bottom in the Datalinks are the width and height less 6 (the origin was not added); the dependents' fifth slot (pick[4])
+// is stored over a dead rectangle in the original and never read; one prerequisite, with the other -2 (disabled), is
+// drawn as a single prerequisite from the first (even when that is -2); the 8th and 9th lists write after every entry and
+// keep the text, so earlier entries are written again; x and y end as the mouse position the last tab button reported
+// (not the window's); [win+0x454] (the Buffer's word at +0x10) is 0xa while the Datalinks' lists are written and 0 after,
+// in the report as well (it writes 0 to ReportWin's own Buffer at that place).
+static void UI_THIS reportwin_draw_labs(struct game_reportwin *rw) {
+    int fac = word(SCORE_FACTION);
+    int dl = word(LABS_MODES + 4 * word(LABS_MODE_TOP)) == LABS_MODE_DATALINKS;
+    int32_t pick[5] = {-1, -1, -1, -1, -1};
+    int32_t *n = LABS_N(rw);
+    int32_t *fa = rw->fa24;
+    struct ui_rect ra = {0}, rb = {0}, rc = {0}, rd = {0};
+    uint8_t *win;
+    int tx = 0, ty = 0, accum = 0, rate = 0;
+
+    if (dl) {
+        win = game_at(LABS_DL_WIN);
+        buffer_set_text_color_hyper((struct game_buffer *)(win + 0x444), 0xfe, -1, 1, 1);
+        int L = word(LABS_DL_RECT), T = word(LABS_DL_RECT + 4), R = word(LABS_DL_RECT + 8), B = word(LABS_DL_RECT + 12);
+        rw->cell_w = 0x96;
+        rw->cell_h = 0x28;
+        LABS_TEXT_W(rw) = 0xaa;
+        ra = (struct ui_rect){L + 3, T + 3, R - 3, T + 0x17};
+        rd = (struct ui_rect){L + 6, T + 6, (R - L) - 6, (B - T) - 6};
+        fa[2] = T + 0x21;
+        fa[1] = ((R - L) - 0xb0) / 2 + L + 3;
+        fa[3] = fa[1] + 0xaa;
+        fa[4] = fa[2] + 0xf0;
+    } else {
+        win = (uint8_t *)rw;
+        struct game_buffer *b = &rw->buf;
+        int x = rw->x, y = rw->y, w = rw->w;
+        rw->cell_w = 0xbe;
+        LABS_TEXT_W(rw) = 0xbe;
+        rw->cell_h = 0x28;
+        ra = (struct ui_rect){x, y, x + w, y + 0x46};
+        rb = (struct ui_rect){x + 0x46, y + 3, x + w - 3, 0x2f};
+        rd = (struct ui_rect){x + 0x46, 0x31, x + w - 3, y + 0x43};
+        fa[2] = y + 0x63 + (word(SMALL_SCREEN) ? 0x62 : 0);
+        fa[1] = (w - 0xbe) / 2 + x;
+        fa[3] = fa[1] + 0xbe;
+        fa[4] = fa[2] + 0xae;
+
+        game_energy_compute(fac, 0);
+        rate = tech_rate(fac);
+        accum = LABS_ACCUM(fac);
+        tx = rb.left + 3;
+        ty = rb.top + 5;
+        buffer_set_text_color3(b, 0xe1, -1, 1, 1);
+        game_str_buffer[0] = 0;
+        labs_cat_t(LABS_T_BR_OPEN);
+        buffer_box_sprite(b, (const int32_t *)&ra, game_at(LABS_FRAME_BOX));
+        int blind = !(labs_u8(LABS_FLAGS) & 0x80) && (word(LABS_STATE) & 0x200);
+        int rid = game_factions[fac].tech_research_id;
+        if (blind) {
+            rb.left = ra.left + 3;
+            tx = rb.left + 5;
+            buffer_box_sprite(b, (const int32_t *)&rb, game_at(LABS_FRAME_NOTE));
+            labs_cat(game_label(0x2b1));
+            labs_cat_t(LABS_T_BR_CLOSE_4);
+            buffer_write_cent_l_5(b, game_str_buffer, tx, ty, rb.right - rb.left, (int)strlen(game_str_buffer));
+            rd.left = ra.left + 3;
+        } else {
+            if (rid >= 0) {
+                struct game_sprite *icon = labs_icon(rid);
+                sprite_draw_mono(icon, b, icon->key, x + 3, y + 3, game_mandate_color(tech_category(rid)), 0x40, icon->full_w);
+            }
+            buffer_box_sprite(b, (const int32_t *)&rb, game_at(LABS_FRAME_NOTE));
+            labs_cat(game_label(0x95));
+            labs_cat_t(LABS_T_SPACE);
+            labs_cat_t(LABS_T_SPACE);
+            labs_cat_t(LABS_T_BR_CLOSE);
+            tx = buffer_write_l_3(b, game_str_buffer, tx, ty, (int)strlen(game_str_buffer));
+            game_str_buffer[0] = 0;
+            labs_cat_t(LABS_T_BR_OPEN_2);
+            say_tech(game_str_buffer, rid, 0);
+            labs_upper();
+            if (rid == 0x58) {
+                labs_cat_t(LABS_T_SPACE);
+                labs_cat_num(game_factions[fac].transcendent_techs + 1);
+            } else if (rid >= 0) {
+                labs_cat_t(LABS_T_BR_CLOSE_2);
+                labs_upper();
+                tx = buffer_write_l_3(b, game_str_buffer, tx, ty, (int)strlen(game_str_buffer)) + 0xf;
+                game_str_buffer[0] = 0;
+                buffer_set_text_color3(b, game_mandate_color(tech_category(rid)), -1, 1, 1);
+                labs_cat_t(LABS_T_BR_OPEN_3);
+                labs_cat(game_strings_get(game_strings, *(char **)game_at(LABS_CAT_NAME + 8 * tech_category(rid))));
+                labs_cat_t(LABS_T_SPACE);
+                labs_cat_num(tech_recurse(rid, 0));
+            }
+            spot_kill_type(&rw->spot, 0);
+            spot_add(&rw->spot, 0x29a, 0, ra.left, ra.top, ra.right - ra.left, ra.bottom - ra.top);
+            // (the remaining text of the line is "]" and goes out from the left of box B at its top)
+            labs_cat_t(LABS_T_BR_CLOSE_3);
+            buffer_write_l_3(b, game_str_buffer, tx, ty, (int)strlen(game_str_buffer));
+            tx = rb.left + 3;
+            ty = rb.top + 5;
+        }
+        // (the text's row for the "DISCOV" lines is a line and 3 below the heading's: the original keeps it in [ebp-8])
+        ty += rw->line_h + 3;
+
+        // Bar D: the empty look, the part done, the part the labs a turn add.
+        if ((unsigned)tech_category(rid) <= 3) buffer_box_sprite(b, (const int32_t *)&rd, game_at(labs_frame_empty[tech_category(rid)]));
+        int old_left = rd.left, old_right = rd.right;
+        int p = (old_right - old_left) * accum / rate + old_left;
+        if (p < old_left || old_right < old_left) rd.right = old_left;
+        else if (!(p > old_right)) rd.right = p;
+        buffer_set_clip(b, (const int32_t *)&rd);
+        int prog = rd.right;
+        rd.right = old_right;
+        if ((unsigned)tech_category(rid) <= 3) buffer_box_sprite(b, (const int32_t *)&rd, game_at(labs_frame_full[tech_category(rid)]));
+        buffer_set_clip(b, b->full);
+        rd.left = prog;
+        rd.right = prog;
+        int proj = ((old_right - old_left) * word(LABS_RATE_NOW) / 100) / rate + prog;
+        if (!(proj < prog) && !(old_right < prog)) rd.right = proj > old_right ? old_right : proj;
+        buffer_set_clip(b, (const int32_t *)&rd);
+        labs_grow(&rd, 7);
+        if ((unsigned)tech_category(rid) <= 3) buffer_box_sprite(b, (const int32_t *)&rd, game_at(labs_frame_full[tech_category(rid)]));
+        labs_grow(&rd, -7);
+        buffer_set_clip(b, b->full);
+        rd.left += 1, rd.right -= 1, rd.top += 1, rd.bottom -= 1;
+        buffer_set_clip(b, (const int32_t *)&rd);
+        labs_grow(&rd, 7);
+        if ((unsigned)tech_category(rid) <= 3) buffer_box_sprite(b, (const int32_t *)&rd, game_at(labs_frame_empty[tech_category(rid)]));
+        labs_grow(&rd, -7);
+        buffer_set_clip(b, b->full);
+
+        // "DISCOV" (the surplus) and "NEXTDISCOV" (turns left and the year).
+        buffer_set_text_color3(b, 0xe1, -1, 1, 1);
+        game_parse_num(0, word(LABS_SURPLUS));
+        game_parse_it(*game_script_file, game_at(LABS_T_DISCOV));
+        tx = buffer_write_l_3(b, game_str_buffer, tx, ty, (int)strlen(game_str_buffer)) + 4;
+        int turns;
+        if (word(LABS_RATE_NOW) == 0) {
+            turns = 9999;
+        } else {
+            int left = rate - accum;
+            left = left < 0 ? 0 : left > 99999999 ? 99999999 : left;
+            turns = (word(LABS_RATE_NOW) + left * 100 - 1) / word(LABS_RATE_NOW);
+        }
+        game_parse_num(0, turns);
+        game_parse_num(1, game_year(turns + word(LABS_TURN)));
+        game_parse_it(*game_script_file, game_at(LABS_T_NEXTDISCOV));
+        buffer_write_l_3(b, game_str_buffer, tx, ty, (int)strlen(game_str_buffer));
+    }
+
+    // ---- The layout (both) ----
+    struct game_buffer *buf = (struct game_buffer *)(win + 0x444);
+    int sel = LABS_SELECTED(rw);
+    int ynext = rw->line_h + ra.bottom + 0xf;
+    int cw = rw->cell_w, ch = rw->cell_h;
+    rw->h = rw->frame.bottom - ynext - 0x1e;
+    rw->w = ra.right - ra.left;
+    int ymid;
+    if (!dl) {
+        ymid = (rw->h - ch) / 2 + ynext;
+    } else {
+        if (word(LABS_SCREEN_W) != LABS_FULL_W) rw->h -= 0xc8;
+        ymid = (rw->h - ch) / 2 + ynext;
+        if (word(LABS_SCREEN_W) != LABS_FULL_W) rw->h += 0xc8;
+    }
+    n[3] = ymid;
+    n[4] = ymid - ch - 0x10;
+    n[5] = ymid + ch + 0x10;
+    for (int i = 0; i < 3; i++) {
+        int s = ch + 0x10;
+        n[6 + i] = (i - 1) * s - s / 2 + n[3];
+        n[i] = ((rw->w - cw) * i) / 2 - 5 * i + ra.left + 5;
+    }
+    n[1] = fa[1];
+    n[9] = 2 * (ch + 0x10) - (ch + 0x10) / 2 + n[3];
+
+    // The techs that need the selected one (up to five are found; the sixth stops the search).
+    int k = 0;
+    for (int j = 0; j < 0xb2; j++) {
+        if (k > 4) break;
+        if (labs_preq(j >> 1)[j & 1] == sel) pick[k++] = j >> 1;
+    }
+
+    // The prerequisites, at the left.
+    int p1 = labs_preq(sel)[0], p2 = labs_preq(sel)[1];
+    if (p1 >= 0 && p2 >= 0) {
+        labs_line(rw, fa[1], n[3], n[0], n[7], cw, ch, 0);
+        labs_tech_button(rw, &rw->tab[1], win, 0x379, p1, n[0], n[7], fac);
+        labs_line(rw, n[1], n[3], n[0], n[8], cw, ch, 0);
+        labs_tech_button(rw, &rw->tab[2], win, 0x37a, p2, n[0], n[8], fac);
+    } else if (p1 + 1 != 0) {
+        labs_line(rw, fa[1], n[3], n[0], n[3], cw, ch, 0);
+        labs_tech_button(rw, &rw->tab[1], win, 0x379, p1, n[0], n[3], fac);
+    }
+
+    // The dependents, at the right: one on the middle row, two on rows 7 and 8, three on rows 4, 3 and 5, four on 6 to 9.
+    if (k > 4) k = 4;
+    for (int j = 0; j < k; j++) {
+        int y;
+        if (k == 1) y = n[3];
+        else if (k == 2) y = n[7 + j];
+        else if (k == 3) y = n[j == 0 ? 4 : j == 1 ? 3 : 5];
+        else y = n[6 + j];
+        labs_line(rw, n[2], y, n[1], n[3], cw, ch, 0);
+        labs_tech_button(rw, &rw->tab[3 + j], win, 0x37b + j, pick[j], n[2], y, fac);
+    }
+
+    // The selected tech's text, in two passes.
+    struct labs_ctx c = {rw, buf, dl, 0, 0, 0};
+    fa[0] = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        c.pass = pass;
+        int tw = LABS_TEXT_W(rw);
+        struct font *f = font_in(LABS_FONT_FIGURES);
+        buffer_set_font(buf, f, f, f, NULL);
+        buffer_set_text_color3(buf, has_tech(sel, fac) ? 0xff : 0xe1, -1, 1, 1);
+        game_str_buffer[0] = 0;
+        labs_cat_t(LABS_T_SEL_OPEN);
+        say_tech(game_str_buffer, sel, 0);
+        labs_upper();
+        labs_cat_t(LABS_T_SEL_CLOSE);
+        if (pass) {
+            int x = fa[1];
+            int half = (fa[4] + fa[2] - fa[0]) / 2;
+            c.tx = x;
+            rc = (struct ui_rect){x - 3, half - 9, tw + x + 3, fa[0] + half + 6};
+            buffer_box_sprite(buf, (const int32_t *)&rc, game_at(LABS_FRAME_BOX));
+            rc.left += 3, rc.right -= 3, rc.top += 3, rc.bottom -= 3;
+            buffer_box_sprite(buf, (const int32_t *)&rc, game_at(LABS_FRAME_INNER));
+            c.ty = buffer_wrap_cent_4(buf, game_str_buffer, x + 3, half, tw - 6);
+        } else {
+            fa[0] += buffer_wrap_height(buf, game_str_buffer, tw - 6);
+        }
+        f = font_in(FONT_BOLD);
+        buffer_set_font(buf, f, f, f, NULL);
+        buffer_set_text_color3(buf, game_mandate_color(tech_category(sel)), -1, 1, 1);
+        game_str_buffer[0] = 0;
+        labs_cat_t(LABS_T_CAT_OPEN);
+        labs_cat(game_label(tech_category(sel) + 0x209));
+        labs_cat_t(LABS_T_SPACE);
+        labs_cat_num(tech_recurse(sel, 0));
+        labs_cat_t(LABS_T_CAT_CLOSE);
+        if (pass) c.ty = buffer_wrap_cent_4(buf, game_str_buffer, c.tx + 3, c.ty, tw - 6);  // (the original adds line_h and takes it off again)
+        else fa[0] += buffer_wrap_height(buf, game_str_buffer, tw - 6) + rw->line_h;
+        if (pass) {
+            struct game_sprite *icon = labs_icon(sel);
+            int full_w = icon->full_w;
+            sprite_draw_mono(icon, buf, icon->key, (tw - 0x34) / 2 + c.tx + 3, c.ty + 3, game_mandate_color(tech_category(sel)), 0x32,
+                             full_w);
+            c.ty += 0x3a;
+        } else {
+            fa[0] += 0x3a - rw->line_h;
+        }
+        if (sel + 1 == 0) continue;
+
+        if (!dl) {
+            buffer_set_text_color(buf, 0xe1, -1, 1, 1);
+            buffer_set_text_color2(buf, 0xe1, -1, 1, 1);
+        } else {
+            *(int32_t *)(win + 0x454) = 0xa;
+            buffer_set_font(buf, game_at(LABS_DL_FONT_A), NULL, NULL, game_at(LABS_DL_FONT_B));
+            buffer_set_text_color(buf, 0x99, -1, 1, 1);
+            buffer_set_text_color_hyper(buf, 0x96, -1, 1, 1);
+        }
+        game_str_buffer[0] = 0;
+
+        // 1. Terrain improvements.
+        for (int i = 0; i < 4; i++) {
+            uint32_t a = LABS_TERRAIN + 12 * i;
+            if (labs_s16(a + 8) != sel) continue;
+            labs_lead(0x8d);
+            labs_name(dl, labs_str(a), 5, i + 1);
+        }
+        labs_end_list(&c);
+        // 2. Chassis: each followed by its speed in brackets; the two globals the game's help reads are set.
+        for (int i = 0; i < 9; i++) {
+            uint32_t a = LABS_CHASSIS + 0x90 * i;
+            if (labs_s16(a + 0x8e) != sel) continue;
+            labs_lead(0x48);
+            labs_name(dl, labs_str(a), 4, i);
+            labs_set(LABS_NAME_KIND, 0x62);
+            labs_set(LABS_NAME_ID, *(int32_t *)game_at(a));
+            labs_cat_t(LABS_T_SPACE);
+            labs_cat_t(LABS_T_OPEN);
+            labs_cat_num(labs_u8(a + 0x48));
+            labs_cat_t(LABS_T_CLOSE);
+        }
+        labs_end_list(&c);
+        // 3. Weapons: "(attack)", or label 0xc4 for a negative one, or label 0x80 for a weapon of the third kind and up.
+        for (int i = 0; i < 26; i++) {
+            uint32_t a = LABS_WEAPON + 0x10 * i;
+            if (labs_s16(a + 0xc) != sel) continue;
+            labs_lead(0x49);
+            labs_name(dl, labs_str(a), 6, i);
+            labs_set(LABS_NAME_KIND, 0x63);
+            labs_set(LABS_NAME_ID, *(int32_t *)game_at(a));
+            labs_cat_t(LABS_T_SPACE);
+            labs_cat_t(LABS_T_OPEN);
+            int v = labs_s8(a + 8);
+            if (v < 0) labs_cat(game_label(0xc4));
+            else if (labs_u8(a + 0xa) < 3) labs_cat_num(v);
+            else labs_cat(game_label(0x80));
+            labs_cat_t(LABS_T_CLOSE);
+        }
+        labs_end_list(&c);
+        // 4. Armour: "(defence)" or label 0xc4 for a negative one.
+        for (int i = 0; i < 14; i++) {
+            uint32_t a = LABS_ARMOUR + 0x10 * i;
+            if (labs_s16(a + 0xc) != sel) continue;
+            labs_lead(0x4a);
+            labs_name(dl, labs_str(a), 7, i);
+            labs_set(LABS_NAME_KIND, 0x64);
+            labs_set(LABS_NAME_ID, *(int32_t *)game_at(a));
+            labs_cat_t(LABS_T_SPACE);
+            labs_cat_t(LABS_T_OPEN);
+            int v = labs_s8(a + 8);
+            if (v < 0) labs_cat(game_label(0xc4));
+            else labs_cat_num(v);
+            labs_cat_t(LABS_T_CLOSE);
+        }
+        labs_end_list(&c);
+        // 5. Abilities.
+        for (int i = 0; i < 29; i++) {
+            uint32_t a = LABS_ABILITY + 0x1c * i;
+            if (labs_s16(a + 0x18) != sel) continue;
+            labs_lead(0x4b);
+            labs_name(dl, labs_str(a), 8, i);
+        }
+        labs_end_list(&c);
+        // 6. Unit designs (the name sits in the record).
+        for (int i = 0; i < 64; i++) {
+            uint32_t a = LABS_DESIGN + 0x34 * i;
+            if (!(labs_u8(a + 0x30) & 1) || labs_s16(a + 0x32) != sel) continue;
+            labs_lead(0xc6);
+            labs_name(dl, (char *)game_at(a), 3, i);
+        }
+        labs_end_list(&c);
+        // 7. Facilities (kind 0xa) then secret projects (0xb), numbered from 1; "(" opens when the tech is the one the
+        // entry needs to be built (the word at p), and " label 0x137)" closes it.
+        for (uint32_t p = LABS_FACILITY, i = 1; p < LABS_FACILITY_END; p += 0x30, i++) {
+            int32_t before = *(int32_t *)game_at(p - 4), now = *(int32_t *)game_at(p);
+            if (before != sel && now != sel) continue;
+            labs_lead(0x44);
+            if (now == sel) labs_cat_t(LABS_T_OPEN);
+            labs_name(dl, labs_str(p - 0x18), p < LABS_FACILITY_SPLIT ? 0xa : 0xb, (int)i);
+            if (now == sel) {
+                labs_cat_t(LABS_T_SPACE);
+                labs_cat(game_label(0x137));
+                labs_cat_t(LABS_T_CLOSE);
+            }
+        }
+        labs_end_list(&c);
+        // 8. (no links) four rows of four: written after every entry, and the text kept.
+        for (uint32_t row = LABS_FLAGS_A; row < LABS_FLAGS_A_END; row += LABS_FLAGS_A_ROW) {
+            for (int e = 0; e < 4; e++) {
+                uint32_t p = row + 4 * e;
+                if (word(p - 0x10) != sel) continue;
+                labs_lead(0x46);
+                labs_cat(labs_str(p));
+                if (game_str_buffer[0]) labs_flush(&c);
+            }
+        }
+        game_str_buffer[0] = 0;
+        // 9. (no links) seven entries: written after every entry, and the text kept.
+        for (uint32_t p = LABS_SPECIAL; p < LABS_SPECIAL_END; p += 0x1c) {
+            if (word(p + 8) != sel) continue;
+            labs_lead(0x133);
+            labs_cat(labs_str(p));
+            if (game_str_buffer[0]) labs_flush(&c);
+        }
+    }
+
+    // The buttons are told where the mouse is; x and y keep the last's.
+    *(int32_t *)(win + 0x454) = 0;
+    int px = 0, py = 0;
+    for (int i = 1; i <= 6; i++) {
+        win_get_mouse_pos((struct game_win *)&rw->tab[i], &px, &py);
+        UI_VCALL(void(UI_THIS *)(void *, int, int), &rw->tab[i], 0x44, px, py);
+    }
+    buffer_set_clip(buf, buf->full);
+    rw->x = px;
+    rw->y = py;
+}
+
+// An elbow line from a column to the next, drawn as clipped pieces of the box frame, with an arrow. Arguments (the
+// original's, a3 unused): a1 the column the line ends at (n[1] for the left side, n[2] for the right), a2 the row it
+// leaves (n[3] or one of the others), a4 the row at the other end, a5 the cell width, a6 the cell height, a7 the
+// highlight (frame 0x78d5f0 and the second arrow: always 0 in the calls read). Draws into the window's Buffer (the
+// Datalinks' when its mode is up), using the window's frame_copy rectangle as scratch (it ends as the last piece's).
+// Called from draw_labs (0x49974f, 0x499891, 0x4999d6, 0x499b45, 0x499d1a, 0x499ea2) and from the tab buttons' hover
+// handler (the call at 0x49b430; a7 = 0 there too).
+static void UI_THIS labs_line(struct game_reportwin *rw, int a1, int a2, int a3, int a4, int a5, int a6, int a7) {
+    (void)a3;
+    int32_t *n = LABS_N(rw);
+    uint8_t *win = word(LABS_MODES + 4 * word(LABS_MODE_TOP)) == LABS_MODE_DATALINKS ? game_at(LABS_DL_WIN) : (uint8_t *)rw;
+    struct game_buffer *b = (struct game_buffer *)(win + 0x444);
+    struct ui_rect *fc = &rw->frame_copy;
+    int half = a6 / 2;
+    int mid = n[3] + half;  // a6 in the original after this point
+    const void *frame = game_at(a7 ? LABS_FRAME_HILITE : LABS_FRAME_BOX);
+    struct game_sprite *arrow = (struct game_sprite *)game_at(LABS_ARROW + 44 * (a7 ? 2 : 0));
+    int a1p;
+
+    if (a1 == n[1]) {
+        a1p = (n[0] + n[1] + a5) / 2 - 2;
+        if (a4 == n[7] || a4 == n[8]) {
+            // Joining the rows of the two prerequisites: the piece between the column and the elbow, then the whole.
+            *fc = (struct ui_rect){n[0] + a5 + 3, n[7] + half, a1p, n[8] + half};
+            if (a4 == n[7]) fc->bottom = mid;
+            else fc->top = mid + 1;
+            buffer_set_clip(b, (const int32_t *)fc);
+            *fc = (struct ui_rect){n[0] + a5 - 4, n[7] + half, a1p, n[8] + half};
+            buffer_box_sprite(b, (const int32_t *)fc, frame);
+            buffer_set_clip(b, b->full);
+        } else {
+            *fc = (struct ui_rect){n[0] + a5 - 4, mid, a1p + 7, mid + 0x14};
+            fc->left += 7, fc->right -= 7, fc->bottom -= 7;
+            buffer_set_clip(b, (const int32_t *)fc);
+            fc->left -= 7, fc->right += 7, fc->bottom += 7;
+            buffer_box_sprite(b, (const int32_t *)fc, frame);
+            buffer_set_clip(b, b->full);
+        }
+        // The middle's end of the elbow, and the arrow into the middle column.
+        *fc = (struct ui_rect){a1p - 7, mid, n[1] + 4, mid + 0x14};
+        fc->left += 7, fc->right -= 7, fc->bottom -= 7;
+        buffer_set_clip(b, (const int32_t *)fc);
+        fc->left -= 7, fc->right += 7, fc->bottom += 7;
+        buffer_box_sprite(b, (const int32_t *)fc, frame);
+        buffer_set_clip(b, b->full);
+        sprite_draw_3(arrow, b, arrow->key, n[1] - 10, mid - 6);
+        return;
+    }
+
+    // The right column: the elbow between the middle and the dependents.
+    a1p = (LABS_TEXT_W(rw) + n[2] + n[1]) / 2 - 2;
+    int top_row = -1, bottom_row = -1;
+    if (a2 == n[4] || a2 == n[5]) top_row = n[4], bottom_row = n[5];
+    else if (a2 == n[6] || a2 == n[9]) top_row = n[6], bottom_row = n[9];
+    else if (a2 == n[7] || a2 == n[8]) top_row = n[7], bottom_row = n[8];
+    if (top_row != -1) {
+        *fc = (struct ui_rect){a1p, top_row + half, n[2] - 3, bottom_row + half};
+        int arrow_y;
+        if (a2 == top_row) {
+            fc->bottom = mid;
+            arrow_y = top_row + half - 6;
+        } else {
+            fc->top = mid + 1;
+            arrow_y = bottom_row + half - 7;
+        }
+        sprite_draw_3(arrow, b, arrow->key, n[2] - 10, arrow_y);
+        buffer_set_clip(b, (const int32_t *)fc);
+        *fc = (struct ui_rect){a1p, top_row + half, n[2] + 4, bottom_row + half};
+    } else {
+        sprite_draw_3(arrow, b, arrow->key, n[2] - 10, mid - 6);
+        *fc = (struct ui_rect){a1p - 7, mid, n[2] + 4, mid + 0x14};
+        fc->left += 7, fc->right -= 7, fc->bottom -= 7;
+        buffer_set_clip(b, (const int32_t *)fc);
+        fc->left -= 7, fc->right += 7, fc->bottom += 7;
+    }
+    buffer_box_sprite(b, (const int32_t *)fc, frame);
+    buffer_set_clip(b, b->full);
+    // The middle's end: the piece of frame beside the middle column.
+    fc->left = n[1] + LABS_TEXT_W(rw) - 4;
+    fc->top = mid;
+    fc->right = a1p + 7;
+    fc->bottom = mid + 0x14;
+    fc->left += 7, fc->right -= 7, fc->bottom -= 7;
+    buffer_set_clip(b, (const int32_t *)fc);
+    fc->left -= 7, fc->right += 7, fc->bottom += 7;
+    buffer_box_sprite(b, (const int32_t *)fc, frame);
+    buffer_set_clip(b, b->full);
+}
+
+// ---- Pure parts (the class's first section) ----
+
+// The table's geometry from the working numbers reset left (the frame's corner and size): the table starts 0x32 down and
+// is 0x32 shorter (draw_sat writes both back to the object), a row is the eighth of what is left, less 2 and truncated;
+// the first column (the faction's name) is a third of the width, a fifth in Alien Crossfire; the four kinds of satellite
+// (five in Alien Crossfire: the survey pods' bases) share the rest, less 4. Everything truncates toward zero, as the
+// original's multiplications by reciprocals do.
+void reportwin_sat_table(struct reportwin_sat_table *t, int y, int w, int h, int expansion) {
+    t->y = y + 0x32;
+    t->h = h - 0x32;
+    t->row_h = (t->h - t->y - 2) / 8;
+    t->name_w = expansion ? w / 5 : w / 3;
+    t->cols = 4 + (expansion != 0);
+    t->col_w = ((w - 4) - t->name_w) / t->cols;
+}
+// Worked out from the disassembly for the 800 by 600 screen (frame left 0x1a, top 3, width 0x284, height 0x13d):
+// y 0x35, h 0x10b, row_h 26, name_w 214 (128 with the expansion), col_w 106 (102), cols 4 (5).
+
+// The orbit view: 0x240 by 0xd2, centred across the frame and 0x14 below the centre of its height.
+void reportwin_sat_view(int *x, int *y, const struct ui_rect *frame) {
+    *x = (frame->left + frame->right - 0x240) / 2;
+    *y = (frame->bottom + frame->top - 0xd2) / 2 + 0x14;
+}
+// 800 by 600 (frame 0x1a, 3, 0x29e, 0x140): x 60, y 76, so the view is (60, 76) to (636, 286), its centre (348, 181).
+
+int reportwin_sat_bases(int faction) {
+    int n = 0;
+    for (int i = 0; i < *game_base_count; i++)
+        if (game_bases[i].faction == faction && game_has_facility(&game_bases[i], FAC_GEOSYNC_SURVEY_POD)) n++;
+    return n;
+}
+
+// ---- The orbital report ----
+
+enum {
+    SAT_FRAME_VIEW = 0x78d5c8,     // the box frame round the orbit view
+    SAT_T_HEAD = 0x6870dc, SAT_T_HEAD_END = 0x6870e0, SAT_T_SLASH = 0x6870e4,
+    SAT_T_MOVIE_A = 0x6870e8, SAT_T_MOVIE_B = 0x6870f8,  // both "satellite.flc"
+    SAT_L_ORBITAL = 0x2b5, SAT_L_NONE = 0x331,
+    SAT_FONT_NONE = 0x8a40d0,      // ReportIf's font[6], the "no satellites" text's
+    SAT_COLOR_A = 0x68fa30, SAT_COLOR_B = 0x68fa50,  // the two text colours of each faction (a word each)
+    SAT_VIEW_TABLE = 0xd3c,        // the id of the first of ReportWin's two buttons: the table; the other (0xd3d) is the orbit view
+    SAT_KINDS = 4,                 // nutrient, mineral and energy satellites, and defense pods
+    SAT_DOTS = 16,
+    SAT_MOVIE_KEY = 9,             // the colour the movie's picture is keyed on, and the picture is first filled with
+    SAT_BACKGROUND = 0x41,         // the colour the view is filled with before each frame
+    SAT_DOT_COLOR = 0xff,
+};
+
+// A float of the object's tail, read and written as the original's fld/fstp do (one rounding at the store).
+#define SAT_F(x) (*(volatile float *)&(x))
+
+static struct sat_tail *sat_tail(struct game_reportwin *rw) { return (struct sat_tail *)((uint8_t *)rw + 0xf918); }
+
+// Where the table's cells show: the text colour of satellite kind k (0 nutrient ... 3 pods, 4 survey pods' bases), 0xf8 when
+// the faction has none.
+static int sat_color(int kind, int have) {
+    static const uint8_t colors[5] = {0x98, 0xdf, 0x62, 0xf9, 0xff};
+    return have ? colors[kind] : 0xf8;
+}
+
+// The table of satellites: a heading row naming the kinds, then a row for each faction 1 to 7 (the faction's noun, and the
+// number of its satellites of each kind: for the pods "free/total", the free ones being the pods less those deployed this
+// turn; in Alien Crossfire a fifth column counts the faction's bases with a survey pod), each cell a hot spot (id the kind,
+// kind the faction's number).
+static void sat_table(struct game_reportwin *rw) {
+    struct game_buffer *b = &rw->buf;
+    struct reportwin_sat_table t;
+    int expansion = *game_expansion != 0;
+    reportwin_sat_table(&t, rw->y, rw->w, rw->h, expansion);
+    rw->y = t.y;
+    rw->h = t.h;
+    for (int row = 0; row < 8; row++) {
+        spot_kill_type(&rw->spot, row);
+        rw->x = rw->frame.left + 2;
+        struct ui_rect *r = &rw->frame_copy;
+        if (row != 0) {
+            const struct faction_def *d = &game_faction_defs[row];
+            game_str_buffer[0] = 0;
+            *game_parse_gender = d->noun_gender;
+            *game_parse_plural = d->noun_plural;
+            strcat(game_str_buffer, d->noun);
+            buffer_set_text_color(b, word(SAT_COLOR_A + 4 * row), word(SAT_COLOR_B + 4 * row), 1, 1);
+            *r = (struct ui_rect){rw->x, rw->y, rw->x + t.name_w, rw->y + t.row_h};
+            buffer_write_l_4(b, game_str_buffer, (const int32_t *)r, (int)strlen(game_str_buffer));
+        }
+        rw->x += t.name_w;
+        *r = (struct ui_rect){rw->x, rw->y, rw->x + t.col_w, rw->y + t.row_h};
+        rw->sat_cur = 0;
+        do {
+            int cur = rw->sat_cur;
+            if (row == 0) {
+                buffer_set_text_color(b, 0xff, -1, 1, 1);
+                game_str_buffer[0] = 0;
+                int fac = expansion && cur == 4 ? FAC_GEOSYNC_SURVEY_POD : FAC_SKY_HYDRO_LAB + cur;
+                strcat(game_str_buffer, game_strings_get(game_strings, game_facilities[fac].name));
+                buffer_wrap_cent_6(b, game_str_buffer, (const int32_t *)r);
+            } else {
+                const struct faction_data *fd = &game_factions[row];
+                int bases = reportwin_sat_bases(row);  // (the original counts them again in every cell)
+                int have = cur == 4 ? bases != 0 : cur < 4 && fd->satellites[cur] != 0;
+                buffer_set_text_color(b, sat_color(cur, have), -1, 1, 1);
+                char num[16];
+                game_str_buffer[0] = 0;
+                if (cur == 3) {
+                    snprintf(num, sizeof num, "%d", fd->satellites[3] - fd->odp_deployed);
+                    strcat(game_str_buffer, num);
+                    strcat(game_str_buffer, rtext(SAT_T_SLASH));
+                }
+                snprintf(num, sizeof num, "%d", cur == 4 ? bases : fd->satellites[cur]);
+                strcat(game_str_buffer, num);
+                buffer_write_cent_l_7(b, game_str_buffer, (const int32_t *)r, (int)strlen(game_str_buffer));
+                spot_add(&rw->spot, cur, row, r->left, r->top, r->right - r->left, r->bottom - r->top);
+            }
+            r->left += t.col_w;
+            r->right += t.col_w;
+            rw->sat_cur = cur + 1;
+        } while (rw->sat_cur < t.cols);
+        rw->y += t.row_h;
+    }
+}
+
+// The orbit view's set-up of its 16 dots, the one block of the original that is floating point: the x87 code at
+// 0x49fbfe to 0x49fde7. Every long double below is a value the original keeps on the x87 stack (rounded to 53 bits: the
+// game's threads run with the control word 0x27f, which loader/teb.c sets); every store to the tail is a float store
+// through SAT_F (the original's fstp dword), every argument of a CRT function a store to a volatile double (its fstp
+// qword [esp]). The constants are read from the game's memory: floats at 0x66d8bc (a full turn), 0x66d8d0 (a sixteenth),
+// 0x66d8d4 (a scale), doubles at 0x66d8c0 and 0x66d8c8 (an offset of a turn's eighth, down for even dots, up for odd),
+// and 0x66d8d8 (the numerator of the speed). The CRT's square root, cosine and sine are the game's own (0x646544,
+// 0x646494, 0x6463e4), so their results are the game's. For dot i, with r the radius (half the view's height less 10, the same
+// for all dots; the original keeps two copies):
+//   k[i]  = (float)sqrt(2 r r)                          the diagonal, kept as a float
+//   k[i]  = (float)(sqrt(c1 / (k k k)) * c2)            the angular speed (k read back as a float, multiplied in the
+//                                                       order (k*k)*k)
+//   a = i * sixteenth;  b = (float)(a * turn);  e = (float)((d + a) * turn)      (d: -1/8 even, +1/8 odd)
+//   x[i]  = (float)(cos(k + b) * r)        y[i]  = (float)(sin(k + e) * r)
+//   vx[i] = (float)((sin(k + b) * -r) * k) vy[i] = (float)((cos(k + e) * k) * r)
+//   k[i]  = (float)((k * step) * k)         shown[i] = i < total
+// where each sum inside a call is formed in long double and rounded once to double for the call.
+static void sat_setup(struct game_reportwin *rw, struct sat_tail *t) {
+    const float k_turn = *(const float *)game_at(0x66d8d0), k_tau = *(const float *)game_at(0x66d8bc),
+                k_scale = *(const float *)game_at(0x66d8d4);
+    const double d_even = *(const double *)game_at(0x66d8c0), d_odd = *(const double *)game_at(0x66d8c8),
+                 k_num = *(const double *)game_at(0x66d8d8);
+    for (int i = 0; i < SAT_DOTS; i++) {
+        rw->sat_cur = i;
+        int r = rw->cell_h / 2 - 10;
+        int r2 = 2 * r * r;
+        volatile double arg = (double)r2;
+        SAT_F(t->k[i]) = (float)game_crt_sqrt(arg);
+        long double s = SAT_F(t->k[i]);
+        long double cube = s * (long double)SAT_F(t->k[i]);
+        cube = cube * s;
+        arg = (double)((long double)k_num / cube);
+        long double speed = game_crt_sqrt(arg);
+        SAT_F(t->k[i]) = (float)(speed * (long double)k_scale);
+
+        long double a = (long double)i * (long double)k_turn;
+        double d = (i & 1) ? d_odd : d_even;
+        volatile float b = (float)(a * (long double)k_tau);
+        volatile float e = (float)(((long double)d + a) * (long double)k_tau);
+
+        long double om = SAT_F(t->k[i]);
+        arg = (double)(om + (long double)b);
+        SAT_F(t->x[i]) = (float)(game_crt_cos(arg) * (long double)r);
+        om = SAT_F(t->k[i]);
+        arg = (double)(om + (long double)e);
+        SAT_F(t->y[i]) = (float)(game_crt_sin(arg) * (long double)r);
+        om = SAT_F(t->k[i]);
+        arg = (double)(om + (long double)b);
+        SAT_F(t->vx[i]) = (float)((game_crt_sin(arg) * (long double)(-r)) * (long double)SAT_F(t->k[i]));
+        om = SAT_F(t->k[i]);
+        arg = (double)(om + (long double)e);
+        SAT_F(t->vy[i]) = (float)((game_crt_cos(arg) * (long double)SAT_F(t->k[i])) * (long double)r);
+
+        om = SAT_F(t->k[i]);
+        SAT_F(t->k[i]) = (float)(((long double)om * (long double)SAT_F(rw->sat_step)) * om);
+        t->shown[i] = i < t->total;
+    }
+}
+
+// One step of the dots, and the view redrawn (the original's sat_anim, 0x49fe40, which the timer started by draw_sat calls
+// every 4000 units, and which draw_sat calls once itself): the view filled, each dot's velocity pulled toward the centre
+// (v = v - k*pos) and then moved (pos = v*step + pos), the movie's next frame drawn into its picture and the picture into
+// the window (keyed on 9), a 2 by 2 square at each shown dot, and the view handed to the screen. The loop counter field
+// is left at 16.
+// OPTIONAL: draw_sat only needs it through the pointer game_reportwin_sat_anim (0x49fe40) if it is not rebuilt.
+__attribute__((unused)) static void UI_THIS reportwin_sat_anim(struct game_reportwin *rw) {
+    struct sat_tail *t = sat_tail(rw);
+    game_graphic_win_fill_rect(rw, (const int32_t *)&rw->sat_rect, SAT_BACKGROUND);
+    for (int i = 0; i < SAT_DOTS; i++) {
+        rw->sat_cur = i;
+        SAT_F(t->vx[i]) = (float)((long double)SAT_F(t->vx[i]) - (long double)SAT_F(t->k[i]) * (long double)SAT_F(t->x[i]));
+        SAT_F(t->vy[i]) = (float)((long double)SAT_F(t->vy[i]) - (long double)SAT_F(t->k[i]) * (long double)SAT_F(t->y[i]));
+        SAT_F(t->x[i]) = (float)((long double)SAT_F(t->vx[i]) * (long double)SAT_F(rw->sat_step) + (long double)SAT_F(t->x[i]));
+        SAT_F(t->y[i]) = (float)((long double)SAT_F(t->vy[i]) * (long double)SAT_F(rw->sat_step) + (long double)SAT_F(t->y[i]));
+    }
+    rw->sat_cur = SAT_DOTS;
+    game_flic_frame(rw->flic, *(int32_t *)(rw->flic + 0x5ac), *(int32_t *)(rw->flic + 0x5b0));
+    buffer_draw(&rw->pic[1], &rw->buf, SAT_MOVIE_KEY, rw->sat_pic_x, rw->sat_pic_y);
+    for (int i = 0; i < SAT_DOTS; i++) {
+        rw->sat_cur = i;
+        if (t->shown[i]) {
+            int y = (int)SAT_F(t->y[i]) + rw->sat_cy;
+            int x = (int)SAT_F(t->x[i]) + rw->sat_cx;
+            buffer_fill(&rw->buf, x, y, 2, 2, SAT_DOT_COLOR);
+        }
+    }
+    rw->sat_cur = SAT_DOTS;
+    graphic_win_soft_update_3(&rw->win, (const int32_t *)&rw->sat_rect);
+}
+
+// The orbital report: the frame and a heading ("[" the faction's adjective in capitals, " ", a label, "]"), the two buttons
+// that choose the view shown, and then either (the first button's, id 0xd3c) the table of satellites, or (the other's) the
+// view of the dots circling in front of a movie. The third button (the attack's) is hidden in the table view.
+// With no faction having the technology the Sky Hydroponics Lab needs, the table view is just a centred line
+// saying so and the orbit view is the same as with satellites.
+// Quirks kept: in the "none" case the line is placed by the working numbers as reset left them and nothing else is drawn;
+// the table's rows are counted in the object's own y and h (left changed), its cells are drawn in the frame's copy, which is
+// clobbered, and the base count is made in every cell; the table's spot kills by row find nothing (the spots were just
+// counted away); the hot spot count is zeroed in both views; the orbit view loads the movie twice (the second time
+// into a new Buffer, made again by every redraw), sets the loop counter field, draws the first step itself and
+// starts the animation timer every time it runs, whether it is running or not; the view reuses the projects report's
+// box size fields (0x59a0, 0x59a4).
+__attribute__((unused)) static void UI_THIS reportwin_draw_sat(struct game_reportwin *rw) {
+    struct game_buffer *b = &rw->buf;
+    int f = word(SCORE_FACTION);
+    const struct ui_rect *fr = &rw->frame;
+    struct ui_rect head = {fr->left + 3, fr->top + 3, fr->right - 3, fr->top + rw->line_h + 9};
+    buffer_box_sprite(b, (const int32_t *)fr, game_at(FRAME_SCORE));
+    buffer_box_sprite(b, (const int32_t *)&head, game_at(FRAME_SCORE_BOX));
+    game_str_buffer[0] = 0;
+    strcat(game_str_buffer, rtext(SAT_T_HEAD));
+    strcat(game_str_buffer, game_faction_defs[f].adjective);
+    (*game_char_upper)(game_str_buffer);
+    strcat(game_str_buffer, rtext(T_SPACE));
+    strcat(game_str_buffer, game_label(SAT_L_ORBITAL));
+    strcat(game_str_buffer, rtext(SAT_T_HEAD_END));
+    head.top--, head.bottom--;
+    buffer_write_cent_l_7(b, game_str_buffer, (const int32_t *)&head, (int)strlen(game_str_buffer));
+    UI_VCALL(void(UI_THIS *)(void *, int), &rw->button_c[0], 4, 0);
+    UI_VCALL(void(UI_THIS *)(void *, int), &rw->button_c[1], 4, 0);
+    rw->spot.count = 0;
+    int any = 0;
+    for (int fac = 1; fac < 8; fac++)
+        if (has_tech(game_facilities[FAC_SKY_HYDRO_LAB].preq_tech, fac)) any = 1;
+
+    if (rw->group_b.sel == SAT_VIEW_TABLE) {
+        UI_VCALL(void(UI_THIS *)(void *), &rw->button_c[2], 8);
+        if (!any) {
+            buffer_set_font(b, font_in(SAT_FONT_NONE), NULL, NULL, NULL);
+            buffer_set_text_color(b, 0xe1, -1, 1, 1);
+            game_str_buffer[0] = 0;
+            strcat(game_str_buffer, game_label(SAT_L_NONE));
+            buffer_write_cent_l_6(b, game_str_buffer, rw->x, rw->y, rw->w, rw->h, (int)strlen(game_str_buffer));
+            return;
+        }
+        sat_table(rw);
+        return;
+    }
+
+    // The orbit view.
+    struct sat_tail *t = sat_tail(rw);
+    struct ui_rect *view = &rw->sat_rect;
+    rw->cell_w = 0x240;
+    rw->cell_h = 0xd2;
+    int vx, vy;
+    reportwin_sat_view(&vx, &vy, fr);
+    rw->x = vx;
+    rw->y = vy;
+    *view = (struct ui_rect){vx, vy, vx + 0x240, vy + 0xd2};
+    game_flic_load(rw->flic, b, rtext(SAT_T_MOVIE_A), 0, 0, 0);
+    int flic_w = *(int32_t *)(rw->flic + 0x59c), flic_h = *(int32_t *)(rw->flic + 0x5a0);
+    rw->sat_cx = (view->right + view->left) / 2;
+    rw->sat_pic_x = rw->sat_cx - flic_w / 2;
+    rw->sat_cy = (view->bottom + view->top) / 2;
+    rw->sat_pic_y = rw->sat_cy - flic_h / 2;
+    buffer_init(&rw->pic[1], *(int32_t *)(rw->flic + 0x59c), *(int32_t *)(rw->flic + 0x5a0), 0, NULL);
+    buffer_fill_all(&rw->pic[1], SAT_MOVIE_KEY);
+    game_flic_load(rw->flic, &rw->pic[1], rtext(SAT_T_MOVIE_B), 0, 0, 0);
+    buffer_box_sprite(b, (const int32_t *)view, game_at(SAT_FRAME_VIEW));
+    view->left += 3, view->top += 3, view->right -= 3, view->bottom -= 3;
+
+    t->total = 0;
+    for (int fac = 1; fac < 8; fac++)
+        for (rw->sat_cur = 0; rw->sat_cur < SAT_KINDS; rw->sat_cur++) t->total += game_factions[fac].satellites[rw->sat_cur];
+    *(volatile uint32_t *)&rw->sat_step = 0x3ca3d70a;  // 0.02f
+    rw->sat_cur = 0;
+    sat_setup(rw, t);
+    reportwin_sat_anim(rw);
+    time_init(&rw->timer_b[0], (void *)(uintptr_t)game_va(0x49ffc0), rw, 0xfa0, 5);
+    time_start_3(&rw->timer_b[0]);
 }
 
 // ---- The energy report ----------------------------------------------------------------------------------------
@@ -1673,9 +2605,13 @@ static const struct hook reportwin_hooks[] = {
     UI_HOOK_CALL(0x4a5f00, reportwin_show, 0xe8, 0x8b, 0x1f, 0x15, 0x00),  // call win_is_visible
     // NOT HOOKED (see above): UI_HOOK_CALL(0x4a5f20, reportwin_hide, 0xe8, 0x6b, 0x1f, 0x15, 0x00),
     // UI_HOOK(0x4ad3b0, reportwin_dtor, SEH_PROLOGUE, 0x68, 0xe4, 0x92, 0x65, 0x00),
+    UI_HOOK(0x498b30, reportwin_draw_labs, PROLOGUE, 0x81, 0xec, 0x18, 0x02, 0x00, 0x00),  // sub esp, 0x218
+    UI_HOOK(0x49b450, labs_line, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
     UI_HOOK(0x49bcd0, reportwin_draw_energy, PROLOGUE, 0x81, 0xec, 0x10, 0x01, 0x00, 0x00),  // sub esp, 0x110
     UI_HOOK(0x49d540, reportwin_draw_ops, SEH_PROLOGUE, 0x68, 0x3d, 0x94, 0x65, 0x00),
     UI_HOOK(0x49eb10, reportwin_draw_projects, PROLOGUE, 0x83, 0xec, 0x40),  // sub esp, 0x40
+    // PENDING UI_HOOK(0x49f350, reportwin_draw_sat, PROLOGUE, 0x81, 0xec, 0x64, 0x01, 0x00, 0x00),  // sub esp, 0x164
+    // PENDING UI_HOOK(0x49fe40, reportwin_sat_anim, 0x56, 0x8b, 0xf1, 0x57, 0x6a, 0x41),  // push esi; mov esi, ecx; push edi; push 0x41
     UI_HOOK(0x4a08e0, reportwin_draw_security, PROLOGUE, 0x81, 0xec, 0x38, 0x01, 0x00, 0x00),  // sub esp, 0x138
     UI_HOOK(0x4a1140, reportwin_draw_score, PROLOGUE, 0x81, 0xec, 0x80, 0x01, 0x00, 0x00),  // sub esp, 0x180
     UI_HOOK(0x4ad6b0, reportwin_ctor, SEH_PROLOGUE, 0x68, 0x0f, 0x94, 0x65, 0x00),
@@ -1691,5 +2627,6 @@ static const struct hook reportwin_hooks[] = {
 // reportwin_security.scene from "military"), draw_ops (the base's name 2 px lower: reportwin_ops.scene from "ops"; the
 // citizens 2 px right: from "citizens"; the garrison 2 px lower: "garrison"; the facility's picture 2 px right:
 // "facility") and draw_energy (the sanctions' turns one more: reportwin_energy.scene from "energy"; the facility's name
-// with an X added: from "facility").
+// with an X added: from "facility"), draw_labs (the tech's icon 2 px right: reportwin_labs.scene from "labs", and in the
+// Datalinks' page, "datalinks") and labs_line (the arrow 2 px lower: from "dep").
 struct hook_module reportwin_module = {"reportwin", reportwin_hooks, UI_HOOK_COUNT(reportwin_hooks), NULL, NULL, -1};
