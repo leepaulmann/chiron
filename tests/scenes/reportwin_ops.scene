@@ -12,6 +12,7 @@
 # Close. The working numbers, the box sizes, the scroll words and ReportIf's working numbers and box are part of the
 # state compared.
 mask 505 333 552 356      # the line under Alpha Prime's name on the map (garbage for the poked production)
+mask 130 625 310 715      # the base screen's leader portrait (the double click opens the base window), as the base-screen scenes do
 25 load
 40 state rw_work 0x876e8c 0x24
 40 state rw_cells 0x87be18 0x8
