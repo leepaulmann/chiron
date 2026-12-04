@@ -857,6 +857,7 @@ void (*game_say_orders)(char *buf, int veh);
 void (*game_say_orders_2)(int veh);
 int (*game_x_pop_ask_number)(char *label, int value, int unk);
 void (*game_synch_energy)(int faction);
+int(__attribute__((thiscall)) * game_map_win_corner_offset)(void *win, int x, int y, int corner);
 void (*game_draw_my_dest)(int veh);
 void(__attribute__((thiscall)) * game_battle_report)(void *win, int veh_att, int veh_def, int off, int def, int combat);
 void(__attribute__((thiscall)) * game_release_iface_mode)(void *win);
@@ -1625,6 +1626,7 @@ void game_bind(struct pe_image *exe) {
     game_say_orders_2 = (void *)code_at(exe, 0x4b4970);
     game_x_pop_ask_number = (void *)code_at(exe, 0x5bfd10);
     game_synch_energy = (void *)code_at(exe, 0x593280);
+    game_map_win_corner_offset = (void *)code_at(exe, 0x46fe70);
     game_draw_my_dest = (void *)code_at(exe, 0x4b4bf0);
     game_battle_report = (void *)code_at(exe, 0x421b50);
     game_release_iface_mode = (void *)code_at(exe, 0x45d380);
