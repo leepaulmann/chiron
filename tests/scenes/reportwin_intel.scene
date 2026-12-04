@@ -1,0 +1,26 @@
+# The faction intelligence report (ReportWin's draw_intel and ReportIf's draw_intel, see reportwin.c and reportif.c),
+# which no click or key opens: F2 opens the reports, and the scene host's report_intel makes ReportIf's report switch show
+# report 0 on faction 2 for faction 1. First as the player sees another faction without contact, then with a pact
+# towards faction 2, then with the game's flag that shows everything as well (0x9a64c0 bit 0x80: the techs, the energy
+# and research lines, every base), then back to the labs tab and Close.
+25 load
+40 state rw_work 0x876e8c 0x24
+40 state if_work 0x885f44 0x14
+40 state if_list_a 0x890208 0x48
+40 state if_list_b 0x890d5c 0x48
+42 click 362 734         # the tutorial note's Close
+44 open give_techs_2
+46 key F2
+50 open report_intel
+54 snap intel
+56 poke 0x96eacc 1 or     # faction 1's treaty with faction 2: a pact
+57 open report_intel
+61 snap pact
+63 poke 0x9a64c0 0x80 or
+64 open report_intel
+68 snap seen
+70 click 277 731        # the labs tab
+74 snap labs
+76 click 636 520        # Close
+80 snap closed
+83 close

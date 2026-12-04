@@ -35,12 +35,14 @@
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): this file's functions are one hook
 // module, CHIRON_SKIP=reportwin gives them back. The object keeps the original's layout, the toolkit is called directly,
 // and what is drawn, in what order, and what is written are the original's. Of the reports' drawing functions, the score,
-// secret projects, military, base operations, energy, labs and orbital reports are rebuilt here
+// secret projects, military, base operations, energy, labs, orbital and intelligence reports are rebuilt here
 // (draw_score, draw_projects, draw_security, draw_ops, draw_energy, draw_labs with labs_line, draw_sat with sat_anim,
-// each checked by its own scene: reportwin_score_states, reportwin_projects, reportwin_security, reportwin_ops,
-// reportwin_energy, reportwin_labs, reportwin_sat); the others are still the original's
-// (game_reportwin_draw), called from the redraw as the original calls them. A function is hooked only once a planted wrong
-// value in it has changed a snap of a scene; see the hook table for what is not.
+// draw_intel, each checked by its own scene: reportwin_score_states, reportwin_projects, reportwin_security,
+// reportwin_ops, reportwin_energy, reportwin_labs, reportwin_sat, reportwin_intel), called from the redraw through the
+// game's addresses (game_reportwin_draw) as the original calls them. So are the event handlers: the keys
+// (reportwin_keys.scene), the buttons' clicks and passing over, the button groups' clicks and the double click (the
+// ops, labs and energy scenes). A function is hooked only once a planted wrong value in it has changed a snap of a
+// scene; see the hook table for what is not.
 //
 // Differences from the original that can't be seen: the exception frames of the constructor and destructor are not
 // reproduced. Differences from OpenSMACX/Thinker: they have none of these functions' bodies; Thinker's UNK1 is set_scroll.
@@ -57,6 +59,8 @@
 #include "../engine/bufdraw.h"
 #include "../engine/button.h"
 #include "../engine/dialog.h"
+#include "../engine/faction.h"
+#include "../engine/council.h"
 #include "../engine/game.h"
 #include "../engine/menu.h"
 #include "../engine/score.h"
@@ -1757,6 +1761,346 @@ static void UI_THIS reportwin_draw_sat(struct game_reportwin *rw) {
     time_start_3(&rw->timer_b[0]);
 }
 
+// The intelligence report. Two factions are named by the words the report's opener leaves: A = word 0x8a4160 (ReportIf's
+// report_a: the faction of the console, whose adjective heads the report) and B = word 0x8a4164 (report_b: the faction
+// the report is about; every F-key opener passes 0 for it, so it is the native life, faction 0, unless something else
+// sets it). `seen` is true when the report may show B's private figures: the debug state (0x80 in the flags byte 0x9a64c0),
+// or A is spying on B (0x55bc00), or A has a pact with B (bit 1 of A's diplo_status towards B).
+//
+// What it draws: the frame (FRAME_SCORE), a head box and a body box under it (as the score and military reports do), the
+// head's title "[ADJECTIVE OF A INTELLIGENCE FILES]". In the body: B's portrait at the top left, and to its right, in a
+// column 0x9e in from the body's left, a line each for: B's leader ("[title name of the noun]" in capitals, leaving the
+// game's grammar words set for each noun), then two lines' space and the diplomatic status line (the treaty text of A's
+// status towards B: vendetta, pact, treaty or truce; nothing for none), the mood line (get_mood from the game's friction
+// word, said by say_special for B), the personality (aggressive, erratic or pacifist by the sign of B's ai_fight), the
+// interests (the ai_growth, ai_tech, ai_wealth and ai_power priorities that are set, comma separated), the agenda (B's
+// favoured social model: category and model, only when there is a favoured category and its model number is not 0),
+// the headquarters (the first base of B holding facility 1, else base -1), the energy reserves (written only when
+// `seen`), what B is researching (written only when `seen`; built whenever the debug state is on or the game rules lack
+// 0x200), and the Planetary Council votes (when B's rule flags lack 0x80; this line does not advance y; y then moves on by
+// a line and 0x14). Then, at the left (x + 0x14, a line each, from the same y), the four social engineering categories with
+// B's pending model in each; and at the right (the column + 0x7d), from the same y, a line for each other faction that B
+// has a commlink with and that is in the game, shown when `seen`, or it is A, or A has a pact with it: B's treaty status
+// towards it, "on"/"of" and the leader and noun.
+//
+// Quirks kept (in the order they come):
+//  - the heading strings that open with "[" and close with "]" are the text's markup, kept by address.
+//  - the two diplomacy_check calls (A, B, 0) after the leader line and after the status line: the original makes them for
+//    the moods; they write game words (the diplo_* moods) that the mood line reads.
+//  - the status line is built from "[", the label, ": ", two spaces, "]" and then the status text appended after the "]".
+//  - the mood: get_mood is called on the game's friction word 0x93fa74 as the diplomacy_check calls left it.
+//  - the energy line and the research line are built in the string buffer and written only when `seen` (the research
+//    line's say_tech is called either way).
+//  - the council votes line is written at the current y and does not move y.
+//  - the HQ's say_base is called with -1 when B has no base with the facility (the original does).
+//  - the social model loop uses B's PENDING models (offset 0x228 of the faction, the original reads that), not the models
+//    as they stand.
+//  - the faction lines compare B's status bit 8 (commlink) towards the faction and the faction's bit in the alive mask
+//    0x9a64e9; the status text chain tests 0x10, 1, 2, then (else) a faction-informal "0x10000" first: a status with bit 0x10000
+//    gets the "informal" label before the truce label, whatever else is not set; the texts are joined with a space.
+//  - the grammar words (0x9bbfec gender, 0x9bbff0 plural) are written as the original writes them, in the same places.
+// The original differs from OpenSMACX/Thinker: neither has the body of this function.
+// No x87 is used.
+
+enum {
+    I_T_TITLE = 0x687208, I_T_TITLE_END = 0x68720c,
+    I_T_LEADER = 0x687210, I_T_LEADER_END = 0x687214,
+    I_T_DIPLO = 0x687218, I_T_DIPLO_END = 0x68721c,
+    I_T_MOOD = 0x687220, I_T_MOOD_END = 0x687224,
+    I_T_PERS = 0x687228, I_T_PERS_END = 0x68722c,
+    I_T_INTER = 0x687230, I_T_INTER_END = 0x687234,
+    I_T_AGENDA = 0x687238, I_T_AGENDA_END = 0x68723c,
+    I_T_HQ = 0x687240, I_T_HQ_END = 0x687244,
+    I_T_ENERGY = 0x687248, I_T_ENERGY_END = 0x68724c,
+    I_T_RESEARCH = 0x687250, I_T_RESEARCH_END = 0x687254,
+    I_T_VOTES = 0x687258, I_T_VOTES_END = 0x68725c,
+    I_T_MODEL = 0x687260, I_T_MODEL_END = 0x687264,
+    I_T_COLON = 0x682e94,   // ": "
+    INTEL_FACTION_B = 0x8a4164,  // ReportIf's report_b
+    INTEL_SOCIAL_NAMES = 0x94b000,   // socialwin.c's SOCIAL_NAMES: 0xd4 a category, the name's label at +0, the models' at +0x14
+    INTEL_ALIVE = 0x9a64e9,
+    INTEL_FLAGS = 0x9a64c0, INTEL_RULES = 0x9a649c,
+};
+// The labels (a game label number is the labels.txt entry plus two).
+enum {
+    I_L_TITLE = 0x2b8, I_L_OF_THE = 0xb4, I_L_DIPLO = 0x3a6, I_L_VENDETTA = 0xd6, I_L_PACT = 0xd3, I_L_TREATY = 0xd4,
+    I_L_TRUCE = 0xd5, I_L_MOOD = 0x3a5, I_L_PERS = 0x168, I_L_AGGRESSIVE = 0x169, I_L_ERRATIC = 0x16a, I_L_PACIFIST = 0x16b,
+    I_L_INTERESTS = 0x16c, I_L_EXPLORE = 0x209, I_L_DISCOVER = 0x20a, I_L_BUILD = 0x20b, I_L_CONQUER = 0x20c,
+    I_L_AGENDA = 0x170, I_L_HQ = 0x171, I_L_ENERGY = 0x39, I_L_RESEARCH = 0x95, I_L_VOTES = 0x3c0,
+    I_L_ON = 0x172, I_L_OF = 0x10f, I_L_WITH = 0x173, I_L_INFORMAL = 0x174,
+};
+
+static void intel_cat(uint32_t addr) { strcat(game_str_buffer, rtext(addr)); }
+static void intel_label(int label) { strcat(game_str_buffer, game_label(label)); }
+// A string of the table by its id (the social categories' and models' names are kept as ids, not label numbers).
+static void intel_sid(int32_t id) { strcat(game_str_buffer, game_strings_get(game_strings, (char *)(uintptr_t)id)); }
+static void intel_put(struct game_reportwin *rw, int x, int y) {
+    buffer_write_l_3(&rw->buf, game_str_buffer, x, y, (int)strlen(game_str_buffer));
+}
+// "[" label ": " "  " "]": the opening of every line but the research one.
+static void intel_open(uint32_t open, int label) {
+    game_str_buffer[0] = 0;
+    intel_cat(open);
+    intel_label(label);
+}
+static void intel_close(uint32_t close) {
+    intel_cat(I_T_COLON);
+    intel_cat(T_SPACE);
+    intel_cat(T_SPACE);
+    intel_cat(close);
+}
+// The leader's grammar and name at the end of a line: "title name of the noun" is built inline by the callers.
+static void intel_grammar(int gender, int plural) {
+    *game_parse_gender = gender;
+    *game_parse_plural = plural;
+}
+
+static void UI_THIS reportwin_draw_intel(struct game_reportwin *rw) {
+    struct game_buffer *b = &rw->buf;
+    int a = word(SCORE_FACTION);  // 0x8a4160
+    const struct ui_rect *fr = &rw->frame;
+    struct ui_rect head = {fr->left + 3, fr->top + 3, fr->right - 3, fr->top + rw->line_h + 9};
+    struct ui_rect body = {fr->left + 3, fr->top + rw->line_h + 11, fr->right - 3, fr->bottom - 3};
+    buffer_box_sprite(b, (const int32_t *)fr, game_at(FRAME_SCORE));
+    buffer_box_sprite(b, (const int32_t *)&head, game_at(FRAME_SCORE_BOX));
+    buffer_box_sprite(b, (const int32_t *)&body, game_at(FRAME_SCORE_BOX));
+
+    char *s = game_str_buffer;
+    s[0] = 0;
+    intel_cat(I_T_TITLE);
+    strcat(s, game_faction_defs[a].adjective);
+    (*game_char_upper)(s);
+    intel_cat(T_SPACE);
+    intel_label(I_L_TITLE);
+    intel_cat(I_T_TITLE_END);
+    head.top--, head.bottom--;
+    buffer_write_cent_l_7(b, s, (const int32_t *)&head, (int)strlen(s));
+    head.top++, head.bottom++;
+    rw->y = body.top + 4;
+    rw->x = body.left + 4;
+    rw->w = rw->h = body.right - body.left - 8;
+
+    int fb = word(INTEL_FACTION_B);
+    int seen;
+    if ((*(uint8_t *)game_at(INTEL_FLAGS) & 0x80) || game_spying(fb) || (game_factions[a].diplo_status[fb] & 1)) seen = 1;
+    else seen = 0;
+
+    struct game_sprite *portrait = (struct game_sprite *)game_faction_portraits[fb];
+    sprite_draw_3(portrait, b, portrait->key, rw->x, rw->y);
+    int xcol = rw->x + 0x9e;
+
+    const struct faction_def *db = &game_faction_defs[fb];
+    const struct faction_data *fdb = &game_factions[fb];
+
+    // The leader.
+    s[0] = 0;
+    intel_cat(I_T_LEADER);
+    intel_grammar(db->leader_female, 0);
+    strcat(s, db->leader_title);
+    intel_cat(T_SPACE);
+    intel_grammar(db->leader_female, 0);
+    strcat(s, db->leader_name);
+    intel_cat(T_SPACE);
+    intel_label(I_L_OF_THE);
+    intel_cat(T_SPACE);
+    intel_grammar(db->noun_gender, db->noun_plural);
+    strcat(s, db->noun);
+    intel_cat(I_T_LEADER_END);
+    (*game_char_upper)(s);
+    intel_put(rw, xcol, rw->y);
+    rw->y += 2 * rw->line_h;
+    diplomacy_check(a, fb, 0);
+
+    // The diplomatic status.
+    intel_open(I_T_DIPLO, I_L_DIPLO);
+    intel_close(I_T_DIPLO_END);
+    uint32_t st = game_factions[a].diplo_status[fb];
+    if (st & 0x17) {
+        int label = -1;
+        if (st & 0x10) label = I_L_VENDETTA;
+        else if (st & 1) label = I_L_PACT;
+        else if (st & 2) label = I_L_TREATY;
+        else if (st & 4) label = I_L_TRUCE;
+        if (label >= 0) intel_label(label);
+    }
+    intel_put(rw, xcol, rw->y);
+    rw->y += rw->line_h;
+    diplomacy_check(a, fb, 0);
+
+    // The mood.
+    intel_open(I_T_MOOD, I_L_MOOD);
+    intel_close(I_T_MOOD_END);
+    int mood = get_mood(*game_diplo_friction);
+    game_say_special(s, game_strings_get(game_strings, ((char **)game_at(0x94c9e4))[mood]), fb);  // the moods' names (rules.c's MOODS)
+    (*game_char_upper)(s);
+    intel_put(rw, xcol, rw->y);
+    rw->y += rw->line_h;
+
+    // The personality: the sign of ai_fight.
+    intel_open(I_T_PERS, I_L_PERS);
+    intel_close(I_T_PERS_END);
+    intel_label(fdb->ai_fight > 0 ? I_L_AGGRESSIVE : fdb->ai_fight == 0 ? I_L_ERRATIC : I_L_PACIFIST);
+    (*game_char_upper)(s);
+    intel_put(rw, xcol, rw->y);
+    rw->y += rw->line_h;
+
+    // The interests (the opening label is made capitals before the colon; the list is not).
+    intel_open(I_T_INTER, I_L_INTERESTS);
+    (*game_char_upper)(s);
+    intel_close(I_T_INTER_END);
+    int n = 0;
+    if (fdb->ai_growth) { intel_label(I_L_EXPLORE); n = 1; }
+    if (fdb->ai_tech) {
+        if (n) intel_cat(T_COMMA);
+        intel_label(I_L_DISCOVER);
+        n++;
+    }
+    if (fdb->ai_wealth) {
+        if (n) intel_cat(T_COMMA);
+        intel_label(I_L_BUILD);
+        n++;
+    }
+    if (fdb->ai_power) {
+        if (n) intel_cat(T_COMMA);
+        intel_label(I_L_CONQUER);
+    }
+    intel_put(rw, xcol, rw->y);
+    rw->y += rw->line_h;
+
+    // The agenda: the leader's favoured model (only when its category is set and its model is not 0).
+    intel_open(I_T_AGENDA, I_L_AGENDA);
+    intel_close(I_T_AGENDA_END);
+    int cat = db->ideology_category, model = db->ideology_model, shown = 0;
+    if (cat >= 0 && model != 0) {
+        const int32_t *names = (const int32_t *)game_at(INTEL_SOCIAL_NAMES);
+        intel_sid(names[53 * cat]);
+        intel_cat(I_T_COLON);
+        intel_sid(names[53 * cat + 5 + model]);  // 0x94b014 + 4 * (53 * cat + model): the models' labels start 0x14 in
+        shown = 1;
+    }
+    if (shown) {
+        (*game_char_upper)(s);
+        intel_put(rw, xcol, rw->y);
+        rw->y += rw->line_h;
+    }
+
+    // The headquarters: the first base of B with facility 1 (-1 for none; say_base is called anyway).
+    int hq = -1;
+    for (int i = 0; i < *game_base_count; i++) {
+        if (game_bases[i].faction != fb) continue;
+        int off;
+        uint32_t mask;
+        bitmask(1, &off, &mask);
+        if (game_bases[i].facilities_built[off] & (uint8_t)mask) {
+            hq = i;
+            break;
+        }
+    }
+    intel_open(I_T_HQ, I_L_HQ);
+    intel_close(I_T_HQ_END);
+    say_base(s, hq);
+    (*game_char_upper)(s);
+    intel_put(rw, xcol, rw->y);
+    rw->y += rw->line_h;
+
+    // The energy reserves (written only when seen).
+    intel_open(I_T_ENERGY, I_L_ENERGY);
+    intel_close(I_T_ENERGY_END);
+    char num[16];
+    snprintf(num, sizeof num, "%d", fdb->energy_credits);
+    strcat(s, num);
+    if (seen) {
+        intel_put(rw, xcol, rw->y);
+        rw->y += rw->line_h;
+    }
+
+    // What B is researching: built unless the game's rules say 0x200 and the debug state is off; written when seen.
+    if ((*(uint8_t *)game_at(INTEL_FLAGS) & 0x80) || !(*(uint32_t *)game_at(INTEL_RULES) & 0x200)) {
+        game_str_buffer[0] = 0;
+        intel_cat(I_T_RESEARCH);
+        intel_label(I_L_RESEARCH);
+        intel_cat(I_T_COLON);
+        intel_cat(I_T_RESEARCH_END);
+        say_tech(s, fdb->tech_research_id, 0);
+        if (seen) {
+            intel_put(rw, xcol, rw->y);
+            rw->y += rw->line_h;
+        }
+    }
+
+    // The Planetary Council votes (not for a faction whose rules say 0x80); the line is written without moving y.
+    if (!(db->rule_flags & 0x80)) {
+        intel_open(I_T_VOTES, I_L_VOTES);
+        (*game_char_upper)(s);
+        intel_close(I_T_VOTES_END);
+        snprintf(num, sizeof num, "%d", council_votes(fb));
+        strcat(s, num);
+        intel_put(rw, xcol, rw->y);
+    }
+    rw->y += rw->line_h + 0x14;
+
+    // The social models, B's pending ones, one a line at the left, from the same y.
+    {
+        const int32_t *names = (const int32_t *)game_at(INTEL_SOCIAL_NAMES);
+        for (int k = 0; k < 4; k++) {
+            game_str_buffer[0] = 0;
+            intel_cat(I_T_MODEL);
+            intel_sid(names[53 * k]);
+            intel_close(I_T_MODEL_END);
+            intel_sid(names[53 * k + 5 + fdb->se_models_pending[k]]);
+            (*game_char_upper)(s);
+            intel_put(rw, rw->x + 0x14, rw->y + k * rw->line_h);
+        }
+    }
+
+    // The other factions B has a commlink with.
+    for (int j = 1; j < 8; j++) {
+        if (j == fb) continue;
+        if (!(fdb->diplo_status[j] & 8)) continue;
+        if (!(*(uint8_t *)game_at(INTEL_ALIVE) & (1 << j))) continue;
+        if (!seen && j != a && !(game_factions[a].diplo_status[j] & 1)) continue;
+        uint32_t t = fdb->diplo_status[j];
+        s[0] = 0;
+        int last;
+        if (t & 0x10) {
+            intel_label(I_L_VENDETTA);
+            intel_cat(T_SPACE);
+            last = I_L_ON;
+        } else if (t & 1) {
+            strcat(s, game_get_pact(fb));
+            intel_cat(T_SPACE);
+            last = I_L_OF;
+        } else if (t & 2) {
+            intel_label(I_L_TREATY);
+            intel_cat(T_SPACE);
+            last = I_L_WITH;
+        } else {
+            if (t & 0x10000) {
+                intel_label(I_L_INFORMAL);
+                intel_cat(T_SPACE);
+            }
+            intel_label(I_L_TRUCE);
+            intel_cat(T_SPACE);
+            last = I_L_WITH;
+        }
+        intel_label(last);
+        intel_cat(T_SPACE);
+        const struct faction_def *dj = &game_faction_defs[j];
+        intel_grammar(dj->leader_female, 0);
+        strcat(s, dj->leader_title);
+        intel_cat(T_SPACE);
+        intel_grammar(dj->leader_female, 0);
+        strcat(s, dj->leader_name);
+        intel_cat(T_SPACE);
+        intel_label(I_L_OF_THE);
+        intel_cat(T_SPACE);
+        intel_grammar(dj->noun_gender, dj->noun_plural);
+        strcat(s, dj->noun);
+        intel_put(rw, xcol + 0x7d, rw->y);
+        rw->y += rw->line_h;
+    }
+}
+
 // ---- The energy report ----------------------------------------------------------------------------------------
 
 // The game's words, texts and labels the energy report reads, by address. (The names of the globals the original's
@@ -2579,6 +2923,249 @@ static __attribute__((unused)) void UI_THIS reportwin_on_scrolling(struct game_r
     scrolled(rw, pos);
 }
 
+// The energy report's lists picked (the panel's two lists, whose ids say what they hold, notify the window): a facility
+// (an id under 0x400) becomes the hover with the bases' list cleared and the facilities' list showing it; a base (0x400
+// up) becomes the hover as its number with the facilities' list cleared; the ids from 0x5f5e0fe up only pick the last
+// row (0x5f5e0ff) of the window's own list, nothing else. Then the energy report drawn again (reset first) and the
+// window updated.
+static __attribute__((unused)) void UI_THIS reportwin_on_selected(struct game_reportwin *rw, int id, int unused) {
+    (void)unused;
+    struct game_listbox *list_a = game_at(0x890208), *list_b = game_at(0x890d5c);
+    if (id < 0x400) {
+        rw->hover = id;
+        rw->hover_base = 0;
+        listbox_set_selected_pos(list_a, -1, 1);
+        listbox_set_selected_id(list_b, id);
+    } else if (id >= 0x5f5e0fe) {
+        listbox_set_selected_id((struct game_listbox *)rw->list, 0x5f5e0ff);
+        return;
+    } else {
+        rw->hover = id - 0x400;
+        rw->hover_base = 1;
+        listbox_set_selected_id(list_a, id);
+        listbox_set_selected_pos(list_b, -1, 1);
+    }
+    reportwin_reset(rw);
+    reportwin_draw_energy(rw);
+    graphic_win_soft_update_2(&rw->win);
+}
+
+// A double click: on a hot spot of the base operations report whose id is a base's (0x400 up, under 0x800), the base
+// window opens on that base. The spot check writes its answers over the two coordinates (the original's arguments).
+static void UI_THIS reportwin_on_left_double_click(struct game_reportwin *rw, int x, int y) {
+    if (spot_check(&rw->spot, x, y, &y, &x) < 0) return;
+    if (*(int32_t *)game_at(0x885f40) != REPORT_OPS || y < 0x400 || y - 0x400 >= 0x400) return;
+    game_base_win_zoom(game_at(0x6a7628), y - 0x400, 0);
+}
+
+// A group of the window's buttons clicked: the second timer stopped (the orbit view's dots), then for group 4 (the base
+// operations report's modes) the mode kept (0x8a4178, the third argument), and the window drawn again; for group 6 (the
+// orbital report's views) the panel is also drawn again, ReportIf's reset and its panel of the shown report, through
+// their addresses (which the hooks take to reportif.c), and the main interface's window updated, as for any report
+// number up to the score's (none for the "nothing" report, but the update).
+static void UI_THIS reportwin_on_group_clicked(struct game_reportwin *rw, int group, int unused, int id) {
+    (void)unused;
+    time_stop(&rw->timer_b[0]);
+    if (group == 4) *(int32_t *)game_at(0x8a4178) = id;
+    redraw(rw);
+    if (group != 6) return;
+    void *ri = game_at(0x885f38);
+    ((void(UI_THIS *)(void *))game_at(0x4a3d20))(ri);
+    unsigned report = *(uint32_t *)game_at(0x885f40);
+    if (report <= REPORT_SCORE && report != REPORT_NONE) game_reportif_draw[report](ri);
+    graphic_win_soft_update_2(game_at(0x7ae820));
+}
+
+// The mouse over one of the labs report's tech buttons, or leaving it (on): only in the labs report, for the buttons from
+// id 0x378 (the selected tech's and the trees': button k is tab[k]). The button's place (its window's rectangle, at 0x3c
+// of the button) is copied to frame_copy and made 3 larger on each side; the box around the selected tech's text (the
+// tree's numbers at 0xa24: its height, and the rectangle at 0xa28) and then frame_copy are framed with the lit frame
+// (0x78d5f0) when the mouse is over, the plain one (0x78d5a0) when it left, and the line between them drawn again by
+// labs_line, lit or not: from the button to the tech's box for the trees before it (k under 3), from the tech's box to
+// the button after. The window is the Datalinks' (0x703ea0) when the main interface is in its mode 8, else this one; its
+// update follows. Quirks kept: labs_line is given the button's top for the before-trees' arrow height and the other
+// layout numbers as the original passes them, the box's insides (3 smaller) are worked out and never used.
+static void UI_THIS reportwin_on_button_passover(struct game_reportwin *rw, int id, int on) {
+    void *w = rw;
+    if (((int32_t *)game_at(0x7ae778))[*(int32_t *)game_at(0x7d392c)] == 8) w = game_at(0x703ea0);
+    if (*(int32_t *)game_at(0x885f40) != REPORT_LABS || id < 0x378) return;
+    int k = id - 0x378;
+    struct ui_rect *fc = &rw->frame_copy;
+    *fc = *(const struct ui_rect *)((const uint8_t *)&rw->tab[k] + 0x13c);  // the button's rectangle (its Win's, at 0x13c)
+    const int32_t *n = LABS_N(rw);
+    int a1, a2, a3, a4;
+    if (k < 3) {
+        a1 = n[1], a2 = n[3], a3 = fc->left, a4 = fc->top;
+    } else {
+        a1 = fc->left, a2 = fc->top, a3 = n[1], a4 = n[3];
+    }
+    fc->left -= 3, fc->top -= 3, fc->right += 3, fc->bottom += 3;
+    int t = (rw->fa24[4] + rw->fa24[2] - rw->fa24[0]) / 2 - 3;
+    struct ui_rect box = {rw->fa24[1] - 3, t - 6, LABS_TEXT_W(rw) + rw->fa24[1] + 3, rw->fa24[0] + t + 9};
+    struct game_buffer *buf = (struct game_buffer *)((uint8_t *)w + 0x444);
+    void *frame = game_at(on ? 0x78d5f0 : 0x78d5a0);
+    buffer_box_sprite(buf, (const int32_t *)&box, frame);
+    buffer_box_sprite(buf, (const int32_t *)fc, frame);
+    labs_line(rw, a1, a2, a3, a4, rw->cell_w, rw->cell_h, on ? 1 : 0);
+    graphic_win_soft_update_2(w);
+}
+
+// The window's buttons clicked. Below id 0x378 (the window's own buttons), and only when the main interface is not in the
+// Datalinks' mode (8): Close (9) lets the modal loop go (ReportWin's, by its global address) and gives the main interface
+// its mode back; Datalinks (1) opens the Datalinks on the page of what the report shows: the intelligence report the
+// faction's (page 0xf, the word at 0x8a4164), labs the selected tech (page 0xe; the tech 0x3e when none), energy page 0 at
+// 0x2b, base operations page 0xa at 0x1d, the secret projects the hovered one (page 0xb: a facility's or project's number
+// plus 0x46, 0x47 when nothing is hovered; for a base's id, 0x400 up, minus its production's queue word), orbital the
+// Sky Hydroponics Lab's technology (page 0xe), military page 3 at 7, the score page 1 at 4. From 0x378 up, in the labs
+// report the tech buttons: the first two pick the selected tech's prerequisites, the next four the first to fourth tech
+// that has the selected one as a prerequisite (counting both prerequisites of each tech in order), the panel's list
+// shows the selected tech, and the window is drawn again, or in the Datalinks' mode the Datalinks' tech page opened on it
+// (0x42bcc0). In the orbital report the attack button (0xd3e): with a faction picked in the panel (1 to 7) and a kind
+// (0x41 to 0x45) the attack is made (0x4a0260: the player's faction, the target, the kind), else the button hidden.
+static void UI_THIS reportwin_on_button_clicked(struct game_reportwin *rw, int id) {
+    int datalinks = ((int32_t *)game_at(0x7ae778))[*(int32_t *)game_at(0x7d392c)] == 8;
+    void *dl = game_at(0x703ea0);
+    int report = *(int32_t *)game_at(0x885f40);
+    if (id < 0x378) {
+        if (datalinks) return;
+        if (id == 9) {
+            win_release_modal(game_at(0x876478));
+            game_release_iface_mode(game_at(0x885f38));
+            return;
+        }
+        if (id != 1 || (unsigned)report > REPORT_SCORE) return;
+        switch (report) {
+        case REPORT_INTEL: game_datalink_exec(dl, 0xf, *(int32_t *)game_at(0x8a4164)); break;
+        case REPORT_LABS: {
+            int t = LABS_SELECTED(rw);
+            game_datalink_exec(dl, 0xe, t + 1 == 0 ? 0x3e : t);
+            break;
+        }
+        case REPORT_ENERGY: game_datalink_exec(dl, 0, 0x2b); break;
+        case REPORT_OPS: game_datalink_exec(dl, 0xa, 0x1d); break;
+        case REPORT_PROJECTS: {
+            int h = rw->hover;
+            int page_id;
+            if (h >= 0x400) page_id = -*(int32_t *)game_at(0x97d090 + 0x134 * (h - 0x400));
+            else page_id = h + 0x46 >= 0x46 ? h + 0x46 : 0x47;
+            game_datalink_exec(dl, 0xb, page_id);
+            break;
+        }
+        case REPORT_SAT: game_datalink_exec(dl, 0xe, *(int32_t *)game_at(0x9a57ac)); break;
+        case REPORT_SECURITY: game_datalink_exec(dl, 3, 7); break;
+        case REPORT_SCORE: game_datalink_exec(dl, 1, 4); break;
+        default: break;
+        }
+        return;
+    }
+    if (report == REPORT_LABS) {
+        const int32_t *preq = game_at(0x94f37c);  // the techs' two prerequisites, 0x2c bytes (11 words) apart
+        int k = id - 0x378;
+        int sel = LABS_SELECTED(rw);
+        if (k == 1) {
+            LABS_SELECTED(rw) = preq[sel * 11];
+        } else if (k == 2) {
+            LABS_SELECTED(rw) = preq[sel * 11 + 1];
+        } else if (k >= 3 && k <= 6) {
+            int count = 0;
+            for (int i = 0; i < 0xb2; i++) {
+                if (preq[(i >> 1) * 11 + (i & 1)] != sel) continue;
+                if (++count == k - 2) LABS_SELECTED(rw) = i >> 1;
+            }
+        }
+        listbox_set_selected_id(game_at(0x890208), LABS_SELECTED(rw));
+        if (!datalinks) redraw(rw);
+        else ((void(UI_THIS *)(void *, int, int))game_at(0x42bcc0))(dl, LABS_SELECTED(rw), 0);
+        return;
+    }
+    if (report != REPORT_SAT || id != 0xd3e) return;
+    int target = *(int32_t *)game_at(0x8996a0), kind = *(int32_t *)game_at(0x89e648) - 0x41;
+    if (target > 0 && target < 8 && kind >= 0 && kind < 5) {
+        ((void (*)(int, int, int))game_at(0x4a0260))(*(int32_t *)game_at(0x939284), target, kind);
+        return;
+    }
+    UI_VCALL(void(UI_THIS *)(void *), (uint8_t *)rw + 0xb5ac, 0x8);
+}
+
+// A report chosen by key: set as ReportIf's report number (0x885f40), then, when the main interface is in the reports'
+// mode (5), ReportIf's report switch makes it show (with the faction at 0x8a4160); otherwise the window is made modal
+// over the main interface (slot 0xe4, with the callback 0x5398e0).
+static void key_report(struct game_reportwin *rw, int report) {
+    *(int32_t *)game_at(0x885f40) = report;
+    if (((int32_t *)game_at(0x7ae778))[*(int32_t *)game_at(0x7d392c)] == 5)
+        game_reportif_report(game_at(0x885f38), report, *(int32_t *)game_at(0x8a4160), 0);
+    else
+        UI_VCALL(void(UI_THIS *)(void *, int, int, int), game_at(0x876478), VT_SET_MODAL, 0, (int)game_va(0x5398e0),
+                 (int)game_va(0x7ae820));
+    (void)rw;
+}
+
+// The window closed by key: its modal loop let go and the main interface's mode given back.
+static void key_close(void) {
+    win_release_modal(game_at(0x876478));
+    game_release_iface_mode(game_at(0x885f38));
+}
+
+// The keys (the second argument; answers 1 always): Return, Escape and every digit or letter (0x30 to 0x5a) close the
+// window; F1 is the Datalinks button (slot 0xb0 with id 1); F2 to F8 open the labs, energy, base operations, secret
+// projects, orbital, military and score reports, or close the window when that report is already up; Left and Right go
+// to the report before and after (the seven of F2 to F8, in a ring); Page Up and Page Down, Home and End, Up and Down move
+// the scroll bar's position (when it is shown) by a page, to its ends, or by one, kept in its range (the low end when
+// the range is empty), then the scroll bar is set and the window drawn again (even when the position did not change).
+static int UI_THIS reportwin_on_key_click(struct game_reportwin *rw, int unused, int key) {
+    (void)unused;
+    int report = *(int32_t *)game_at(0x885f40);
+    if (key == 0xd) {
+        key_close();
+        return 1;
+    }
+    if (key == 0x70) {
+        UI_VCALL(void(UI_THIS *)(void *, int), rw, 0xb0, 1);
+        return 1;
+    }
+    if (key >= 0x71 && key <= 0x77) {
+        if (report == key - 0x6f) key_close();
+        else key_report(rw, key - 0x6f);
+        return 1;
+    }
+    if (key < 0x21 || key > 0x28) {
+        if ((key > 0x2f && key < 0x5b) || key == 0x1b) key_close();
+        return 1;
+    }
+    int pos;
+    switch (key) {
+    case 0x25:  // Left
+        key_report(rw, (report + 4) % 7 + 2);
+        return 1;
+    case 0x27:  // Right
+        key_report(rw, (report + 6) % 7 + 2);
+        return 1;
+    case 0x23:  // End
+        if (!rw->scroll_shown) return 1;
+        pos = rw->scroll_hi;
+        break;
+    case 0x24:  // Home
+        if (!rw->scroll_shown) return 1;
+        pos = rw->scroll_lo;
+        break;
+    default:
+        if (!rw->scroll_shown) return 1;
+        pos = key == 0x21 ? rw->scroll_pos - rw->scroll_page
+            : key == 0x22 ? rw->scroll_page + rw->scroll_pos
+            : key == 0x26 ? rw->scroll_pos - 1
+                          : rw->scroll_pos + 1;
+        if (pos < rw->scroll_lo || rw->scroll_hi < rw->scroll_lo) pos = rw->scroll_lo;
+        else if (pos > rw->scroll_hi) pos = rw->scroll_hi;
+        break;
+    }
+    rw->scroll_pos = pos;
+    if (rw->scroll_shown) {
+        scroll_set_pos((struct game_scroll *)rw->scroll, rw->scroll_pos);
+        redraw(rw);
+    }
+    return 1;
+}
+
 // The mouse's moves and leaving do nothing.
 static void UI_THIS reportwin_on_mouse_move(struct game_reportwin *rw, int x, int y) { (void)rw, (void)x, (void)y; }
 static void UI_THIS reportwin_on_mouse_leave(struct game_reportwin *rw, int x, int y) { (void)rw, (void)x, (void)y; }
@@ -2597,6 +3184,10 @@ static const struct hook reportwin_hooks[] = {
     UI_HOOK(0x496960, reportwin_init, 0x56, 0x8b, 0xf1, 0x57, 0xb9, 0x10, 0x00, 0x00, 0x00),  // push esi; mov esi, ecx; push edi; mov ecx, 0x10
     UI_HOOK(0x496bb0, reportwin_reset, 0x53, 0x56, 0x8b, 0xf1, 0x57, 0xbb, 0x07, 0x00, 0x00, 0x00),  // push ebx; push esi; mov esi, ecx; push edi; mov ebx, 7
     UI_HOOK_CALL(0x496d00, reportwin_on_redraw, 0x56, 0x57, 0x8b, 0xf1, 0xe8, 0xa7, 0xfe, 0xff, 0xff),  // push esi; push edi; mov esi, ecx; call reset
+    UI_HOOK(0x497a60, reportwin_on_left_double_click, PROLOGUE, 0x8d, 0x45, 0x08),  // lea eax, [ebp+8]
+    UI_HOOK(0x498280, reportwin_on_key_click, PROLOGUE, 0x8b, 0x45, 0x0c),  // mov eax, [ebp+0xc]
+    UI_HOOK(0x4986d0, reportwin_on_button_clicked, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
+    UI_HOOK(0x4989f0, reportwin_on_group_clicked, PROLOGUE, 0x56, 0x8b, 0xf1, 0x57),  // push esi; mov esi, ecx; push edi
     UI_HOOK(0x4980f0, reportwin_on_mouse_move, RET8),
     UI_HOOK(0x498100, reportwin_on_mouse_leave, RET8),
     UI_HOOK(0x498110, reportwin_set_scroll, PROLOGUE, 0x8b, 0x45, 0x08),
@@ -2608,12 +3199,16 @@ static const struct hook reportwin_hooks[] = {
     UI_HOOK(0x498b30, reportwin_draw_labs, PROLOGUE, 0x81, 0xec, 0x18, 0x02, 0x00, 0x00),  // sub esp, 0x218
     UI_HOOK(0x49b450, labs_line, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
     UI_HOOK(0x49bcd0, reportwin_draw_energy, PROLOGUE, 0x81, 0xec, 0x10, 0x01, 0x00, 0x00),  // sub esp, 0x110
+    UI_HOOK(0x49b220, reportwin_on_button_passover, PROLOGUE, 0x83, 0xec, 0x20),  // sub esp, 0x20
+    // Off: no scene selects a line of the energy report's lists, so its plant (the hover one more) changed no snap.
+    // UI_HOOK(0x49d490, reportwin_on_selected, PROLOGUE, 0x56, 0x57, 0x8b, 0x7d, 0x08),  // push esi; push edi; mov edi, [ebp+8]
     UI_HOOK(0x49d540, reportwin_draw_ops, SEH_PROLOGUE, 0x68, 0x3d, 0x94, 0x65, 0x00),
     UI_HOOK(0x49eb10, reportwin_draw_projects, PROLOGUE, 0x83, 0xec, 0x40),  // sub esp, 0x40
     UI_HOOK(0x49f350, reportwin_draw_sat, PROLOGUE, 0x81, 0xec, 0x64, 0x01, 0x00, 0x00),  // sub esp, 0x164
     UI_HOOK(0x49fe40, reportwin_sat_anim, 0x56, 0x8b, 0xf1, 0x57, 0x6a, 0x41),  // push esi; mov esi, ecx; push edi; push 0x41
     UI_HOOK(0x4a08e0, reportwin_draw_security, PROLOGUE, 0x81, 0xec, 0x38, 0x01, 0x00, 0x00),  // sub esp, 0x138
     UI_HOOK(0x4a1140, reportwin_draw_score, PROLOGUE, 0x81, 0xec, 0x80, 0x01, 0x00, 0x00),  // sub esp, 0x180
+    UI_HOOK(0x4a2210, reportwin_draw_intel, PROLOGUE, 0x81, 0xec, 0x9c, 0x00, 0x00, 0x00),  // sub esp, 0x9c
     UI_HOOK(0x4ad6b0, reportwin_ctor, SEH_PROLOGUE, 0x68, 0x0f, 0x94, 0x65, 0x00),
     // UI_HOOK_CALL(0x4ad840, reportwin_scalar_dtor, PROLOGUE, 0x56, 0x8b, 0xf1, 0xe8, 0x65, 0xfb, 0xff, 0xff),
     // UI_HOOK(0x4ad870, reportwin_operator_delete, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00),  // sub ecx, 0x444 (then a jump to the scalar destructor)
@@ -2630,5 +3225,10 @@ static const struct hook reportwin_hooks[] = {
 // with an X added: from "facility"), draw_labs (the tech's icon 2 px right: reportwin_labs.scene from "labs", and in the
 // Datalinks' page, "datalinks"), labs_line (the arrow 2 px lower: from "dep"), draw_sat (a kind's colour one more:
 // reportwin_sat.scene at "table"; the orbits' radius 2 less, which goes through the x87 set-up of the dots: the dots'
-// state and pixels from "orbit") and sat_anim (its loop counter left one more: the state from "orbit").
+// state and pixels from "orbit") and sat_anim (its loop counter left one more: the state from "orbit"), draw_intel (the
+// portrait 2 px right: reportwin_intel.scene from "intel"), on_left_double_click (the base's window not opened:
+// reportwin_ops.scene at "zoom"), on_group_clicked (the redraw left out: from "citizens"), on_button_clicked (a
+// dependent tech counted one more: reportwin_labs.scene from "dep"), on_button_passover (the frame's look flipped: from
+// "dep") and on_key_click (Right one report further: reportwin_keys.scene at "energy" and "ops"; a plant in Down changed
+// nothing, as the base operations report of the scene's 14 bases shows no scroll bar).
 struct hook_module reportwin_module = {"reportwin", reportwin_hooks, UI_HOOK_COUNT(reportwin_hooks), NULL, NULL, -1};

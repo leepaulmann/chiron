@@ -7,7 +7,8 @@
 # rows highlighted) with its governor on; building a facility and then a secret project (the base's first queue word
 # poked; the map's label of the base prints garbage for these in the original's runs too, so it is masked); the citizens
 # (the player's faction made one of the progenitors, whose faces are not chosen at random); the garrison; production
-# again; the panel's best bases list and back to the governor's buttons; another tab (the panel closed by close_ops); and
+# again; the panel's best bases list and back to the governor's buttons; a double click on a base's row (the base window
+# opens) and Escape; another tab (the panel closed by close_ops); and
 # Close. The working numbers, the box sizes, the scroll words and ReportIf's working numbers and box are part of the
 # state compared.
 mask 505 333 552 356      # the line under Alpha Prime's name on the map (garbage for the poked production)
@@ -67,8 +68,12 @@ mask 505 333 552 356      # the line under Alpha Prime's name on the map (garbag
 115 snap best
 117 click 67 585          # the governor's buttons
 121 snap governor
-123 click 318 731         # the energy tab: the panel closed
-127 snap energy
-129 click 636 520         # Close
-133 snap closed
-136 close
+123 dblclick 300 75       # a base's row: the base window opens on it
+128 snap zoom
+130 key Escape
+134 snap unzoomed
+135 click 318 731         # the energy tab: the panel closed
+139 snap energy
+141 click 636 520         # Close
+145 snap closed
+148 close
