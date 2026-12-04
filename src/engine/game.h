@@ -1749,6 +1749,8 @@ extern void (*game_say_morale)(char *buf, int veh, int unk);
 extern void (*game_say_orders)(char *buf, int veh);
 // The orders line BaseWin's unit under the mouse (draw_flash) shows, into game_battle_text (0x4b4970).
 extern void (*game_say_orders_2)(int veh);
+extern int (*game_x_pop_ask_number)(char *label, int value, int unk);  // a number asked of the player (in game_parse_nums[0]); nonzero when cancelled
+extern void (*game_synch_energy)(int faction);  // tells the other players of a faction's credits (network games)
 extern void (*game_draw_my_dest)(int veh);
 extern void(__attribute__((thiscall)) * game_battle_report)(void *win, int veh_att, int veh_def, int off, int def, int combat);
 extern void(__attribute__((thiscall)) * game_release_iface_mode)(void *win);

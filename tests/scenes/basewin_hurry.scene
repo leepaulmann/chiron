@@ -1,0 +1,39 @@
+# The base screen's HURRY button (hurry): the colony pod founds the first base (base 0, at 0x97d040) and its screen opens; HURRY
+# with the few credits of the first turn (the price more than the faction has), then with credits enough for the whole price
+# (paid in full: the production done), then, with the base's minerals back at none, for a part of it (the number asked for).
+mask 130 625 310 715     # the leader's portrait (and the first citizen's face)
+mask 318 98 708 295      # the map of the base screen, whose terrain can come out in two looks
+25 load
+48 click 362 734         # the note's Close
+55 key b                 # found a base where the colony pod stands
+64 key Return            # its base screen
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+68 click 188 745         # HURRY
+74 snap poor
+76 click 510 448         # OK (Never mind)
+80 snap poor-closed
+82 poke 0x96eccc 900     # credits for factions 1 to 7
+82.5 poke 0x970d98 900
+83 poke 0x972e64 900
+83.5 poke 0x974f30 900
+84 poke 0x976ffc 900
+84.5 poke 0x9790c8 900
+85 poke 0x97b194 900
+86 click 188 745         # HURRY
+92 snap rich
+94 click 510 406         # the second choice: the whole price
+95 click 510 459         # OK
+100 snap paid
+102 poke 0x97d080 0      # the base's minerals back at none
+103 click 188 745         # HURRY
+109 snap again
+111 click 510 428        # the third choice: a part of the price
+112 click 510 459        # OK
+118 snap partial
+120 key Return           # the number as offered
+126 snap partial-paid
+128 poke 0x7ad34c 1      # the info panel's clock held still
+129 key Escape
+135 snap closed
+137 close

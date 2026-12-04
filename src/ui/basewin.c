@@ -72,8 +72,11 @@
 // Then draw_flash (0x40d250 .. 0x40e360, the unit under the mouse, drawn over the production panel; its lines a pixel to the
 // right, in tests/scenes/basewin_flash.scene, which hovers the garrison's unit, then gives it damage); reached by no scene: its
 // lines for another faction's unit, a flier's range, cargo and a terraforming's turns.
+// Round 5: hurry (0x418df0 .. 0x419a90; the price one more in the popup, the credits paid one more, in
+// tests/scenes/basewin_hurry.scene: the price more than the faction has, then paid in full, then in part).
 // Still the original's: draw_farm (pfncDrawCityMap: its map is masked in the scenes, its terrain comes out in two looks),
-// draw_support (0x408eb0, the map view's) and the rest of the production queue (production, hurry, ...).
+// draw_support (0x408eb0, the map view's) and production (0x417040 .. 0x418dc0, 7.5 KB with its jump table: the CHANGE button's
+// picker, the retooling penalties and their popups, not written yet).
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): CHIRON_SKIP=basewin gives the functions
 // rebuilt so far back. The object keeps the original's layout (basewin.h), the toolkit is called directly, and what is not
@@ -307,6 +310,7 @@ enum {
 enum { MODE_BASE = 3, PREF_BASE_MUSIC = 0x400, STATE_EDITOR = 0x40, RULE_ALIEN = 0x80 };
 
 static int32_t word(uint32_t addr) { return *(int32_t *)game_at(addr); }
+static char *text(uint32_t addr) { return (char *)game_at(addr); }
 static struct game_basewin *from_iface(void *iface) {
     return (struct game_basewin *)((uint8_t *)iface - offsetof(struct game_basewin, iface_vtable));
 }
@@ -1930,6 +1934,162 @@ static void UI_THIS basewin_delete_queue(struct game_basewin *bw, int k) {
     basewin_draw_queue(bw, 1);
 }
 
+// ---- Hurry --------------------------------------------------------------------
+
+// The popup the original keeps on its stack, taken down as it inlines it (see engine/production.c).
+enum { POP_SIZE = 0x5394, POP_DIALOGS = 0x21d0, POP_FLAGS = 0x2f68 };
+static void pop_end(uint8_t *pop) {
+    *(uint32_t *)pop = game_va(0x6695c8);
+    *(uint32_t *)(pop + 0x444) = game_va(0x6695c0);
+    game_popup_close(pop);
+    *(uint32_t *)(pop + 0x3230) = game_va(0x669d58);
+    *(uint32_t *)(pop + 0x3674) = game_va(0x669d50);
+    game_scroll_close(pop + 0x3230);
+    game_flat_button_dtor(pop + 0x4828);
+    game_flat_button_dtor(pop + 0x3cdc);
+    game_graphic_win_dtor(pop + 0x3230);
+    game_base_pop_dtor(pop);
+}
+
+// The base's numbers worked out again; in a network game, when that changed the squares it works, the base is locked and let go
+// at once (which tells the other players).
+static void recompute(struct game_basewin *bw) {
+    int id = bw->base_id;
+    uint32_t worked = game_bases[id].worked_tiles;
+    set_base(id);
+    base_compute(0);
+    if (*game_net_multiplayer && !*game_control_turn && worked != game_bases[id].worked_tiles &&
+        !game_net_lock_base(game_net_daemon, *game_current_base_id, 0, -1, -1))
+        game_net_unlock_base(game_net_daemon, *game_current_base_id);
+}
+
+enum {
+    STR_HURRY = 0x682bf0, STR_HURRY_PROTO = 0x682bf8, STR_HURRY_ITEMS = 0x682c04, STR_HURRIED = 0x682c14,
+    STR_HURRY_PARTIAL = 0x682c20, STR_HURRY_LOG = 0x682c30, PROJECT_FIRST = 0x46, FAC_HURRY_PROTO = 0x41,
+    BASE_STATE_PRODUCTION_NEW = 0x2, BASE_STATE_HURRIED = 0x40000000, STATE_SCENARIO_EDIT = 0x800, STATE_ANY_BASE = 0x80,
+    RETOOL_EXEMPTION = 0x949830, VOICE_OF_PLANET = 0x9a6590, POP_EXEC_CALLBACK = 0x539920, SOUND_HURRY = 0xf,
+};
+
+static void finish(uint8_t *pop, int locked) {
+    if (locked) game_net_unlock_base(game_net_daemon, *game_current_base_id);
+    pop_end(pop);
+}
+
+// The HURRY button: the price of finishing what the base builds, asked of the player (or the part of it they choose to pay).
+static void UI_THIS basewin_hurry(struct game_basewin *bw) {
+    uint8_t pop[POP_SIZE];
+    game_popup_ctor(pop);
+    recompute(bw);
+    struct base *b = &game_bases[bw->base_id];
+    if (b->faction != *game_current_faction && !(*game_state & STATE_ANY_BASE)) {
+        pop_end(pop);
+        return;
+    }
+    b = *game_current_base;
+    int item = b->queue[0], faction = b->faction;
+    int rows = item >= 0 ? game_veh_cost(item, *game_current_base_id, 0) : game_facilities[-item].cost;
+    int cost = cost_factor(b->faction, 1, -1) * rows;
+    int minerals = b->minerals, left = cost - minerals;
+    int price = item >= 0 ? left * left / 20 + 2 * left : 2 * left;
+    if (-item >= PROJECT_FIRST) {
+        minerals = b->minerals;
+        price *= 2;
+        if (minerals < cost_factor(b->faction, 1, -1) * 4) price *= 2;
+    }
+    if (minerals < word(RETOOL_EXEMPTION)) price *= 2;
+    if (word(VOICE_OF_PLANET) >= 0) price *= 2;
+    int rate = game_faction_defs[faction].rule_hurry;
+    if (rate != 100) price = rate * price / 100;
+    if (price <= 0) {
+        pop_end(pop);
+        return;
+    }
+    b = *game_current_base;
+    game_parse_says(0, b->name, -1, -1);
+    char *name = b->queue[0] >= 0 ? game_protos[item].name : game_strings_get(game_strings, game_facilities[-item].name);
+    game_parse_says(1, name, -1, -1);
+    game_parse_num(0, price);
+    struct faction_data *f = &game_factions[faction];
+    game_parse_num(1, f->energy_credits - f->hurry_cost_total);
+    game_popup_start(pop, game_pop_file, text(STR_HURRY), -1, 0, 0, 0);
+    int locked = 0;
+    b = *game_current_base;
+    if ((b->state & BASE_STATE_PRODUCTION_NEW) && (b->queue[0] >= 0 || b->queue[0] <= -FAC_HURRY_PROTO)) {
+        game_popup_start(pop, game_pop_file, text(STR_HURRY_PROTO), -1, 0, 0x80, 0);
+        *(int32_t *)(pop + POP_FLAGS) = 0x1c;
+    } else if (f->energy_credits - f->hurry_cost_total >= 0) {
+        if (game_x_text_open(*game_script_file, text(STR_HURRY_ITEMS))) {
+            pop_end(pop);
+            return;
+        }
+        for (int i = 0; i < 3; i++) {
+            game_text_get();
+            *game_str_buffer = 0;
+            game_parse_string(*game_text_line, game_str_buffer);
+            if (i == 0) game_dialogs_item(pop + POP_DIALOGS, game_str_buffer, 0);
+            else if (i == 2) game_dialogs_item(pop + POP_DIALOGS, game_str_buffer, 2);
+            else if (f->energy_credits - f->hurry_cost_total >= price) {
+                game_dialogs_item(pop + POP_DIALOGS, game_str_buffer, 1);
+                *(int32_t *)(pop + POP_FLAGS) = 0x20;
+            } else {
+                *(int32_t *)(pop + POP_FLAGS) = 9;
+            }
+        }
+        if (game_net_lock_base(game_net_daemon, *game_current_base_id, 0, -1, -1)) {
+            pop_end(pop);
+            return;
+        }
+        locked = 1;
+    }
+    int r = game_base_pop_exec_3(pop, 0, *game_control_turn ? 0 : (int)game_va(POP_EXEC_CALLBACK));
+    game_fx_play(game_fx, SOUND_HURRY);
+    recompute(bw);
+    if (r < 1 || (*game_state & STATE_SCENARIO_EDIT)) {
+        finish(pop, locked);
+        return;
+    }
+    b = *game_current_base;
+    if (b->state & BASE_STATE_HURRIED) {
+        game_x_pop(text(STR_HURRIED), 0);
+        finish(pop, locked);
+        return;
+    }
+    if (r > 1) {
+        int avail = f->energy_credits - f->hurry_cost_total;
+        game_parse_num(0, price < avail ? price : avail);
+        avail = f->energy_credits - f->hurry_cost_total;
+        if (game_x_pop_ask_number(text(STR_HURRY_PARTIAL), price < avail ? price : avail, 0)) {
+            finish(pop, locked);
+            return;
+        }
+        avail = f->energy_credits - f->hurry_cost_total;
+        int v = game_parse_nums[0];
+        int pay = v < 0 || avail < 0 ? 0 : v > avail ? avail : v;
+        b = *game_current_base;
+        cost = (cost - b->minerals) * pay / price + b->minerals;
+        price = pay;
+        b->state |= BASE_STATE_HURRIED;
+    }
+    if (*game_net_multiplayer && *game_control_turn) {
+        f->hurry_cost_total += price;
+    } else {
+        f->energy_credits -= price;
+        *game_turn_start_credits -= price;
+        if (*game_net_multiplayer) game_synch_energy(faction);
+    }
+    bw->words_40b18[8] = cost;
+    b = *game_current_base;
+    b->minerals_2 = cost;
+    b->minerals = cost;
+    b->production_last = b->queue[0];
+    game_log_say(text(STR_HURRY_LOG), *game_current_base_id, 0, 0);
+    game_net_unlock_base(game_net_daemon, *game_current_base_id);
+    vredraw(bw);
+    game_graphic_win_redraw(game_main_interface);
+    *(int32_t *)game_at(0x7ad330) = 0;  // the info panel's redraw (0x458910) is a lone ret
+    pop_end(pop);
+}
+
 enum { STR_FACTION_OPEN = 0x682e9c, STR_FACTION_CLOSE = 0x682e98 };
 
 // The base's name on the main screen's panel (and the frame round button 16 beside it): for another faction's base, followed by the
@@ -2853,6 +3013,7 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x412aa0, basewin_draw_expenses, SEH_PROLOGUE, 0x6c, 0x1b, 0x65, 0x00),
     UI_HOOK(0x40d250, basewin_draw_flash, SEH_PROLOGUE, 0xc3, 0x1a, 0x65, 0x00),
     UI_HOOK(0x416de0, basewin_add_queue, PROLOGUE, 0x53, 0x56, 0x8b, 0xf1),  // ...; push ebx; push esi; mov esi, ecx
+    UI_HOOK(0x418df0, basewin_hurry, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // push ebp; mov ebp, esp; mov eax, fs:[0]
     // UI_HOOK(0x416fb0, basewin_delete_queue, PROLOGUE, 0x8b, 0x15, 0x30, 0xea, 0x90, 0x00),  // no caller reaches it (see STATUS)
     UI_HOOK(0x408720, basewin_psych_row, SEH_PROLOGUE, 0x6f, 0x15, 0x65, 0x00),
     UI_HOOK(0x408b20, basewin_draw_psych, SEH_PROLOGUE, 0x81, 0x15, 0x65, 0x00),
