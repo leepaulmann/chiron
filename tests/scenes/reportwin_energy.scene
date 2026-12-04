@@ -1,0 +1,37 @@
+# The energy report (ReportWin's draw_energy and ReportIf's draw_energy, see reportwin.c and reportif.c), from F2 and its
+# second tab. Before it opens, the player's faction (1) is put under sanctions for 3 turns, given a loan to faction 2 (50,
+# paid 5 a turn) and one from faction 3 (40, 4 a turn), and the interest rule with a bonus of 2. Then a facility of the
+# panel's list of upkeep picked (the report lists the bases that have it), the base of the panel's other list picked (the
+# report lists the base's facilities), the interest made a penalty and then none (the report drawn again by the scroll
+# bar's callback), and Close. The working numbers are part of the state compared.
+25 load
+40 state rw_work 0x876e8c 0x24
+40 state rw_hover 0x87be24 0x8
+40 state if_work 0x885f44 0x14
+40 state if_box 0x8a4100 0x10
+40 state if_list_a 0x890208 0x48
+40 state if_list_b 0x890d5c 0x48
+42 click 362 734         # the tutorial note's Close
+44 poke 0x96eb6c 3
+44.5 poke 0x96eb78 50
+45 poke 0x96eb98 5
+45.5 poke 0x972d0c 40
+46 poke 0x972d2c 4
+46.5 poke 0x9474f4 0x4000 or
+47 poke 0x9474d8 2
+50 key F2
+54 click 318 731        # the energy tab
+58 snap energy
+60 click 850 601        # the first facility of the panel's upkeep list
+64 snap facility
+66 click 60 602         # the base of the panel's list of bases
+70 snap base
+72 poke 0x9474d8 -1
+73 open report_scrolling
+76 snap penalty
+78 poke 0x9474d8 0
+79 open report_scrolling
+82 snap none
+84 click 636 520        # Close
+88 snap closed
+91 close

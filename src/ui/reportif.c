@@ -24,8 +24,8 @@
 // fonts from 0x8a40b8 (font[], which the other screens use, 0x8a40bc above all).
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): this file's functions are one hook
-// module, CHIRON_SKIP=reportif gives them back. The panels of the score, secret projects, military and base operations
-// reports are rebuilt here, and close_ops; the other panels and the report switch are still the original's
+// module, CHIRON_SKIP=reportif gives them back. The panels of the score, secret projects, military, base operations and
+// energy reports are rebuilt here, and close_ops; the other panels and the report switch are still the original's
 // (game_reportif_draw, game_reportif_report).
 //
 // Differences from the original that can't be seen: the exception frames of the constructor, destructor and init are not
@@ -676,7 +676,7 @@ static void en_list_show(uint8_t *list) { UI_VCALL(void(UI_THIS *)(void *, int),
 // Quirks kept: the heading's text colour and the list text's are whatever the panel before left; the second list's box is
 // from the first area's heading's bottom (the first box's bottom, the original's box variable) +2 down to the
 // area's bottom, as the military report's is; list ids and counts are read straight from energy_compute's words.
-__attribute__((unused)) static void UI_THIS reportif_draw_energy(struct game_reportif *ri) {
+static void UI_THIS reportif_draw_energy(struct game_reportif *ri) {
     struct game_buffer *b = game_at(MAIN_BUF);
     game_energy_compute(ri->report_a, 0);
     const struct ui_rect *p0 = &ri->panel[0];
@@ -1037,7 +1037,7 @@ static const struct hook reportif_hooks[] = {
     UI_HOOK(0x4a6d60, reportif_stub_8, RET8),
     // draw_projects: proved by the second area's frame left out with the no-box line in another colour (the panel from
     // "projects" in reportwin_projects.scene)
-    // PENDING UI_HOOK(0x4a84a0, reportif_draw_energy, PROLOGUE, 0x81, 0xec, 0xfc, 0x00, 0x00, 0x00),  // sub esp, 0xfc
+    UI_HOOK(0x4a84a0, reportif_draw_energy, PROLOGUE, 0x81, 0xec, 0xfc, 0x00, 0x00, 0x00),  // sub esp, 0xfc
     UI_HOOK(0x4a9050, reportif_draw_ops, PROLOGUE, 0x83, 0xec, 0x6c),  // sub esp, 0x6c
     UI_HOOK(0x4a9f90, reportif_close_ops, 0x56, 0x8b, 0xf1, 0x8d, 0x8e, 0xd0, 0xa2, 0x00, 0x00),  // push esi; mov esi, ecx; lea ecx, [esi+0xa2d0]
     UI_HOOK(0x4aa0b0, reportif_draw_projects, SEH_PROLOGUE, 0x68, 0xbf, 0x95, 0x65, 0x00),  // push -1; push handler
@@ -1050,7 +1050,9 @@ static const struct hook reportif_hooks[] = {
 // Proved by plants: the constructor, init, draw_score (the round before), reset (the first area's box left out:
 // reportwin_score.scene from "labs"), the interface's mouse move and right click (a word of the object written:
 // reportwin_tabs.scene at "move-panel" and "rclick-panel"), the interface's empty slots (one function: a word counted up,
-// from "labs"), draw_security (the rule 2 px lower: reportwin_security.scene from "military") and draw_projects (see
+// from "labs"), draw_security (the rule 2 px lower: reportwin_security.scene from "military"), draw_projects (see
 // its entry in the table), draw_ops (the reserves line 2 px lower: reportwin_ops.scene from "ops"; a plant putting the
-// third of the best bases' lines in capitals changed nothing, as the game's labels there are capitals already) and close_ops (ReportWin's three mode buttons left shown: from "energy").
+// third of the best bases' lines in capitals changed nothing, as the game's labels there are capitals already), close_ops
+// (ReportWin's three mode buttons left shown: from "energy") and draw_energy (the heading 2 px lower:
+// reportwin_energy.scene from "energy"; a base's difference one more: from "energy").
 struct hook_module reportif_module = {"reportif", reportif_hooks, UI_HOOK_COUNT(reportif_hooks), NULL, NULL, -1};

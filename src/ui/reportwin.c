@@ -35,9 +35,9 @@
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): this file's functions are one hook
 // module, CHIRON_SKIP=reportwin gives them back. The object keeps the original's layout, the toolkit is called directly,
 // and what is drawn, in what order, and what is written are the original's. Of the reports' drawing functions, the score,
-// secret projects, military and base operations reports are rebuilt here (draw_score, draw_projects, draw_security,
-// draw_ops, each checked by its own scene: reportwin_score_states, reportwin_projects, reportwin_security,
-// reportwin_ops); the others are still the original's
+// secret projects, military, base operations and energy reports are rebuilt here (draw_score, draw_projects,
+// draw_security, draw_ops, draw_energy, each checked by its own scene: reportwin_score_states, reportwin_projects,
+// reportwin_security, reportwin_ops, reportwin_energy); the others are still the original's
 // (game_reportwin_draw), called from the redraw as the original calls them. A function is hooked only once a planted wrong
 // value in it has changed a snap of a scene; see the hook table for what is not.
 //
@@ -942,7 +942,7 @@ static void en_list_close(struct game_reportwin *rw) {
 // does not stop early when the base's faction is not the report's (it checks at every step); the total of a base's
 // facilities (and of the bases, when the hover is a facility) is kept in a local that starts at 0; the box of the right
 // column's heading is moved a pixel up and back as the left one's is.
-__attribute__((unused)) static void UI_THIS reportwin_draw_energy(struct game_reportwin *rw) {
+static void UI_THIS reportwin_draw_energy(struct game_reportwin *rw) {
     struct game_buffer *b = &rw->buf;
     int f = word(SCORE_FACTION);
     const struct ui_rect *fr = &rw->frame;
@@ -1673,7 +1673,7 @@ static const struct hook reportwin_hooks[] = {
     UI_HOOK_CALL(0x4a5f00, reportwin_show, 0xe8, 0x8b, 0x1f, 0x15, 0x00),  // call win_is_visible
     // NOT HOOKED (see above): UI_HOOK_CALL(0x4a5f20, reportwin_hide, 0xe8, 0x6b, 0x1f, 0x15, 0x00),
     // UI_HOOK(0x4ad3b0, reportwin_dtor, SEH_PROLOGUE, 0x68, 0xe4, 0x92, 0x65, 0x00),
-    // PENDING UI_HOOK(0x49bcd0, reportwin_draw_energy, PROLOGUE, 0x81, 0xec, 0x10, 0x01, 0x00, 0x00),  // sub esp, 0x110
+    UI_HOOK(0x49bcd0, reportwin_draw_energy, PROLOGUE, 0x81, 0xec, 0x10, 0x01, 0x00, 0x00),  // sub esp, 0x110
     UI_HOOK(0x49d540, reportwin_draw_ops, SEH_PROLOGUE, 0x68, 0x3d, 0x94, 0x65, 0x00),
     UI_HOOK(0x49eb10, reportwin_draw_projects, PROLOGUE, 0x83, 0xec, 0x40),  // sub esp, 0x40
     UI_HOOK(0x4a08e0, reportwin_draw_security, PROLOGUE, 0x81, 0xec, 0x38, 0x01, 0x00, 0x00),  // sub esp, 0x138
@@ -1690,5 +1690,6 @@ static const struct hook reportwin_hooks[] = {
 // draw_projects (boxes 4 wider: reportwin_projects.scene from "projects") and draw_security (the rows' text 2 px lower:
 // reportwin_security.scene from "military"), draw_ops (the base's name 2 px lower: reportwin_ops.scene from "ops"; the
 // citizens 2 px right: from "citizens"; the garrison 2 px lower: "garrison"; the facility's picture 2 px right:
-// "facility").
+// "facility") and draw_energy (the sanctions' turns one more: reportwin_energy.scene from "energy"; the facility's name
+// with an X added: from "facility").
 struct hook_module reportwin_module = {"reportwin", reportwin_hooks, UI_HOOK_COUNT(reportwin_hooks), NULL, NULL, -1};
