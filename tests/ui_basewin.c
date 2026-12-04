@@ -156,6 +156,38 @@ int main(void) {
     EXPECT(cols, 3);
     EXPECT(rows, 1);
 
+    // The energy allocation's split (draw_energy_alloc, 0x411980): psych, economy, labs.
+    int split[3];
+    basewin_energy_split(0, 5, 4, split);  // 50% economy: (20 + 4) / 10 = 2, the labs the rest
+    EXPECT(split[0], 0);
+    EXPECT(split[1], 2);
+    EXPECT(split[2], 2);
+    basewin_energy_split(3, 5, 7, split);  // psych (21 + 4) / 10 = 2; economy (14 + 4) / 10 = 1
+    EXPECT(split[0], 2);
+    EXPECT(split[1], 1);
+    EXPECT(split[2], 4);
+    basewin_energy_split(7, 7, 10, split);  // the economy's share below 0 (-4 tenths): none
+    EXPECT(split[0], 7);
+    EXPECT(split[1], 0);
+    EXPECT(split[2], 3);
+    basewin_energy_split(5, 5, 20000, split);  // held to 9999
+    EXPECT(split[0], 4999);
+    EXPECT(split[1], 0);
+    EXPECT(split[2], 5000);
+    basewin_energy_split(5, 5, -3, split);
+    EXPECT(split[0] + split[1] + split[2], 0);
+
+    // The expenses' icons (draw_expenses, 0x412aa0): 194 over the largest row, held to 1..5.
+    int fit;
+    EXPECT(basewin_icon_step(6, 194, 1, 5, &fit), 5);
+    EXPECT(fit, 39);
+    EXPECT(basewin_icon_step(50, 194, 1, 5, &fit), 3);  // 3.88
+    EXPECT(fit, 65);
+    EXPECT(basewin_icon_step(0, 194, 1, 5, &fit), 5);   // no row: as large as it goes
+    EXPECT(basewin_icon_step(500, 194, 1, 5, &fit), 1);
+    EXPECT(fit, 195);
+    EXPECT(basewin_icon_step(-2, 194, 1, 5, &fit), 1);
+
     if (failures) printf("%d failures\n", failures);
     else printf("ui_basewin: all passed\n");
     return failures != 0;
