@@ -865,6 +865,13 @@ static int plan_opti_(int dx1, int dy1, int dx2, int dy2, int force) {
 }
 static int plan_opti(int a, int b, int c, int d) { return plan_opti_(a, b, c, d, 0); }
 static int plan_optif(int a, int b, int c, int d) { return plan_opti_(a, b, c, d, 1); }
+// `set_word ADDR VALUE`: a word of the game's memory set to any value (a poke takes no negative number), as the base screen's
+// expenses scene needs for a base's loss of nutrients, minerals or energy.
+static int set_word(int addr, int value, int c, int d) {
+    (void)c, (void)d;
+    *(int32_t *)game_at((uint32_t)addr) = value;
+    return 0;
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
@@ -881,7 +888,9 @@ static const struct {
     {"mw_select_tile", mw_select_tile},
     // PlanWin
     {"plan_line", plan_line}, {"plan_draw", plan_draw}, {"plan_mono", plan_mono}, {"plan_drawn", plan_drawn}, {"plan_view", plan_view},
-    {"plan_opti", plan_opti}, {"plan_optif", plan_optif}};
+    {"plan_opti", plan_opti}, {"plan_optif", plan_optif},
+    // BaseWin's expenses
+    {"set_word", set_word}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {

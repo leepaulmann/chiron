@@ -1747,6 +1747,8 @@ extern void (*game_say_morale_2)(int veh, int unk);  // a unit's morale, into ga
 // zoom, production, hurry and governor calls and the editor's unit call that its menu makes.
 extern void (*game_say_morale)(char *buf, int veh, int unk);
 extern void (*game_say_orders)(char *buf, int veh);
+// The orders line BaseWin's unit under the mouse (draw_flash) shows, into game_battle_text (0x4b4970).
+extern void (*game_say_orders_2)(int veh);
 extern void (*game_draw_my_dest)(int veh);
 extern void(__attribute__((thiscall)) * game_battle_report)(void *win, int veh_att, int veh_def, int off, int def, int combat);
 extern void(__attribute__((thiscall)) * game_release_iface_mode)(void *win);

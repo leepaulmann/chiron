@@ -63,11 +63,16 @@
 // Later, in tests/scenes/basewin_psych.scene (the PSYCH tab): draw_psych (its labels a pixel lower) and psych_row (the faces
 // moved right, out of the mask over their random looks); in tests/scenes/prodpicker_slot_ok.scene: add_queue (prototype 1 queued
 // in the place of the item chosen by a double click). delete_queue is written but stays the original's: nothing in the game
-// calls it directly (no call of 0x416fb0 in the executable), so no scene reaches it. Still the original's: draw_expenses (8 KB,
-// 0x412aa0 .. 0x414b40), draw_energy_alloc (4 KB, called from it), draw_flash (0x40d250 .. 0x40e360, 4 KB: the unit under the
-// mouse over the production panel, from on_iface_mouse_move), draw_farm (pfncDrawCityMap: its map is masked in the scenes, its
-// terrain comes out in two looks), draw_support (0x408eb0, the map view's) and the rest of the production queue (production,
-// hurry, ...).
+// calls it directly (no call of 0x416fb0 in the executable), so no scene reaches it.
+// Round 4: draw_energy_alloc (0x411980 .. 0x412aa0; its heading 4 pixels lower, and a row's energy one more, in
+// tests/scenes/basewin.scene) and draw_expenses (0x412aa0 .. 0x414b40; the numbers a pixel to the right, the empty boxes in
+// another colour, the line below 4 pixels to the right, in tests/scenes/basewin_expenses.scene, which sets the base's numbers to
+// losses, a negative intake, inefficiency and Stockpile Energy, then to large surpluses). Written but reached by no scene:
+// draw_expenses' 800-pixel-wide paths (the allocation in its place while 0x1a1e4 is set, the first label from 0xbf).
+// draw_flash (0x40d250 .. 0x40e360, the unit under the mouse) is written and stays the original's until tests/scenes/basewin_flash.scene
+// has caught a plant in it.
+// Still the original's: draw_farm (pfncDrawCityMap: its map is masked in the scenes, its terrain comes out in two looks),
+// draw_support (0x408eb0, the map view's) and the rest of the production queue (production, hurry, ...).
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): CHIRON_SKIP=basewin gives the functions
 // rebuilt so far back. The object keeps the original's layout (basewin.h), the toolkit is called directly, and what is not
@@ -80,9 +85,11 @@
 // Differences from OpenSMACX/Thinker: they have none of these functions' bodies; the names are Thinker's.
 #include "basewin.h"
 
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../engine/base.h"
@@ -94,6 +101,7 @@
 #include "../engine/font.h"
 #include "../engine/game.h"
 #include "../engine/menu.h"
+#include "../engine/move.h"
 #include "../engine/score.h"
 #include "../engine/scroll.h"
 #include "../engine/sprite.h"
@@ -102,6 +110,7 @@
 #include "../engine/text.h"
 #include "../engine/veh.h"
 #include "../engine/win.h"
+
 
 // ---- Pure helpers ------------------------------------------------------------------------------------------------------------
 
@@ -146,6 +155,30 @@ int basewin_growth_turns(int need, int surplus, int stored, int fallback) {
     if (surplus > 0) return (surplus + need - 1) / surplus + 1;
     if (surplus < 0) return (-surplus + stored - 1) / -surplus + 1;
     return fallback;
+}
+
+// A share of the energy (in tenths, rounded), at most `room` (none when either is negative).
+static int energy_part(int tenths, int energy, int room) {
+    int part = (tenths * energy + 4) / 10;
+    if (part < 0 || room < 0) return 0;
+    return part > room ? room : part;
+}
+
+void basewin_energy_split(int psych, int labs, int energy, int split[3]) {
+    if (energy < 0) energy = 0;
+    else if (energy > 9999) energy = 9999;
+    split[0] = energy_part(psych, energy, energy);
+    split[1] = energy_part(10 - psych - labs, energy, energy - split[0]);
+    split[2] = energy - split[1] - split[0];
+}
+
+int basewin_icon_step(int most, float scale, float lo, float hi, int *fit) {
+    double v = most ? scale / (double)most : HUGE_VAL;
+    if (v < lo) v = lo;
+    if (v > hi) v = hi;
+    int step = (int)v;
+    *fit = 0xc2 / step + 1;
+    return step;
 }
 
 static void shrink(struct ui_rect *r, int d) {
@@ -718,6 +751,7 @@ static void UI_THIS basewin_draw_facilities(struct game_basewin *bw, int flag);
 static void UI_THIS basewin_draw_commerce(struct game_basewin *bw, int flag);
 static void UI_THIS basewin_draw_nutrients(struct game_basewin *bw, int flag);
 static void UI_THIS basewin_draw_garrison(struct game_basewin *bw, int flag);
+static void UI_THIS basewin_draw_expenses(struct game_basewin *bw, int flag);
 
 // While the base screen is the interface's mode: the main window's background put back, the governor's buttons brought up to date,
 // the resource panel's three tab buttons set for the tab shown, every panel drawn, and the window and the main window put on screen.
@@ -728,7 +762,7 @@ static void UI_THIS basewin_on_redraw(struct game_basewin *bw) {
     static const int tabs[] = {BW_TAB_BUTTON_0, BW_TAB_BUTTON_1, BW_TAB_BUTTON_2};
     for (int i = 0; i < 3; i++) button_set(&bw->button[tabs[i]].base, basewin_tab_button_state(tabs[i], bw->res_tab));
     basewin_draw_production(bw, 0);
-    game_basewin_draw_expenses(bw, 0);
+    basewin_draw_expenses(bw, 0);
     basewin_draw_queue(bw, 0);
     basewin_draw_info(bw, 0);
     basewin_draw_misc(bw, 0);
@@ -2043,6 +2077,650 @@ static void UI_THIS basewin_draw_nutrients(struct game_basewin *bw, int flag) {
     font_dtor(&font);
 }
 
+enum {
+    COLORS_ALLOC_HEADING = 0x8c6cb4, COLORS_ALLOC_TEXT = 0x8c6cac,  // two words each
+    COLORS_ALLOC_ECONOMY = 0x8c6d5c, COLORS_ALLOC_LABS = 0x8c6d64, COLORS_ALLOC_PSYCH = 0x8c6d6c,
+    STR_PERCENT = 0x682ea0, STR_STOCKPILE = 0x682b30,
+    STR_ECONOMY_PLUS = 0x682b2c, STR_ECONOMY_EQUALS = 0x682b34, STR_LABS_PLUS = 0x682b38, STR_LABS_EQUALS = 0x682b3c,
+    STR_PSYCH_PLUS = 0x682b40, STR_PSYCH_EQUALS = 0x682b44,
+};
+enum { L_ALLOCATION = 0xa38, L_ECONOMY = 0x5b8, L_LABS = 0xf0, L_PSYCH = 0x4f8, L_BONUS = 0x17c };
+enum {
+    ALLOC_ROW_STEP = 0x15, ALLOC_LABEL_RIGHT = 0x129, ALLOC_BOX_LEFT = 0x12b, ALLOC_BOX_RIGHT = 0x158, ALLOC_PERCENT_RIGHT = 0x150,
+    ALLOC_PART_RIGHT = 0x178, ALLOC_BONUS_W = 0x1a, ALLOC_TOTAL_W = 0x1d, QUEUE_STOCKPILE_ENERGY = -0x45,
+};
+
+static void cat_number(int n) {
+    char number[16];
+    snprintf(number, sizeof number, "%d", n);
+    cat(number);
+}
+
+// One of the energy allocation's rows: its label in a box, its percentage in another, then "part ENERGY + bonus BONUS = total"
+// (the part right-aligned at 0x178, the bonus and the total each right-aligned a little after the words before them, all from the
+// percentage box's left). The economy's bonus is marked when the base builds Stockpile Energy with minerals to spare.
+static void alloc_row(struct game_buffer *buf, struct ui_rect row, uint32_t colors, int label, int tenths, int part, int bonus,
+                      int total, uint32_t plus, uint32_t equals, int stockpile) {
+    struct ui_rect r = row;
+    r.right = ALLOC_LABEL_RIGHT;
+    buffer_box_sprite(buf, &r.left, game_at(FRAME_HEADING));
+    shrink(&r, 3);
+    label_upper(label);
+    buffer_write_cent_l_7(buf, game_str_buffer, &r.left, (int)strlen(game_str_buffer));
+    r = row;
+    r.left = ALLOC_BOX_LEFT, r.right = ALLOC_BOX_RIGHT;
+    buffer_box_sprite(buf, &r.left, game_at(FRAME_HEADING));
+    r.right = ALLOC_PERCENT_RIGHT;
+    game_str_buffer[0] = 0;
+    cat_number(tenths * 10);
+    cat(str_at(STR_PERCENT));
+    buffer_write_right_l_6(buf, game_str_buffer, &r.left, (int)strlen(game_str_buffer));
+    r.right = ALLOC_PART_RIGHT;
+    game_str_buffer[0] = 0;
+    cat_number(part);
+    buffer_write_right_l_6(buf, game_str_buffer, &r.left, (int)strlen(game_str_buffer));
+
+    row.left = r.right;
+    game_str_buffer[0] = 0;
+    cat(str_at(STR_SPACE_2));
+    cat(lab(L_ENERGY));
+    (*game_char_upper)(game_str_buffer);
+    cat(str_at(plus));
+    colors_at(buf, COLORS_ALLOC_TEXT);
+    row.left = buffer_write_l_4(buf, game_str_buffer, &row.left, (int)strlen(game_str_buffer));
+    r.right = row.left + ALLOC_BONUS_W;
+    colors_at(buf, colors);
+    game_str_buffer[0] = 0;
+    cat_number(bonus);
+    if (stockpile) cat(str_at(STR_STOCKPILE));
+    buffer_write_right_l_6(buf, game_str_buffer, &r.left, (int)strlen(game_str_buffer));
+
+    colors_at(buf, COLORS_ALLOC_TEXT);
+    row.left = r.right;
+    game_str_buffer[0] = 0;
+    cat(str_at(STR_SPACE_2));
+    cat(lab(L_BONUS));
+    (*game_char_upper)(game_str_buffer);
+    cat(str_at(STR_SPACE_2));
+    cat(str_at(equals));
+    row.left = buffer_write_l_4(buf, game_str_buffer, &row.left, (int)strlen(game_str_buffer));
+    r.right = row.left + ALLOC_TOTAL_W;
+    colors_at(buf, colors);
+    game_str_buffer[0] = 0;
+    cat_number(total);
+    buffer_write_right_l_6(buf, game_str_buffer, &r.left, (int)strlen(game_str_buffer));
+}
+
+// The energy allocation, in the resource panel's lower part (draw_expenses calls it): the window's frame and the panel's, an inner
+// frame, a heading ("ENERGY ALLOCATION", centred on a wide screen, written from 0xbf on an 800-pixel one), then the economy, labs
+// and psych rows (each row's place kept in words_40cec, psych first) with the base's energy split as its faction's allocation
+// says: psych first, the economy out of what is left, the labs the rest. The inner frame's left is the same number as its bottom
+// (0x15a), as in the original.
+static void UI_THIS basewin_draw_energy_alloc(struct game_basewin *bw, int flag) {
+    struct font font;
+    font_ctor(&font);
+    int faction = (*game_current_base)->faction;
+    int wide = word(SCREEN_W) != 800;
+    struct ui_rect *place = &bw->rects[BW_RECT_ENERGY_ALLOC];
+    struct game_buffer *buf = &bw->buf;
+    struct ui_rect clip_to = *place, saved;
+    memcpy(&saved, buf->clip, sizeof saved);
+    buffer_set_clip(buf, &clip_to.left);
+    font_init(&font, *game_font_face, 0xc, 1);
+    buffer_set_font(buf, &font, NULL, NULL, NULL);
+    struct ui_rect r = {buf->full[0] + 0x17, buf->full[1], buf->full[2] - 0x37, buf->full[3]};
+    buffer_box_sprite(buf, &r.left, game_at(FRAME_WINDOW));
+    buffer_box_sprite(buf, &place->left, game_at(FRAME_PANEL));
+    int shift = wide ? place->bottom - place->top + 3 : 0;
+    r = (struct ui_rect){0x15a, 0x11c + shift, 0x2b8, 0x15a + shift};
+    buffer_box_sprite(buf, &r.left, game_at(FRAME_INNER));
+    struct ui_rect row = {0xa9, 0x107 + shift, 0x2b8, 0x11b + shift};
+    buffer_set_font(buf, &font, NULL, NULL, NULL);
+
+    const struct faction_data *f = &game_factions[faction];
+    int psych = f->alloc_psych, labs = f->alloc_labs, economy = 10 - psych - labs;
+    struct base *base = *game_current_base;
+    int energy = base->surplus[RESOURCE_ENERGY];
+    int split[3];
+    basewin_energy_split(psych, labs, energy, split);
+    int psych_e = split[0], economy_e = split[1], labs_e = split[2];
+
+    struct ui_rect head = row;
+    head.left = wide ? place->left + 3 : 0xbf;
+    buffer_box_sprite(buf, &head.left, game_at(FRAME_HEADING));
+    shrink(&head, 3);
+    colors_at(buf, COLORS_ALLOC_HEADING);
+    label_text(L_ENERGY);
+    cat(str_at(STR_SPACE_2));
+    cat(lab(L_ALLOCATION));
+    (*game_char_upper)(game_str_buffer);
+    if (!wide) buffer_write_l_4(buf, game_str_buffer, &head.left, (int)strlen(game_str_buffer));
+    else buffer_write_cent_l_7(buf, game_str_buffer, &head.left, (int)strlen(game_str_buffer));
+
+    struct ui_rect *places = (struct ui_rect *)bw->words_40cec;  // psych, labs, economy
+    row.top += ALLOC_ROW_STEP, row.bottom += ALLOC_ROW_STEP;
+    colors_at(buf, COLORS_ALLOC_ECONOMY);
+    places[2] = row;
+    base = *game_current_base;
+    int stockpile = base->queue[0] == QUEUE_STOCKPILE_ENERGY && base->surplus[RESOURCE_MINERAL] > 0;
+    alloc_row(buf, row, COLORS_ALLOC_ECONOMY, L_ECONOMY, economy, economy_e, base->economy_total - economy_e, base->economy_total,
+              STR_ECONOMY_PLUS, STR_ECONOMY_EQUALS, stockpile);
+    row.top += ALLOC_ROW_STEP, row.bottom += ALLOC_ROW_STEP;
+    places[1] = row;
+    colors_at(buf, COLORS_ALLOC_LABS);
+    alloc_row(buf, row, COLORS_ALLOC_LABS, L_LABS, labs, labs_e, base->labs_total - labs_e, base->labs_total, STR_LABS_PLUS,
+              STR_LABS_EQUALS, 0);
+    row.top += ALLOC_ROW_STEP, row.bottom += ALLOC_ROW_STEP;
+    places[0] = row;
+    colors_at(buf, COLORS_ALLOC_PSYCH);
+    alloc_row(buf, row, COLORS_ALLOC_PSYCH, L_PSYCH, psych, psych_e, base->psych_total - psych_e, base->psych_total,
+              STR_PSYCH_PLUS, STR_PSYCH_EQUALS, 0);
+    panel_done(bw, flag, place);
+    buffer_set_clip(buf, &saved.left);
+    font_dtor(&font);
+}
+
+enum {
+    COLORS_EXP_NUTRIENTS = 0x8c6cc4, COLORS_EXP_NUTRIENT_SURPLUS = 0x8c6ccc, COLORS_EXP_MINERALS = 0x8c6cd4,
+    COLORS_EXP_MINERAL_SURPLUS = 0x8c6cdc, COLORS_EXP_ENERGY_SURPLUS = 0x8c6cbc,
+    STR_EXP_N_MINUS = 0x682b48, STR_EXP_N_LESS = 0x682b4c, STR_EXP_N_EQUALS = 0x682b50, STR_EXP_N_PLUS = 0x682b58,
+    STR_EXP_N_NEGATIVE = 0x682b5c, STR_EXP_M_MINUS = 0x682b60, STR_EXP_M_LESS = 0x682b64, STR_EXP_M_EQUALS = 0x682b68,
+    STR_EXP_M_PLUS = 0x682b70, STR_EXP_M_NEGATIVE = 0x682b74, STR_EXP_M_STOCKPILE = 0x682b78, STR_EXP_E_MINUS = 0x682b7c,
+    STR_EXP_E_LESS = 0x682b80, STR_EXP_E_EQUALS = 0x682b84, STR_EXP_E_PLUS = 0x682b8c, STR_EXP_E_NEGATIVE = 0x682b90,
+    STR_EXP_FOOT = 0x682b94, STR_EXP_FOOT_GAP = 0x682b9c, STR_EXP_INEFF_OPEN = 0x682ba0, STR_EXP_INEFF_CLOSE = 0x682ba4,
+    STR_EXP_INEFF_END = 0x682ba8,
+    ICON_STEP_SCALE = 0x66aa3c, ICON_STEP_MIN = 0x66aa34, ICON_STEP_MAX = 0x66aa38,  // floats: 194, 1 and 5
+};
+enum { L_MINERALS = 0xa0, L_SHORTAGE = 0xae4, L_SURPLUS_OK = 0xd0, L_COMMERCE_LABEL = 0xa3c, L_INEFFICIENCY = 0xa40, L_INEFF_WARN = 0xe0 };
+enum { EXP_NUMBERS_LEFT = 0x133, EXP_LABEL_RIGHT = 0x128, COLOR_ICON_GAP = 0xf0, EXP_ALLOC_SHOWN = 0x1a1e4 };
+
+// The text in the scratch buffer written from r's left, which moves to where it ended; the buffer emptied.
+static void put(struct game_buffer *buf, struct ui_rect *r) {
+    r->left = buffer_write_l_4(buf, game_str_buffer, &r->left, (int)strlen(game_str_buffer));
+    game_str_buffer[0] = 0;
+}
+static void put_zero(struct game_buffer *buf, struct ui_rect *r) {
+    cat_number(0);
+    put(buf, r);
+}
+// A row's first number, padded to three digits with zeros written one at a time: a negative one has its sign written first and
+// only the tens' zero (the hundreds' is left out).
+static void put_signed(struct game_buffer *buf, struct ui_rect *r, int n, uint32_t minus) {
+    if (n < 0) {
+        cat(str_at(minus));
+        put(buf, r);
+    }
+    int a = n < 0 ? -n : n;
+    if (a < 100 && n >= 0) put_zero(buf, r);
+    if (a < 10) put_zero(buf, r);
+    cat_number(a);
+    put(buf, r);
+}
+// The zeros of a number padded to three digits (compared as `n`), the number itself left in the buffer.
+static void put_padding(struct game_buffer *buf, struct ui_rect *r, int n, int abs_n) {
+    if (n < 100) put_zero(buf, r);
+    if (n < 10) put_zero(buf, r);
+    cat_number(abs_n);
+}
+
+// A row's icons, one `step` apart from `ir` (a box a step less one wide): with a surplus (also with none, for the energy row:
+// `zero_up`), the costs' icons, empty boxes up to where the surplus starts, then the surplus' icons; without, the costs' icons
+// then one red icon per unit lost. Empty boxes fill the rest up to `fit`.
+static void row_icons(struct game_basewin *bw, struct ui_rect ir, int step, int fit, int cost, struct game_sprite *cost_icon,
+                      int surplus, struct game_sprite *plus_icon, int zero_up) {
+    struct game_buffer *buf = &bw->buf;
+    int count = 0;
+#define TILE(s) (buffer_tile_2(buf, (s), ir.left, ir.top, ir.left, ir.top, ir.right - ir.left, ir.bottom - ir.top), ir.left += step, ir.right += step)
+#define GAP() (game_graphic_win_fill_rect(&bw->win, &ir.left, COLOR_ICON_GAP), ir.left += step, ir.right += step)
+    if (zero_up ? surplus >= 0 : surplus > 0) {
+        if (cost > 0) {
+            for (int i = 0; i < cost; i++) TILE(cost_icon);
+            count = cost;
+        }
+        int gap = fit - surplus - cost;
+        if (gap > 0) {
+            count += gap;
+            for (int i = 0; i < gap; i++) GAP();
+        }
+        if (surplus > 0) {
+            count += surplus;
+            for (int i = 0; i < surplus; i++) TILE(plus_icon);
+        }
+    } else {
+        if (cost > 0) {
+            for (int i = 0; i < cost; i++) TILE(cost_icon);
+            count = cost;
+        }
+        for (int i = 0; i < -surplus; i++, count++) TILE(&bw->sprite_e);
+    }
+    for (int i = count; i < fit; i++) GAP();
+#undef TILE
+#undef GAP
+}
+
+// The icons' box after a row's numbers: from x, a step less one wide (at least 1), the font's height, centred in the row.
+static struct ui_rect icons_box(const struct ui_rect *n, int x, int step, int fh) {
+    int w = step - 1 < 1 ? 1 : step - 1;
+    int top = (n->bottom - n->top - fh) / 2 + n->top;
+    return (struct ui_rect){x, top, x + w, top + fh};
+}
+
+// A row's label in its box (shrunk by 3), centred, in capitals.
+static void row_label(struct game_buffer *buf, struct ui_rect r, uint32_t colors, int label) {
+    buffer_box_sprite(buf, &r.left, game_at(FRAME_HEADING));
+    shrink(&r, 3);
+    colors_at(buf, colors);
+    label_upper(label);
+    buffer_write_cent_l_7(buf, game_str_buffer, &r.left, (int)strlen(game_str_buffer));
+}
+
+// The resource panel's lower part: on a wide screen the energy allocation (draw_energy_alloc) and below it the expenses; on an
+// 800-pixel one the expenses, or the allocation in their place while 0x1a1e4 is set (and `flag` is below 2). The expenses: three
+// rows (nutrients, minerals, energy, their places kept in words_40ccc, rect_tut_support and rects[BW_RECT_INEFFIC]), each its
+// label, the intake (padded to three digits, a zero at a time), " - " the costs and inefficiency, a row of icons (costs, empty
+// boxes, surplus; red ones for a loss; all rows scaled alike to the largest), and " = " the surplus with its sign; then a line
+// with the shortage warning or "surplus", and the inefficiency below the minerals' numbers. Some colours carry over from a
+// row's first number to its second (the nutrients' and energy's costs are red when their intake is negative), as in the original.
+static void UI_THIS basewin_draw_expenses(struct game_basewin *bw, int flag) {
+    struct font font;
+    font_ctor(&font);
+    int wide = word(SCREEN_W) != 800;
+    if (wide) {
+        basewin_draw_energy_alloc(bw, flag);
+    } else if (*(int32_t *)((uint8_t *)bw + EXP_ALLOC_SHOWN) != 0 && flag < 2) {
+        basewin_draw_energy_alloc(bw, flag);
+        font_dtor(&font);
+        return;
+    }
+    font_init(&font, *game_font_face, 0xc, 1);
+    struct ui_rect *place = &bw->rects[BW_RECT_EXPENSES];
+    struct game_buffer *buf = &bw->buf;
+    struct ui_rect clip_to = *place, saved;
+    memcpy(&saved, buf->clip, sizeof saved);
+    buffer_set_clip(buf, &clip_to.left);
+    struct ui_rect r = {0x17, 0, 0x2bf, 0x194};
+    buffer_box_sprite(buf, &r.left, game_at(FRAME_WINDOW));
+    buffer_box_sprite(buf, &place->left, game_at(FRAME_PANEL));
+    r = (struct ui_rect){0x12a, 0x107, 0x2b9, 0x145};
+    buffer_box_sprite(buf, &r.left, game_at(FRAME_INNER));
+
+    struct base *base = *game_current_base;
+    int n_cost = base->consumption[RESOURCE_NUTRIENT], n_costs = n_cost + base->inefficiency[RESOURCE_NUTRIENT];
+    int m_cost = base->consumption[RESOURCE_MINERAL], m_costs = m_cost + base->inefficiency[RESOURCE_MINERAL];
+    int e_ineff = base->inefficiency[RESOURCE_ENERGY], e_costs = base->consumption[RESOURCE_ENERGY] + e_ineff;
+    int n_surplus = base->surplus[RESOURCE_NUTRIENT], m_surplus = base->surplus[RESOURCE_MINERAL];
+    int e_surplus = base->surplus[RESOURCE_ENERGY];
+    int n_all = abs(n_surplus) + n_costs, m_all = abs(m_surplus) + m_costs, e_all = abs(e_surplus) + e_costs;
+    int most = m_all > n_all ? m_all : n_all;
+    if (e_all > most) most = e_all;
+    int fit;
+    int step = basewin_icon_step(most, real_at(ICON_STEP_SCALE), real_at(ICON_STEP_MIN), real_at(ICON_STEP_MAX), &fit);
+    int icons_w = step * fit;
+    buffer_set_font(buf, &font, NULL, NULL, NULL);
+    int fh = font.height;
+    int negative = 0;
+
+    // Nutrients.
+    struct ui_rect row = {0xa9, 0x107, 0x2b8, 0x11b};
+    struct ui_rect *places = (struct ui_rect *)bw->words_40ccc;
+    places[0] = row;
+    struct ui_rect label = row;
+    label.right = EXP_LABEL_RIGHT;
+    label.left = wide ? place->left + 3 : 0xbf;
+    row_label(buf, label, COLORS_EXP_NUTRIENTS, L_NUTRIENTS);
+    base = *game_current_base;
+    int intake = base->intake_2[RESOURCE_NUTRIENT];
+    struct ui_rect n = row;
+    shrink(&n, 3);
+    n.left = EXP_NUMBERS_LEFT;
+    game_str_buffer[0] = 0;
+    colors_at(buf, intake >= 0 ? COLORS_EXP_NUTRIENTS : COLORS_WARNING);
+    put_signed(buf, &n, intake, STR_EXP_N_MINUS);
+    cat(str_at(STR_EXP_N_LESS));
+    put(buf, &n);
+    put_padding(buf, &n, n_costs, abs(n_costs));
+    cat(str_at(STR_SPACE_2));
+    cat(str_at(STR_SPACE_2));
+    put(buf, &n);
+    row_icons(bw, icons_box(&n, n.left, step, fh), step, fit, n_cost, &bw->sprite_c[0], n_surplus, &bw->sprite_c[1], 0);
+    n.left += icons_w;
+    cat(str_at(STR_EXP_N_EQUALS));
+    colors_at(buf, n_surplus < 0 ? COLORS_WARNING : COLORS_EXP_NUTRIENT_SURPLUS);
+    if (n_surplus >= 0) {
+        cat(str_at(STR_EXP_N_PLUS));
+    } else {
+        cat(str_at(STR_EXP_N_NEGATIVE));
+        negative = 1;
+    }
+    put(buf, &n);
+    put_padding(buf, &n, abs(n_surplus), abs(n_surplus));
+    put(buf, &n);
+
+    // Minerals.
+    row.top += 0x15, row.bottom += 0x15;
+    bw->rect_tut_support = row;
+    label = row;
+    label.right = EXP_LABEL_RIGHT;
+    row_label(buf, label, COLORS_EXP_MINERALS, L_MINERALS);
+    base = *game_current_base;
+    intake = base->intake_2[RESOURCE_MINERAL];
+    n = row;
+    shrink(&n, 3);
+    n.left = EXP_NUMBERS_LEFT;
+    game_str_buffer[0] = 0;
+    colors_at(buf, intake >= 0 ? COLORS_EXP_MINERALS : COLORS_WARNING);
+    put_signed(buf, &n, intake, STR_EXP_M_MINUS);
+    int mineral_x = n.left;
+    cat(str_at(STR_EXP_M_LESS));
+    put(buf, &n);
+    put_padding(buf, &n, m_costs, abs(m_costs));
+    cat(str_at(STR_SPACE_2));
+    cat(str_at(STR_SPACE_2));
+    colors_at(buf, COLORS_EXP_MINERALS);
+    put(buf, &n);
+    if (m_surplus < 0) negative = 1;
+    row_icons(bw, icons_box(&n, n.left, step, fh), step, fit, m_cost, &bw->sprite_b[0], m_surplus, &bw->sprite_b[1], 0);
+    n.left += icons_w;
+    cat(str_at(STR_EXP_M_EQUALS));
+    int stockpile = (*game_current_base)->queue[0] == QUEUE_STOCKPILE_ENERGY;
+    colors_at(buf, m_surplus < 0 ? COLORS_WARNING : stockpile ? COLORS_ALLOC_ECONOMY : COLORS_EXP_MINERAL_SURPLUS);
+    cat(str_at(m_surplus >= 0 ? STR_EXP_M_PLUS : STR_EXP_M_NEGATIVE));
+    put(buf, &n);
+    put_padding(buf, &n, abs(m_surplus), abs(m_surplus));
+    if (m_surplus >= 0 && (*game_current_base)->queue[0] == QUEUE_STOCKPILE_ENERGY) cat(str_at(STR_EXP_M_STOCKPILE));
+    put(buf, &n);
+
+    // Energy.
+    row.top += 0x15, row.bottom += 0x15;
+    bw->rects[BW_RECT_INEFFIC] = row;
+    label = row;
+    label.right = EXP_LABEL_RIGHT;
+    label.left = place->left + 3;
+    row_label(buf, label, COLORS_ALLOC_HEADING, L_ENERGY);
+    base = *game_current_base;
+    intake = base->intake_2[RESOURCE_ENERGY];
+    n = row;
+    shrink(&n, 3);
+    n.left = EXP_NUMBERS_LEFT;
+    game_str_buffer[0] = 0;
+    colors_at(buf, intake >= 0 ? COLORS_ALLOC_HEADING : COLORS_WARNING);
+    put_signed(buf, &n, intake, STR_EXP_E_MINUS);
+    cat(str_at(STR_EXP_E_LESS));
+    put(buf, &n);
+    put_padding(buf, &n, e_costs, abs(e_costs));
+    cat(str_at(STR_SPACE_2));
+    cat(str_at(STR_SPACE_2));
+    put(buf, &n);
+    if (e_surplus < 0) negative = 1;
+    row_icons(bw, icons_box(&n, n.left, step, fh), step, fit, e_ineff, &bw->sprite_e, e_surplus, &bw->sprite_a[1], 1);
+    n.left += icons_w;
+    int energy_x = n.left;
+    cat(str_at(STR_EXP_E_EQUALS));
+    colors_at(buf, e_surplus < 0 ? COLORS_WARNING : COLORS_EXP_ENERGY_SURPLUS);
+    cat(str_at(e_surplus >= 0 ? STR_EXP_E_PLUS : STR_EXP_E_NEGATIVE));
+    put(buf, &n);
+    put_padding(buf, &n, abs(e_surplus), abs(e_surplus));
+    put(buf, &n);
+    colors_at(buf, COLORS_ALLOC_TEXT);
+
+    // The line below: a shortage's warning or the surplus' note from where the energy's surplus is written, then the
+    // inefficiency, right-aligned at and then after where the minerals' first number ended.
+    struct ui_rect foot = {0xa9, row.top + 0x15, 0x2b8, row.bottom + 0x15};
+    buffer_box_sprite(buf, &foot.left, game_at(FRAME_HEADING));
+    foot.left = energy_x;
+    cat(str_at(STR_EXP_FOOT));
+    if (negative) {
+        colors_at(buf, COLORS_WARNING);
+        cat(lab(L_SHORTAGE));
+    } else {
+        cat(lab(L_SURPLUS_OK));
+        (*game_char_upper)(game_str_buffer);
+    }
+    buffer_write_l_4(buf, game_str_buffer, &foot.left, (int)strlen(game_str_buffer));
+    colors_at(buf, COLORS_ALLOC_TEXT);
+    foot.left = foot.right = mineral_x;
+    label_upper(L_COMMERCE_LABEL);
+    buffer_write_right_l_6(buf, game_str_buffer, &foot.left, (int)strlen(game_str_buffer));
+    game_str_buffer[0] = 0;
+    cat(str_at(STR_EXP_FOOT_GAP));
+    foot.left = buffer_write_l_4(buf, game_str_buffer, &foot.left, (int)strlen(game_str_buffer)) + 5;
+    game_str_buffer[0] = 0;
+    if (e_ineff) cat(str_at(STR_EXP_INEFF_OPEN));
+    cat(lab(L_INEFFICIENCY));
+    if (e_ineff) cat(str_at(STR_EXP_INEFF_CLOSE));
+    (*game_char_upper)(game_str_buffer);
+    int x = buffer_write_l_4(buf, game_str_buffer, &foot.left, (int)strlen(game_str_buffer));
+    if (e_ineff) {
+        colors_at(buf, COLORS_WARNING);
+        label_upper(L_INEFF_WARN);
+        foot.left = x;
+        foot.left = buffer_write_l_4(buf, game_str_buffer, &foot.left, (int)strlen(game_str_buffer));
+        colors_at(buf, COLORS_ALLOC_TEXT);
+        buffer_write_l_4(buf, str_at(STR_EXP_INEFF_END), &foot.left, (int)strlen(str_at(STR_EXP_INEFF_END)));
+    }
+    panel_done(bw, flag, place);
+    buffer_set_clip(buf, &saved.left);
+    font_dtor(&font);
+}
+
+enum {
+    COLORS_FLASH = 0x8c6b94,  // two words: the unit's lines
+    COLORS_FLASH_HURT_A = 0x68a5a4, COLORS_FLASH_HURT_B = 0x68a5b0,  // a word each: put back after the damage line
+    STR_FLASH_OPEN = 0x682e9c, STR_FLASH_COMMA = 0x682e90, STR_FLASH_CLOSE = 0x682e98, STR_COLON = 0x682e94,
+    STR_FLASH_SPACE = 0x682820, STR_FLASH_FRACTION = 0x682aec, STR_FLASH_RANGE_OF = 0x682af0, STR_FLASH_CARGO_OF = 0x682af4,
+    STR_FLASH_PERCENT = 0x682af8, STR_FLASH_TERRAFORM_OPEN = 0x682afc, STR_FLASH_TERRAFORM_CLOSE = 0x682b00,
+    STATE_SEE_ALL = 0x80,  // the game's state bit that shows every faction's units as the player's
+};
+enum { L_NO_HOME = 0x308, L_NO_MOVES = 0x9e4, L_MOVES = 0x1c, L_RANGE = 0x30c, L_CARGO = 0x360, L_DAMAGE = 0x628, L_TERRAFORM = 0x71c };
+enum {
+    COLOR_FLASH_RED = 0xf9, COLOR_FLASH_PLAIN = 0xfa, COLOR_FLASH_WARN = 0xfb, FLASH_ABILITIES = 29, PLAN_ALIEN_ART = 0xb,
+    ORDER_TERRAFORM_FIRST = 4, ORDER_TERRAFORM_END = 0x18,
+};
+
+static void flash_color(struct game_buffer *b, int c) { buffer_set_text_color(b, c, -1, 1, 1); }
+static int flash_write(struct game_buffer *b, int x, int y) { return buffer_write_l_3(b, game_str_buffer, x, y, (int)strlen(game_str_buffer)); }
+static int moves_left(int veh) {
+    int left = veh_speed(veh, 0) - game_vehs[veh].moves_spent;
+    if (left < 0) return 0;
+    return left > 999 ? 999 : left;
+}
+
+// The unit under the mouse (hover_tile_id, from the garrison's strip), drawn over the production panel on the main screen: the
+// panel's frames as draw_production draws them, the unit's picture, its prototype's name, then lines as StatusWin shows a unit
+// (its stats and abilities' abbreviations, its morale, and for the player's own: its home, moves, range in the air, cargo; its
+// damage; its orders and a terraforming's turns). The clip put back at the end is the main Buffer's, but it is put on the window's
+// own Buffer (as draw_production does).
+static void UI_THIS basewin_draw_flash(struct game_basewin *bw, int flag) {
+    struct game_sprite blank;
+    struct font font, bold;
+    sprite_ctor(&blank);
+    font_ctor(&font);
+    font_ctor(&bold);
+    int veh = bw->hover_tile_id;
+    if (veh < 0) {
+        font_dtor(&bold);
+        font_dtor(&font);
+        sprite_close(&blank);
+        return;
+    }
+    struct game_buffer *mb = main_buffer();
+    struct ui_rect *place = &bw->rects[BW_RECT_PRODUCTION];
+    struct ui_rect clip_to = *place, saved;
+    memcpy(&saved, mb->clip, sizeof saved);
+    buffer_set_clip(mb, &clip_to.left);
+    struct game_box_frame frame;
+    memcpy(&frame, game_at(FRAME_PANEL), sizeof frame);
+    frame.right = NULL;
+    frame.bottom_right = NULL;
+    struct ui_rect r = *place;
+    buffer_box_sprite(mb, &r.left, &frame);
+    const struct ui_rect *q = &bw->rects[BW_RECT_QUEUE_PANEL];
+    r = (struct ui_rect){q->left - 5, q->top + 5, q->right - 5, q->bottom + 5};
+    frame.top_left = NULL;
+    frame.top = NULL;
+    frame.top_right = NULL;
+    buffer_box_sprite(mb, &r.left, &frame);
+    game_union_rect(&r.left, &bw->button_rect[12].left, &bw->button_rect[13].left);
+    shrink(&r, -3);
+    sprite_create_blank(&blank, 6, 6, *game_flat_fill);
+    memcpy(&frame, game_at(FRAME_PANEL), sizeof frame);
+    frame.top_left = &blank;
+    frame.left = NULL;
+    frame.bottom_left = NULL;
+    buffer_box_sprite(mb, &r.left, &frame);
+    buffer_set_clip(mb, &clip_to.left);
+    r = *place;
+    shrink(&r, 3);
+    buffer_box_sprite(mb, &r.left, game_at(FRAME_INNER));
+    shrink(&r, 3);
+    font_init(&font, *game_font_face, word(SCREEN_W) == 800 ? 0xa : 0xc, 0);
+    font_init(&bold, *game_font_face, 0xc, 1);
+
+    int cx = (r.left + r.right) / 2, ytop = r.top + 0x28;
+    int w4 = (r.right - r.left) * 3 / 4;
+    *(int32_t *)game_at(ICON_SCALE_DIV) = 100;
+    *(int32_t *)game_at(ICON_SCALE) = w4;
+    game_veh_draw(mb, veh, cx - w4 / 2, ytop - w4 * 75 / 100 / 2, 1, 8, 0);
+    *(int32_t *)game_at(ICON_SCALE) = -1;
+    *(int32_t *)game_at(ICON_SCALE_DIV) = -1;
+    r.top += 0x41;
+    const struct veh *v = &game_vehs[veh];
+    const struct unit_proto *proto = &game_protos[v->proto];
+    game_str_buffer[0] = 0;
+    cat(proto->name);
+    (*game_char_upper)(game_str_buffer);
+    colors_at(mb, COLORS_HEADING);
+    buffer_set_font(mb, &bold, NULL, NULL, NULL);
+    int y = buffer_wrap_cent_6(mb, game_str_buffer, &r.left);
+    r.left += 2, r.top = y + 2, r.right -= 2, r.bottom -= 2;
+    r.bottom -= font_line_height(&font);
+    buffer_set_font(mb, &font, NULL, NULL, NULL);
+    colors_at(mb, COLORS_FLASH);
+    int x = r.left, w = r.right - r.left;
+    y = r.top;
+    int lh = font_line_height(&font);
+
+    // The stats, with the abilities' abbreviations after them.
+    game_str_buffer[0] = 0;
+    cat(str_at(STR_FLASH_OPEN));
+    game_say_stats_3(game_str_buffer, v->proto);
+    for (int i = 0; i < FLASH_ABILITIES; i++) {
+        if (!has_abil(v->proto, 1u << i)) continue;
+        if (strlen(game_strings_get(game_strings, game_abilities[i].abbreviation)) == 0) continue;
+        cat(str_at(STR_FLASH_COMMA));
+        cat(game_strings_get(game_strings, game_abilities[i].abbreviation));
+    }
+    cat(str_at(STR_FLASH_CLOSE));
+    y = buffer_wrap_cent_4(mb, game_str_buffer, x, y, w);
+
+    int mine = *game_current_faction, see_all = *(uint8_t *)game_state & STATE_SEE_ALL;
+    int show_morale;
+    if (v->faction != 0 && proto->plan < 8) show_morale = 1;
+    else show_morale = proto->plan == PLAN_ALIEN_ART && morale_veh(veh, 1, 0) > 1;
+    if (show_morale) {
+        game_str_buffer[0] = 0;
+        game_say_morale_2(veh, 0);
+        if (v->faction != mine && !see_all) y = buffer_wrap_cent_4(mb, game_str_buffer, x, y, w);
+        else y = buffer_wrap_3(mb, game_str_buffer, x, y, w);
+    }
+
+    if (v->faction == mine || see_all) {
+        game_str_buffer[0] = 0;
+        if (v->home_base < 0) cat(lab(L_NO_HOME));
+        else cat(game_bases[v->home_base].name);
+        y = buffer_wrap_3(mb, game_str_buffer, x, y, w);
+        if (v->faction == mine) {
+            int left = veh_speed(veh, 0) - v->moves_spent;
+            if (left <= 0) {
+                label_text(L_NO_MOVES);
+                flash_color(mb, COLOR_FLASH_RED);
+                y = buffer_wrap_3(mb, game_str_buffer, x, y, w);
+            } else {
+                label_text(L_MOVES);
+                cat(str_at(STR_COLON));
+                int rate = game_rules_basic->move_rate_roads;
+                int moves = moves_left(veh);
+                cat_number(moves / rate);
+                if (moves % rate) {
+                    cat(str_at(STR_FLASH_SPACE));
+                    cat_number(moves % rate);
+                    cat(str_at(STR_FLASH_FRACTION));
+                    cat_number(game_rules_basic->move_rate_roads);
+                }
+                y = buffer_wrap_3(mb, game_str_buffer, x, y, w);
+            }
+        }
+        int range = game_chassis[proto->chassis].range;
+        if (range != 0) {
+            label_text(L_RANGE);
+            cat(str_at(STR_COLON));
+            int after = flash_write(mb, x, y);
+            game_str_buffer[0] = 0;
+            int turns = range + (moves_left(veh) == 0) - v->movement_turns;
+            cat_number((veh_speed(veh, 0) * turns - v->moves_spent) / game_rules_basic->move_rate_roads);
+            cat(str_at(STR_FLASH_RANGE_OF));
+            cat_number(veh_speed(veh, 0) * range / game_rules_basic->move_rate_roads);
+            flash_color(mb, COLOR_FLASH_PLAIN);
+            if (v->movement_turns != 0 && v->movement_turns >= (range >> 1)) flash_color(mb, COLOR_FLASH_WARN);
+            if (range == 1 && moves_left(veh) <= veh_speed(veh, 0) / 2) flash_color(mb, COLOR_FLASH_WARN);
+            if (action_home(veh, -1)) flash_color(mb, COLOR_FLASH_RED);
+            flash_write(mb, after, y);
+            y += lh;
+        }
+        colors_at(mb, COLORS_FLASH);
+        if (veh_cargo(veh)) {
+            label_text(L_CARGO);
+            cat(str_at(STR_COLON));
+            int carried = stack_veh(veh, 0);
+            cat_number(veh_cargo(veh) - carried);
+            cat(str_at(STR_FLASH_CARGO_OF));
+            cat_number(veh_cargo(veh));
+            flash_write(mb, x, y);
+            y += lh;
+        }
+    }
+    if (v->damage) {
+        label_text(L_DAMAGE);
+        cat(str_at(STR_COLON));
+        int after = flash_write(mb, x, y);
+        flash_color(mb, COLOR_FLASH_PLAIN);
+        int hp = proto->plan == 12 ? 1 : (proto->reactor < 1 ? 1 : proto->reactor > 100 ? 100 : proto->reactor) * 10;
+        if (v->damage >= hp / 3) flash_color(mb, COLOR_FLASH_WARN);
+        if (v->damage >= hp * 2 / 3) flash_color(mb, COLOR_FLASH_RED);
+        int remaining = hp - v->damage;
+        if (remaining < 0) remaining = 0;
+        else if (remaining > 9999) remaining = 9999;
+        game_str_buffer[0] = 0;
+        cat_number((hp - remaining) * 100 / hp);
+        cat(str_at(STR_FLASH_PERCENT));
+        flash_write(mb, after, y);
+        buffer_set_text_color(mb, word(COLORS_FLASH_HURT_A), word(COLORS_FLASH_HURT_B), 1, 1);
+        y += lh;
+    }
+    colors_at(mb, COLORS_FLASH);
+    if (v->faction == mine || see_all || (game_factions[mine].diplo_status[v->faction] & 1)) {
+        game_str_buffer[0] = 0;
+        game_say_orders_2(veh);
+        int after = buffer_wrap_3(mb, game_str_buffer, x, y, w);
+        if (v->order >= ORDER_TERRAFORM_FIRST && v->order < ORDER_TERRAFORM_END) {
+            int turns = game_action_terraform(veh, v->order - ORDER_TERRAFORM_FIRST, 0);
+            game_str_buffer[0] = 0;
+            cat(str_at(STR_FLASH_TERRAFORM_OPEN));
+            cat(lab(L_TERRAFORM));
+            cat(str_at(STR_COLON));
+            cat_number(turns + 1);
+            cat(str_at(STR_FLASH_TERRAFORM_CLOSE));
+            flash_color(mb, COLOR_FLASH_WARN);
+            flash_write(mb, x, after);
+        }
+    }
+    win_done(main_win(), flag, place);
+    buffer_set_clip(&bw->buf, &saved.left);
+    font_dtor(&bold);
+    font_dtor(&font);
+    sprite_close(&blank);
+}
+
 // ---- The window's input ------------------------------------------------------------------------------------------------------
 
 // The screen's keys are the console's.
@@ -2119,6 +2797,7 @@ static void UI_THIS basewin_iface_button_toggled(void *iface, int a, int b) {
 // the top), kept referenced so that they compile.
 static void *const basewin_unhooked[] __attribute__((unused)) = {
     (void *)basewin_delete_queue,
+    (void *)basewin_draw_flash,
     (void *)basewin_close,
     (void *)basewin_unk5,
     (void *)basewin_timer_callback,
@@ -2170,6 +2849,9 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x41e8d0, basewin_init, SEH_PROLOGUE, 0x9f, 0x2a, 0x65, 0x00),
     UI_HOOK(0x420a40, basewin_on_nc_hittest, PROLOGUE, 0x8b, 0x45, 0x08),
     UI_HOOK(0x411240, basewin_draw_nutrients, SEH_PROLOGUE, 0x42, 0x1b, 0x65, 0x00),
+    UI_HOOK(0x411980, basewin_draw_energy_alloc, SEH_PROLOGUE, 0x57, 0x1b, 0x65, 0x00),
+    UI_HOOK(0x412aa0, basewin_draw_expenses, SEH_PROLOGUE, 0x6c, 0x1b, 0x65, 0x00),
+    // UI_HOOK(0x40d250, basewin_draw_flash, SEH_PROLOGUE, 0xc3, 0x1a, 0x65, 0x00),
     UI_HOOK(0x416de0, basewin_add_queue, PROLOGUE, 0x53, 0x56, 0x8b, 0xf1),  // ...; push ebx; push esi; mov esi, ecx
     // UI_HOOK(0x416fb0, basewin_delete_queue, PROLOGUE, 0x8b, 0x15, 0x30, 0xea, 0x90, 0x00),  // no caller reaches it (see STATUS)
     UI_HOOK(0x408720, basewin_psych_row, SEH_PROLOGUE, 0x6f, 0x15, 0x65, 0x00),

@@ -853,6 +853,7 @@ void (*game_say_morale_2)(int veh, int unk);
 // StatusWin's calls into code that isn't rebuilt (src/ui/statuswin.c).
 void (*game_say_morale)(char *buf, int veh, int unk);
 void (*game_say_orders)(char *buf, int veh);
+void (*game_say_orders_2)(int veh);
 void (*game_draw_my_dest)(int veh);
 void(__attribute__((thiscall)) * game_battle_report)(void *win, int veh_att, int veh_def, int off, int def, int combat);
 void(__attribute__((thiscall)) * game_release_iface_mode)(void *win);
@@ -1617,6 +1618,7 @@ void game_bind(struct pe_image *exe) {
     game_say_morale_2 = (void *)code_at(exe, 0x4b43c0);
     game_say_morale = (void *)code_at(exe, 0x4b3fd0);
     game_say_orders = (void *)code_at(exe, 0x4b43e0);
+    game_say_orders_2 = (void *)code_at(exe, 0x4b4970);
     game_draw_my_dest = (void *)code_at(exe, 0x4b4bf0);
     game_battle_report = (void *)code_at(exe, 0x421b50);
     game_release_iface_mode = (void *)code_at(exe, 0x45d380);

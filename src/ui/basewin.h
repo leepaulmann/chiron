@@ -161,3 +161,10 @@ int basewin_citizen_step(int pop, int w, int h);
 // The units-supported panel (draw_supported, 0x40c850): its columns (as many units as fit in the width less the Scroll's 12, 1 to
 // 3) and rows (enough for `count`, 1 to 3).
 void basewin_support_grid(int count, int area_w, int unit_w, int *cols, int *rows);
+// The energy allocation (draw_energy_alloc, 0x411980): the base's energy (held to 0..9999) split as psych, economy and labs for
+// the faction's allocation in tenths (economy the rest of ten): psych first, rounded; the economy rounded, out of what is left;
+// the labs whatever remains.
+void basewin_energy_split(int psych, int labs, int energy, int split[3]);
+// The expenses' icons (draw_expenses, 0x412aa0): their step, `scale` (194) over the largest row held between `lo` and `hi` (1
+// and 5; the original divides as floats and truncates), and how many fit in 194 pixels (one more than whole steps).
+int basewin_icon_step(int most, float scale, float lo, float hi, int *fit);
