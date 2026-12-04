@@ -27,6 +27,15 @@
 // "map-dblclick"), the corner offset (0x46fe70; corners 4 pixels higher) and get_brighting (0x470550; 30 lighter): every
 // map snap; compute_clip (0x468cd0; the rectangle cut to 4 pixels wide): the snaps from "note-tab" on, around the active
 // unit. quick_root (0x6290e0) is rewritten here (mapwin_quick_root) for the lighting table; the game's own copy is not hooked.
+// STATUS (M3a, begun). Hooked, with the plant that changed a snap: draw_radius (0x46a2a0; the screen copy left out:
+// input.scene's snaps from "note-tab" on) and the cdecl draw_cursor (0x46ae00; no cursor drawn again in the map windows:
+// "map-dblclick" and later). The cursor frame that draw_radius draws over the cursor square (the Texture call at the
+// game words 0x939288..0x9392b0) was planted out with no snap changing, in input.scene and in a scene in the view mode
+// (key v): the branch is written from the disassembly but no scene has shown it yet. Written but NOT hooked: the method
+// draw_cursor (0x46ad60); leaving it out changed no snap of either scene. The rest of M3a (the wrappers draw_tile,
+// draw_tiles, draw_radius, draw_map and the draw_tile_fixups are quiet.c hooks in shadow mode and need sharing first;
+// draw_tile 0x46a4a0, reached only from battles; draw_radius_2, unreferenced; gen_radius and the drawing helpers) is not
+// started.
 // Differences from OpenSMACX/Thinker: none of these bodies is in either; the names are theirs where they have one.
 #include "mapwin.h"
 
@@ -35,6 +44,9 @@
 #include "../engine/font.h"
 #include "../engine/game.h"
 #include "../engine/hooks.h"
+#include "../engine/texture.h"
+#include "../engine/win.h"
+#include "tutwin.h"
 #include "ui.h"
 
 enum {
@@ -48,7 +60,9 @@ enum {
     MAPWIN_UNIT = 0x1ddc8, MAPWIN_UNIT_2 = 0x1ddc4, MAPWIN_LIFT_A = 0x1dddc, MAPWIN_LIFT_B = 0x1dde0, MAPWIN_CACHED_UNIT = 0x1eec4,
     MAPWIN_CACHED_ZOOM = 0x1eec0, MAPWIN_FONT_A = 0x1eec8, MAPWIN_FONT_A_SIZE = 0x1eef0, MAPWIN_FONT_B = 0x1eef4,
     MAPWIN_FONT_B_SIZE = 0x1ef1c, MAPWIN_FONT_C = 0x1ef20, MAPWIN_FONT_C_SIZE = 0x1ef48, SCROLL_BOX = 0x7d3c28, TILE_COUNT = 0x949884,
-    GAME_OPTIONS = 0x9a6494,
+    GAME_OPTIONS = 0x9a6494, VIEW_FLAGS = 0x9a64c0, VIEW_FACTION = 0x939284, GEN_RADIUS = 0x469190, WORD_93F660 = 0x93f660,
+    WORD_93A938 = 0x93a938, WORD_939288 = 0x939288, WORD_9392A8 = 0x9392a8, WORD_9392B0 = 0x9392b0, WORD_939294 = 0x939294,
+    CURSOR_SMALL = 0x75b858, CURSOR_BIG = 0x787fb8, CURSOR_POINTS = 0x7d3be8, MAP_WINS = 0x7d3c3c, TUTWIN = 0x8c6e68,
     LIGHTING = 0x7f6688, LIGHT_1 = 0x685a24, LIGHT_2 = 0x685b60, LIGHT_200 = 0x7f6750,
 };
 static int32_t word(uint32_t addr) { return *(int32_t *)game_at(addr); }
@@ -503,6 +517,65 @@ static void UI_THIS mapwin_calculate_dimensions(uint8_t *mw) {
 #undef F
 }
 
+// ---- Cursor and radius ----------------------------------------------------------------------------------------
+
+// The player's cursor square, in (*x, *y), and whether the view shows it (its row in the view's rows, its column, taken across
+// the map's edge when it wraps, in the view's columns).
+static int cursor_in_view(uint8_t *mw, int *x, int *y) {
+    int player = word(PLAYER), cx = word(START_X + player * 4), cy = word(START_Y + player * 4);
+    *x = cx, *y = cy;
+    int top = *(int32_t *)(mw + MAPWIN_TILE_TOP), left = *(int32_t *)(mw + MAPWIN_TILE_LEFT);
+    if (cy < top || cy >= top + *(int32_t *)(mw + MAPWIN_ROWS_A) + *(int32_t *)(mw + MAPWIN_ROWS_B)) return 0;
+    int cols = *(int32_t *)(mw + MAPWIN_COLS_A) + *(int32_t *)(mw + MAPWIN_COLS_B), xx = cx;
+    if (!(*game_map_flat & 1)) {
+        if (cx < left) xx = *game_map_width + cx;
+        if (xx >= left + cols) xx -= *game_map_width;
+    }
+    return xx >= left && xx < left + cols;
+}
+
+// Draws the squares within `radius` of (x, y) again (gen_radius, for the player's view, or everyone's when the map is shown
+// whole, bit 0x80 of 0x9a64c0; a negative `flag` passed on as 1), then, unless the flag is negative or the game words named
+// below by address keep it away (their meaning is not yet known), the cursor's frame over the player's cursor square when
+// the view shows it (the small frame at zoom -8 and below). With a nonzero flag the squares' rectangle is copied to the screen, and
+// with a flag of 2 or more everything pending is drawn.
+static void UI_THIS mapwin_draw_radius(uint8_t *mw, int x, int y, int radius, int flag) {
+    int faction = *(uint8_t *)game_at(VIEW_FLAGS) & 0x80 ? -1 : word(VIEW_FACTION);
+    ((void(UI_THIS *)(void *, int, int, int, int, int))game_at(GEN_RADIUS))(mw, x, y, radius, faction, flag < 0);
+    uint8_t *win = mw + *(int32_t *)(*(uint8_t **)mw + 4);
+    int at_end = word(WORD_93F660), cx, cy;
+    if (!word(WORD_939288) && !(at_end && word(WORD_93A938)) && flag >= 0 && (word(WORD_9392A8) || word(WORD_9392B0)) &&
+        (word(WORD_939294) || (at_end && *(uint8_t *)game_at(VIEW_FLAGS) & 2)) &&
+        (!*(int32_t *)(mw + MAPWIN_TOGGLE_B) || *(uint32_t *)(mw + MAPWIN_FLAGS) & FLAGS_NO_BUTTONS) && cursor_in_view(mw, &cx, &cy)) {
+        uint32_t frame = *(int32_t *)(mw + MAPWIN_ZOOM) <= -8 ? CURSOR_SMALL : CURSOR_BIG;
+        texture_draw_trans_3(game_at(frame), (struct game_buffer *)(win + 0x444), game_at(CURSOR_POINTS), 0);
+    }
+    if (!flag) return;
+    int32_t rect[4];
+    if (!mapwin_compute_clip(mw, x, y, radius, rect)) return;
+    graphic_win_soft_update_3((struct game_win *)win, rect);
+    if (flag >= 2) game_do_all_draws();
+}
+
+// The cursor of the map window drawn again where the view shows it.
+static void UI_THIS mapwin_draw_cursor(uint8_t *mw) {
+    int x, y;
+    if (cursor_in_view(mw, &x, &y)) mapwin_draw_radius(mw, x, y, 0, 2);
+}
+
+// The cursor drawn again in the Console and each shown spare map window (unless 0x9392b0 is set), then the tutorial's
+// arrows.
+static void UI_CDECL mapwin_draw_cursor_all(void) {
+    if (!word(WORD_9392B0))
+        for (int i = 0; i < 8; i++) {
+            uint8_t *mw = ((uint8_t **)game_at(MAP_WINS))[i];
+            if (!mw || (i && !*(int32_t *)(mw + MAPWIN_ON))) continue;
+            int x, y;
+            if (cursor_in_view(mw, &x, &y)) mapwin_draw_radius(mw, x, y, 0, 2);
+        }
+    tutwin_draw_arrow(game_at(TUTWIN));
+}
+
 // ---- Virtual-table entries (this = the Win part) ------------------------------------------------------------
 
 // Draws the whole map again if the window has its cache (the squares' corner heights) set up.
@@ -579,6 +652,9 @@ static void UI_THIS mapwin_nothing(void *mw) { (void)mw; }
 #define RET8 0xc2, 0x08, 0x00, 0x90, 0x90
 
 static const struct hook mapwin_hooks[] = {
+    UI_HOOK(0x46a2a0, mapwin_draw_radius, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),  // push ebp; mov ebp, esp; sub esp, 0x10
+    // NOT HOOKED (no plant showed, see the header): UI_HOOK(0x46ad60, mapwin_draw_cursor, 0xa1, 0xb8, 0x92, 0x93, 0x00),  // mov eax, [player]
+    UI_HOOK(0x46ae00, mapwin_draw_cursor_all, 0x55, 0x8b, 0xec, 0x51, 0xa1, 0xb0, 0x92, 0x93, 0x00),  // ...; mov eax, [0x9392b0]
     UI_HOOK(0x462870, mapwin_clear, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0x7d, 0x08),  // push ebp; mov ebp, esp; push esi; push edi; mov edi, [ebp+8]
     UI_HOOK(0x462f00, mapwin_tile_to_pixel, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x45, 0x08),  // push ebp; mov ebp, esp; push ebx; mov eax, [ebp+8]
     UI_HOOK(0x463040, mapwin_pixel_to_tile, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x18),  // push ebp; mov ebp, esp; sub esp, 0x18
@@ -600,6 +676,6 @@ static const struct hook mapwin_hooks[] = {
 };
 
 // Written but not hooked (kept compiled).
-void *mapwin_unhooked[] = {(void *)mapwin_on_redraw, (void *)mapwin_main_caption};
+void *mapwin_unhooked[] = {(void *)mapwin_on_redraw, (void *)mapwin_main_caption, (void *)mapwin_draw_cursor};
 
 struct hook_module mapwin_module = {"mapwin", mapwin_hooks, UI_HOOK_COUNT(mapwin_hooks), NULL, NULL, -1};
