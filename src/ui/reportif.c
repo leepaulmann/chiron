@@ -25,8 +25,10 @@
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): this file's functions are one hook
 // module, CHIRON_SKIP=reportif gives them back. The panels of the score, secret projects, military, base operations,
-// energy, labs and orbital reports are rebuilt here, with close_ops, close_sat and the labs list's colour callback; the other panels and the report switch are still the original's
-// (game_reportif_draw, game_reportif_report).
+// energy, labs, orbital and intelligence reports are rebuilt here, with close_ops, close_sat, the labs list's colour
+// callback, the report switch (report) and the enter / leave handler (vtable slot 0, called on_status by the references);
+// every report's panel is now Chiron's (draw_panel still calls them through the game's addresses, game_reportif_draw,
+// which the hooks lead back here).
 //
 // Differences from the original that can't be seen: the exception frames of the constructor, destructor and init are not
 // reproduced; init's itoa is snprintf. Differences from OpenSMACX/Thinker: they have none of these functions' bodies.
@@ -1299,6 +1301,137 @@ static void UI_THIS reportif_close_sat(struct game_reportif *ri) {
     time_stop(game_at(SATI_TIMER_B));
 }
 
+// The panel of the intelligence report (ReportIf's draw_intel). A = ri->report_a, B = ri->report_b (see the ReportWin
+// part). `seen` as there. First area: a heading box "[TECHNOLOGY]" (fourth font, written at y + 4, centred), the box under
+// it down to the area's bottom less 6 (y + h), and in it (shrunk 3) a list of B's techs (ids 0 to 0x58 B has), each with
+// " (*)" after it when A doesn't have the tech, ids the tech numbers; the techs are listed only when `seen`; the list is
+// closed and made again whether or not it has any rows. Fourth area: the heading in capitals (A's adjective, the report's
+// title label, and on a wide screen the year), centred 10 down; the second area: "[BASES]", and the list of B's bases that
+// are shown (when `seen`, or B is A, or the base's visibility has A's bit): "name|size", where size is the base's size
+// (when `seen`) or the size last seen by A (pop_seen[A]), as the unsigned byte; ids the base numbers.
+// Quirks kept: the heading's font is set before the boxes (as energy's); the fourth area's heading does not move y or reset
+// the font; the second area's heading is written in whatever font the fourth area's heading left (the fourth font); the
+// tech list's first-area box is the same box as the heading's (the original's variable), as in the military and energy
+// panels; the sizes are written as an unsigned byte (a negative size would print as 255 less its magnitude).
+// The original's dead sibling close_intel (0x4ac980) is not rebuilt.
+
+enum {
+    I_T_TECHS = 0x6873d8, I_T_TECHS_END = 0x6873dc,   // "[" and "]"
+    I_T_LACKS = 0x6873e0,                              // " (*)"
+    I_T_BASES = 0x6873e8, I_T_BASES_END = 0x6873ec,   // "[" and "]"
+    I_T_BAR = 0x6873f0,                                // "|"
+    I_L_TECHS = 0x175, I_L_BASES = 0x176, I_L_TITLE_IF = 0x2b8,
+    I_BASE_TABLE = 0x97d040,
+};
+
+static void UI_THIS reportif_draw_intel(struct game_reportif *ri) {
+    int a = ri->report_a, fb = ri->report_b;
+    int seen;
+    if ((*(uint8_t *)game_at(0x9a64c0) & 0x80) || game_spying(fb) || (game_factions[a].diplo_status[fb] & 1)) seen = 1;
+    else seen = 0;
+
+    struct game_buffer *b = game_at(MAIN_BUF);
+    char *s = game_str_buffer;
+    const struct ui_rect *p0 = &ri->panel[0];
+    buffer_set_clip(b, (const int32_t *)p0);
+    ri->x = p0->left + 6;
+    ri->y = p0->top + 6;
+    ri->w = p0->right - p0->left - 0xc;
+    ri->h = p0->bottom - p0->top - 0xc;
+    buffer_set_font(b, ri->font[4], ri->font[5], ri->font[6], NULL);
+    ri->box = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + ri->line_h + 6};
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+    s[0] = 0;
+    strcat(s, text(I_T_TECHS));
+    strcat(s, game_label(I_L_TECHS));
+    strcat(s, text(I_T_TECHS_END));
+    buffer_write_cent_l_5(b, s, ri->x, ri->y + 4, ri->w, (int)strlen(s));
+    int top = ri->box.bottom + 2;
+    ri->box = (struct ui_rect){ri->x, top, ri->x + ri->w, ri->y + ri->h};
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+    ri->box.left += 3, ri->box.top += 3, ri->box.right -= 3, ri->box.bottom -= 3;
+    game_scroll_look_basewin();
+
+    en_list_open(ri, ri->list_a, &ri->box);
+    if (seen) {
+        for (int i = 0; i < 0x59; i++) {
+            if (!has_tech(i, fb)) continue;
+            s[0] = 0;
+            say_tech(s, i, 0);
+            if (!has_tech(i, a)) strcat(s, text(I_T_LACKS));
+            game_listbox_item(ri->list_a, s, i);
+        }
+    }
+    en_list_attach(ri->list_a);
+    en_list_show(ri->list_a);
+    game_scroll_look_default();
+    buffer_set_clip(b, b->full);
+
+    // The fourth area: the heading.
+    const struct ui_rect *r = &ri->panel[3];
+    buffer_set_clip(b, (const int32_t *)r);
+    int off = ri->big ? 0x4c : 0;
+    ri->x = r->left + off;
+    ri->y = r->top;
+    ri->w = r->right - off - r->left;
+    ri->h = r->bottom - r->top;
+    s[0] = 0;
+    buffer_set_font(b, ri->font[4], ri->font[5], ri->font[6], NULL);
+    buffer_set_text_color(b, 0xe1, -1, 1, 1);
+    strcat(s, game_faction_defs[a].adjective);
+    (*game_char_upper)(s);
+    strcat(s, text(S_SPACE));
+    strcat(s, game_label(I_L_TITLE_IF));
+    if (ri->big) {
+        strcat(s, text(S_DASH));
+        strcat(s, text(S_SPACE));
+        strcat(s, game_label(L_YEAR));
+        strcat(s, text(S_SPACE));
+        say_year(s);
+    }
+    buffer_write_cent_l_5(b, s, ri->x, ri->y + 10, ri->w, (int)strlen(s));
+    buffer_set_clip(b, b->full);
+
+    // The second area: the bases.
+    r = &ri->panel[1];
+    buffer_set_clip(b, (const int32_t *)r);
+    ri->x = r->left + 6;
+    ri->y = r->top + 6;
+    ri->w = r->right - r->left - 0xc;
+    ri->h = r->bottom - r->top - 0xc;
+    ri->box = (struct ui_rect){ri->x, ri->y, ri->x + ri->w, ri->y + ri->line_h + 6};
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+    s[0] = 0;
+    strcat(s, text(I_T_BASES));
+    strcat(s, game_label(I_L_BASES));
+    strcat(s, text(I_T_BASES_END));
+    buffer_write_cent_l_5(b, s, ri->x, ri->y + 4, ri->w, (int)strlen(s));
+    top = ri->box.bottom + 2;
+    ri->box = (struct ui_rect){ri->x, top, ri->x + ri->w, ri->y + ri->h};
+    buffer_box_sprite(b, (const int32_t *)&ri->box, game_at(FRAME_C));
+    ri->box.left += 3, ri->box.top += 3, ri->box.right -= 3, ri->box.bottom -= 3;
+    game_scroll_look_basewin();
+
+    en_list_open(ri, ri->list_b, &ri->box);
+    char num[16];
+    for (int i = 0; i < *game_base_count; i++) {
+        const struct base *bs = &game_bases[i];
+        if (bs->faction != fb) continue;
+        if (!seen && fb != a && !(bs->visibility & (1 << a))) continue;
+        s[0] = 0;
+        say_base(s, i);
+        strcat(s, text(I_T_BAR));
+        unsigned size = seen ? (uint8_t)bs->pop_size : (uint8_t)bs->pop_seen[a];
+        snprintf(num, sizeof num, "%u", size);
+        strcat(s, num);
+        game_listbox_item(ri->list_b, s, i);
+    }
+    en_list_attach(ri->list_b);
+    en_list_show(ri->list_b);
+    game_scroll_look_default();
+    buffer_set_clip(b, b->full);
+}
+
 // ---- The base operations report's panel -----------------------------------------------------------------------
 
 enum {
@@ -1488,6 +1621,551 @@ static void UI_THIS reportif_close_ops(struct game_reportif *ri) {
     }
 }
 
+// ---- report ------------------------------------------------------------------------------------------------
+
+enum {
+    RIF_HOVER = 0x87be24,          // ReportWin's hover (-1 when no box is under the mouse); report tests it for "not -1" and puts -1 back
+    RIF_TECH_SEL = 0x885f30,       // the labs report's selected tech (LABS_IF_SELECTED)
+    RIF_RW_LIST = 0x87be84,        // a ListBox of ReportWin's (the energy report's), closed with the energy panel
+    RIF_GAME_FLAGS = 0x9a64c0,     // byte: bit 0x80 (the player has met everyone?, see reportwin.c LABS_FLAGS)
+    RIF_GAME_STATE = 0x9a649c,     // word: bit 0x200 ("blind": the labs report's hidden-research note)
+    RIF_SCROLL = 0x882584,         // the scroll bar report shows and hides
+    RIF_SCROLL_SHOWN = 0x882570,   // 1 while it is shown (ReportWin::scroll_shown)
+    RIF_SCROLL_WANTED = 0x8846e4,  // set by a panel's draw when it wants the scroll bar (ReportWin::scroll_wanted)
+    RIF_TAB_BASE = 0x3cec,         // report h's tab: ri + RIF_TAB_BASE + 0xb4c * h (that is button_a[h - 2]; report 1 lands on tab[6], 0 is never used)
+    RIF_BTN_SIZE = 0xb4c,
+    VT_REDRAW_RIF = 0xf8,
+    VT_HIDE_RIF = 0x8,
+    RIF_HISTORY = 19,
+};
+
+static struct game_flat_button *rif_tab(struct game_reportif *ri, int report) {
+    return (struct game_flat_button *)((uint8_t *)ri + RIF_TAB_BASE + RIF_BTN_SIZE * report);
+}
+
+// The closing of the panel shown last (the old history[0], 0 to 8 else nothing), as the original has it inline:
+//  0 intel: the two lists closed; 2 labs: list_a closed, button_b[0] and [1] told slot 8; 3 energy: ReportWin's list
+//  0x87be84, list_a and list_b closed; 4 and 6: close_ops, close_sat; 5 projects: unless the report still in `report` (the
+//  one being left) is the base operations or projects, the world windows hidden and the two windows over the map told slot 8;
+//  7 military: button_f[0], [2] and [1] told slot 8 (in that order); 1 and 8 nothing.
+static void rif_close_old(struct game_reportif *ri, uint32_t old) {
+    switch (old) {
+    case REPORT_LABS:
+        listbox_close(ri->list_a);
+        UI_VCALL(void(UI_THIS *)(void *), &ri->button_b[0], VT_HIDE_RIF);
+        UI_VCALL(void(UI_THIS *)(void *), &ri->button_b[1], VT_HIDE_RIF);
+        break;
+    case REPORT_ENERGY:
+        listbox_close(game_at(RIF_RW_LIST));
+        /* fall through */
+    case REPORT_INTEL:
+        listbox_close(ri->list_a);
+        listbox_close(ri->list_b);
+        break;
+    case REPORT_OPS: reportif_close_ops(ri); break;
+    case REPORT_PROJECTS:
+        if (ri->report != REPORT_OPS && ri->report != REPORT_PROJECTS) {
+            game_worldwin_hide_all(game_world_win);
+            for (uint32_t w = WIN_C; w <= WIN_D; w += 0xb4c) UI_VCALL(void(UI_THIS *)(void *), game_at(w), VT_HIDE_RIF);
+        }
+        break;
+    case REPORT_SAT: reportif_close_sat(ri); break;
+    case REPORT_SECURITY:
+        UI_VCALL(void(UI_THIS *)(void *), &ri->button_f[0], VT_HIDE_RIF);
+        UI_VCALL(void(UI_THIS *)(void *), &ri->button_f[2], VT_HIDE_RIF);
+        UI_VCALL(void(UI_THIS *)(void *), &ri->button_f[1], VT_HIDE_RIF);
+        break;
+    default: break;  // REPORT_NONE, REPORT_SCORE, and anything above 8 (the original's switch is unsigned)
+    }
+}
+
+static void rif_set_tab(struct game_reportif *ri, int report, int look) {
+    struct game_flat_button *t = rif_tab(ri, report);
+    *(int32_t *)((uint8_t *)t + 0xab8) = look;  // the button's look (its picture word: -1 plain, 2 the chosen tab)
+    UI_VCALL(void(UI_THIS *)(void *), t, VT_REDRAW_RIF);
+}
+
+// Which report to show: `report` is the report's number (REPORT_*), `a` the faction whose it is (it goes to report_a;
+// the original's name for the argument at 0xc) and `b` the third argument (report_b). The only way a report is opened.
+//
+// First the panel shown last (history[0]) is closed (rif_close_old). Then the tab of the old report (history[0] > 0) is
+// given the look -1 and redrawn (slot 0xf8), and the new one's (report > 0) the look 2 and redrawn: the tab of report h is
+// the button at 0x3cec + 0xb4c * h, so report 1 reaches the one before the first tab, which is the last of `tab` (a quirk;
+// report 1 is not asked for in practice). Then report, report_a and report_b are stored.
+//
+// Then, unless the old report was the labs report (2) or ReportWin's hover is -1: when the game is in the "blind" state
+// (flag byte bit 0x80 clear and state word bit 0x200 set) and the selected tech 0x885f30 is 0 to 0x59 the faction (report_a)
+// has it, it stays; otherwise the first tech 0 to 0x58 the faction has is selected; and in the not blind state it takes the
+// faction's tech_research_id (read without a range check on report_a). A selection outside 0 to 0x59 is put to 0. The hover
+// is then put to -1.
+//
+// With report_a <= 0 nothing more happens (not even the draw). Otherwise history is shifted one place along (19 entries,
+// the last one dropped) and history[0] = report. For the base operations, projects and military reports (4, 5, 7)
+// ReportWin's `changed` (0x8846e8) is set when the report differs from the one before (history[1]) and whenever the
+// word at 0x1e23c was set (which is then cleared); for the others the scroll bar is hidden if it was shown (scroll_shown) and
+// `changed`, scroll_wanted and scroll_shown are put to 0. Then reset (the panel's frame), the report's own panel draw
+// (draw_panel: none for report 1 or > 8), the main interface's soft update, ReportWin's redraw, and when a draw wanted the
+// scroll bar (scroll_wanted) and f1e238 is 0 the scroll bar is shown, scroll_wanted cleared and scroll_shown set to 1.
+//
+// Callers: ReportWin's keys and clicks, the panel's buttons, reportif_on_iface_left_click, ReportIf::on_status (0x4a41d0).
+static void UI_THIS reportif_report(struct game_reportif *ri, int report, int a, int b) {
+    rif_close_old(ri, (uint32_t)ri->history[0]);
+    if (ri->history[0] > 0) rif_set_tab(ri, ri->history[0], -1);
+    if (report > 0) rif_set_tab(ri, report, 2);
+    ri->report_b = b;
+    ri->report_a = a;
+    uint32_t old = (uint32_t)ri->history[0];
+    ri->report = report;
+    if (old != REPORT_LABS && word(RIF_HOVER) != -1) {
+        int sel;
+        int plain = (*(uint8_t *)game_at(RIF_GAME_FLAGS) & 0x80) || !(word(RIF_GAME_STATE) & 0x200);
+        if (plain) {
+            sel = game_factions[a].tech_research_id;
+            *(int32_t *)game_at(RIF_TECH_SEL) = sel;
+        } else {
+            sel = word(RIF_TECH_SEL);
+            if (sel < 0 || sel > 0x59 || !has_tech(sel, a)) {
+                for (int t = 0; t < 0x59; t++)
+                    if (has_tech(t, a)) {
+                        *(int32_t *)game_at(RIF_TECH_SEL) = t;
+                        break;
+                    }
+            }
+        }
+        sel = word(RIF_TECH_SEL);
+        if (sel < 0 || sel > 0x59) *(int32_t *)game_at(RIF_TECH_SEL) = 0;
+        *(int32_t *)game_at(RIF_HOVER) = -1;
+    }
+    if (a <= 0) return;
+    for (int i = RIF_HISTORY - 1; i > 0; i--) ri->history[i] = ri->history[i - 1];
+    ri->history[0] = ri->report;
+    if (ri->report == REPORT_OPS || ri->report == REPORT_PROJECTS || ri->report == REPORT_SECURITY) {
+        if (ri->report != ri->history[1]) *(int32_t *)game_at(REPORT_CHANGED) = 1;
+        if (ri->f1e23c) {
+            *(int32_t *)game_at(REPORT_CHANGED) = 1;
+            ri->f1e23c = 0;
+        }
+    } else if (word(RIF_SCROLL_SHOWN)) {
+        game_scroll_hide(game_at(REPORTWIN), game_at(RIF_SCROLL));
+        *(int32_t *)game_at(REPORT_CHANGED) = 0;
+        *(int32_t *)game_at(RIF_SCROLL_WANTED) = 0;
+        *(int32_t *)game_at(RIF_SCROLL_SHOWN) = 0;
+    }
+    reportif_reset(ri);
+    draw_panel(ri, (unsigned)ri->report);
+    graphic_win_soft_update_2(game_at(MAIN_IFACE));
+    game_graphic_win_redraw(game_at(REPORTWIN));
+    if (word(RIF_SCROLL_WANTED) && !ri->f1e238) {
+        game_scroll_show(game_at(REPORTWIN), game_at(RIF_SCROLL));
+        *(int32_t *)game_at(RIF_SCROLL_WANTED) = 0;
+        *(int32_t *)game_at(RIF_SCROLL_SHOWN) = 1;
+    }
+}
+
+// ---- on_status (0x4a41d0): NOT a status function -------------------------------------------------------------
+//
+// The old name for vtable slot 0 is wrong: this is the sub interface's enter / leave handler, called with 1 when ReportIf
+// takes the screen and with 0 when it lets go. Rebuilt here as reportif_enter. One argument (`open`), thiscall, `ret 4`.
+//
+// open != 0: if the re-entry flag at 0x8a6240 is set, it is cleared and nothing else happens (the call that comes back
+// from the modal loop). Otherwise the whole panel is built:
+//  * f1e238 = f1e234 = 1, scroll_shown = 0, ReportWin filled with colour 9, f1e23c = 1, report_a = the player's faction
+//    (0x939284), history[0..18] = -1, the word before history (0x1e1d8) = 1, ReportWin's hover = -1.
+//  * the selected tech 0x885f30: the player's tech_research_id (put to 0 when outside 0 to 0x59) unless "blind" (flag
+//    byte 0x9a64c0 bit 0x80 clear and state word 0x9a649c bit 0x200 set), then 0.
+//  * the seven report tabs (button_a[i], id i+2, no name: its text goes to the bubble, label 0x2b1+i; at strip_x[i],
+//    strip_y, the size of icon[0]; pictures icon[3i..3i+2]), each drawn twice and left showing.
+//  * ReportWin's two top buttons (0x87d524 id 1, label 0x21b, and 0x87c9d8 id 9, label 0x299: the two halves of the strip
+//    under ReportWin's frame), each drawn through the window's redraw.
+//  * the labs panel: group_a with button_b[0] (id 0x92, label 0x175) and [1] (0x93, 0x176) in halves of the area 9 inside
+//    panel[0], 0x14 tall, hidden; group_b with button_c[0] (0xd0a, 0x1ee) and [1] (0xd0b, 0x2aa) the same; ReportWin's
+//    group 0x87e080 of three thirds (0x87e114 id 0x8b3 label 0x2e8, 0x87ec60 id 0x8b4 label 0x2e9, 0x87f7ac id 0x8b5 label
+//    0x3f; the one named by f1e240, else 0x8b3, is set); the group 0x8802f8 of two (0x88038c id 0xd3c label 0x32c, 0x880ed8 id
+//    0xd3d label 0x32d, 0xd3c set) and the button 0x881a24 (id 0xd3e label 0x32e, with its three frames set); then
+//    button_c[2..8] (ids 0xcef to 0xcf5) down panel[0] and button_f[0], [2], [1] (ids 0xcf6, 0xcf8, 0xcf7: labels 0x2ea,
+//    0x3bb, 0x2db in capitals) down panel[1], all hidden.
+//  * group_c (user 0x6a) with a button_d[f-1] (id f, named by the faction's noun, with its gender and plural words in
+//    0x9bbfec / 0x9bbff0) for each faction f other than the player's that has the tech at 0x9a57ac, or a satellite or a
+//    base with facility 0x29, or the tech at 0x9a532c; hidden and added to the group, 0x16 apart.
+//  * ReportWin's word 0x87be28 = 1; for each faction f a "known" flag (a commlink to the player, game_spying(f), f the player,
+//    or flag byte bit 0x80); the faction tabs tab[f-1] (id f + 0x270f, no name; bubble "leader title, name, label 0xb4, noun"
+//    with the gender words set) for those known, drawn twice.
+//  * tab[player-1]'s look = 2 and redrawn; the scroll bar (0x882584, rectangle 0,0,0x20,0x12c at 0x8846d0) made over
+//    ReportWin and hidden; f1e234 = 0; report called with the report number (0x885f40), report_a and report_b (0x8a4160
+//    and 0x8a4164); ReportWin slid in and shown (3); f1e238 = 0; the scroll bar shown if a draw wanted it. Then, unless
+//    ReportWin is already the screen's active window (0x9b7ae0), the flag 0x8a6240 = 1 and ReportWin's slot 0xe4 (set
+//    modal, 0, 0x5398e0, main interface) is run.
+// open == 0: flag 0x8a6240 = 0; ReportWin's timer (0x8846ec) stopped; the scroll bar hidden if shown; ReportWin slid out
+//    and hidden, its two top buttons closed, slot 0x168 on button_a[0..6] and tab[0..6]; the panel of the current report
+//    closed by `report` (as rif_close_old, but nothing is skipped for the projects); then the world windows hidden and the
+//    two windows over the map told slot 8, always.
+// Callers: the main interface (the sub interface stack's enter and leave).
+//
+// Quirks: a faction below the player's takes tab_x[k], one above it tab_x[k-1]; the player's own tab is 0x46 square at
+// panel[3] + 15 on a wide screen. button_d[f-1] is used with the loop's index, so a skipped faction leaves its button
+// unmade.
+
+enum {
+    RIF_PLAYER = 0x939284,
+    RIF_MAIN = 0x7ae820,
+    RIF_FONT_BUTTON = 0x6e84b4,
+    RIF_STR_FLAG = 0x8a6240,
+    RIF_ACTIVE_WIN = 0x9b7ae0,
+    RIF_RW_TIMER = 0x8846ec,
+    RIF_RW_FRAME = 0x87bdec,  // ReportWin's frame: left, top (+4), right (+8), bottom (+12)
+    RIF_RW_BOX = 0x87e070,    // four words (left, top, right, bottom) the first buttons' box is put together in
+    RIF_RW_GROUP = 0x87e080, RIF_RW_B0 = 0x87e114, RIF_RW_B1 = 0x87ec60, RIF_RW_B2 = 0x87f7ac,
+    RIF_RW_GROUP2 = 0x8802f8, RIF_RW_C0 = 0x88038c, RIF_RW_C1 = 0x880ed8, RIF_RW_C2 = 0x881a24,
+    RIF_RW_TOP_A = 0x87d524, RIF_RW_TOP_B = 0x87c9d8,
+    RIF_SCROLL_RECT = 0x8846d0,
+    RIF_TECH_A = 0x9a57ac, RIF_TECH_B = 0x9a532c,
+    RIF_SPACE = 0x682820,
+    RIF_GENDER = 0x9bbfec, RIF_PLURAL = 0x9bbff0,
+    RIF_REPORT_B = 0x8a4164,
+    RIF_FRAMES = 0x78dc80,  // three box frames: 0x78dc80, 0x78dc58 (0x28 below), 0x78dc30 (0x50 below)
+};
+
+static void rif_text_label(int label) {
+    game_str_buffer[0] = 0;
+    strcat(game_str_buffer, game_label(label));
+}
+static void rif_cat_label(int label) { strcat(game_str_buffer, game_label(label)); }
+static void rif_box_set(struct game_reportif *ri, int l, int t, int r, int b) { ri->box = (struct ui_rect){l, t, r, b}; }
+
+// A flat button made over the box in ri->box, its text font set and drawn once (slot 0xf8).
+static void rif_make(struct game_reportif *ri, void *btn, const char *name, int id, void *parent) {
+    game_base_button_init(btn, name, id, ri->box.left, ri->box.top, ri->box.right - ri->box.left, ri->box.bottom - ri->box.top, parent, 0);
+    buffer_set_font(&((struct game_flat_button *)btn)->base.buf, game_at(RIF_FONT_BUTTON), NULL, NULL, NULL);
+    UI_VCALL(void(UI_THIS *)(void *), btn, VT_REDRAW_RIF);
+}
+static void rif_hide(void *btn) { UI_VCALL(void(UI_THIS *)(void *), btn, VT_HIDE_RIF); }
+// Not pressed unless it is in a group.
+static void rif_unpress(void *btn) {
+    struct game_flat_button *b = btn;
+    if (!b->base.group) b->base.pressed = 0;
+}
+// A column of buttons goes down an area of the panel: x and y from the area (9 in, dy down), w its width less 0x12.
+static void rif_column_origin(struct game_reportif *ri, const struct ui_rect *p, int dy) {
+    ri->x = p->left + 9;
+    ri->y = p->top + dy;
+    ri->w = p->right - p->left - 0x12;
+}
+static void rif_row_box(struct game_reportif *ri) { rif_box_set(ri, ri->x, ri->y, ri->x + ri->w, ri->y + 0x14); }
+
+static void UI_THIS reportif_enter(struct game_reportif *ri, int open) {
+    void *main_iface = game_at(RIF_MAIN);
+    void *rw = game_at(REPORTWIN);
+    if (!open) {
+        *(int32_t *)game_at(RIF_STR_FLAG) = 0;
+        time_stop(game_at(RIF_RW_TIMER));
+        if (word(RIF_SCROLL_SHOWN)) {
+            game_scroll_hide(rw, game_at(RIF_SCROLL));
+            *(int32_t *)game_at(RIF_SCROLL_SHOWN) = 0;
+        }
+        game_slide_hide(rw, 0);
+        game_win_hide(rw);
+        flat_button_close(game_at(RIF_RW_TOP_A));
+        flat_button_close(game_at(RIF_RW_TOP_B));
+        for (int i = 0; i < 7; i++) UI_VCALL(void(UI_THIS *)(void *), &ri->button_a[i], 0x168);
+        for (int i = 0; i < 7; i++) UI_VCALL(void(UI_THIS *)(void *), &ri->tab[i], 0x168);
+        switch ((uint32_t)ri->report) {
+        case REPORT_INTEL:
+            listbox_close(ri->list_a);
+            listbox_close(ri->list_b);
+            break;
+        case REPORT_LABS:
+            listbox_close(ri->list_a);
+            rif_hide(&ri->button_b[0]);
+            rif_hide(&ri->button_b[1]);
+            break;
+        case REPORT_ENERGY:
+            listbox_close(game_at(RIF_RW_LIST));
+            listbox_close(ri->list_a);
+            listbox_close(ri->list_b);
+            break;
+        case REPORT_OPS: reportif_close_ops(ri); break;
+        case REPORT_SAT: reportif_close_sat(ri); break;
+        case REPORT_SECURITY:
+            rif_hide(&ri->button_f[0]);
+            rif_hide(&ri->button_f[2]);
+            rif_hide(&ri->button_f[1]);
+            break;
+        default: break;
+        }
+        game_worldwin_hide_all(game_world_win);
+        for (uint32_t w = WIN_C; w <= WIN_D; w += 0xb4c) rif_hide(game_at(w));
+        return;
+    }
+    if (word(RIF_STR_FLAG)) {
+        *(int32_t *)game_at(RIF_STR_FLAG) = 0;
+        return;
+    }
+    ri->f1e238 = 1;
+    ri->f1e234[0] = 1;
+    *(int32_t *)game_at(RIF_SCROLL_SHOWN) = 0;
+    graphic_win_fill(rw, 9);
+    ri->f1e23c = 1;
+    ri->report_a = word(RIF_PLAYER);
+    for (int i = 0; i < 19; i++) ri->history[i] = -1;
+    *(int32_t *)game_at(RIF_HOVER) = -1;
+    *(int32_t *)((uint8_t *)ri + 0x1e1d8) = 1;
+    if ((*(uint8_t *)game_at(RIF_GAME_FLAGS) & 0x80) || !(word(RIF_GAME_STATE) & 0x200)) {
+        int sel = game_factions[ri->report_a].tech_research_id;
+        *(int32_t *)game_at(RIF_TECH_SEL) = sel;
+        if (sel < 0 || sel > 0x59) *(int32_t *)game_at(RIF_TECH_SEL) = 0;
+    } else {
+        *(int32_t *)game_at(RIF_TECH_SEL) = 0;
+    }
+
+    // The seven tabs of the reports along the strip.
+    for (int i = 0; i < 7; i++) {
+        struct game_flat_button *t = &ri->button_a[i];
+        rif_text_label(0x2b1 + i);
+        game_base_button_init(t, NULL, i + 2, ri->strip_x[i], ri->strip_y, ri->icon[0].full_w, ri->icon[0].full_h, main_iface, 0);
+        t->pic[0] = &ri->icon[3 * i];
+        t->pic[1] = &ri->icon[3 * i + 1];
+        t->pic[2] = &ri->icon[3 * i + 2];
+        game_button_set_bubble_text(t, game_str_buffer);
+        buffer_set_font(&t->base.buf, game_at(RIF_FONT_BUTTON), NULL, NULL, NULL);
+        UI_VCALL(void(UI_THIS *)(void *), t, VT_REDRAW_RIF);
+        UI_VCALL(void(UI_THIS *)(void *), t, VT_REDRAW_RIF);
+    }
+
+    // ReportWin's two buttons under its frame: halves of a strip from frame.left + 0x4b to frame.right - 0x4b.
+    int32_t fl = word(RIF_RW_FRAME), ft = word(RIF_RW_FRAME + 4), fr = word(RIF_RW_FRAME + 8), fb = word(RIF_RW_FRAME + 12);
+    int32_t *bx = game_at(RIF_RW_BOX);
+    bx[1] = fb + 7;
+    bx[3] = bx[1] + 0x14;
+    bx[0] = fl + 0x4b;
+    bx[2] = fr - 0x4b;
+    int32_t mid = (fr + fl) / 2;  // cdq / sub / sar: halved toward zero
+    rif_text_label(0x21b);
+    rif_box_set(ri, bx[0], bx[1], mid - 1, bx[1] + 0x14);
+    rif_make(ri, game_at(RIF_RW_TOP_A), game_str_buffer, 1, rw);
+    game_graphic_win_redraw(game_at(RIF_RW_TOP_A));
+    rif_text_label(0x299);
+    rif_box_set(ri, mid + 1, bx[1], 2 * mid - bx[0], bx[1] + 0x14);
+    rif_make(ri, game_at(RIF_RW_TOP_B), game_str_buffer, 9, rw);
+    game_graphic_win_redraw(game_at(RIF_RW_TOP_B));
+
+    // The labs panel's two buttons, in halves of the first area; then the second pair (group_b).
+    for (int pair = 0; pair < 2; pair++) {
+        struct game_button_group *g = pair ? &ri->group_b : &ri->group_a;
+        struct game_flat_button *b0 = pair ? &ri->button_c[0] : &ri->button_b[0];
+        struct game_flat_button *b1 = pair ? &ri->button_c[1] : &ri->button_b[1];
+        rif_column_origin(ri, &ri->panel[0], 9);
+        button_group_init(g, pair ? 4 : 2, 0);
+        rif_text_label(pair ? 0x1ee : 0x175);
+        int half = ri->w / 2;
+        rif_box_set(ri, ri->x, ri->y, ri->x + (half - 1), ri->y + 0x14);
+        rif_make(ri, b0, game_str_buffer, pair ? 0xd0a : 0x92, main_iface);
+        rif_hide(b0);
+        rif_text_label(pair ? 0x2aa : 0x176);
+        rif_box_set(ri, ri->x + half + 1, ri->y, ri->x + half + 1 + half, ri->y + 0x14);
+        rif_make(ri, b1, game_str_buffer, pair ? 0xd0b : 0x93, main_iface);
+        rif_hide(b1);
+        button_group_add(g, &b0->base);
+        button_group_add(g, &b1->base);
+        button_group_set(g, pair ? 0xd0a : 0x92, 1);
+    }
+
+    // ReportWin's group of three (thirds of a row under the frame's top).
+    struct game_button_group *g1 = game_at(RIF_RW_GROUP), *g2 = game_at(RIF_RW_GROUP2);
+    ri->x = fl + 3;
+    ri->y = ri->line_h + ft + 0xb;
+    ri->w = fr - fl - 6;
+    button_group_init(g1, 4, 0);
+    int third = ri->w / 3;
+    rif_text_label(0x2e8);
+    rif_box_set(ri, ri->x, ri->y, ri->x + third - 2, ri->y + 0x14);
+    rif_make(ri, game_at(RIF_RW_B0), game_str_buffer, 0x8b3, rw);
+    rif_unpress(game_at(RIF_RW_B0));
+    game_win_hide(game_at(RIF_RW_B0));
+    rif_text_label(0x2e9);
+    rif_box_set(ri, ri->x + third, ri->y, ri->x + 2 * third, ri->y + 0x14);
+    rif_make(ri, game_at(RIF_RW_B1), game_str_buffer, 0x8b4, rw);
+    rif_unpress(game_at(RIF_RW_B1));
+    game_win_hide(game_at(RIF_RW_B1));
+    rif_text_label(0x3f);
+    rif_box_set(ri, ri->x + 2 * third + 2, ri->y, ri->x + ri->w, ri->y + 0x14);
+    rif_make(ri, game_at(RIF_RW_B2), game_str_buffer, 0x8b5, rw);
+    rif_unpress(game_at(RIF_RW_B2));
+    game_win_hide(game_at(RIF_RW_B2));
+    button_group_add(g1, game_at(RIF_RW_B0));
+    button_group_add(g1, game_at(RIF_RW_B1));
+    button_group_add(g1, game_at(RIF_RW_B2));
+    button_group_set(g1, ri->f1e240 ? ri->f1e240 : 0x8b3, 1);
+
+    // The group of two (halves of the same row) and the single button at the frame's foot.
+    ri->x = fl + 3;
+    ri->y = ri->line_h + ft + 0xb;
+    ri->w = fr - fl - 6;
+    button_group_init(g2, 6, 0);
+    int half = ri->w / 2;
+    rif_text_label(0x32c);
+    rif_box_set(ri, ri->x, ri->y, ri->x + half - 1, ri->y + 0x14);
+    rif_make(ri, game_at(RIF_RW_C0), game_str_buffer, 0xd3c, rw);
+    rif_unpress(game_at(RIF_RW_C0));
+    game_win_hide(game_at(RIF_RW_C0));
+    rif_text_label(0x32d);
+    rif_box_set(ri, ri->x + half + 1, ri->y, ri->x + ri->w, ri->y + 0x14);
+    rif_make(ri, game_at(RIF_RW_C1), game_str_buffer, 0xd3d, rw);
+    rif_unpress(game_at(RIF_RW_C1));
+    game_win_hide(game_at(RIF_RW_C1));
+    button_group_add(g2, game_at(RIF_RW_C0));
+    button_group_add(g2, game_at(RIF_RW_C1));
+    button_group_set(g2, 0xd3c, 1);
+    rif_text_label(0x32e);
+    rif_box_set(ri, bx[0], fb - 0x1a, bx[2], fb - 6);
+    rif_make(ri, game_at(RIF_RW_C2), game_str_buffer, 0xd3e, rw);
+    {
+        struct game_flat_button *c2 = game_at(RIF_RW_C2);
+        c2->frame[0] = game_at(RIF_FRAMES);
+        c2->frame[1] = game_at(RIF_FRAMES - 0x28);
+        c2->frame[2] = game_at(RIF_FRAMES - 0x50);
+        rif_unpress(c2);
+        game_win_hide(c2);
+    }
+
+    // button_c[2..8] down the first area, 0x16 apart (c[3..6] are "label 0x2eb, space, label").
+    static const struct { uint8_t two; int16_t id, label, label2; } crow[7] = {
+        {0, 0xcef, 0x2ea, 0}, {1, 0xcf0, 0x2eb, 0x209}, {1, 0xcf1, 0x2eb, 0x20a}, {1, 0xcf2, 0x2eb, 0x20b},
+        {1, 0xcf3, 0x2eb, 0x20c}, {0, 0xcf4, 0x2ec, 0}, {0, 0xcf5, 0x2ed, 0},
+    };
+    rif_column_origin(ri, &ri->panel[0], 0x23);
+    for (int i = 0; i < 7; i++) {
+        if (i > 0) ri->y += 0x16;
+        rif_text_label(crow[i].label);
+        if (crow[i].two) {
+            strcat(game_str_buffer, text(RIF_SPACE));
+            rif_cat_label(crow[i].label2);
+        }
+        rif_row_box(ri);
+        rif_make(ri, &ri->button_c[2 + i], game_str_buffer, crow[i].id, main_iface);
+        rif_hide(&ri->button_c[2 + i]);
+    }
+    // button_f[0], [2], [1] down the second area.
+    rif_column_origin(ri, &ri->panel[1], 0x20);
+    rif_text_label(0x2ea);
+    rif_row_box(ri);
+    rif_make(ri, &ri->button_f[0], game_str_buffer, 0xcf6, main_iface);
+    rif_hide(&ri->button_f[0]);
+    ri->y += 0x16;
+    rif_text_label(0x3bb);
+    rif_row_box(ri);
+    rif_make(ri, &ri->button_f[2], game_str_buffer, 0xcf8, main_iface);
+    rif_hide(&ri->button_f[2]);
+    ri->y += 0x16;
+    rif_text_label(0x2db);
+    (*game_char_upper)(game_str_buffer);
+    rif_row_box(ri);
+    rif_make(ri, &ri->button_f[1], game_str_buffer, 0xcf7, main_iface);
+    rif_hide(&ri->button_f[1]);
+
+    // The factions' buttons of the orbital report (group_c).
+    rif_column_origin(ri, &ri->panel[0], 0x20);
+    button_group_init(&ri->group_c, 0x6a, 0);
+    for (int f = 1; f <= 7; f++) {
+        struct game_flat_button *d = &ri->button_d[f - 1];
+        if (f == word(RIF_PLAYER)) continue;
+        int count = 0;
+        for (int i = 0; i < *game_base_count; i++) {
+            if (*(uint8_t *)game_at(0x97d044 + 0x134 * i) != (unsigned)f) continue;
+            int off;
+            uint32_t mask;
+            bitmask(0x29, &off, &mask);
+            if (*(uint8_t *)game_at(0x97d0cc + 0x134 * i + off) & (uint8_t)mask) count++;
+        }
+        const int32_t *sat = game_factions[f].satellites;
+        if (!has_tech(word(RIF_TECH_A), f) && (sat[0] + sat[1] + sat[3] + count + sat[2]) == 0 && !has_tech(word(RIF_TECH_B), f))
+            continue;
+        game_str_buffer[0] = 0;
+        *(int32_t *)game_at(RIF_GENDER) = game_faction_defs[f].noun_gender;
+        *(int32_t *)game_at(RIF_PLURAL) = game_faction_defs[f].noun_plural;
+        strcat(game_str_buffer, game_faction_defs[f].noun);
+        rif_row_box(ri);
+        rif_make(ri, d, game_str_buffer, f, main_iface);
+        rif_hide(d);
+        button_group_add(&ri->group_c, &d->base);
+        ri->y += 0x16;
+    }
+
+    // Which factions the player knows, and the faction tabs of the strip for them.
+    int known[7];
+    *(int32_t *)game_at(0x87be28) = 1;
+    for (int f = 1; f <= 7; f++) {
+        int me = word(RIF_PLAYER);
+        known[f - 1] = (game_factions[f].diplo_status[me] & 1) || game_spying(f) || f == me ||
+                       (*(uint8_t *)game_at(RIF_GAME_FLAGS) & 0x80);
+    }
+    for (int f = 1; f <= 7; f++) {
+        int k = f - 1;
+        struct game_flat_button *t = &ri->tab[k];
+        if (!known[k]) continue;
+        const struct faction_def *def = &game_faction_defs[f];
+        game_str_buffer[0] = 0;
+        *(int32_t *)game_at(RIF_GENDER) = def->leader_female;
+        *(int32_t *)game_at(RIF_PLURAL) = 0;
+        strcat(game_str_buffer, def->leader_title);
+        strcat(game_str_buffer, text(RIF_SPACE));
+        *(int32_t *)game_at(RIF_PLURAL) = 0;
+        *(int32_t *)game_at(RIF_GENDER) = def->leader_female;
+        strcat(game_str_buffer, def->leader_name);
+        strcat(game_str_buffer, text(RIF_SPACE));
+        rif_cat_label(0xb4);
+        strcat(game_str_buffer, text(RIF_SPACE));
+        *(int32_t *)game_at(RIF_GENDER) = def->noun_gender;
+        *(int32_t *)game_at(RIF_PLURAL) = def->noun_plural;
+        strcat(game_str_buffer, def->noun);
+        int me = word(RIF_PLAYER);
+        int step = 0x25 + (ri->big ? 5 : 0);
+        if (f < me) {
+            rif_box_set(ri, ri->tab_x[k], ri->tab_bottom, ri->tab_x[k] + step, ri->tab_bottom + 0x1d);
+        } else if (f > me) {
+            rif_box_set(ri, ri->tab_x[k - 1], ri->tab_bottom, ri->tab_x[k - 1] + step, ri->tab_bottom + 0x1d);
+        } else if (ri->big) {
+            int l = ri->panel[3].left + 0xf, tp = ri->panel[3].top + 0xf;
+            rif_box_set(ri, l, tp, l + 0x46, tp + 0x46);
+        } else {
+            int l = ri->panel[3].left + 9;
+            rif_box_set(ri, l, ri->tab_bottom, l + 0x25, ri->tab_bottom + 0x1d);
+        }
+        game_base_button_init(t, NULL, f + 0x270f, ri->box.left, ri->box.top, ri->box.right - ri->box.left,
+                              ri->box.bottom - ri->box.top, main_iface, 0);
+        t->pic[0] = (struct game_sprite *)ri->faction_icon[k][0];
+        t->pic[1] = (struct game_sprite *)ri->faction_icon[k][1];
+        t->pic[2] = (struct game_sprite *)ri->faction_icon[k][2];
+        game_button_set_bubble_text(t, game_str_buffer);
+        buffer_set_font(&t->base.buf, game_at(RIF_FONT_BUTTON), NULL, NULL, NULL);
+        UI_VCALL(void(UI_THIS *)(void *), t, VT_REDRAW_RIF);
+        UI_VCALL(void(UI_THIS *)(void *), t, VT_REDRAW_RIF);
+    }
+    {
+        struct game_flat_button *own = &ri->tab[word(RIF_PLAYER) - 1];
+        *(int32_t *)((uint8_t *)own + 0xab8) = 2;  // the chosen look
+        UI_VCALL(void(UI_THIS *)(void *), own, VT_REDRAW_RIF);
+    }
+
+    // The scroll bar, then the report itself.
+    int32_t *sr = game_at(RIF_SCROLL_RECT);
+    sr[0] = 0, sr[1] = 0, sr[2] = 0x20, sr[3] = 0x12c;
+    game_scroll_init_rect(game_at(RIF_SCROLL), sr, rw, 0, 0);
+    game_win_hide(game_at(RIF_SCROLL));
+    ri->f1e234[0] = 0;
+    reportif_report(ri, word(REPORT_NUMBER), word(MODE_ARG), word(RIF_REPORT_B));
+    game_slide_show(rw, 0);
+    game_win_show(rw, 3);
+    ri->f1e238 = 0;
+    if (word(RIF_SCROLL_WANTED)) {
+        game_scroll_show(rw, game_at(RIF_SCROLL));
+        *(int32_t *)game_at(RIF_SCROLL_WANTED) = 0;
+        *(int32_t *)game_at(RIF_SCROLL_SHOWN) = 1;
+    }
+    if (word(RIF_ACTIVE_WIN) == (int32_t)(uintptr_t)game_at(REPORTWIN)) return;
+    *(int32_t *)game_at(RIF_STR_FLAG) = 1;
+    UI_VCALL(void(UI_THIS *)(void *, int, void *, void *), rw, VT_SET_MODAL, 0, (void *)(uintptr_t)game_va(POP_WAIT), main_iface);
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 #define PROLOGUE 0x55, 0x8b, 0xec  // push ebp; mov ebp, esp
@@ -1503,6 +2181,8 @@ static void UI_THIS reportif_close_ops(struct game_reportif *ri) {
 static const struct hook reportif_hooks[] = {
     UI_HOOK(0x4a3460, reportif_init, SEH_PROLOGUE, 0x68, 0x8b, 0x95, 0x65, 0x00),
     // NOT HOOKED (see above): UI_HOOK(0x4a3930, reportif_done, 0x56, 0x8b, 0xf1, 0xb9, 0x78, 0x64, 0x87, 0x00),  // push esi; mov esi, ecx; mov ecx, ReportWin
+    UI_HOOK(0x4a3950, reportif_report, PROLOGUE, 0x56, 0x8b, 0xf1),  // push esi; mov esi, ecx
+    UI_HOOK(0x4a41d0, reportif_enter, PROLOGUE, 0x83, 0xec, 0x3c),  // sub esp, 0x3c
     UI_HOOK(0x4a3d20, reportif_reset, PROLOGUE, 0x51, 0x53, 0x56),
     // NOT HOOKED (see above): UI_HOOK_CALL(0x4a3fc0, reportif_on_redraw, 0x56, 0x8b, 0xf1, 0xe8, 0x58, 0xfd, 0xff, 0xff),  // push esi; mov esi, ecx; call reset
     // NOT HOOKED (see above): UI_HOOK(0x4a5f40, reportif_on_iface_left_click, PROLOGUE, 0x56, 0x8b, 0xf1),
@@ -1527,6 +2207,7 @@ static const struct hook reportif_hooks[] = {
     UI_HOOK(0x4ab550, reportif_close_sat, 0x53, 0x8b, 0xd9, 0x56, 0x57, 0xbe),  // push ebx; mov ebx, ecx; push esi; push edi; mov esi, 1
     UI_HOOK(0x4ab600, reportif_draw_security, PROLOGUE, 0x81, 0xec, 0x08, 0x01, 0x00, 0x00),  // sub esp, 0x108
     UI_HOOK(0x4abe70, reportif_draw_score, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
+    UI_HOOK(0x4ac140, reportif_draw_intel, PROLOGUE, 0x83, 0xec, 0x60),  // sub esp, 0x60
     // UI_HOOK(0x4acda0, reportif_dtor, SEH_PROLOGUE, 0x68, 0x6a, 0x8f, 0x65, 0x00),
     UI_HOOK(0x4ad170, reportif_ctor, SEH_PROLOGUE, 0x68, 0x2a, 0x91, 0x65, 0x00),
 };
@@ -1541,5 +2222,7 @@ static const struct hook reportif_hooks[] = {
 // reportwin_energy.scene from "energy"; a base's difference one more: from "energy"), draw_labs (the categories' lines 2
 // px lower: reportwin_labs.scene from "labs") and its list's colour callback (each tech in the next category's colour:
 // the list's category column, from "labs"), draw_sat (the kind buttons 2 px lower: reportwin_sat.scene from "kinds")
-// and close_sat (the kind buttons left shown: the button's state from "away").
+// and close_sat (the kind buttons left shown: the button's state from "away"), draw_intel (each tech marked as one the
+// player lacks: reportwin_intel.scene from "pact"), report (the new report's tab given the plain look: from "labs")
+// and the enter / leave handler (ReportWin's two top buttons 2 px lower: reportwin_tabs.scene from "labs").
 struct hook_module reportif_module = {"reportif", reportif_hooks, UI_HOOK_COUNT(reportif_hooks), NULL, NULL, -1};

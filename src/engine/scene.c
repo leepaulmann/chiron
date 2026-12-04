@@ -643,6 +643,8 @@ static const struct open_entry open_table[] = {
     {"tut_draw_base", 0, {2, -2, 150, 60}, .host = tut_draw},
     // The reports (src/ui/reportif.c): ReportIf's on_redraw, the panel drawn again (only the satellite attack calls it).
     {"report_if_redraw", 0x4a3fc0, {0}, 0x885f38, .discard = 1},
+    // ReportIf's report(0, 1, 2): the intelligence report (which no click or key opens) on faction 2, for faction 1.
+    {"report_intel", 0x4a3950, {0, 1, 2}, 0x885f38, .discard = 1},
 };
 
 // ---- Steps for the status panel (src/ui/statuswin.c) ----
