@@ -38,14 +38,15 @@
 // not follow the cursor), gen_map (0x469ca0; quick, no ground) and draw_map (0x46a550; the window not put on screen; and the
 // scrolling copy 8 pixels off).
 // In tests/scenes/mapwin_legend.scene (drawing flags 0x22000 poked into the Console's map): draw_legend (0x469720; left out:
-// the numbers round the cursor) and gen_overlays (0x4688e0; left out: the AI goal label "f1" by the base).
+// the numbers round the cursor), gen_overlays (0x4688e0; left out: the AI goal label "f1" by the base) and, with flag
+// 0x100000 and the view scrolled, draw_wars (0x4698d0; left out: the table of factions and treaties at the top left).
 // Written but NOT hooked (no plant changed a snap of these scenes): the cdecl draw_tile (0x46af40), draw_tiles (0x46b140),
 // draw_tile_fixup (0x46af90) and draw_tile_fixup_2 (0x46b040) (a scout's move, the turn's end and the other factions' moves
 // draw through the cdecl draw_radius here; the fixups are the battle's), the method draw_tile (0x46a4a0, called only by the
 // battle animation) and the method draw_cursor (0x46ad60; leaving it out changed no snap of input.scene or a scene in the view
 // mode). The cursor frame that draw_radius draws over the cursor square (the Texture call at the game words
 // 0x939288..0x9392b0) was planted out with no snap changing: written from the disassembly but not yet shown.
-// Still the original's: draw_base_names (0x467de0, M3b), draw_wars (0x4698d0, drawing flag 0x100000), the destination lines
+// Still the original's: draw_base_names (0x467de0, M3b), the destination lines
 // (M3b), gen_terrain_poly (M5), draw_radius_2 (unreferenced).
 // In shadow mode quiet.c keeps its hooks on the cdecl wrappers, set_center and focus: hooks_apply puts them in front of the
 // functions here, so drawing stays idle (and the centring held) inside a check as it did for the original's.
@@ -89,7 +90,7 @@ static int32_t word(uint32_t addr) { return *(int32_t *)game_at(addr); }
 enum {
     TITLE_WIN = 0x937118, TITLE_DEST = 0x6874c4, VEH_FACTION = 0x952836, VEH_SIZE = 0x34, WORLD_WIN = 0x8e9f60,
     WORLD_FOLLOW = 0x4c3ea0, WORD_9392AC = 0x9392ac, MAPWIN_SCROLLING = 0x21a44,
-    DRAW_BASE_NAMES = 0x467de0, DRAW_WARS = 0x4698d0, GRAPHIC_WIN_FILL_3 = 0x5d5440,
+    DRAW_BASE_NAMES = 0x467de0, WARS_COLORS = 0x68f9f4, WARS_SPACE = 0x68637c, WARS_AFTER = 0x682e94, GRAPHIC_WIN_FILL_3 = 0x5d5440,
     MAPWIN_COLS_BOX = 0x21a48, MAPWIN_ROWS_BOX = 0x21a58, MAPWIN_TRACKS_MOUSE = 0x1dd80, FACTION_NOUN = 0x9472d0, FACTION_NOUN_STEP = 0x59c, NOUN_GENDER = 0x9bbfec,
     NOUN_PLURAL = 0x9bbff0, LEGEND_DX = 0x66ef50, LEGEND_DY = 0x66ef74, LEGEND_NUMBER = 0x66ef98, FONT_FACE = 0x691b2c, WORD_93A940 = 0x93a940, WORD_9B2070 = 0x9b2070,
     WORD_9A649C = 0x9a649c, WORD_6E8134 = 0x6e8134, VEH_MOVING = 0x689f30, VEH_BATTLE = 0x689f28, VEH_THIRD = 0x689f2c,
@@ -848,6 +849,54 @@ static void UI_THIS mapwin_gen_overlays(uint8_t *mw, int x, int y) {
     }
 }
 
+// A font's line height as draw_wars measures it: the first character's code plus the height while a font is set, else the
+// ascent (the original's arithmetic, kept as it is).
+static int wars_line(const struct font *f) { return f->first >= 0 ? f->first + f->height : f->ascent; }
+
+// The table of wars (drawing flag 0x100000, a debugging view) at the window's top left, in its second font: the names of
+// factions 1-7 (the noun, after the game's word 0x682e94), each in its colour, one per line, starting one string-0x68637c
+// width in; then, from the widest name's end, for each faction a row of one letter per other faction for their treaty:
+// '-' without a commlink, 'W' war, 'P' pact, 'T' treaty, 't' truce, and the previous letter for a commlink alone.
+static void UI_THIS mapwin_draw_wars(uint8_t *mw) {
+    struct font *font = (struct font *)(mw + MAPWIN_FONT_B);
+    const int32_t *colors = game_at(WARS_COLORS);
+    char *text = game_at(STR_BUFFER);
+    int w = font_width(font, game_at(WARS_SPACE));
+    int widest = w;
+    int y = wars_line(font);
+    buffer_set_font(buffer_of(mw), font, 0, 0, 0);
+    for (int f = 1; f < 8; f++) {
+        uint8_t *noun = game_at(FACTION_NOUN + (f - 1) * FACTION_NOUN_STEP);
+        text[0] = 0;
+        *(int32_t *)game_at(NOUN_GENDER) = *(int32_t *)(noun + 0x18);
+        *(int32_t *)game_at(NOUN_PLURAL) = *(int32_t *)(noun + 0x1c);
+        strcat(text, (char *)noun);
+        strcat(text, (char *)game_at(WARS_AFTER));
+        buffer_set_text_color(buffer_of(mw), colors[f - 1], 0, 1, 1);
+        int end = buffer_write_l_3(buffer_of(mw), text, w, y, (int)strlen(text));
+        if (widest <= end) widest = end;
+        y += wars_line(font);
+    }
+    y = wars_line(font);
+    char letter = '-';
+    for (int f = 1; f < 8; f++) {
+        int x = widest;
+        for (int g = 1; g < 8; g++) {
+            buffer_set_text_color(buffer_of(mw), colors[g - 1], 0, 1, 1);
+            uint32_t st = game_factions[f].diplo_status[g];
+            if (!(st & 8)) letter = '-';
+            else if (st & 0x10) letter = 'W';
+            else if (st & 1) letter = 'P';
+            else if (st & 2) letter = 'T';
+            else if (st & 4) letter = 't';
+            text[0] = letter, text[1] = 0;
+            buffer_write_l_3(buffer_of(mw), text, x, y, (int)strlen(text));
+            x += w;
+        }
+        y += wars_line(font);
+    }
+}
+
 // The legend (drawing flag 0x20000): the numbers of the eight squares round the player's cursor (offsets and numbers from the
 // game's tables at 0x66ef50, 0x66ef74 and 0x66ef98), each written in white, centred on its square, in a font two thirds of a
 // square high made for the call.
@@ -981,7 +1030,7 @@ static void overlays_of(uint8_t *mw, int x, int y, int unused) {
 // Draws the view into the window's Buffer (pfncDrawMap, 0x469ca0): unless `quick`, the window filled with colour 0x41 (not with
 // drawing flags 0x82000000 or while scrolling) and the ground of every square of the view (only the uncovered ones while
 // scrolling); then the units of each square, the base names, with flag 0x2000 the overlays, with 0x20000 the legend and with
-// 0x100000 the table of wars (draw_wars, still the original's).
+// 0x100000 the table of wars (draw_wars).
 static void UI_THIS mapwin_gen_map(uint8_t *mw, int faction, int quick) {
     if (!quick) {
         if (!(*(uint32_t *)(mw + MAPWIN_FLAGS) & 0x82000000) && !*(int32_t *)(mw + MAPWIN_SCROLLING))
@@ -992,7 +1041,7 @@ static void UI_THIS mapwin_gen_map(uint8_t *mw, int faction, int quick) {
     ((void(UI_THIS *)(void *))game_at(DRAW_BASE_NAMES))(mw);
     if (*(uint32_t *)(mw + MAPWIN_FLAGS) & 0x2000) each_square(mw, overlays_of, 0);
     if (*(uint32_t *)(mw + MAPWIN_FLAGS) & 0x20000) mapwin_draw_legend(mw);
-    if (*(uint32_t *)(mw + MAPWIN_FLAGS) & 0x100000) ((void(UI_THIS *)(void *))game_at(DRAW_WARS))(mw);
+    if (*(uint32_t *)(mw + MAPWIN_FLAGS) & 0x100000) mapwin_draw_wars(mw);
 }
 
 static int rect_empty(const int32_t *r) { return r[2] <= r[0] || r[3] <= r[1]; }
@@ -1452,6 +1501,7 @@ static const struct hook mapwin_hooks[] = {
     UI_HOOK(0x469ca0, mapwin_gen_map, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x38),                // ...; sub esp, 0x38
     UI_HOOK(0x46a550, mapwin_draw_map, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x60),               // ...; sub esp, 0x60
     UI_HOOK(0x4688e0, mapwin_gen_overlays, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x7c),           // ...; sub esp, 0x7c
+    UI_HOOK(0x4698d0, mapwin_draw_wars, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x1c),             // ...; sub esp, 0x1c
     UI_HOOK(0x469190, mapwin_gen_radius, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x3c),             // ...; sub esp, 0x3c
 };
 

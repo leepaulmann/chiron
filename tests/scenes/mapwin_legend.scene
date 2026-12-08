@@ -3,7 +3,8 @@
 # map (0x9156b0 + 0x1dd70) set by a poke, then the whole map shown (bit 0x80 of 0x9a64c0, so every faction's goals and
 # units), and the turn ended so that the other factions set goals. Each redraw of squares (gen_radius, moving the cursor
 # with the arrow keys) or of the map writes the layers again. The tutorial's notes are switched off so that none covers the
-# map. Leave time after each step: the view scrolls smoothly.
+# map. Then flag 0x100000 (the table of wars at the top left, drawn with the whole map: the cursor
+# taken west far enough to scroll). Leave time after each step: the view scrolls smoothly.
 25 load
 42 click 362 734         # the tutorial note's Close
 43 open tut_off
@@ -21,4 +22,15 @@
 104 snap turn-2
 106 key Up
 112 snap turn-2-up
-114 close
+114 poke 0x933420 0x100000 or
+115 key Return          # closes the Council note
+117 key Left
+118 key Left
+119 key Left
+120 key Left
+121 key Left
+122 key Left
+123 key Left
+124 key Left
+130 snap wars            # the view scrolled: the map drawn again (gen_map), with the table
+132 close
