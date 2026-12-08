@@ -72,6 +72,41 @@ int main(void) {
     EXPECT(lt[2][4][4], 4);
     EXPECT(lt[3][3][3], 0);
     EXPECT(lt[3][4][6], -1);  // (k, -i) = (3, -1): a + b = 200, root of 100000 is 316, -600 / 316 = -1
+    // set_center's column (0x46b1f0): (10, 5) differ in parity, 10 even and 5 odd: 11; (79, 4): 78; (-1, 1) share it and
+    // wrap to 79 (the column before the wrap kept); on a flat map 80 stays 80.
+    int px;
+    EXPECT(mapwin_center_column(10, 5, 80, 0, &px), 11);
+    EXPECT(mapwin_center_column(79, 4, 80, 0, &px), 78);
+    EXPECT(mapwin_center_column(-1, 1, 80, 0, &px), 79);
+    EXPECT(px, -1);
+    EXPECT(mapwin_center_column(80, 0, 80, 1, &px), 80);
+    // focus (0x46b310) for a window other than the Console's: a view from (10, 4), 8 + 9 columns and 6 rows below, on an 80 x
+    // 40 round map, margin 2: its right column 26, bottom row 14. (20, 8) is inside: no move.
+    struct mapwin_focus_view f = {10, 4, 8, 9, 6, 0, 0, 80, 40, 0, 2};
+    EXPECT(mapwin_focus_target(&f, 20, 8, &x, &y), 0);
+    // (25, 9): column 25 is within 2 of the right (24): moved, to column 25 kept on row 9's parity (25 -> 24 -> 25).
+    EXPECT(mapwin_focus_target(&f, 25, 9, &x, &y), 1);
+    EXPECT(x, 25);
+    EXPECT(y, 9);
+    // (14, 13): row 13 is within 2 of the bottom (12): column 14 moved onto the odd row's parity, 15.
+    EXPECT(mapwin_focus_target(&f, 14, 13, &x, &y), 1);
+    EXPECT(x, 15);
+    EXPECT(y, 13);
+    // A view from (70, 15), past the map's 64th column: column 3 is taken as 83, beyond the right (86 wraps to 6, less the
+    // margin 4): moved, to 82 (the original keeps the column past the map's width).
+    struct mapwin_focus_view fw = {70, 15, 8, 9, 6, 0, 0, 80, 40, 0, 2};
+    EXPECT(mapwin_focus_target(&fw, 3, 20, &x, &y), 1);
+    EXPECT(x, 82);
+    EXPECT(y, 20);
+    // A flat map, margin 4 (a window without buttons): (1, 1) clamped to column 4 then 5 for the odd row, the row to 4 and the
+    // column back to 4; row 4 is at the top's margin: moved.
+    struct mapwin_focus_view ff = {0, 0, 8, 9, 6, 0, 0, 80, 40, 1, 4};
+    EXPECT(mapwin_focus_target(&ff, 1, 1, &x, &y), 1);
+    EXPECT(x, 4);
+    EXPECT(y, 4);
+    // With the view smaller than the window both ways (pixel offsets set) nothing moves it.
+    ff.pixel_left = ff.pixel_top = 5;
+    EXPECT(mapwin_focus_target(&ff, 1, 1, &x, &y), 0);
     if (failures) printf("%d failures\n", failures);
     else printf("ui_mapwin: all passed\n");
     return failures != 0;

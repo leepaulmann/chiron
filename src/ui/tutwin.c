@@ -361,6 +361,8 @@ static int UI_THIS tutwin_reset(struct game_tutwin *tw) {
     return 0;
 }
 
+int UI_THIS tutwin_reset_note(void *tw) { return tutwin_reset(tw); }
+
 static void draw_arrows(struct game_tutwin *tw) {
     int color = *word_at(COLOR_ARROW);
     win_window_line_raw(tw->win, tw->tail_x, tw->tail_y, tw->target_x, tw->target_y, color, 2, 2);

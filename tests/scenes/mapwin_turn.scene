@@ -1,0 +1,46 @@
+# The main map through the end of the first turn and a long move of the cursor (MapWin, see src/ui/mapwin.c), loaded from the
+# game's autosave: the cursor taken eight squares west with the arrow keys, past the scroll box, so that the view follows it
+# (focus, set_center, draw_map's scrolling copy), then back; the Scout Patrol made active and moved (draw_tile, draw_radius and the fixups); the TURN COMPLETE
+# button ends the turn, the other factions move
+# (the squares their units leave and enter drawn again: draw_tile, draw_radius and the fixups) and the second turn starts.
+# The tutorial's notes are switched off so that none covers the map. Leave time after each step: the view scrolls smoothly.
+25 load
+42 click 362 734         # the tutorial note's Close
+43 open tut_off
+46 snap map
+48 key Left
+49 key Left
+50 key Left
+51 key Left
+52 key Left
+53 key Left
+54 key Left
+55 key Left
+60 snap west
+62 key Up
+63 key Up
+64 key Up
+65 key Up
+66 key Up
+67 key Up
+72 snap north
+74 key Right
+75 key Right
+76 key Right
+77 key Right
+78 key Down
+79 key Down
+84 snap back
+86 click 240 728         # the Scout Patrol in the base's unit bar: it becomes the active unit
+90 snap scout
+92 key Left              # it moves west
+98 snap scout-moved
+100 key Up
+106 snap scout-moved-2
+108 click 898 583         # TURN COMPLETE: asks whether to end the turn
+112 click 510 369         # Yes, end the turn
+113 click 510 400         # OK
+140 snap turn-2
+142 key Left
+148 snap turn-2-moved
+150 close

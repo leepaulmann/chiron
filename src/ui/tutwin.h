@@ -28,3 +28,6 @@ int tutwin_middle(int from, int to);
 
 // Draws the arrow of the note again (the note's window must be up; `tw` is the window object, game_tut_win).
 void __attribute__((thiscall)) tutwin_draw_arrow(void *tw);
+
+// Takes the note down if one is up and forgets it (TutWin_reset); answers whether there was one. `tw` is the window object.
+int __attribute__((thiscall)) tutwin_reset_note(void *tw);

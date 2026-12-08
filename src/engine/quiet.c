@@ -13,6 +13,13 @@
 // shown once the check is over. The text a message fills in (parse_say and
 // the like) is held with it, in order, as checks don't put back the game's
 // text variables either.
+//
+// A function here that a rebuilt screen (src/ui/) also replaces keeps its
+// entry: hooks_apply puts the quiet hook in front of the screen's function
+// (its orig_ pointer is then the screen's entry, not the original's code),
+// so the screen's code is kept idle or held in a check just as the
+// original's was, and CHIRON_SKIP of the screen's module leaves the quiet
+// hook over the original.
 #include <stdio.h>
 #include <string.h>
 
@@ -358,9 +365,22 @@ static int shadow_pcx_dimensions(char *file, int *w, int *h) {
 // windows), and its centring on a lost base.
 HELD_THIS(console_update_data, (void *self, int unk), (self, unk), c_.arg[0] = unk, orig_console_update_data(SELF, a_[0]))
 HELD_THIS(console_center, (void *self), (self), (void)0, orig_console_center(SELF))
-// Focusing the map on a base the talks show.
-HELD_THIS(map_win_focus, (void *self, int x, int y), (self, x, y), (c_.arg[0] = x, c_.arg[1] = y),
-          orig_map_win_focus(SELF, a_[0], a_[1]))
+// Focusing the map on a base the talks show. focus answers whether the view
+// moved; a held call answers 0.
+static int(__attribute__((thiscall)) * orig_map_win_focus)(void *self, int x, int y);
+static struct hook_stats stats_map_win_focus = {"(held map_win_focus)"};
+static void replay_map_win_focus(const struct hook_ui_call *c) {
+    orig_map_win_focus((void *)(intptr_t)c->arg[4], c->arg[0], c->arg[1]);
+}
+static int __attribute__((thiscall)) shadow_map_win_focus(void *self, int x, int y) {
+    if (!hooks_protecting()) return orig_map_win_focus(self, x, y);
+    stats_map_win_focus.calls++;
+    struct hook_ui_call c_ = {.name = "map_win_focus", .replay = replay_map_win_focus};
+    c_.arg[4] = (int)(intptr_t)self;
+    c_.arg[0] = x, c_.arg[1] = y;
+    hooks_ui_hold(&c_);
+    return 0;
+}
 // Centring the map on a base that changed hands.
 HELD_THIS(map_win_set_center, (void *self, int x, int y, int unk), (self, x, y, unk),
           (c_.arg[0] = x, c_.arg[1] = y, c_.arg[2] = unk), orig_map_win_set_center(SELF, a_[0], a_[1], a_[2]))

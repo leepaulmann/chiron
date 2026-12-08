@@ -76,7 +76,31 @@ enum hook_mode hooks_mode_from_env(void) {
     return HOOKS_ON;
 }
 
+// The functions installed so far, by address, with the entry the game's calls now reach: a shadow-only hook (quiet.c's,
+// listed last) on a function another module already replaced is put in front of that module's entry rather than over the
+// original's code (see hooks_apply).
+static struct {
+    uint32_t addr;
+    void *target;
+} taken[4096];
+static int n_taken;
+
+static void *taken_target(uint32_t addr) {
+    for (int i = 0; i < n_taken; i++)
+        if (taken[i].addr == addr) return taken[i].target;
+    return NULL;
+}
+
 static int install(struct pe_image *exe, const struct hook *h, enum hook_mode mode, int skip) {
+    void *before = h->shadow_only ? taken_target(h->addr) : NULL;
+    if (before) {
+        // Chained: the quiet hook's "original" is the other module's entry, so a rebuilt screen's function that draws is
+        // kept idle in a check by the same quiet hook that kept the original's idle, and CHIRON_SKIP of that module
+        // gives the quiet hook the original's code back as before.
+        *h->original = before;
+        code_put_rel32(code_at(exe, h->addr), 0xe9, (uint32_t)(uintptr_t)h->shadow);
+        return 0;
+    }
     if (h->prologue_len < 5 || !code_matches(exe, h->addr, h->prologue, h->prologue_len)) return -1;
     uint8_t *t = code_stub_alloc(h->prologue_len + 5);
     if (!t) return -1;
@@ -93,6 +117,7 @@ static int install(struct pe_image *exe, const struct hook *h, enum hook_mode mo
     if (skip) return 1;
     void *target = mode == HOOKS_SHADOW ? h->shadow : h->ours;
     code_put_rel32(code_at(exe, h->addr), 0xe9, (uint32_t)(uintptr_t)target);
+    if (n_taken < (int)(sizeof(taken) / sizeof(taken[0]))) taken[n_taken].addr = h->addr, taken[n_taken++].target = target;
     return 0;
 }
 

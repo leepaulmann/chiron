@@ -1,0 +1,21 @@
+# The main map as units move and a base is founded (MapWin, see src/ui/mapwin.c), loaded from the game's autosave: the
+# squares a unit leaves and enters drawn again (draw_tile, draw_radius and the fixups), the view following the next unit
+# (focus and set_center) and the base's squares and the whole map drawn again (draw_tiles, draw_map). The tutorial's
+# notes are switched off so that none covers the map. Leave time after each step: the view scrolls smoothly.
+25 load
+42 click 362 734         # the tutorial note's Close
+43 open tut_off
+48 snap map
+50 key Left              # the active unit moves west
+56 snap moved
+58 key Down
+64 snap moved-2
+66 key Right
+72 snap moved-3
+74 key Up
+80 snap moved-4
+82 key b                 # found a base where the active unit stands (if it is a colony pod)
+92 snap base
+94 key Escape
+98 snap after
+100 close
