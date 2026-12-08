@@ -80,7 +80,12 @@
 // tests/scenes/basewin_production.scene (each of the popup's answers), and in tests/scenes/prodpicker_slot.scene the queue not
 // shortened when a line is taken out and the queue not drawn again after CANCEL. Reached by no scene: the network game's messages
 // about secret projects, a design's upgrade (9999), the governor's choice from the picker (action 4 or 6 for what the base
-// builds) and the Voice of Planet's interlude.
+// builds) and the Voice of Planet's interlude. Switched off again (left with the original) although its plants were caught:
+// tests/scenes/prodpicker_many.scene differs with it on, the same on both attempts, from its first mouse wheel turn on (the
+// picker's scroll position and mark, pp_scroll and pp_sel, and the cells), after the key steps that all match; with
+// CHIRON_SKIP=0x417040 the scene matches, and a short scene with the wheel turned right after the picker opens matches with it
+// on. Not found yet what the picker's wheel depends on that production sets up differently (the GraphicWin it is given lives in
+// production's frame; the calls before the picker's match the original's, argument for argument).
 // Then draw_farm (0x40f0f0 .. 0x40fcb3, the resource panel; Thinker's 0x40f2a0 is a place inside it, not a function) and the
 // third tab's map view (0x408eb0, Thinker's draw_support), in tests/scenes/basewin_farm.scene, which leaves the map of the base's
 // squares unmasked: their plants, the yields' icons a pixel to the right, the terrain a pixel to the right, the base not drawn,
@@ -3461,6 +3466,7 @@ static void UI_THIS basewin_iface_button_toggled(void *iface, int a, int b) {
 // the top), kept referenced so that they compile.
 static void *const basewin_unhooked[] __attribute__((unused)) = {
     (void *)basewin_delete_queue,
+    (void *)basewin_production,
     (void *)basewin_close,
     (void *)basewin_unk5,
     (void *)basewin_timer_callback,
@@ -3517,7 +3523,7 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x40d250, basewin_draw_flash, SEH_PROLOGUE, 0xc3, 0x1a, 0x65, 0x00),
     UI_HOOK(0x416de0, basewin_add_queue, PROLOGUE, 0x53, 0x56, 0x8b, 0xf1),  // ...; push ebx; push esi; mov esi, ecx
     UI_HOOK(0x418df0, basewin_hurry, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // push ebp; mov ebp, esp; mov eax, fs:[0]
-    UI_HOOK(0x417040, basewin_production, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // the same prologue as hurry's
+    // UI_HOOK(0x417040, basewin_production, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // the same prologue as hurry's
     // UI_HOOK(0x416fb0, basewin_delete_queue, PROLOGUE, 0x8b, 0x15, 0x30, 0xea, 0x90, 0x00),  // no caller reaches it (see STATUS)
     UI_HOOK(0x40f0f0, basewin_draw_farm, PROLOGUE, 0x83, 0xec, 0x6c),  // ...; sub esp, 0x6c
     UI_HOOK(0x408eb0, basewin_draw_view, PROLOGUE, 0x83, 0xec, 0x3c),  // ...; sub esp, 0x3c
