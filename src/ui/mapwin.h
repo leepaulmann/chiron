@@ -31,3 +31,18 @@ int mapwin_quick_root(int n);
 // The lighting table (compute_lighting_table, 0x470420): for each side of a square, the light of a slope (i, k) in -3..3,
 // -300 (a + b) / |(a, b)| with (a, b) the slope turned to face that side.
 void mapwin_lighting_table(int8_t table[4][7][7]);
+
+// Where focus (0x46b310) moves a map window other than the Console's to show square (x, y), from the view's top-left square,
+// its column and row counts (cols_a, cols_b, rows_b), the pixel offsets of a view smaller than the window, the map's size and
+// flatness, and the margin (2, or 4 for a window drawn without its buttons). Answers whether the view moves, with the new
+// centre in (*cx, *cy): the column taken round the map's edge, a square within the margin of the view's edge (or past it)
+// brings the view round, the centre kept off the map's edges by the margin and on the row's parity.
+struct mapwin_focus_view {
+    int left, top, cols_a, cols_b, rows_b, pixel_left, pixel_top, width, height, flat, margin;
+};
+int mapwin_focus_target(const struct mapwin_focus_view *v, int x, int y, int *cx, int *cy);
+
+// The column set_center (0x46b1f0) centres the view on for square (x, y): moved by one onto the row's parity (down for an odd
+// column, then up for an odd row) and wrapped round a map `width` wide once either way unless it is flat. *px gets the column
+// before the wrap (the one the world map follows).
+int mapwin_center_column(int x, int y, int width, int flat, int *px);
