@@ -188,6 +188,18 @@ int main(void) {
     EXPECT(fit, 195);
     EXPECT(basewin_icon_step(-2, 194, 1, 5, &fit), 1);
 
+    // The retooling penalty (production, 0x417040): the first 10 rows kept, half of the rest.
+    EXPECT(basewin_retool_kept(30, 10, 50), 20);
+    EXPECT(basewin_retool_kept(31, 10, 50), 20);   // 10.5 truncated
+    EXPECT(basewin_retool_kept(30, 0, 100), 0);
+    EXPECT(basewin_retool_kept(5, 10, 50), 8);     // below the exemption: -2.5 truncated towards 0
+
+    // Half a square's height on the map of the base's squares (draw_farm, 0x40f0f0).
+    EXPECT(basewin_farm_half(-1, -1), 24);         // (50 + 1) / 4 * 2
+    EXPECT(basewin_farm_half(1, 1), 24);           // the scale 1/1: 50 too
+    EXPECT(basewin_farm_half(3, 4), 18);           // 37 + 1 = 38: 9 * 2
+    EXPECT(basewin_farm_half(0, 1), 24);
+
     if (failures) printf("%d failures\n", failures);
     else printf("ui_basewin: all passed\n");
     return failures != 0;

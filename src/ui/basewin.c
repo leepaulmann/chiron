@@ -74,9 +74,21 @@
 // lines for another faction's unit, a flier's range, cargo and a terraforming's turns.
 // Round 5: hurry (0x418df0 .. 0x419a90; the price one more in the popup, the credits paid one more, in
 // tests/scenes/basewin_hurry.scene: the price more than the faction has, then paid in full, then in part).
-// Still the original's: draw_farm (pfncDrawCityMap: its map is masked in the scenes, its terrain comes out in two looks),
-// draw_support (0x408eb0, the map view's) and production (0x417040 .. 0x418dc0, 7.5 KB with its jump table: the CHANGE button's
-// picker, the retooling penalties and their popups, not written yet).
+// Round 8: production (0x417040 .. 0x418dc0, the CHANGE button and the queue's lines: the picker and what its choices do, the
+// retooling penalty's popup); its plants: the item chosen stored one more (the production panel's picture), the item not stored
+// at all, the popup's number of minerals lost one more, the minerals kept after paying one more, all in
+// tests/scenes/basewin_production.scene (each of the popup's answers), and in tests/scenes/prodpicker_slot.scene the queue not
+// shortened when a line is taken out and the queue not drawn again after CANCEL. Reached by no scene: the network game's messages
+// about secret projects, a design's upgrade (9999), the governor's choice from the picker (action 4 or 6 for what the base
+// builds) and the Voice of Planet's interlude.
+// Then draw_farm (0x40f0f0 .. 0x40fcb3, the resource panel; Thinker's 0x40f2a0 is a place inside it, not a function) and the
+// third tab's map view (0x408eb0, Thinker's draw_support), in tests/scenes/basewin_farm.scene, which leaves the map of the base's
+// squares unmasked: their plants, the yields' icons a pixel to the right, the terrain a pixel to the right, the base not drawn,
+// the event line a pixel to the right (each event poked in turn), and the map view copied a pixel to the right. The terrain's
+// two looks (CLAUDE.md) reach this panel's map too: a few hundred to a few thousand pixels of rocks in (335..700, 109..281) in
+// every snap of a run, in --modes original,original_b and on,on_b alike; the original against Chiron matched in full in two
+// runs out of three. Reached by no scene: another faction's territory shaded, a square another base works, a
+// hostile unit on a square, the icons of a yield a terraforming would lose.
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): CHIRON_SKIP=basewin gives the functions
 // rebuilt so far back. The object keeps the original's layout (basewin.h), the toolkit is called directly, and what is not
@@ -99,6 +111,7 @@
 #include "../engine/base.h"
 #include "../engine/base.h"
 #include "../engine/buffer.h"
+#include "../engine/build.h"
 #include "../engine/bufimg.h"
 #include "../engine/bufobj.h"
 #include "../engine/button.h"
@@ -112,6 +125,7 @@
 #include "../engine/strlist.h"
 #include "../engine/tech.h"
 #include "../engine/text.h"
+#include "../engine/texture.h"
 #include "../engine/veh.h"
 #include "../engine/win.h"
 
@@ -174,6 +188,13 @@ void basewin_energy_split(int psych, int labs, int energy, int split[3]) {
     split[0] = energy_part(psych, energy, energy);
     split[1] = energy_part(10 - psych - labs, energy, energy - split[0]);
     split[2] = energy - split[1] - split[0];
+}
+
+int basewin_retool_kept(int rows, int exemption, int penalty) { return (rows - exemption) * (100 - penalty) / 100 + exemption; }
+
+int basewin_farm_half(int num, int den) {
+    int t = num > 0 ? num * 50 / den : 0x32;
+    return (t + 1) / 4 * 2;
 }
 
 int basewin_icon_step(int most, float scale, float lo, float hi, int *fit) {
@@ -1867,6 +1888,212 @@ static void UI_THIS basewin_draw_psych(struct game_basewin *bw) {
     font_dtor(&font);
 }
 
+enum {
+    FRAME_FARM = 0x78d780, COLOR_FARM_BACK = 0x41, SPOT_FARM = 0, MAP_WIN_MAIN = 0x7d4060, RADIUS_DX = 0x66a1a0, RADIUS_DY = 0x66a1f4,
+    FARM_POLY = 0x7d3c08, FARM_SHADE_TABLE = 0x6f0f7c, FARM_NEIGHBOUR_TEXTURE = 0x787fb8, YIELD_ICONS = 0x7a72a0, NO_YIELD_ICON = 0x78a520,
+    TERRAIN_SHADE = 0x7f1dcc, TERRAIN_POLY_FLAGS = 0x4010621, FARM_SQUARES = 21,
+    COLORS_EVENT_NUTRIENTS = 0x8c6cc4, COLORS_EVENT_MINERALS = 0x8c6cd4, COLORS_EVENT_ENERGY = 0x8c6cb4, L_EVENT_SQUARE = 0x2f6,
+    L_EVENT_SQUARE_LESS = 0x2f7, STR_EVENT_SEP = 0x682e94,
+};
+
+enum { RENDER_HEIGHT_UNIT = 0x1dd6c, RENDER_FLAGS = 0x1dd70, RENDER_LEVEL = 0x1dd98, RENDER_X = 0x1dd9c, RENDER_Y = 0x1dda0 };
+
+// The resource panel's third tab (0x408eb0; Thinker's draw_support): the whole map drawn by the window's map view at the largest of
+// its zoom levels 2, 1, 0 (900, 850, ... down to 50 sixteenths, and half that in height, or the icon scale when it is set) at which
+// half the map fits the view across and half its height fits it down, centred on the base, and copied into the middle of the
+// panel. The map view is a MapWin reached through its virtual base (the offset in its table's second word).
+static void UI_THIS basewin_draw_view(struct game_basewin *bw) {
+    struct game_buffer *buf = &bw->buf;
+    struct ui_rect *res = &bw->rects[BW_RECT_RES_WINDOW], saved;
+    memcpy(&saved, buf->clip, sizeof saved);
+    buffer_set_clip(buf, &res->left);
+    game_graphic_win_fill_rect(&bw->win, &res->left, 0);
+    struct ui_rect r = *res;
+    uint8_t *render = bw->render;
+    game_map_win_init_2(render, 2, 0);
+    *(int32_t *)(render + RENDER_HEIGHT_UNIT) >>= 1;
+    int32_t off = (*(int32_t **)render)[1];
+    struct game_win *view = (struct game_win *)(render + off);
+    struct game_buffer *vbuf = (struct game_buffer *)(render + off + 0x444);
+    int h = -vbuf->neg_height, w = vbuf->width;
+    *(int32_t *)(render + RENDER_FLAGS) = 0x200402;
+    int half_w = *game_map_width / 2, level = 2, across = 900, down = 450;
+    for (;;) {
+        int num = word(ICON_SCALE);
+        int v = num > 0 ? num * 50 / word(ICON_SCALE_DIV) : across / 16;
+        if (half_w * v <= w) {
+            int v2 = num > 0 ? num * 25 / word(ICON_SCALE_DIV) : down / 16;
+            if (*game_map_height / 2 * v2 <= h) break;
+        }
+        level--, across -= 50, down -= 25;
+        if (across <= 50) break;
+    }
+    *(int32_t *)(render + RENDER_LEVEL) = level;
+    *(int32_t *)(render + RENDER_X) = (*game_current_base)->x;
+    *(int32_t *)(render + RENDER_Y) = (*game_current_base)->y;
+    vredraw(view);
+    int x = (r.right - r.left) / 2 - w / 2 + r.left, y = (r.bottom - r.top) / 2 - h / 2 + r.top;
+    buffer_copy_full(vbuf, buf, 0, 0, x, y, w, h);
+    graphic_win_soft_update_3(&bw->win, &res->left);
+    buffer_set_clip(buf, &saved.left);
+}
+
+// A square of the radius, when it is on the map: its map place, and its index in the radius table (game_radius_x/y; 0 when not
+// found, as in the original).
+static int farm_square(int i, int *x, int *y, int *j) {
+    struct base *b = *game_current_base;
+    int dx = ((int32_t *)game_at(RADIUS_DX))[i], dy = ((int32_t *)game_at(RADIUS_DY))[i];
+    *x = b->x + dx;
+    if (!(*game_map_flat & 1)) {
+        if (*x < 0) *x += *game_map_width;
+        else if (*x >= *game_map_width) *x -= *game_map_width;
+    }
+    *y = b->y + dy;
+    if (*y < 0 || *y >= *game_map_height || *x < 0 || *x >= *game_map_width) return 0;
+    for (*j = 0; *j < FARM_SQUARES; ++*j)
+        if (game_radius_x[*j] == dx && game_radius_y[*j] == dy) break;
+    if (*j == FARM_SQUARES) *j = 0;
+    return 1;
+}
+
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+static int farm_scaled(int w) {
+    int num = word(ICON_SCALE);
+    return num > 0 ? w * num / word(ICON_SCALE_DIV) : w * 17 / 16;
+}
+
+static int lift(void *map, int x, int y) {
+    int s = 0;
+    for (int k = 4; k >= 1; k--) s += game_map_win_corner_offset(map, x, y, k);
+    return s >> 2;
+}
+
+// The resource panel (draw_farm, the game's pfncDrawCityMap): its frame, then by the tab (or `flag` when above 1: 2 the PSYCH tab,
+// 3 the third) the psych rows, the third tab's map view (basewin_draw_view) or the map of the base's squares: the 21
+// squares' terrain drawn as the main map draws it at a fixed scale (another territory shaded, a square another base works fogged,
+// the base itself or a hostile unit drawn on its square), then the worked squares' yields as rows of icons over them (the
+// yield a terraforming would lose drawn grey behind, or a mark for none), and the base's event in the top right corner in its
+// resource's colours. Then put on screen (with `flag`, at once) and the clip put back.
+static void UI_THIS basewin_draw_farm(struct game_basewin *bw, int flag) {
+    struct ui_rect *res = &bw->rects[BW_RECT_RES_WINDOW];
+    struct game_buffer *buf = &bw->buf;
+    struct ui_rect r = *res, saved;
+    memcpy(&saved, buf->clip, sizeof saved);
+    buffer_set_clip(buf, &r.left);
+    buffer_box_sprite(buf, &res->left, game_at(FRAME_FARM));
+    r.left++, r.top++, r.right--, r.bottom--;
+    game_graphic_win_fill_rect(&bw->win, &r.left, COLOR_FARM_BACK);
+    spot_kill_type(&bw->spot_b, SPOT_FARM);
+    spot_add(&bw->spot_b, 0, SPOT_FARM, res->left, res->top, res->right - res->left, res->bottom - res->top);
+    int view = flag > 1 ? flag - 1 : bw->res_tab;
+    if (view == 1) {
+        basewin_draw_psych(bw);
+    } else if (view == 2) {
+        basewin_draw_view(bw);
+    } else {
+        int hw = basewin_farm_half(word(ICON_SCALE), word(ICON_SCALE_DIV));
+        int cx = (res->right - res->left) / 2 - 2 * hw + res->left, cy = 3 * hw + res->top + 4;
+        void *map = game_at(MAP_WIN_MAIN);
+        int32_t *flags = game_base_square_flags;
+        game_map_win_clear_terrain(map);
+        *(int32_t *)game_at(TERRAIN_SHADE) = 0;
+        *(int32_t *)game_at(ICON_SCALE) = 1;
+        *(int32_t *)game_at(ICON_SCALE_DIV) = 1;
+        for (int i = 0; i < FARM_SQUARES; i++) {  // the terrain
+            int x, y, j;
+            if (!farm_square(i, &x, &y, &j) || (flags[j] & SQUARE_UNSEEN)) continue;
+            int px = ((int32_t *)game_at(RADIUS_DX))[i] * 2 * hw + cx, py = ((int32_t *)game_at(RADIUS_DY))[i] * hw + cy;
+            game_terrain_poly(buf, 0, 0, (*game_current_base)->faction, j, TERRAIN_POLY_FLAGS, x, y, px, py);
+            if (flags[j] & SQUARE_FOREIGN) buffer_polygon_dest(buf, game_at(FARM_POLY), 4, game_at(FARM_SHADE_TABLE));
+            if ((flags[j] & SQUARE_BASE) || j == 0) {
+                int base = base_at(x, y);
+                if (base >= 0) game_base_draw(buf, base, px, py - hw, 0, 0);
+            } else if (flags[j] & SQUARE_HOSTILE) {
+                int veh = game_veh_at(x, y);
+                if (veh >= 0) game_veh_draw(buf, veh, px, py - hw, 0, 0, 0);
+            } else if (flags[j] & SQUARE_NEIGHBOUR) {
+                buffer_polygon_dest(buf, game_at(FARM_POLY), 4, game_at(FARM_SHADE_TABLE));
+                texture_draw_trans_3(game_at(FARM_NEIGHBOUR_TEXTURE), buf, game_at(FARM_POLY), 0);
+            }
+        }
+        game_map_win_clear_terrain(map);
+        *(int32_t *)game_at(TERRAIN_SHADE) <<= 2;
+        *(int32_t *)game_at(ICON_SCALE) = 1;
+        *(int32_t *)game_at(ICON_SCALE_DIV) = 1;
+        *(int32_t *)game_at(DRAW_SCALE) = 1;
+        *(int32_t *)game_at(DRAW_SCALE_DIV) = 1;
+        struct game_sprite *icons = game_at(YIELD_ICONS), *none_icon = game_at(NO_YIELD_ICON);
+        for (int i = 0; i < FARM_SQUARES; i++) {  // the yields of the worked squares
+            int x, y, j;
+            if (!farm_square(i, &x, &y, &j) || (flags[j] & SQUARE_UNSEEN) || !((*game_current_base)->worked_tiles & (1u << j)))
+                continue;
+            int px = ((int32_t *)game_at(RADIUS_DX))[i] * 2 * hw + cx;
+            int up = lift(map, x, y);
+            struct base *b = *game_current_base;
+            int down = lift(map, b->x, b->y);
+            int top = ((int32_t *)game_at(RADIUS_DY))[i] * hw - up + down + cy;
+            int yield[4], lost[4], sum = 0;
+            for (int k = 0; k < 4; k++) {
+                *game_terraform_reduce = 0;
+                yield[k] = resource_yield(k, (*game_current_base)->faction, *game_current_base_id, x, y);
+                sum += yield[k];
+                lost[k] = *game_terraform_reduce;
+            }
+            int none = sum == 0, total = 0;
+            if (none) total = farm_scaled(none_icon->full_w);
+            else
+                for (int k = 0; k < 4; k++)
+                    if (yield[k]) total += farm_scaled(icons[k * 8 + clampi(yield[k] - 1, 0, 7)].width);
+            int x0 = 4 * hw / 2 - total / 2 + px;
+            int num2 = word(ICON_SCALE);
+            int y0 = top - ((num2 > 0 ? 40 * num2 / word(ICON_SCALE_DIV) : 0x2a) >> 1) + hw;
+            for (int k = 0; k < 4; k++) {
+                if (!yield[k]) continue;
+                int n = clampi(yield[k] - 1, 0, 7), e = clampi(lost[k] + n, 0, 7);
+                struct game_sprite *s = &icons[k * 8 + n], *g = &icons[k * 8 + e];
+                if (n != e) {
+                    sprite_draw_mono(g, buf, g->key, x0, y0, 0, 1, 1);
+                    sprite_draw_2(s, buf, s->key, x0 + (e - n) / 2, y0, 1, 1);
+                } else {
+                    sprite_draw_2(s, buf, s->key, x0, y0, 1, 1);
+                }
+                x0 += g->width;
+            }
+            if (none) sprite_draw_3(none_icon, buf, none_icon->key, x0, y0);
+        }
+        buffer_set_font(buf, game_find_font(0xc, 1), NULL, NULL, NULL);
+        int tx = res->right - 2, ty = res->top + 2;
+        *game_str_buffer = 0;
+        static const struct { uint32_t bit; int label, square; uint32_t colors; } events[] = {
+            {BASE_EVENT_BUMPER, 0x2f8, L_EVENT_SQUARE, COLORS_EVENT_NUTRIENTS},
+            {BASE_EVENT_FAMINE, 0x2f9, L_EVENT_SQUARE_LESS, COLORS_EVENT_NUTRIENTS},
+            {BASE_EVENT_INDUSTRY, 0x2fa, L_EVENT_SQUARE, COLORS_EVENT_MINERALS},
+            {BASE_EVENT_BUST, 0x2fb, L_EVENT_SQUARE_LESS, COLORS_EVENT_MINERALS},
+            {BASE_EVENT_HEAT_WAVE, 0x2fc, L_EVENT_SQUARE, COLORS_EVENT_ENERGY},
+            {BASE_EVENT_CLOUD_COVER, 0x2fd, L_EVENT_SQUARE_LESS, COLORS_EVENT_ENERGY},
+            {0, 0x2fe, L_EVENT_SQUARE_LESS, COLORS_EVENT_ENERGY},  // a dust cloud
+        };
+        uint32_t event = (*game_current_base)->event;
+        for (int k = 0; k < 7; k++) {
+            if (k < 6 ? !(event & events[k].bit) : *game_dust_cloud <= 0) continue;
+            strcat(game_str_buffer, game_label(events[k].label));
+            strcat(game_str_buffer, text(STR_EVENT_SEP));
+            strcat(game_str_buffer, game_label(events[k].square));
+            colors_at(buf, events[k].colors);
+            break;
+        }
+        buffer_write_right_l_5(buf, game_str_buffer, tx, ty, (int)strlen(game_str_buffer));
+    }
+    *(int32_t *)game_at(DRAW_SCALE) = 1;
+    *(int32_t *)game_at(DRAW_SCALE_DIV) = 1;
+    *(int32_t *)game_at(ICON_SCALE) = -1;
+    *(int32_t *)game_at(ICON_SCALE_DIV) = -1;
+    if (flag) graphic_win_update_2(&bw->win, &res->left, 0);
+    else graphic_win_soft_update_3(&bw->win, &res->left);
+    buffer_set_clip(buf, &saved.left);
+}
+
 // ---- The production queue ----------------------------------------------------------------------------------------------------
 
 enum { QUEUE_SLOTS = 9, QUEUE_STOCKPILE = -0x45, FAC_SPECIAL_FIRST = 0x41, FAC_SPECIAL_LAST = 0x44 };
@@ -2088,6 +2315,282 @@ static void UI_THIS basewin_hurry(struct game_basewin *bw) {
     game_graphic_win_redraw(game_main_interface);
     *(int32_t *)game_at(0x7ad330) = 0;  // the info panel's redraw (0x458910) is a lone ret
     pop_end(pop);
+}
+
+// ---- Production ---------------------------------------------------------------------------------------------------------------
+
+enum {
+    STR_RETOOL = 0x682bc0, STR_RETOOL_EXEMPT = 0x682bd0, STR_PRODUCTION_LOG = 0x682bd4, LABEL_RETOOL_INSERT = 0x2c3,
+    LABEL_RETOOL_APPEND = 0x2c4, PICK_CANCEL = -9999, PICK_UPGRADE = 9999, PICK_FACILITY = 0x200, PROTO_BASIC_LAST = 0x40,
+    BASE_STATE_UNK_800000 = 0x800000, GOV_ACTIVE_BITS = 0x40000000, PLAN_SUPPLY_CRAWLER = 0xa, PLAN_ARTIFACT = 0xc,
+    VEH_STATE_UNK_200 = 0x200, SOUND_PICK = 0xf, WAVE_PROJECT = 0x24, STATE_EDITING = 0x800, FAC_VOICE = 0x65,
+    INTERLUDE_VOICE = 0xa, INTERLUDE_STATE_VOICE = 0x800, MESSAGE_PROJECT = 0x4d00, PLAYER = 0x9392b8, CURSOR_X = 0x9392c0,
+    CURSOR_Y = 0x939340, DESIGN_WIN_EXEC = 0x43e9a0, PICKER_EXEC = 0x494700, PICKER_CALCULATE = 0x492fa0, PICKER_ACTION = 0xa778,
+    PROTO_UPGRADE = 0x583e30, HELP_UNIT_OR_FACILITY = 0xa, HELP_PROJECT = 0xb,
+};
+#define BASE_STATE_PRODUCTION_CHANGED 0x80000000u
+
+// The units on the queue are counted out of the faction's units_queue while the picker is open, and back in at every way out.
+static void count_queue(int faction, int delta) {
+    struct base *b = *game_current_base;
+    for (int i = 0; i <= b->queue_size; i++)
+        if (b->queue[i] >= 0) game_factions[faction].units_queue[b->queue[i]] += delta;
+}
+
+static void production_end(uint8_t (*pop)[POP_SIZE], struct game_win *gwin) {
+    graphic_win_dtor(gwin);
+    for (int i = 3; i >= 0; i--) pop_end(pop[i]);
+}
+
+static void design(int proto) {
+    ((int(UI_THIS *)(void *, int, int))game_at(DESIGN_WIN_EXEC))(game_design_win, (*game_current_base)->faction, proto);
+}
+static void picker_calculate(struct game_basewin *bw) { ((void(UI_THIS *)(void *))game_at(PICKER_CALCULATE))(bw->prodpicker); }
+static void help_on(int id) { game_help_topic(id < PROJECT_FIRST ? HELP_UNIT_OR_FACILITY : HELP_PROJECT, id); }
+// Tells the other players of a network game that a base started or stopped a secret project no other base works on.
+static void project_message(int a, int b, int c) { game_message_data(MESSAGE_PROJECT, 0, a, b, c, 0); }
+
+// The CHANGE button and the queue's lines (`slot` 0 is what the base builds, else a line of its queue): the production picker over
+// the screen until the player closes it. `locked` says the caller has locked the base already (else it is locked here, and left
+// alone when another player holds it). Each choice is acted on and the picker shown again while it stays open: its help button
+// (a facility's or project's help topic, a unit's design in the workshop), the workshop's buttons, a line taken out of the queue
+// or (for what the base builds) the choice left to the governor, a line inserted or replaced, a design's upgrade. A change of what
+// the base builds costs minerals when the new item is of another kind than what was built last and the rules' retooling penalty
+// applies at the faction's level: a popup offers to pay, to insert the item ahead in the queue, or (on an empty queue) to add it at
+// the queue's end instead. The original keeps four popups on its stack (only the first is used), taken down at every way out.
+// Quirk kept: a network game's count of the other bases building the old or new project compares this base's faction with
+// itself, so it counts the bases of every faction.
+static void UI_THIS basewin_production(struct game_basewin *bw, int slot, int locked) {
+    uint8_t pop[4][POP_SIZE];
+    _Alignas(4) uint8_t gwin_bytes[BW_GRAPHIC_WIN_SIZE];
+    struct game_win *gwin = (struct game_win *)gwin_bytes, *picker = (struct game_win *)bw->prodpicker;
+    struct game_buffer *gbuf = (struct game_buffer *)(gwin_bytes + 0x444);
+    for (int i = 0; i < 4; i++) game_popup_ctor(pop[i]);
+    graphic_win_ctor(gwin);
+    recompute(bw);
+    if (game_bases[bw->base_id].faction != *game_current_faction && !(*game_state & STATE_ANY_BASE)) {
+        production_end(pop, gwin);
+        return;
+    }
+    struct base *b = *game_current_base;
+    int32_t saved[10];
+    memcpy(saved, b->queue, sizeof saved);
+    int saved_size = b->queue_size;
+    bw->words_40b18[7] = b->production_last;
+    int old = b->queue[slot];
+    int faction = b->faction;
+    if (!slot) b->state &= ~BASE_STATE_UNK_800000;
+    if (!locked && game_net_lock_base(game_net_daemon, *game_current_base_id, 0, -1, -1)) {
+        production_end(pop, gwin);
+        return;
+    }
+    count_queue(faction, -1);
+    for (;;) {  // the picker set up again
+        recompute(bw);
+        graphic_win_init(gwin, 0x17, 0, bw->buf.width - 0x2e, -bw->buf.neg_height, NULL, 0x1000020, &bw->win, NULL, NULL);
+        buffer_copy_full(&bw->buffer_a, gbuf, 0x17, 0, 0, 0, bw->buf.width - 0x2e, -bw->buf.neg_height);
+        buffer_tile_2(gbuf, &bw->sprite_f, 0, 0, 3, 3, bw->buf.width - 6, -6 - bw->buf.neg_height);
+        int again = 0;
+        while (!again) {  // the picker shown again
+            b = *game_current_base;
+            int r = ((int(UI_THIS *)(void *, void *, int, void *, int))game_at(PICKER_EXEC))(bw->prodpicker, b, b->faction, gwin,
+                                                                                           bw->words_40b18[5]);
+            if (slot && r == PICK_CANCEL) {
+                for (int i = 0; i < 10; i++) (*game_current_base)->queue[i] = saved[i];
+                (*game_current_base)->queue_size = saved_size;
+                basewin_draw_production(bw, 0);
+            }
+            recompute(bw);
+            game_fx_play(game_fx, SOUND_PICK);
+            if (r <= PICK_CANCEL || (*game_state & STATE_EDITING)) {
+                bw->words_40b18[5] = 0;
+                basewin_draw_queue(bw, 1);
+                if (!locked) game_net_unlock_base(game_net_daemon, *game_current_base_id);
+                count_queue(faction, 1);
+                production_end(pop, gwin);
+                return;
+            }
+            switch (*(int32_t *)(bw->prodpicker + PICKER_ACTION)) {
+            case 1:  // help
+                if (r < 0) help_on(-r);
+                else if (r == PICK_UPGRADE) {
+                } else if (r < PICK_FACILITY) design(r);
+                else help_on(r - PICK_FACILITY);
+                again = 1;
+                continue;
+            case 2:
+            case 3:
+                design(*(int32_t *)(bw->prodpicker + PICKER_ACTION) == 2 && r >= 0 ? r : -1);
+                recompute(bw);
+                picker_calculate(bw);
+                again = 1;
+                continue;
+            case 4:
+            case 6:
+                if (!slot) {  // left to the governor
+                    game_base_reset(*game_current_base_id, 0);
+                    if (!locked) game_net_unlock_base(game_net_daemon, *game_current_base_id);
+                    vredraw(bw);
+                    game_graphic_win_redraw(game_main_interface);
+                    count_queue(faction, 1);
+                    production_end(pop, gwin);
+                    return;
+                }
+                b = *game_current_base;
+                if (bw->words_40b18[5] > b->queue_size) {
+                    bw->words_40b18[5] = at_least_one(bw->words_40b18[5] - 1);
+                    basewin_draw_queue(bw, 1);
+                } else {
+                    queue_pull(b, bw->words_40b18[5]);
+                    b->queue_size--;
+                    if (bw->words_40b18[5] > b->queue_size) bw->words_40b18[5] = at_least_one(b->queue_size);
+                    basewin_draw_queue(bw, 1);
+                    basewin_draw_queue(bw, 1);
+                }
+                break;
+            case 5:
+                if (slot) basewin_add_queue(bw, r, 1);
+                break;
+            case 7:
+                if (slot) basewin_add_queue(bw, r, 0);
+                break;
+            }
+            if (r == PICK_UPGRADE) {
+                ((void (*)(int, int))game_at(PROTO_UPGRADE))((*game_current_base)->faction, 1);
+                recompute(bw);
+                picker_calculate(bw);
+                again = 1;
+                continue;
+            }
+            if (r >= PICK_FACILITY) r = PICK_FACILITY - r;
+            b = *game_current_base;
+            int log = 0, retool = 0;
+            if (slot || r != b->queue[0]) {
+                b->state |= BASE_STATE_PRODUCTION_CHANGED;
+                b = *game_current_base;
+                if (b->governor & GOV_ACTIVE_BITS) b->governor &= 0x3fffffff;
+                if (slot) log = 1;
+                b = *game_current_base;
+            }
+            if (!log && !b->minerals_2) log = 1;
+            struct rules_basic *rb = game_rules_basic;
+            if (!log) {
+                int id = *game_current_base_id, last = bw->words_40b18[7];
+                if (base_making(r, id) == base_making(last, id) || game_factions[faction].diff_level <= 1 || !rb->retool_penalty ||
+                    (*game_current_base)->minerals_2 <= rb->retool_exemption || last == QUEUE_STOCKPILE)
+                    (*game_current_base)->minerals = (*game_current_base)->minerals_2;
+                else if (base_making((*game_current_base)->queue[0], id) == base_making(last, id))
+                    retool = 1;
+            }
+            if (retool) {
+                int q = (*game_current_base)->queue[0];
+                if (q >= 0) game_parse_says(0, game_protos[q].name, -1, -1);
+                else game_parse_say(0, (int)(uintptr_t)game_facilities[-q].name, -1, -1);
+                if (r >= 0) game_parse_says(1, game_protos[r].name, -1, -1);
+                else game_parse_say(1, (int)(uintptr_t)game_facilities[-r].name, -1, -1);
+                int kept = basewin_retool_kept((*game_current_base)->minerals_2, rb->retool_exemption, rb->retool_penalty);
+                game_parse_num(0, rb->retool_penalty);
+                game_parse_num(1, rb->retool_exemption);
+                game_parse_num(2, (*game_current_base)->minerals - kept);
+                *game_str_buffer = 0;
+                strcat(game_str_buffer, text(STR_RETOOL));
+                char number[16];
+                snprintf(number, sizeof number, "%d", rb->retool_strictness);
+                strcat(game_str_buffer, number);
+                if (rb->retool_exemption) strcat(game_str_buffer, text(STR_RETOOL_EXEMPT));
+                game_popup_start(pop[0], game_pop_file, game_str_buffer, -1, 0, 0, 0);
+                if (!(*game_current_base)->queue_size) game_dialogs_item(pop[0] + POP_DIALOGS, game_label(LABEL_RETOOL_INSERT), 2);
+                game_dialogs_item(pop[0] + POP_DIALOGS, game_label(LABEL_RETOOL_APPEND), 3);
+                switch (game_base_pop_exec_3(pop[0], 0, 0)) {
+                case 0:  // cancelled
+                    if (!locked) game_net_unlock_base(game_net_daemon, *game_current_base_id);
+                    count_queue(faction, 1);
+                    production_end(pop, gwin);
+                    return;
+                case 1:  // the minerals lost
+                    (*game_current_base)->minerals = kept;
+                    break;
+                case 2: {  // put ahead of the queue
+                    b = *game_current_base;
+                    for (int i = 8; i >= 1; i--) b->queue[i + 1] = b->queue[i];
+                    int n = b->queue_size + 1;
+                    b->queue_size = n < 0 ? 0 : n > 9 ? 9 : n;
+                    slot = 1;
+                    b->queue[1] = r;
+                    break;
+                }
+                case 3:  // added at the queue's end
+                    b = *game_current_base;
+                    if (b->queue_size < 9) b->queue_size++;
+                    slot = b->queue_size;
+                    b->queue[slot] = r;
+                    break;
+                }
+            }
+            b = *game_current_base;
+            game_log_say(text(STR_PRODUCTION_LOG), *game_current_base_id, slot, b->queue[slot]);
+            if (!slot) {
+                b->queue[0] = r;
+                if (b->queue[0] <= -PROJECT_FIRST) game_wave_it(WAVE_PROJECT);
+                b = *game_current_base;
+                game_draw_radius(b->x, b->y, 2, 2);
+                b = *game_current_base;
+                int q = b->queue[0];
+                if (q <= -PROJECT_FIRST || (q > PROTO_BASIC_LAST && !(game_protos[q].flags & PROTO_FLAG_BUILT))) {
+                    // The supply crawlers and artifacts on the base's square lose their orders (so that they can help).
+                    for (int v = game_veh_at(b->x, b->y); v >= 0; v = game_vehs[v].next_in_stack) {
+                        struct veh *u = &game_vehs[v];
+                        if (u->faction != (*game_current_base)->faction) continue;
+                        int plan = game_protos[u->proto].plan;
+                        if (plan != PLAN_ARTIFACT && plan != PLAN_SUPPLY_CRAWLER) continue;
+                        u->order = 0;
+                        u->state &= ~VEH_STATE_UNK_200;
+                        if (*game_net_multiplayer) game_synch_veh(v);
+                    }
+                }
+            }
+            if (win_is_visible(picker)) continue;
+            // The picker closed.
+            if (!locked) game_net_unlock_base(game_net_daemon, *game_current_base_id);
+            count_queue(faction, 1);
+            b = *game_current_base;
+            int q = b->queue[0];
+            if (*game_net_multiplayer && !slot && q != old) {
+                int now_n = 0, old_n = 0;
+                uint8_t shown = game_bases[bw->base_id].faction, mine = b->faction;
+                for (int i = 0; i < *game_base_count; i++) {
+                    if (shown != mine || i == *game_current_base_id) continue;
+                    if (game_bases[i].queue[0] == q) now_n++;
+                    if (game_bases[i].queue[0] == old) old_n++;
+                }
+                if (old <= -PROJECT_FIRST) {
+                    if (q <= -PROJECT_FIRST) {
+                        if (old_n && !now_n) project_message(-PROJECT_FIRST - q, 0, 0);
+                        else if (!old_n) {
+                            if (now_n) project_message(-PROJECT_FIRST - old, 1, 0);
+                            else project_message(-PROJECT_FIRST - q, 2, -PROJECT_FIRST - old);
+                        }
+                    } else if (!old_n) project_message(-PROJECT_FIRST - old, 1, 0);
+                } else if (q <= -PROJECT_FIRST && !now_n) project_message(-PROJECT_FIRST - q, 0, 0);
+            }
+            bw->words_40b18[5] = 0;
+            base_compute(1);
+            vredraw(bw);
+            game_graphic_win_redraw(game_main_interface);
+            b = *game_current_base;
+            game_draw_radius(b->x, b->y, 1, 2);
+            b = *game_current_base;
+            int player = word(PLAYER);
+            if (((int32_t *)game_at(CURSOR_X))[player] == b->x && ((int32_t *)game_at(CURSOR_Y))[player] == b->y)
+                game_console_update_data(game_console, 0);
+            if (!slot && (*game_current_base)->queue[0] == -FAC_VOICE) {
+                game_interlude(INTERLUDE_VOICE, NULL, 1, 0);
+                *game_interlude_state |= INTERLUDE_STATE_VOICE;
+            }
+            production_end(pop, gwin);
+            return;
+        }
+    }
 }
 
 enum { STR_FACTION_OPEN = 0x682e9c, STR_FACTION_CLOSE = 0x682e98 };
@@ -3014,7 +3517,10 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x40d250, basewin_draw_flash, SEH_PROLOGUE, 0xc3, 0x1a, 0x65, 0x00),
     UI_HOOK(0x416de0, basewin_add_queue, PROLOGUE, 0x53, 0x56, 0x8b, 0xf1),  // ...; push ebx; push esi; mov esi, ecx
     UI_HOOK(0x418df0, basewin_hurry, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // push ebp; mov ebp, esp; mov eax, fs:[0]
+    UI_HOOK(0x417040, basewin_production, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // the same prologue as hurry's
     // UI_HOOK(0x416fb0, basewin_delete_queue, PROLOGUE, 0x8b, 0x15, 0x30, 0xea, 0x90, 0x00),  // no caller reaches it (see STATUS)
+    UI_HOOK(0x40f0f0, basewin_draw_farm, PROLOGUE, 0x83, 0xec, 0x6c),  // ...; sub esp, 0x6c
+    UI_HOOK(0x408eb0, basewin_draw_view, PROLOGUE, 0x83, 0xec, 0x3c),  // ...; sub esp, 0x3c
     UI_HOOK(0x408720, basewin_psych_row, SEH_PROLOGUE, 0x6f, 0x15, 0x65, 0x00),
     UI_HOOK(0x408b20, basewin_draw_psych, SEH_PROLOGUE, 0x81, 0x15, 0x65, 0x00),
     UI_HOOK(0x40c850, basewin_draw_supported, SEH_PROLOGUE, 0x98, 0x1a, 0x65, 0x00),

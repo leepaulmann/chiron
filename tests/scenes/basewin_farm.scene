@@ -1,0 +1,55 @@
+# The base screen's resource panel (draw_farm) with its map of the base's squares not masked: the squares' terrain, the base, the
+# worked squares' yields, then a worker moved, and the base's event line (base 0's event word, 0x97d074, poked, the panel drawn
+# again by going to the PSYCH tab and back) for each of the events and for a dust cloud (0x9a680c), then the third tab (the map
+# view, 0x408eb0).
+# The terrain near (400,220) can come out in two looks by timing alone (see CLAUDE.md): compare with --modes on,on_b before
+# taking a difference there for a real one.
+mask 130 625 310 715     # the leader's portrait (and the first citizen's face)
+mask 702 624 760 680
+25 load
+48 click 362 734         # the note's Close
+55 key b                 # found a base where the colony pod stands
+64 key Return            # its base screen
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+70 snap open
+72 click 430 175         # a square of the map: a worker goes there
+76 snap tile
+78 poke 0x97d074 0x200   # bumper crop
+79 click 640 308         # the PSYCH tab, then back to the RESOURCE tab: the panel drawn again
+80.5 click 380 308
+82 snap event-bumper
+84 poke 0x97d074 0x400
+85 click 640 308
+86.5 click 380 308
+88 snap event-famine
+90 poke 0x97d074 0x800
+91 click 640 308
+92.5 click 380 308
+94 snap event-industry
+96 poke 0x97d074 0x1000
+97 click 640 308
+98.5 click 380 308
+100 snap event-bust
+102 poke 0x97d074 0x2000
+103 click 640 308
+104.5 click 380 308
+106 snap event-heat
+108 poke 0x97d074 0x4000
+109 click 640 308
+110.5 click 380 308
+112 snap event-cloud
+114 poke 0x97d074 0
+114.5 poke 0x9a680c 3    # a dust cloud
+115 click 640 308
+116.5 click 380 308
+118 snap event-dust
+120 poke 0x9a680c 0
+121 click 512 308        # the third tab: the map view (0x408eb0)
+126 snap view
+128 click 380 308        # back to the RESOURCE tab
+132 snap resource
+133 poke 0x7ad34c 1      # the info panel's clock held still
+134 key Escape
+140 snap closed
+142 close

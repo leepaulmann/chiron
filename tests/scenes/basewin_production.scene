@@ -1,0 +1,71 @@
+# The base screen's CHANGE button (production): a change of what the base builds to another kind of item (a facility after
+# units) with minerals stored, at a difficulty where the rules' retooling penalty applies, so that its popup asks what to do:
+# each of its answers in turn (pay the penalty, put the item ahead of the queue, add it at the queue's end, cancel), the base's
+# numbers set back before each. Base 0 (0x97d040) is the first base: its stored minerals (+0x40), the rows its production had at
+# the turn's start (+0x9c), what it last built (+0x44) and builds (+0x50) are poked; each faction's difficulty (+8) too.
+mask 130 625 310 715     # the leader's portrait (and the first citizen's face)
+mask 318 98 708 295      # the map of the base screen, whose terrain can come out in two looks
+25 load
+48 click 362 734         # the note's Close
+55 key b                 # found a base where the colony pod stands
+64 key Return            # its base screen
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+66 state pp_sel 0x6b27b8 12
+68 poke 0x96eab4 3       # difficulty 3 for factions 1 to 7
+68.5 poke 0x970b80 3
+69 poke 0x972c4c 3
+69.5 poke 0x974d18 3
+70 poke 0x976de4 3
+70.5 poke 0x978eb0 3
+71 poke 0x97af7c 3
+72 poke 0x97d0dc 30      # rows at the turn's start
+72.5 poke 0x97d080 30    # minerals stored
+73 poke 0x97d084 2       # last built: the Scout Patrol
+73.5 poke 0x97d090 2     # building it
+76 click 175 723         # CHANGE
+80 move 600 420
+84 snap open
+86 click 510 120         # Network Node
+88 click 561 515         # OK
+94 snap retool
+96 click 510 395         # Retool for it: the minerals lost
+97 click 510 470        # OK
+102 snap retooled
+104 poke 0x97d0dc 30
+104.5 poke 0x97d080 30
+105 poke 0x97d084 2
+105.5 poke 0x97d090 2
+106 poke 0x97d08c 0
+107 click 175 723         # CHANGE
+111 click 510 120         # Network Node
+113 click 561 515         # OK
+118 snap retool-again
+120 click 510 417         # Add to the beginning of the queue
+121 click 510 470        # OK
+126 snap ahead
+128 poke 0x97d0dc 30
+128.5 poke 0x97d080 30
+129 poke 0x97d084 2
+129.5 poke 0x97d090 2
+130 poke 0x97d08c 0
+131 click 175 723         # CHANGE
+135 click 510 120         # Network Node
+137 click 561 515         # OK
+142 snap retool-ahead
+144 click 510 439         # Add to the end of the queue
+145 click 510 470        # OK
+150 snap at-end
+152 poke 0x97d0dc 30
+152.5 poke 0x97d080 30
+153 poke 0x97d084 2
+153.5 poke 0x97d090 2
+154 poke 0x97d08c 0
+155 click 175 723         # CHANGE
+159 click 510 120         # Network Node
+161 click 561 515         # OK
+166 snap retool-at-end
+168 click 510 373         # Keep making the Scout Patrol
+169 click 510 470        # OK
+174 snap kept
+176 close

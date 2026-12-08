@@ -168,3 +168,9 @@ void basewin_energy_split(int psych, int labs, int energy, int split[3]);
 // The expenses' icons (draw_expenses, 0x412aa0): their step, `scale` (194) over the largest row held between `lo` and `hi` (1
 // and 5; the original divides as floats and truncates), and how many fit in 194 pixels (one more than whole steps).
 int basewin_icon_step(int most, float scale, float lo, float hi, int *fit);
+// A change of production's retooling penalty (production, 0x417040): the rows a base keeps of `rows`, all of the first `exemption`
+// and of the rest 100 - `penalty` percent (truncated).
+int basewin_retool_kept(int rows, int exemption, int penalty);
+// The map of the base's squares (draw_farm, 0x40f0f0): half a square's height in pixels at the icon scale num / den (50 when num
+// is not above 0), as twice a quarter of one more than it.
+int basewin_farm_half(int num, int den);
