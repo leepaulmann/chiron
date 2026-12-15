@@ -1,0 +1,99 @@
+# The main screen's MAP menu (Console: the zoom commands, the map toggles, the terrain survey, the base labels, the cursor ring,
+# centre): the panel's MENU button once (the menu stays open after a pick), then for each line MAP and the line, and a snap.
+# Toggles are chosen twice (on, then off), the survey four times (round to 0), the base labels three times, the zooms so that
+# the map ends at the standard zoom. The Console's fields (but the words its timers write), the preference words and the main map's flags, zoom and centre are
+# state. Of these lines only the zooms reach a Console function (pfncProcZoomKey); menu_proc does the toggles, the survey,
+# the labels and the cursor ring itself (see console.c's header).
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state con_sel 0x939278 0x1c       # 0x23bc8..0x23be3: the screen size, the player, unit mode, the unit, the ready unit
+44 state con_move 0x9392a0 8         # 0x23bf0, 0x23bf4 (set_move)
+44 state con_survey 0x9392b0 4       # 0x23c00 (the timers write 0x23be4..0x23bfc and 0x23c04: left out)
+44 state con_ring 0x9392b8 0x108     # the cursor ring
+44 state con_pick 0x9393c0 0x18      # the pick cursor, the group (the frame words after it: the timers write them)
+44 state prefs 0x9a6490 8
+44 state mainmap 0x933420 0x40
+45 click 62 538          # MENU
+47 click 30 412
+48.5 click 250 48
+51.5 snap zoom_in
+55 click 30 412
+56.5 click 250 67
+59.5 snap zoom_out
+63 click 30 412
+64.5 click 250 124
+67.5 snap full_in
+71 click 30 412
+72.5 click 250 143
+75.5 snap full_out
+79 click 30 412
+80.5 click 250 105
+83.5 snap std_out
+87 click 30 412
+88.5 click 250 86
+91.5 snap std_in
+95 click 30 412
+96.5 click 250 181
+99.5 snap flatten_on
+103 click 30 412
+104.5 click 250 181
+107.5 snap flatten_off
+111 click 30 412
+112.5 click 250 200
+115.5 snap grid_on
+119 click 30 412
+120.5 click 250 200
+123.5 snap grid_off
+127 click 30 412
+128.5 click 250 219
+131.5 snap base_grid_on
+135 click 30 412
+136.5 click 250 219
+139.5 snap base_grid_off
+143 click 30 412
+144.5 click 250 238
+147.5 snap routes_on
+151 click 30 412
+152.5 click 250 238
+155.5 snap routes_off
+159 click 30 412
+160.5 click 250 257
+163.5 snap patrol_on
+167 click 30 412
+168.5 click 250 257
+171.5 snap patrol_off
+175 click 30 412
+176.5 click 250 295
+179.5 snap survey_1
+183 click 30 412
+184.5 click 250 295
+187.5 snap survey_2
+191 click 30 412
+192.5 click 250 295
+195.5 snap survey_3
+199 click 30 412
+200.5 click 250 295
+203.5 snap survey_0
+207 click 30 412
+208.5 click 250 314
+211.5 snap names_1
+215 click 30 412
+216.5 click 250 314
+219.5 snap names_2
+223 click 30 412
+224.5 click 250 314
+227.5 snap names_0
+231 click 30 412
+232.5 click 250 409
+235.5 snap prev_cursor
+239 click 30 412
+240.5 click 250 409
+243.5 snap prev_cursor2
+247 click 30 412
+248.5 click 250 428
+251.5 snap next_cursor
+255 click 30 412
+256.5 click 250 447
+259.5 snap center
+263 close
