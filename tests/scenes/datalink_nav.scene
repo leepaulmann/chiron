@@ -1,0 +1,21 @@
+# The Datalinks' movement: a link in a page (the facility it names), Back (twice: the second has nothing to go back to and
+# closes), the list's keys, a click on a tech page's own buttons and the pointer resting on one, and the Exit button.
+25 load
+42 key F1
+47 snap open
+50 click 200 246           # an item of the Tech Advances list (Biogenetics)
+54 snap item
+57 move 797 173            # rests on a button of the page
+63 snap passover
+66 click 797 173           # that button: another tech
+70 snap tech-button
+73 key Down
+77 snap key-down
+80 key Up
+84 snap key-up
+87 click 650 257           # a link in the page
+91 snap link
+94 click 386 512           # Back
+98 snap back
+101 click 637 512          # Exit
+110 close

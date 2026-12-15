@@ -1,0 +1,42 @@
+# The Datalinks' categories: F1 opens it (Tech Advances), then each of the sixteen category buttons is clicked and a snap
+# shows its list, its title and its first page (the lists show the entries of the game's rules, the title is drawn under them).
+# The left column (x 120) holds Basic Concepts, Advanced Concepts, All Categories, Basic Unit Types, Chassis, Reactor, Weapons
+# and Armor; the right column (x 900) Faction Profiles, Tech Advances, Society Effects, Society Models, Secret Projects, Base
+# Facilities, Terraforming and Special Abilities.
+25 load
+42 key F1
+47 snap open
+50 click 120 581
+54 snap concepts
+57 click 120 605
+61 snap adv
+64 click 120 629
+68 snap all
+71 click 120 653
+75 snap units
+78 click 120 677
+82 snap chassis
+85 click 120 701
+89 snap reactors
+92 click 120 725
+96 snap weapons
+99 click 120 749
+103 snap armor
+106 click 900 581
+110 snap factions
+113 click 900 605
+117 snap techs
+120 click 900 629
+124 snap effects
+127 click 900 653
+131 snap social
+134 click 900 677
+138 snap projects
+141 click 900 701
+145 snap facilities
+148 click 900 725
+152 snap terraform
+155 click 900 749
+159 snap abilities
+162 key Escape
+168 close
