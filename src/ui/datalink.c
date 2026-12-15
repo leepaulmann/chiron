@@ -1,0 +1,624 @@
+// The Datalinks, the game's Datalink window (F1 help): a GraphicWin that shows one page of help for any kind of game object
+// (units and their parts, abilities, facilities, secret projects, techs, social choices, effects, factions, terraforming, and the
+// concepts the help files hold), a list of the entries of a category, and a bar of category buttons. It is one global object
+// (0x703ea0); outside the class it is reached through `exec` (many help callers), set_index and the forwarded button events of
+// the report windows.
+//
+// Rebuilt from the original (see "Rebuilding a screen" in CLAUDE.md), the part of the class that is listed in the hook table at
+// the end. Each hooked function was switched on after a planted wrong value in it changed a snap of tests/scenes/datalink_*.scene.
+//
+// Not rebuilt (they stay with the original, and what is hooked calls them by address):
+//  - the constructor, the destructors and init (0x429300, which builds the window and its eighteen buttons at start-up, where no
+//    scene can plant a value), because they could not be proved;
+//  - draw_entry (0x42bf10) and the pages it dispatches to (draw_unit ... draw_terraform), and the three-dimensional previews
+//    (0x42beb0);
+//  - the empty handlers (on_left_click, on_mouse_move, on_group_clicked, the SubInterface's stubs and the bare `ret` entries):
+//    a function that does nothing can have no plant that changes a snap.
+//
+// Differences from the original that can't be seen: the exception frames are not reproduced; the identification numbers are
+// written with snprintf, not _itoa; the project list's "The " is cut with a local copy, not by the original's two strcpy calls.
+// Differences from OpenSMACX/Thinker: they have none of these bodies; the field names are our own.
+#include "datalink.h"
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "../engine/buffer.h"
+#include "../engine/bufobj.h"
+#include "../engine/button.h"
+#include "../engine/game.h"
+#include "../engine/scroll.h"
+#include "../engine/strlist.h"
+#include "../engine/text.h"
+#include "../engine/win.h"
+
+// ---- Pure parts ------------------------------------------------------------------------------------------
+
+int datalink_make_id(int category, int entry) { return category * 10000 + entry; }
+
+void datalink_split_id(int id, int *category, int *entry) {
+    *category = id / 10000;
+    *entry = id - *category * 10000;
+}
+
+int datalink_history_push(int32_t *history, int count, int id) {
+    if (count != 0 && history[count - 1] == id) return count;
+    if (count == DATALINK_HISTORY) {
+        for (int i = 0; i < DATALINK_HISTORY - 1; i++) history[i] = history[i + 1];
+        count--;
+    }
+    history[count] = id;
+    return count + 1;
+}
+
+int datalink_social_shade(int entry) { return 255 - entry / 5; }
+
+void datalink_item_text(char *out, const char *name, const char *separator, int number, int debug) {
+    out[0] = 0;
+    strcat(out, name);
+    if (debug) {
+        char digits[32];
+        strcat(out, separator);
+        snprintf(digits, sizeof digits, "%d", number);
+        strcat(out, digits);
+    }
+}
+
+void datalink_title_inner(const int32_t *rect, int32_t *out) {
+    int32_t l = rect[0] + 3, t = rect[1] + 3, r = rect[2] - 3, b = rect[3] - 3;
+    out[0] = l, out[1] = t, out[2] = r, out[3] = b;
+}
+
+// ---- The object ------------------------------------------------------------------------------------------
+
+enum { NBUTTONS = 18, NFONTS = 11 };
+
+// The parts of the object this file touches (the rest is padding; the object's end is not measured, since nothing here makes or
+// frees one).
+struct game_datalink {
+    struct game_win win;     // 0x0: a GraphicWin, the Win then its Buffer
+    struct game_buffer buf;  // 0x444
+    GAME_PAD(0x9cc, 0xa14);
+    void **sub_vtable;                  // 0xa14: the SubInterface
+    int32_t sub_f18;
+    int32_t saved_a, saved_b, saved_c;  // 0xa1c: three words of the game's that exec keeps while the window is up
+    GAME_PAD(0xa28, 0x29dc);
+    int32_t category;                   // 0x29dc: which kind of entry the list holds (the enum below)
+    int32_t entry;                      // 0x29e0: the entry shown
+    int32_t history[DATALINK_HISTORY];  // 0x29e4
+    int32_t history_count;              // 0x2a34
+    int32_t list_updating;              // 0x2a38: set while the list fills, so that its selection does not redraw the page
+    struct game_flat_button button[NBUTTONS];  // 0x2a3c
+    struct game_button_group group;            // 0xf594: the category buttons, one chosen
+    uint8_t list[0xb54];                       // 0xf628: a ListBox (see scroll.c)
+    struct font font[NFONTS];                  // 0x1017c
+    GAME_PAD(0x10334, 0x10394);
+    struct ui_rect stringbox_rect;  // 0x10394
+    GAME_PAD(0x103a4, 0x103d4);
+    struct ui_rect title_rect;      // 0x103d4: where a category's title is drawn
+};
+GAME_AT(struct game_datalink, buf, 0x444);
+GAME_AT(struct game_datalink, sub_vtable, 0xa14);
+GAME_AT(struct game_datalink, saved_a, 0xa1c);
+GAME_AT(struct game_datalink, category, 0x29dc);
+GAME_AT(struct game_datalink, entry, 0x29e0);
+GAME_AT(struct game_datalink, history, 0x29e4);
+GAME_AT(struct game_datalink, history_count, 0x2a34);
+GAME_AT(struct game_datalink, list_updating, 0x2a38);
+GAME_AT(struct game_datalink, button, 0x2a3c);
+GAME_AT(struct game_datalink, group, 0xf594);
+GAME_AT(struct game_datalink, list, 0xf628);
+GAME_AT(struct game_datalink, font, 0x1017c);
+GAME_AT(struct game_datalink, stringbox_rect, 0x10394);
+GAME_AT(struct game_datalink, title_rect, 0x103d4);
+
+// The categories, as set_cat's table orders them.
+enum {
+    CAT_CONCEPT, CAT_ADV_CONCEPT, CAT_ALL, CAT_UNIT, CAT_CHASSIS, CAT_REACTOR, CAT_WEAPON, CAT_DEFENSE, CAT_ABILITY,
+    CAT_TERRAFORM, CAT_FACILITY, CAT_PROJECT, CAT_SOCIAL, CAT_EFFECT, CAT_TECH, CAT_FACTION,
+};
+
+// Places in the object the original uses by offset.
+enum { DL_STRINGBOX = 0x187f4, DL_STRINGBOX_BUF = 0x18c38, DL_VIEWER_A = 0x10514, DL_VIEWER_D = 0x130b4 };
+// Slots of the window's vtable (byte offsets).
+enum { VT_SHOW = 0x4, VT_HIDE = 0x8, VT_ON_REDRAW = 0x30, VT_KEY_PRESS = 0x68, VT_SET_MODAL = 0xe4, VT_RELEASE_MODAL = 0xe8, VT_REDRAW = 0xf8 };
+// Game objects and data it reads.
+enum {
+    REPORTWIN = 0x876478,
+    MAIN_IFACE = 0x7ae820,
+    BUF_MAIN = 0x7aec64,
+    RECT_MAIN = 0x7aec94,
+    FRAME_TITLE = 0x78d618,
+    TILE_PLAIN = 0x78d548,
+    TILE_HOVER = 0x78d980,
+    TILE_SELECTED = 0x78d9a8,
+    MARGIN = 0x78f540,
+    SCREEN_WIDTH = 0x9b7b1c,
+    STATE = 0x9a64c0,
+    LINE_BUF = 0x9b86a0,
+    MODAL_FUNC = 0x5398e0,
+    SAVED_A = 0x885f30,
+    SAVED_B = 0x885f40,
+    SAVED_C = 0x8a4160,
+    SAVED_C_NEW = 0x939284,
+    DRAW_ENTRY = 0x42bf10,
+    REPORT_BUTTON_CLICKED = 0x4986d0,
+    REPORT_PASSOVER = 0x49b220,
+};
+// The slot (a byte offset into the labels) of each category's title.
+enum {
+    TITLE_CONCEPT = 0xb20, TITLE_ADV = 0xb24, TITLE_ALL = 0xb28, TITLE_UNIT = 0xb2c, TITLE_CHASSIS = 0xb30, TITLE_REACTOR = 0xb34,
+    TITLE_WEAPON = 0xb38, TITLE_DEFENSE = 0xb3c, TITLE_ABILITY = 0xb40, TITLE_TERRAFORM = 0xb44, TITLE_FACILITY = 0xb48,
+    TITLE_PROJECT = 0xb4c, TITLE_SOCIAL = 0xb50, TITLE_EFFECT = 0xb54, TITLE_TECH = 0xb58, TITLE_FACTION = 0xb5c,
+};
+
+static void *at(uint32_t addr) { return game_at(addr); }
+static int32_t word(uint32_t addr) { return *(int32_t *)game_at(addr); }
+// The tile a look of the window is drawn with: a Buffer the game's global points to.
+static struct game_buffer *tile_of(uint32_t addr) { return *(struct game_buffer **)game_at(addr); }
+static char *line_buf(void) { return (char *)game_at(LINE_BUF); }
+static const char *text(uint32_t addr) { return (const char *)game_at(addr); }
+static int debug_ids(void) { return (word(STATE) & 0x1000) != 0; }
+// A string of the game's table, from the pointer a rules table holds.
+static const char *name_of(uint32_t addr) { return game_strings_get(game_strings, (char *)(uintptr_t)word(addr)); }
+
+static uint8_t *list_part(struct game_datalink *d, int entry) { return d->list + ((int32_t *)*(void **)d->list)[entry]; }
+// The string list the ListBox keeps its items in lies 0xbc into its Dialog part.
+static struct game_strlist *item_list(struct game_datalink *d) { return (struct game_strlist *)(list_part(d, 2) + 0xbc); }
+
+static void draw_entry(struct game_datalink *d) { ((void(UI_THIS *)(void *))(uintptr_t)game_va(DRAW_ENTRY))(d); }
+static void redraw_list(struct game_datalink *d) { UI_VCALL(void(UI_THIS *)(void *), list_part(d, 1), VT_REDRAW); }
+static void release_modal(struct game_datalink *d) { UI_VCALL(void(UI_THIS *)(void *), d, VT_RELEASE_MODAL); }
+static void show_part(void *o) { UI_VCALL(void(UI_THIS *)(void *, int), o, VT_SHOW, 0); }
+static void hide_part(void *o) { UI_VCALL(void(UI_THIS *)(void *), o, VT_HIDE); }
+
+// The entry chosen in the list, and the page redrawn by the list's selection.
+static void select_entry(struct game_datalink *d, int entry) {
+    d->entry = entry;
+    listbox_set_selected_id((struct game_listbox *)d->list, datalink_make_id(d->category, entry));
+    redraw_list(d);
+}
+
+static void UI_THIS datalink_set_cat(struct game_datalink *d, int cat, int force);
+
+// ---- Small functions -------------------------------------------------------------------------------------------
+
+static int __attribute__((stdcall)) datalink_make_id_fn(int category, int entry) { return datalink_make_id(category, entry); }
+
+static void __attribute__((stdcall)) datalink_parse_id(int id, int *category, int *entry) { datalink_split_id(id, category, entry); }
+
+static char *__attribute__((stdcall)) datalink_construct_id(char *out, int category, int entry) {
+    sprintf(out, "%d", datalink_make_id(category, entry));
+    return out;
+}
+
+static void __attribute__((stdcall)) datalink_parse_text_id(const char *s, int *category, int *entry) {
+    datalink_split_id(game_atoi(s), category, entry);
+}
+
+static void UI_THIS datalink_close(struct game_datalink *d) {
+    d->entry = 0;
+    d->history_count = 0;
+    d->list_updating = 0;
+}
+
+static void UI_THIS datalink_show(struct game_datalink *d, int unused) {
+    (void)unused;
+    if (!win_is_visible(&d->win)) game_set_iface_mode(&d->sub_vtable);
+}
+
+static void UI_THIS datalink_hide(struct game_datalink *d) {
+    if (win_is_visible(&d->win)) game_release_iface_mode(&d->sub_vtable);
+}
+
+static void UI_THIS datalink_on_selected(struct game_datalink *d, int unused) {
+    (void)unused;
+    if (!d->list_updating) draw_entry(d);
+}
+
+static void UI_THIS datalink_on_redraw(struct game_datalink *d) {
+    buffer_set_clip(at(BUF_MAIN), at(RECT_MAIN));
+    buffer_set_clip(&d->buf, (const int32_t *)((uint8_t *)&d->buf + 0x30));
+    game_main_interface_restore_back(at(MAIN_IFACE), 1);
+    draw_entry(d);
+}
+
+static int UI_THIS datalink_on_key_click(struct game_datalink *d, int unused, int key) {
+    (void)unused;
+    if (key == 0xd || key == 0x1b) {
+        release_modal(d);
+        return 1;
+    }
+    return UI_VCALL(int(UI_THIS *)(void *, int), list_part(d, 1), VT_KEY_PRESS, key);
+}
+
+static void UI_THIS datalink_on_button_passover(struct game_datalink *d, int a, int b) {
+    if (d->category == CAT_TECH) ((void(UI_THIS *)(void *, int, int))(uintptr_t)game_va(REPORT_PASSOVER))(at(REPORTWIN), a, b);
+}
+
+// The background of the window (the dialog's back draw callback): the plain tile over the window's client rectangle.
+static int __attribute__((stdcall)) datalink_on_dialog_back_draw(struct game_datalink *d) {
+    const int32_t *r = (const int32_t *)((uint8_t *)&d->buf + 0x30);
+    buffer_tile(&d->buf, tile_of(TILE_PLAIN), d->win.inner[0], d->win.inner[1], 0, 0, r[2] - r[0], r[3] - r[1]);
+    return 1;
+}
+
+// The background of a list item: the tile of the item's look (kind 2 selected, 1 hovered, else plain) over its rectangle, and in
+// the Social Engineering list the text colour of the item's group.
+static int UI_THIS datalink_on_item_back_draw(struct game_datalink *self, struct game_datalink *win, int id, int kind, const int32_t *r) {
+    uint32_t tile = kind == 2 ? TILE_SELECTED : kind == 1 ? TILE_HOVER : TILE_PLAIN;
+    struct game_buffer *b = &win->buf;
+    buffer_tile(b, tile_of(tile), win->win.inner[0] + r[0], win->win.inner[1] + r[1], r[0], r[1], r[2] - r[0], r[3] - r[1]);
+    if (self->category == CAT_SOCIAL) {
+        int category, entry;
+        datalink_split_id(id, &category, &entry);
+        buffer_set_text_color(b, datalink_social_shade(entry), -1, 1, 1);
+    }
+    return 1;
+}
+
+// ---- Moving through the entries ----------------------------------------------------------------------------------
+
+// Goes to a category and an entry in it: the list changes to the category's, the entry is chosen and the list redrawn.
+static void UI_THIS datalink_goto(struct game_datalink *d, int cat, int entry) {
+    datalink_set_cat(d, cat, 0);
+    select_entry(d, entry);
+}
+
+// Chooses an entry of the category the window is at.
+static void UI_THIS datalink_set_index(struct game_datalink *d, int entry) { select_entry(d, entry); }
+
+// Remembers a visited entry (unless the list is being filled).
+static void UI_THIS datalink_remember(struct game_datalink *d, int cat, int entry) {
+    if (d->list_updating) return;
+    d->history_count = datalink_history_push(d->history, d->history_count, datalink_make_id(cat, entry));
+}
+
+// The Back button: back to the entry before this one, if there is one.
+static void go_back(struct game_datalink *d) {
+    d->history_count--;
+    int id = d->history[d->history_count - 1];
+    int cat, entry;
+    datalink_split_id(id, &cat, &entry);
+    datalink_set_cat(d, cat, 0);
+    select_entry(d, entry);
+    draw_entry(d);
+}
+
+static void UI_THIS datalink_back(struct game_datalink *d) {
+    if (d->history_count > 1) go_back(d);
+}
+
+// A link of a page: the text is an entry number; one too big (past 1000) is ignored.
+static int UI_THIS datalink_on_link_clicked(struct game_datalink *d, int unused, const char *s) {
+    (void)unused;
+    int cat, entry;
+    datalink_split_id(game_atoi(s), &cat, &entry);
+    if (entry > 1000) return 0;
+    datalink_goto(d, cat, entry);
+    return 0;
+}
+
+static void UI_THIS datalink_on_button_clicked(struct game_datalink *d, int id) {
+    if (id == 0x10) {
+        if (d->history_count <= 1) release_modal(d);
+        else go_back(d);
+    } else if (id == 0x11) {
+        release_modal(d);
+    } else if (d->category == CAT_TECH) {
+        ((void(UI_THIS *)(void *, int))(uintptr_t)game_va(REPORT_BUTTON_CLICKED))(at(REPORTWIN), id);
+    }
+}
+
+// The category buttons' group: the list fills with the chosen category's entries and its first is shown.
+static void UI_THIS datalink_on_iface_group_clicked(uint8_t *sub, int a, int b, int id) {
+    (void)a, (void)b;
+    struct game_datalink *d = (struct game_datalink *)(sub - 0xa14);
+    if (!item_list(d)->count) return;
+    datalink_set_cat(d, id, 0);
+    d->list_updating = 1;
+    listbox_set_selected_pos((struct game_listbox *)d->list, 0, 1);
+    d->list_updating = 0;
+    redraw_list(d);
+    draw_entry(d);
+}
+
+// The SubInterface's status: on, the window is drawn and shown with its buttons; off, they are hidden again.
+static void UI_THIS datalink_on_status(uint8_t *sub, int on) {
+    struct game_datalink *d = (struct game_datalink *)(sub - 0xa14);
+    if (on) {
+        UI_VCALL(void(UI_THIS *)(void *), d, VT_ON_REDRAW);
+        game_slide_show(d, 2);
+        draw_entry(d);
+        game_win_show(d, 3);
+        for (int i = 0; i < NBUTTONS; i++) show_part(&d->button[i]);
+        show_part(list_part(d, 1));
+    } else {
+        d->history_count = 0;
+        hide_part((uint8_t *)d + DL_VIEWER_D);
+        hide_part((uint8_t *)d + DL_VIEWER_A);
+        game_slide_hide(d, 2);
+        game_win_hide(d);
+        hide_part(list_part(d, 1));
+        for (int i = 0; i < NBUTTONS; i++) hide_part(&d->button[i]);
+    }
+}
+
+// ---- Filling the list --------------------------------------------------------------------------------------------
+
+static void add_item(struct game_datalink *d, const char *name, uint32_t separator, int id) {
+    char *b = line_buf();
+    datalink_item_text(b, name, text(separator), id, debug_ids());
+    game_listbox_item(d->list, b, id);
+}
+
+// The title of the category, in the frame under the list: the frame, then the label in the middle of its inside; the window is
+// told its rectangle has changed.
+static void draw_title(struct game_datalink *d, int slot) {
+    int32_t r[4];
+    memcpy(r, &d->title_rect, sizeof r);
+    buffer_box_sprite(&d->buf, r, at(FRAME_TITLE));
+    datalink_title_inner(r, r);
+    buffer_set_text_color(&d->buf, 0xe0, -1, 1, 1);
+    buffer_set_font(&d->buf, &d->font[2], NULL, NULL, NULL);
+    const char *t = game_label(slot / 4);
+    if (t) buffer_write_cent_l_7(&d->buf, t, r, (int)strlen(t));
+    graphic_win_soft_update_3(&d->win, (const int32_t *)&d->title_rect);
+}
+
+// A category whose entries are the records of a table (the original's loop counts from the first id's number minus one for the
+// reactors and facilities, whose ids start at 1, so they show one record fewer than the count it compares with): an entry shows unless its "preq" word (16 or 32 bits wide) is below -1.
+struct table_cat {
+    int id_base;
+    uint32_t table;
+    uint32_t stride;
+    int count;
+    uint32_t check;  // where the word lies in a record
+    int wide;        // 32 bits (else 16)
+    uint32_t separator;
+    int title;
+    int strip_the;  // in English, a leading "The " is left out of the name (the secret projects)
+};
+static const struct table_cat chassis = {40000, 0x94a330, 0x90, 9, 0x8e, 0, 0x6832d0, TITLE_CHASSIS, 0};
+static const struct table_cat reactor = {50001, 0x9527f8, 0xc, 4, 8, 0, 0x6832d4, TITLE_REACTOR, 0};
+static const struct table_cat weapon = {60000, 0x94ae60, 0x10, 26, 0xc, 0, 0x6832d8, TITLE_WEAPON, 0};
+static const struct table_cat defense = {70000, 0x94f278, 0x10, 14, 0xc, 0, 0x6832dc, TITLE_DEFENSE, 0};
+static const struct table_cat ability = {80000, 0x9ab538, 0x1c, 29, 0x18, 0, 0x6832e0, TITLE_ABILITY, 0};
+static const struct table_cat facility = {100001, 0x9a4b98, 0x30, 69, 0x14, 1, 0x6832e4, TITLE_FACILITY, 0};
+static const struct table_cat project = {110070, 0x9a5888, 0x30, 64, 0x14, 1, 0x6832f0, TITLE_PROJECT, 1};
+
+static void fill_table(struct game_datalink *d, const struct table_cat *c) {
+    for (int i = 0; i < c->count; i++) {
+        uint32_t rec = c->table + c->stride * i;
+        int32_t v = c->wide ? word(rec + c->check) : *(int16_t *)at(rec + c->check);
+        if (v < -1) continue;
+        const char *name = name_of(rec);
+        char stripped[128];
+        if (c->strip_the && word(0x9bc054) == 0 && strncmp(name, text(0x6832e8), 4) == 0) {
+            snprintf(stripped, sizeof stripped, "%s", name + 4);
+            name = stripped;
+        }
+        add_item(d, name, c->separator, c->id_base + i);
+    }
+    draw_title(d, c->title);
+}
+
+static void UI_THIS datalink_fill_chassis(struct game_datalink *d) { fill_table(d, &chassis); }
+static void UI_THIS datalink_fill_reactor(struct game_datalink *d) { fill_table(d, &reactor); }
+static void UI_THIS datalink_fill_weapon(struct game_datalink *d) { fill_table(d, &weapon); }
+static void UI_THIS datalink_fill_defense(struct game_datalink *d) { fill_table(d, &defense); }
+static void UI_THIS datalink_fill_ability(struct game_datalink *d) { fill_table(d, &ability); }
+static void UI_THIS datalink_fill_facility(struct game_datalink *d) { fill_table(d, &facility); }
+static void UI_THIS datalink_fill_project(struct game_datalink *d) { fill_table(d, &project); }
+
+// The units: the prototypes in use (their names lie in the records), without the fifth.
+static void UI_THIS datalink_fill_unit(struct game_datalink *d) {
+    uint32_t rec = 0x9ab868;
+    for (int i = 0; rec < 0x9ac568; i++, rec += 0x34) {
+        if (!(*(uint8_t *)at(rec + 0x30) & 1) || rec == 0x9ab938) continue;
+        add_item(d, (const char *)at(rec), 0x6832cc, 30000 + i);
+    }
+    draw_title(d, TITLE_UNIT);
+}
+
+static void UI_THIS datalink_fill_tech(struct game_datalink *d) {
+    for (int i = 0; i < 89; i++) {
+        uint32_t s = 0x94f380 + 0x2c * i;
+        if (word(s - 4) < -1 || word(s) < -1) continue;
+        add_item(d, name_of(s - 0x24), 0x6832f4, 140000 + i);
+    }
+    draw_title(d, TITLE_TECH);
+}
+
+// The concepts: the lines of a help file's section, up to the first empty one, numbered from `base`.
+static void fill_lines(struct game_datalink *d, uint32_t file, uint32_t label, uint32_t separator, int base, int title) {
+    if (game_text_open((char *)text(file), (char *)text(label))) return;
+    int i = 0;
+    game_text_get();
+    while (*game_text_line && strlen(*game_text_line)) {
+        add_item(d, *game_text_line, separator, base + i);
+        i++;
+        game_text_get();
+    }
+    game_text_close();
+    draw_title(d, title);
+}
+
+static void UI_THIS datalink_fill_concept(struct game_datalink *d) { fill_lines(d, 0x683300, 0x6832f8, 0x68330c, 0, TITLE_CONCEPT); }
+static void UI_THIS datalink_fill_adv_concept(struct game_datalink *d) { fill_lines(d, 0x68331c, 0x683310, 0x683328, 10000, TITLE_ADV); }
+
+// The social choices: four groups of a heading (not numbered in debug mode) and four choices.
+static void UI_THIS datalink_fill_social(struct game_datalink *d) {
+    uint32_t p = 0x94b014;
+    for (int id = 0x1d4c1; id < 0x1d4d5; id += 5, p += 0xd4) {
+        game_listbox_item(d->list, name_of(p - 0x14), id - 1);
+        for (int k = 0; k < 4; k++) add_item(d, name_of(p + 4 * k), 0x68332c, id + k);
+    }
+    draw_title(d, TITLE_SOCIAL);
+}
+
+// The effects: the records' names (the fourth is left out).
+static void UI_THIS datalink_fill_effect(struct game_datalink *d) {
+    uint32_t rec = 0x946598;
+    for (int i = 0; rec < 0x946a10; i++, rec += 0x68) {
+        if (rec == 0x9466d0) continue;
+        add_item(d, (const char *)at(rec), 0x683330, 130000 + i);
+    }
+    draw_title(d, TITLE_EFFECT);
+}
+
+// The factions: each one's two words are also put in a pair of the game's globals, and its name lies in the record.
+static void UI_THIS datalink_fill_faction(struct game_datalink *d) {
+    for (int i = 0; i < 7; i++) {  // (the original's loop counts from the id 150001, so 7)
+        uint32_t rec = 0x9472ec + 0x59c * i;
+        *(int32_t *)at(0x9bbfec) = word(rec - 4);
+        *(int32_t *)at(0x9bbff0) = word(rec);
+        add_item(d, (const char *)at(rec + 0x84), 0x683334, 150001 + i);
+    }
+    draw_title(d, TITLE_FACTION);
+}
+
+// Terraforming: for each of 20 records, the action's name (when its first word allows) and then the second's (the 16th and 17th have none).
+static void UI_THIS datalink_fill_terraform(struct game_datalink *d) {
+    for (int i = 0; i < 20; i++) {
+        uint32_t rec = 0x691884 + 0x20 * i, names = 0x96c8ac + 12 * i;
+        if (word(rec - 4) >= -1) add_item(d, name_of(names - 4), 0x683338, 90000 + i);
+        if (i == 16 || i == 17) continue;
+        if (word(rec) >= -1) add_item(d, name_of(names), 0x68333c, 90020 + i);
+    }
+    draw_title(d, TITLE_TERRAFORM);
+}
+
+// All of them in one list, then the title of the whole.
+static void UI_THIS datalink_fill_all(struct game_datalink *d) {
+    datalink_fill_unit(d);
+    datalink_fill_chassis(d);
+    datalink_fill_reactor(d);
+    datalink_fill_weapon(d);
+    datalink_fill_defense(d);
+    datalink_fill_ability(d);
+    datalink_fill_terraform(d);
+    datalink_fill_concept(d);
+    datalink_fill_facility(d);
+    datalink_fill_project(d);
+    datalink_fill_social(d);
+    datalink_fill_effect(d);
+    datalink_fill_tech(d);
+    datalink_fill_faction(d);
+    draw_title(d, TITLE_ALL);
+}
+
+// Changes the category the list shows (unless it is the one it shows already and has items, and `force` is not set).
+static void UI_THIS datalink_set_cat(struct game_datalink *d, int cat, int force) {
+    struct game_strlist *items = item_list(d);
+    if (!force && d->category == cat && items->count != 0) return;
+    if (d->category == CAT_TECH) game_reportwin_reset(at(REPORTWIN));
+    d->category = cat;
+    game_reportwin_reset(at(REPORTWIN));
+    strlist_remove_all(items);
+    *(int32_t *)((uint8_t *)items + 0x30) = 0;
+    ((int32_t *)d->list)[6] = 0;  // 0x18: the first item shown
+    ((int32_t *)d->list)[8] = 0;  // 0x20
+    button_group_set(&d->group, cat, 0);
+    int sort = 1;
+    switch (cat) {
+        case CAT_ALL: datalink_fill_all(d); break;
+        case CAT_UNIT: datalink_fill_unit(d); break;
+        case CAT_CHASSIS: datalink_fill_chassis(d); break;
+        case CAT_REACTOR: datalink_fill_reactor(d); break;
+        case CAT_WEAPON: datalink_fill_weapon(d); break;
+        case CAT_DEFENSE: datalink_fill_defense(d); break;
+        case CAT_ABILITY: datalink_fill_ability(d); break;
+        case CAT_TERRAFORM: datalink_fill_terraform(d); break;
+        case CAT_CONCEPT: datalink_fill_concept(d); break;
+        case CAT_ADV_CONCEPT: datalink_fill_adv_concept(d); break;
+        case CAT_FACILITY: datalink_fill_facility(d); break;
+        case CAT_PROJECT: datalink_fill_project(d); break;
+        case CAT_SOCIAL: datalink_fill_social(d); sort = 0; break;
+        case CAT_EFFECT: datalink_fill_effect(d); break;
+        case CAT_TECH: datalink_fill_tech(d); break;
+        case CAT_FACTION: datalink_fill_faction(d); break;
+        default: if (cat == CAT_SOCIAL) sort = 0; break;
+    }
+    if (sort) strlist_sort(items, 0);
+    d->list_updating = 1;
+    game_listbox_update_changes(d->list);
+    d->list_updating = 0;
+}
+
+// ---- Opening ---------------------------------------------------------------------------------------------------
+
+// Opens the Datalinks at an entry (a modal window: it answers when the window is closed).
+static void UI_THIS datalink_exec(struct game_datalink *d, int kind, int id) {
+    if (word(SCREEN_WIDTH) == 0x320) {
+        const struct ui_rect *r = &d->stringbox_rect;
+        int x = r->left + 3 + word(MARGIN) + 5, y = r->top + 3;
+        game_stringbox_init((uint8_t *)d + DL_STRINGBOX, x, y, r->right - 3 - x, r->bottom - 6 - y, d, 0, -1);
+        struct game_buffer *sb = (struct game_buffer *)((uint8_t *)d + DL_STRINGBOX_BUF);
+        buffer_set_font(sb, &d->font[6], NULL, NULL, &d->font[8]);
+        buffer_set_text_color(sb, 0x98, -1, 1, 1);
+        buffer_set_text_color2(sb, 0x96, -1, 1, 1);
+        buffer_set_text_color_hyper(sb, 0x96, -1, 1, 1);
+    }
+    d->saved_a = word(SAVED_A);
+    d->saved_b = word(SAVED_B);
+    d->saved_c = word(SAVED_C);
+    *(int32_t *)at(SAVED_C) = word(SAVED_C_NEW);
+    datalink_set_cat(d, kind, 1);
+    d->entry = id;
+    listbox_set_selected_id((struct game_listbox *)d->list, datalink_make_id(d->category, id));
+    redraw_list(d);
+    UI_VCALL(void(UI_THIS *)(void *, int, void *, void *), d, VT_SET_MODAL, 1, (void *)(uintptr_t)game_va(MODAL_FUNC), at(MAIN_IFACE));
+    *(int32_t *)at(SAVED_A) = d->saved_a;
+    *(int32_t *)at(SAVED_B) = d->saved_b;
+    *(int32_t *)at(SAVED_C) = d->saved_c;
+    game_release_iface_mode(&d->sub_vtable);
+}
+
+// ---- Hooks -------------------------------------------------------------------------------------------------------
+
+static const struct hook datalink_hooks[] = {
+    UI_HOOK(0x42a020, datalink_make_id_fn, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push; mov; mov
+    UI_HOOK(0x42a040, datalink_parse_id, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x08),  // push; mov; mov
+    UI_HOOK(0x42a080, datalink_construct_id, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push; mov; mov
+    UI_HOOK(0x42a0b0, datalink_parse_text_id, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push; mov; mov
+    UI_HOOK(0x42a100, datalink_on_dialog_back_draw, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push; mov; mov
+    UI_HOOK(0x42a150, datalink_on_item_back_draw, 0x55, 0x8b, 0xec, 0x51, 0x8b, 0x55, 0x14),  // push; mov; push; mov
+    UI_HOOK(0x42a260, datalink_goto, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push; mov; mov
+    UI_HOOK(0x42a2c0, datalink_set_cat, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),  // push; mov; mov
+    UI_HOOK(0x42a4f0, datalink_fill_all, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),  // push; mov; sub
+    UI_HOOK(0x42a630, datalink_fill_unit, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x60),  // push; mov; sub
+    UI_HOOK(0x42a790, datalink_fill_chassis, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x60),  // push; mov; sub
+    UI_HOOK(0x42a900, datalink_fill_reactor, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x60),  // push; mov; sub
+    UI_HOOK(0x42aa60, datalink_fill_weapon, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x60),  // push; mov; sub
+    UI_HOOK(0x42abc0, datalink_fill_defense, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x60),  // push; mov; sub
+    UI_HOOK(0x42ad20, datalink_fill_ability, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x60),  // push; mov; sub
+    UI_HOOK(0x42ae80, datalink_fill_facility, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x60),  // push; mov; sub
+    UI_HOOK(0x42afe0, datalink_fill_project, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x64, 0x01, 0x00, 0x00),  // push; mov; sub
+    UI_HOOK(0x42b190, datalink_fill_tech, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x64),  // push; mov; sub
+    UI_HOOK(0x42b300, datalink_fill_concept, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x60),  // push; mov; sub
+    UI_HOOK(0x42b490, datalink_fill_adv_concept, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x60),  // push; mov; sub
+    UI_HOOK(0x42b630, datalink_fill_social, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x6c),  // push; mov; sub
+    UI_HOOK(0x42b7e0, datalink_fill_effect, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x60),  // push; mov; sub
+    UI_HOOK(0x42b940, datalink_fill_faction, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x60),  // push; mov; sub
+    UI_HOOK(0x42bab0, datalink_fill_terraform, 0x55, 0x8b, 0xec, 0x81, 0xec, 0xb8, 0x00, 0x00, 0x00),  // push; mov; sub
+    UI_HOOK(0x42bcc0, datalink_set_index, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1),  // push; mov; push; mov
+    UI_HOOK(0x42bd20, datalink_close, 0x33, 0xc0, 0x89, 0x81, 0xe0, 0x29, 0x00, 0x00),  // xor; mov
+    UI_HOOK_CALL(0x42bd40, datalink_show, 0x56, 0x8b, 0xf1, 0xe8, 0x48, 0xc1, 0x1c, 0x00),  // push; mov; call
+    UI_HOOK_CALL(0x42bd60, datalink_hide, 0x56, 0x8b, 0xf1, 0xe8, 0x28, 0xc1, 0x1c, 0x00),  // push; mov; call
+    UI_HOOK(0x42bd80, datalink_remember, 0x55, 0x8b, 0xec, 0x8b, 0x81, 0x38, 0x2a, 0x00, 0x00),  // push; mov; mov
+    UI_HOOK(0x42be00, datalink_back, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x34, 0x2a, 0x00, 0x00),  // push; mov; mov
+    UI_HOOK(0x431dc0, datalink_on_link_clicked, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),  // push; mov; mov
+    UI_HOOK(0x431e70, datalink_on_redraw, 0x56, 0x8b, 0xf1, 0x68, 0x94, 0xec, 0x7a, 0x00),  // push; mov; push
+    UI_HOOK(0x431ec0, datalink_on_button_clicked, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1),  // push; mov; push; mov
+    UI_HOOK(0x431fc0, datalink_on_key_click, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),  // push; mov; mov
+    UI_HOOK(0x432010, datalink_on_button_passover, 0x55, 0x8b, 0xec, 0x83, 0xb9, 0xdc, 0x29, 0x00, 0x00, 0x0e),  // push; mov; cmp
+    UI_HOOK(0x432040, datalink_on_selected, 0x8b, 0x81, 0x38, 0x2a, 0x00, 0x00),  // mov
+    UI_HOOK(0x432060, datalink_on_status, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push; mov; mov
+    UI_HOOK(0x432210, datalink_on_iface_group_clicked, 0x55, 0x8b, 0xec, 0x53, 0x56),  // push; mov; push; push
+    UI_HOOK(0x429180, datalink_exec, 0x55, 0x8b, 0xec, 0xa1, 0x1c, 0x7b, 0x9b, 0x00),  // push; mov; mov
+};
+
+struct hook_module datalink_module = {"datalink", datalink_hooks, UI_HOOK_COUNT(datalink_hooks), NULL, NULL, -1};

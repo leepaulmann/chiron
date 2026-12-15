@@ -121,6 +121,7 @@ add_executable(chiron
   src/ui/setupwin.c
   src/ui/messagewin.c
   src/ui/planwin.c
+  src/ui/datalink.c
   src/ui/basewin.c
   src/ui/mapwin.c
   src/loader/pe.c
