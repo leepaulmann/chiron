@@ -1,0 +1,77 @@
+# The Datalinks' pages: for each kind of entry the category button, then a click on two items of its list (the fourth and the tenth
+# row), with a snap of the page each time. The pages are drawn by draw_entry and one function for each kind.
+25 load
+42 key F1
+47 snap open
+50 click 120 581
+54 click 200 140
+57 snap concept-a
+61 click 200 235
+64 snap concept-b
+68 click 120 605
+72 click 200 140
+75 snap adv-a
+79 click 200 235
+82 snap adv-b
+86 click 120 653
+90 click 200 140
+93 snap unit-a
+97 click 200 235
+100 snap unit-b
+104 click 120 677
+108 click 200 140
+111 snap chassis-a
+115 click 200 235
+118 snap chassis-b
+122 click 120 701
+126 click 200 140
+129 snap reactor-a
+133 click 200 235
+136 snap reactor-b
+140 click 120 725
+144 click 200 140
+147 snap weapon-a
+151 click 200 235
+154 snap weapon-b
+158 click 120 749
+162 click 200 140
+165 snap defense-a
+169 click 200 235
+172 snap defense-b
+176 click 900 581
+180 click 200 140
+183 snap faction-a
+187 click 200 235
+190 snap faction-b
+194 click 900 629
+198 click 200 140
+201 snap effect-a
+205 click 200 235
+208 snap effect-b
+212 click 900 653
+216 click 200 140
+219 snap social-a
+223 click 200 235
+226 snap social-b
+230 click 900 677
+234 click 200 140
+237 snap project-a
+241 click 200 235
+244 snap project-b
+248 click 900 701
+252 click 200 140
+255 snap facility-a
+259 click 200 235
+262 snap facility-b
+266 click 900 725
+270 click 200 140
+273 snap terraform-a
+277 click 200 235
+280 snap terraform-b
+284 click 900 749
+288 click 200 140
+291 snap ability-a
+295 click 200 235
+298 snap ability-b
+302 key Escape
+308 close
