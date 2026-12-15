@@ -584,6 +584,7 @@ void (*game_pop_style_tutorial)(void);
 void (*game_pop_style_normal)(void);
 void(__attribute__((thiscall)) * game_console_on_key_click)(void *console, int key, int aux);
 int (*game_terrain_poly)(void *buf, int a, int b, int faction, int c, int d, int tile_x, int tile_y, int x, int y);
+int (*game_alt_ocean_detail)(int x, int y, int side, int corner);
 int (*game_base_draw)(void *buf, int base, int x, int y, int a, int b);
 void(__attribute__((thiscall)) * game_tutwin_tour)(void *win);
 void(__attribute__((thiscall)) * game_tutwin_draw_arrow)(void *win);
@@ -1991,6 +1992,7 @@ void game_bind(struct pe_image *exe) {
     game_pop_style_normal = (void *)code_at(exe, 0x588460);
     game_console_on_key_click = (void *)code_at(exe, 0x5178c0);
     game_terrain_poly = (void *)code_at(exe, 0x4632d0);
+    game_alt_ocean_detail = (void *)code_at(exe, 0x462190);
     game_base_draw = (void *)code_at(exe, 0x55af20);
     game_tutwin_tour = (void *)code_at(exe, 0x4bc6e0);
     game_check_button_init = (void *)code_at(exe, 0x6337e0);

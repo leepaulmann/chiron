@@ -107,6 +107,74 @@ int main(void) {
     // With the view smaller than the window both ways (pixel offsets set) nothing moves it.
     ff.pixel_left = ff.pixel_top = 5;
     EXPECT(mapwin_focus_target(&ff, 1, 1, &x, &y), 0);
+    // gen_terrain_poly's square unit (0x463401): (50 * zoom + 800) / 16 or scale * 50 / div, plus one, over 4, toward zero.
+    EXPECT(mapwin_terrain_unit(0, 0, 16), 12);
+    EXPECT(mapwin_terrain_unit(-8, 0, 16), 6);
+    EXPECT(mapwin_terrain_unit(-16, 0, 16), 0);
+    EXPECT(mapwin_terrain_unit(-17, 0, 16), 0);   // -50 / 16 = -3, -2 / 4 = 0
+    EXPECT(mapwin_terrain_unit(-20, 0, 16), -2);  // -200 / 16 = -12, -11 / 4 = -2
+    EXPECT(mapwin_terrain_unit(5, 24, 16), 19);   // the zoomed scale wins: 75 + 1 over 4
+    // Points from offset tables (0x463e99).
+    int32_t tx[3] = {0, 1, -1}, ty[3] = {0, 2, 1}, pts[3][2];
+    mapwin_terrain_points(tx, ty, 3, 8, 4, 100, 50, pts);
+    EXPECT(pts[1][0], 108);
+    EXPECT(pts[1][1], 58);
+    EXPECT(pts[2][0], 92);
+    EXPECT(pts[2][1], 54);
+    // The coast's quads (0x46447d): quad (t + 1) & 3 from triangle t and the next one's second and third points.
+    int32_t tri[12][2], quads[4][4][2];
+    for (int k = 0; k < 12; k++) tri[k][0] = k, tri[k][1] = 100 + k;
+    tri[1][0] = -3, tri[2][0] = -2;
+    mapwin_terrain_quads(tri, quads);
+    EXPECT(quads[1][0][0], 0);
+    EXPECT(quads[1][0][1], 100);
+    EXPECT(quads[1][1][0], -3);   // (-3 + -2) >> 1, rounded down
+    EXPECT(quads[1][1][1], 101);  // (101 + 102) >> 1
+    EXPECT(quads[1][2][0], -2);
+    EXPECT(quads[1][3][0], 4);    // (4 + 5) >> 1
+    EXPECT(quads[1][3][1], 104);
+    EXPECT(quads[0][0][0], 9);    // triangle 3's first point
+    EXPECT(quads[0][3][0], -3);   // triangle 0's second and third
+    EXPECT(quads[0][3][1], 101);
+    // The sides that meet the sea (0x463be0).
+    int32_t coast[4] = {0, 0, 0, 0};
+    mapwin_terrain_coast(0x1, coast);  // neighbour 0: side 1 gets 4, side 2 gets 1
+    EXPECT(coast[1], 4);
+    EXPECT(coast[2], 1);
+    mapwin_terrain_coast(0x2, coast);  // neighbour 1: side 2 gets 2
+    EXPECT(coast[2], 3);
+    mapwin_terrain_coast(0xc0, coast);  // 6: side 0 gets 4, side 1 gets 1; 7: side 1 gets 2
+    EXPECT(coast[0], 4);
+    EXPECT(coast[1], 7);
+    EXPECT(coast[3], 0);
+    // The influence lines' distance (0x465755).
+    EXPECT(mapwin_terrain_distance(3, 1), 2);
+    EXPECT(mapwin_terrain_distance(0, 0), 0);
+    EXPECT(mapwin_terrain_distance(2, 2), 2);
+    EXPECT(mapwin_terrain_distance(5, 0), 4);
+    EXPECT(mapwin_terrain_distance(1, 3), 2);
+    // The border marks (0x4651c7).
+    uint8_t marks[10];
+    mapwin_terrain_borders(0x1, 2, marks);
+    EXPECT(marks[8], 3);
+    EXPECT(marks[2], 3);
+    EXPECT(marks[1], 3);
+    EXPECT(marks[0], 0);
+    mapwin_terrain_borders(0x48, 0, marks);  // 3: byte 4; 6: bytes 6, 8, 7
+    EXPECT(marks[4], 1);
+    EXPECT(marks[6], 1);
+    EXPECT(marks[7], 1);
+    EXPECT(marks[8], 1);
+    EXPECT(marks[5], 0);
+    EXPECT(marks[9], 0);
+    // The base names' places (0x468076): 7 * 5 / 2 = 17 below, the step to the right; a second line one line lower.
+    int nx, ny;
+    mapwin_name_place(5, 12, 0, 100, 40, &nx, &ny);
+    EXPECT(nx, 112);
+    EXPECT(ny, 57);
+    mapwin_name_place(4, 10, 9, 0, 0, &nx, &ny);
+    EXPECT(nx, 10);
+    EXPECT(ny, 23);
     if (failures) printf("%d failures\n", failures);
     else printf("ui_mapwin: all passed\n");
     return failures != 0;

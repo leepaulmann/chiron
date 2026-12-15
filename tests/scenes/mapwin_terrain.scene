@@ -1,0 +1,43 @@
+# The map's ground (MapWin's gen_terrain_poly, see src/ui/mapwin.c), loaded from the game's autosave: the whole view drawn
+# again (map_redraw), the whole map shown (0x9a64c0 = 0x80), after each change of the Console's map drawing flags
+# (0x9156b0 + 0x1dd70 = 0x933420, 0x60010ee3 as loaded: roads, resources, names, borders...) or the View options
+# (0x9a6490), with a snap after each: the grid (0x4000000), the site values (4) and the using faction's numbers (0x80000),
+# the temperature and rainfall sprites (8, 0x10), the grid and influence options (0x9a6490 = 0x300), the map zoomed in and
+# out (the zoom word, 0x9156b0 + 0x1dd98 = 0x933448), the flat view (0x80000000) and the plain ground (0x1000000). The
+# tutorial's notes are switched off so that none covers the map.
+# Every poke writes a whole word: a step's "or" is lost when another step follows it in the script (its %7s reads "or;").
+# Words of 0x80000000 and up are written negative, which the script's %i reads whole. Flag 0x10000000 (the ground left out,
+# roads and the rest drawn with lights the original never sets: leftovers of its stack) is not shown.
+25 load
+42 click 362 734         # the tutorial note's Close
+43 open tut_off
+44 poke 0x9a64c0 0x80
+45 open map_redraw
+48 snap ground
+50 poke 0x933420 0x64010ee3
+51 open map_redraw
+54 snap borders-grid
+56 poke 0x933420 0x60090ee7
+57 open map_redraw
+60 snap numbers
+62 poke 0x933420 0x60010efb
+63 open map_redraw
+66 snap climate
+68 poke 0x9a6490 0x300
+68 poke 0x933420 0x60010ee3
+69 open map_redraw
+72 snap options
+74 poke 0x933448 4
+75 open map_redraw
+78 snap zoom-in
+80 poke 0x933448 -10
+81 open map_redraw
+84 snap zoom-out
+86 poke 0x933448 0
+87 poke 0x933420 -0x1ffef11d
+88 open map_redraw
+91 snap flat
+93 poke 0x933420 0x61010ee3
+94 open map_redraw
+97 snap plain
+99 close

@@ -46,3 +46,30 @@ int mapwin_focus_target(const struct mapwin_focus_view *v, int x, int y, int *cx
 // column, then up for an odd row) and wrapped round a map `width` wide once either way unless it is flat. *px gets the column
 // before the wrap (the one the world map follows).
 int mapwin_center_column(int x, int y, int width, int flat, int *px);
+
+// ---- gen_terrain_poly (0x4632d0): the vertex arithmetic ----
+
+// The square unit of a terrain drawing: a quarter of 50 scaled by (zoom + 16) / 16, or by scale / div when the game's zoomed
+// scale (0x691e6c) is set, plus one, divided by 4 (both divisions toward zero).
+int mapwin_terrain_unit(int zoom, int scale, int div);
+// Points `n` of a shape from the game's tables of offsets: (tx[i] * unit2 + px, ty[i] * unit + py).
+void mapwin_terrain_points(const int32_t *tx, const int32_t *ty, int n, int unit2, int unit, int px, int py, int32_t (*out)[2]);
+// The four quads of a square's coast from its four triangles (three points each, p[3t .. 3t + 2]): quad (t + 1) & 3 is
+// triangle t's first point, the middle of its second and third, its third, and the middle of the next triangle's second and
+// third (halves rounded down).
+void mapwin_terrain_quads(const int32_t p[12][2], int32_t r[4][4][2]);
+// Which sides of a land square meet the sea, from the eight neighbours that are sea (bit k for neighbour k): an odd neighbour
+// marks side ((k >> 1) - 2) & 3 with 2, an even one side ((k >> 1) + 1) & 3 with 4 and side ((k >> 1) - 2) & 3 with 1.
+void mapwin_terrain_coast(int sea, int32_t coast[4]);
+// The distance the influence lines measure (dx, dy already taken the short way round): the longer less half of (the mean less
+// the shorter, plus one), halves rounded down.
+int mapwin_terrain_distance(int dx, int dy);
+// The border marks (ten bytes) for the neighbours (bit k of `differ`) whose territory is not `owner`'s: an odd neighbour k marks
+// byte k + 1, neighbour 0 bytes 8, 2 and 1, another even one bytes k, k + 2 and k + 1, each with owner + 1.
+void mapwin_terrain_borders(int differ, int owner, uint8_t marks[10]);
+
+// ---- draw_base_names (0x467de0) ----
+
+// Where a name line is written, centred, below a square whose pixel is (px, py): right by the column step, down by 3.5 square
+// units (7 * unit / 2, toward zero) plus `line` (0, or the first font's line height for the second line).
+void mapwin_name_place(int unit, int step, int line, int px, int py, int *tx, int *ty);
