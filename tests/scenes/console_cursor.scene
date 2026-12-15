@@ -1,0 +1,27 @@
+# The Console's cursor ring and the main menu's callback: from the panel's MENU, MAP's Previous Cursor Position, Next Cursor
+# Position (the ring: prev_cursor, next_cursor), Center screen (center), then Zoom in (the menu's callback, menu_daemon, passes
+# each pick to menu_proc). The Console's fields (but the words its timers write), the main map's words, the main window's
+# rectangle and the Console's virtual base word are state.
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state con_word 0x939278 4         # 0x23bc8
+44 state con_sel 0x939278 0x1c       # 0x23bc8..0x23be3: the screen size, the player, unit mode, the unit, the ready unit
+44 state con_ring 0x9392b8 0x108     # the cursor ring
+44 state con_vb 0x939440 4           # 0x23d90: the virtual base's displacement word
+44 state desk 0x939e58 0xa0          # the main window's rectangle and sizes (init)
+44 state mainmap 0x933420 0x40
+45 click 62 538          # MENU
+47 click 30 412          # MAP
+48.5 click 250 409       # Previous Cursor Position
+51.5 snap prev
+55 click 30 412
+56.5 click 250 428       # Next Cursor Position
+59.5 snap next
+63 click 30 412
+64.5 click 250 447       # Center screen
+67.5 snap center
+71 click 30 412
+72.5 click 250 48        # Zoom in
+75.5 snap zoom
+79 close
