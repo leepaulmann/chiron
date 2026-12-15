@@ -1,5 +1,6 @@
 // USER32: the message queue, timers, input from SDL, and DefWindowProc.
 #include <SDL.h>
+#include <ctype.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -530,10 +531,20 @@ static void run_action(const char *step) {
         unsigned addr, size;
         if (sscanf(step, " state %31s %i %i", region, &addr, &size) == 3) scene_add_state(region, addr, size);
     } else if (!strncmp(step, " poke ", 6)) {
-        unsigned addr, value;
-        char how[8] = "";
-        // "poke ADDR VALUE or" sets the bits of VALUE in the word and leaves the others.
-        if (sscanf(step, " poke %i %i %7s", &addr, &value, how) >= 2) scene_poke(addr, value, !strcmp(how, "or"));
+        // "poke ADDR VALUE or" sets the bits of VALUE in the word and leaves the others. The numbers
+        // are read with strtoul, so values of 0x80000000 and above keep their bits (%i would clamp
+        // them), and only the letters count for "or" (the steps are joined with "; ").
+        char *p = (char *)step + 6, *end;
+        unsigned long addr = strtoul(p, &end, 0);
+        if (end != p) {
+            p = end;
+            unsigned long value = strtoul(p, &end, 0);
+            if (end != p) {
+                while (*end == ' ') end++;
+                int or_in = !strncmp(end, "or", 2) && !isalnum((unsigned char)end[2]);
+                scene_poke((uint32_t)addr, (uint32_t)value, or_in);
+            }
+        }
     } else if (!strncmp(step, " host ", 6)) {
         char hname[32];
         int a[4] = {0, 0, 0, 0};
