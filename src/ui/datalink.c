@@ -10,14 +10,16 @@
 // Not rebuilt (they stay with the original, and what is hooked calls them by address):
 //  - the constructor, the destructors and init (0x429300, which builds the window and its eighteen buttons at start-up, where no
 //    scene can plant a value), because they could not be proved;
-//  - draw_entry (0x42bf10) and the pages it dispatches to (draw_unit ... draw_terraform), and the three-dimensional previews
-//    (0x42beb0);
+//  - the pages of the units, chassis, reactors, weapons, defenses, facilities, projects, social models, factions and terraforming
+//    (draw_unit ... draw_terraform; draw_entry calls them by address, through the table page_drawers), and the three-dimensional
+//    previews (0x42beb0). The pages of the concepts, the advanced concepts, the effects and the abilities, and the Tech page
+//    that draw_entry draws itself, are rebuilt;
 //  - the empty handlers (on_left_click, on_mouse_move, on_group_clicked, the SubInterface's stubs and the bare `ret` entries):
 //    a function that does nothing can have no plant that changes a snap.
 //
-// Proven by a planted wrong value that changed a snap (scenes datalink_cats, datalink_debug, datalink_nav): every other hook.
-// Left off (datalink_unproven): make/parse/construct id, close, hide, remember, back and on_key_click.
-// Differences from the original that can't be seen: the exception frames are not reproduced; the identification numbers are
+// Proven by a planted wrong value that changed a snap (scenes datalink_cats, datalink_debug, datalink_nav, datalink_pages, datalink_keys): every other hook.
+// Left off (datalink_unproven): make/parse/construct id, close, hide, remember and back.
+// Differences from the original that can't be seen: the exception frames are not reproduced; the concept pages do not build (and take apart again) the large scratch object the original makes and never uses; the identification numbers are
 // written with snprintf, not _itoa; the project list's "The " is cut with a local copy, not by the original's two strcpy calls.
 // Differences from OpenSMACX/Thinker: they have none of these bodies; the field names are our own.
 #include "datalink.h"
@@ -33,6 +35,7 @@
 #include "../engine/game.h"
 #include "../engine/scroll.h"
 #include "../engine/strlist.h"
+#include "../engine/tech.h"
 #include "../engine/text.h"
 #include "../engine/win.h"
 
@@ -145,7 +148,7 @@ enum {
     SAVED_B = 0x885f40,
     SAVED_C = 0x8a4160,
     SAVED_C_NEW = 0x939284,
-    DRAW_ENTRY = 0x42bf10,
+
     REPORT_BUTTON_CLICKED = 0x4986d0,
     REPORT_PASSOVER = 0x49b220,
 };
@@ -157,6 +160,7 @@ enum {
 };
 
 static void *at(uint32_t addr) { return game_at(addr); }
+static const int32_t *rect_at(const struct game_datalink *d, int off) { return (const int32_t *)((const uint8_t *)d + off); }
 static int32_t word(uint32_t addr) { return *(int32_t *)game_at(addr); }
 // The tile a look of the window is drawn with: a Buffer the game's global points to.
 static struct game_buffer *tile_of(uint32_t addr) { return *(struct game_buffer **)game_at(addr); }
@@ -170,7 +174,9 @@ static uint8_t *list_part(struct game_datalink *d, int entry) { return d->list +
 // The string list the ListBox keeps its items in lies 0xbc into its Dialog part.
 static struct game_strlist *item_list(struct game_datalink *d) { return (struct game_strlist *)(list_part(d, 2) + 0xbc); }
 
-static void draw_entry(struct game_datalink *d) { ((void(UI_THIS *)(void *))(uintptr_t)game_va(DRAW_ENTRY))(d); }
+typedef void(UI_THIS *page_fn)(struct game_datalink *);
+static void page_call(uint32_t addr, struct game_datalink *d) { ((page_fn)(uintptr_t)game_va(addr))(d); }
+static void draw_entry(struct game_datalink *d);
 static void redraw_list(struct game_datalink *d) { UI_VCALL(void(UI_THIS *)(void *), list_part(d, 1), VT_REDRAW); }
 static void release_modal(struct game_datalink *d) { UI_VCALL(void(UI_THIS *)(void *), d, VT_RELEASE_MODAL); }
 static void show_part(void *o) { UI_VCALL(void(UI_THIS *)(void *, int), o, VT_SHOW, 0); }
@@ -189,7 +195,9 @@ static void UI_THIS datalink_set_cat(struct game_datalink *d, int cat, int force
 
 static int __attribute__((stdcall)) datalink_make_id_fn(int category, int entry) { return datalink_make_id(category, entry); }
 
-static void __attribute__((stdcall)) datalink_parse_id(int id, int *category, int *entry) { datalink_split_id(id, category, entry); }
+static void __attribute__((stdcall)) datalink_parse_id(int id, int *category, int *entry) {
+    datalink_split_id(id, category, entry);
+}
 
 static char *__attribute__((stdcall)) datalink_construct_id(char *out, int category, int entry) {
     sprintf(out, "%d", datalink_make_id(category, entry));
@@ -347,6 +355,320 @@ static void UI_THIS datalink_on_status(uint8_t *sub, int on) {
         for (int i = 0; i < NBUTTONS; i++) hide_part(&d->button[i]);
     }
 }
+
+// ---- The concept pages -----------------------------------------------------------------------------------------------
+
+// The title the pages of the help files write: the name of the list's item with the id looked for, in capitals, centred in the
+// title frame. (The original builds, and takes apart again without using it, a large scratch object of its own in this function;
+// that is not reproduced.)
+static void write_page_title(struct game_datalink *d, const char *name) {
+    char *line = line_buf();
+    line[0] = 0;
+    strcat(line, name);
+    (*game_char_upper)(line);
+    buffer_write_cent_l_7(&d->buf, line, rect_at(d, 0x10364), (int)strlen(line));
+}
+
+static void set_page_font(struct game_datalink *d) {
+    buffer_set_font(&d->buf, &d->font[0], NULL, NULL, NULL);
+    buffer_set_text_color(&d->buf, 0xe0, -1, 1, 1);
+}
+
+// The text of the list's item with an id (the name the list shows), or "" when the list has no items.
+static const char *list_item_name(struct game_datalink *d, int id) {
+    struct game_strlist *items = item_list(d);
+    if (!items->head) return "";
+    strlist_seek_id(items, id);
+    struct game_strnode *n = items->cur;
+    return *(const char **)((uint8_t *)n->item + 4);
+}
+
+// A concept's page: the title, then the text of its section in the help file, in the first text viewer.
+static void concept_page(struct game_datalink *d, int id_base, uint32_t separator, uint32_t file) {
+    set_page_font(d);
+    line_buf()[0] = 0;
+    write_page_title(d, list_item_name(d, d->entry + id_base));
+    char *line = line_buf();
+    line[0] = 0;
+    strcat(line, text(separator));
+    char num[16];
+    snprintf(num, sizeof num, "%d", d->entry);
+    strcat(line, num);
+    void *viewer = (uint8_t *)d + DL_VIEWER_A;
+    game_stringbox_clear(viewer);
+    game_stringlist_load((uint8_t *)d + 0x13084, text(file), line, 1, 0);
+    game_stringbox_add_fixup(viewer);
+    UI_VCALL(void(UI_THIS *)(void *, int), viewer, VT_SHOW, 0);
+    graphic_win_soft_update_3(&d->win, rect_at(d, 0x10384));
+}
+
+static void UI_THIS datalink_draw_concept(struct game_datalink *d) { concept_page(d, 0, 0x683340, 0x683348); }
+static void UI_THIS datalink_draw_adv_concept(struct game_datalink *d) { concept_page(d, 10000, 0x683354, 0x683360); }
+
+// ---- Pages that read their text through the game's text reader -----------------------------------------------------------
+
+// The original builds on its stack a large scratch object (0x5400 bytes: a text reader that holds a list of strings, 0x2180 into
+// it) with the constructor at 0x4048a0, and takes it apart again, member by member, in a fixed order. The pages below that use
+// it read the text with its loader (0x406380) and draw the list; the destruction is repeated here call for call (the stores of
+// vtable pointers included), since the members free what the reader made and put the game's list head back.
+enum { READER_SIZE = 0x5400, READER_LIST = 0x2180 };
+
+typedef void(UI_THIS *reader_fn)(void *);
+static void reader_call(uint32_t addr, void *o) { ((reader_fn)(uintptr_t)game_va(addr))(o); }
+static void put32(void *o, uint32_t off, uint32_t v) { *(uint32_t *)((uint8_t *)o + off) = v; }
+
+static void reader_open(uint8_t *r) { reader_call(0x4048a0, r); }
+
+// Loads a section of a text file (label) into the reader's list.
+static void reader_load(uint8_t *r, const char *file, const char *label) {
+    ((void(UI_THIS *)(void *, const char *, const char *, int, int, int, int))(uintptr_t)game_va(0x406380))(r, file, label, -1, 0, 0, 0);
+}
+
+// A member that holds a string list, taken apart by its two destructor calls.
+static void reader_list_member(uint8_t *m) {
+    put32(m, 0, game_va(0x669754));
+    put32(m, 0x444, game_va(0x66974c));
+    reader_call(0x607da0, m);
+    reader_call(0x607040, m);
+}
+
+static void reader_close(uint8_t *r) {
+    put32(r, 0, game_va(0x6695c8));
+    put32(r, 0x444, game_va(0x6695c0));
+    reader_call(0x404900, r);
+    put32(r, 0x3230, game_va(0x669d58));
+    put32(r, 0x3230 + 0x444, game_va(0x669d50));
+    reader_call(0x605370, r + 0x3230);
+    reader_list_member(r + 0x4828);
+    reader_list_member(r + 0x3cdc);
+    reader_call(0x5d4dd0, r + 0x3230);
+    put32(r, 0, game_va(0x6698d4));
+    put32(r, 0x444, game_va(0x6698cc));
+    reader_call(0x600f00, r);
+    reader_call(0x5fa870, r + 0x3098);
+    reader_call(0x406910, r + 0x2358);
+    reader_call(0x608e10, r + 0x2d70);
+    reader_call(0x5d4dd0, r + 0x2358);
+    uint32_t *head = game_at(0x9b3374);
+    reader_call(0x4066c0, r + 0x21a8);
+    put32(r, 0x21a8, game_va(0x6693ac));
+    *head = *(uint32_t *)(r + 0x21a8 + 4);
+    reader_call(0x4066c0, r + 0x2178);
+    put32(r, 0x2178, game_va(0x6693ac));
+    *head = *(uint32_t *)(r + 0x2178 + 4);
+    reader_call(0x5e3820, r + 0x2118);
+    reader_list_member(r + 0x15a8);
+    reader_list_member(r + 0xa5c);
+    reader_call(0x5d45b0, r + 0xa28);
+    reader_call(0x5d4dd0, r);
+}
+
+// The text colours and fonts of a page written from the reader's list: fonts 5 and 8, grey text and links.
+static void set_reader_look(struct game_datalink *d) {
+    buffer_set_font(&d->buf, &d->font[5], NULL, NULL, &d->font[8]);
+    buffer_set_text_color(&d->buf, 0x98, -1, 1, 1);
+    buffer_set_text_color2(&d->buf, 0x96, -1, 1, 1);
+    buffer_set_text_color_hyper(&d->buf, 0x96, -1, 1, 1);
+}
+
+// A Society Effect's page: the title, then the effect's text from the help file.
+static void UI_THIS datalink_draw_effect(struct game_datalink *d) {
+    uint8_t reader[READER_SIZE] __attribute__((aligned(16)));
+    reader_open(reader);
+    const int32_t *box = rect_at(d, 0x10384);
+    int32_t x = box[0] + 3, y = box[1] + 3, w = box[2] - 3 - x;
+    set_page_font(d);
+    write_page_title(d, (const char *)at(0x946598 + 0x68 * d->entry));
+    char *line = line_buf();
+    line[0] = 0;
+    strcat(line, text(0x6834cc));
+    char num[16];
+    snprintf(num, sizeof num, "%d", d->entry);
+    strcat(line, num);
+    reader_load(reader, *(const char **)at(0x691b00), line);
+    set_reader_look(d);
+        buffer_write_strings(&d->buf, (struct str_list *)(reader + READER_LIST), x, y, w, 0);
+    reader_close(reader);
+}
+
+// ---- A string list kept on the stack ---------------------------------------------------------------------------------------
+
+// Some pages read a text into a StringList the original builds in place (a list with its virtual base, which keeps the game's
+// list head and clears it), write it out and take it apart again.
+enum { SL_VTABLE = 0x6698c4, SL_PART_VTABLE = 0x6698c0, SL_BASE_VTABLE = 0x6693a4, SL_BASE_PART = 0x6693a0, SL_VBPTR = 0x66b0ec,
+       SL_VB_VTABLE = 0x6693ac, SL_HEAD = 0x9b3374 };
+
+static void list_set_part(uint8_t *o, uint32_t vtable) {
+    const int32_t *vbtable = (const int32_t *)(uintptr_t)((struct game_strlist *)o)->vbptr;
+    *(uint32_t *)(o + 4 + vbtable[1]) = vtable;
+}
+
+static void local_list_open(uint8_t *sl) {
+    memset(sl, 0, 0x40);
+    uint32_t *head = game_at(SL_HEAD);
+    *(uint32_t *)(sl + 4) = game_va(SL_VBPTR);
+    *(uint32_t *)(sl + 0x28) = game_va(SL_VB_VTABLE);
+    *(uint32_t *)(sl + 0x2c) = *head;
+    *head = 0;
+    *(uint32_t *)(sl + 0x30) = 1;
+    strlist_ctor((struct game_strlist *)sl, 0);
+    *(uint32_t *)sl = game_va(SL_VTABLE);
+    list_set_part(sl, game_va(SL_PART_VTABLE));
+}
+
+static void local_list_close(uint8_t *sl) {
+    struct game_strlist *l = (struct game_strlist *)sl;
+    *(uint32_t *)sl = game_va(SL_VTABLE);
+    list_set_part(sl, game_va(SL_PART_VTABLE));
+    strlist_remove_all(l);
+    l->idx = 0;
+    *(uint32_t *)sl = game_va(SL_BASE_VTABLE);
+    list_set_part(sl, game_va(SL_BASE_PART));
+    strlist_remove_all(l);
+    l->idx = 0;
+    *(uint32_t *)game_at(SL_HEAD) = *(uint32_t *)(sl + 0x2c);
+}
+
+// ---- The ability page ------------------------------------------------------------------------------------------------
+
+static void cat_label(char *line, int label) { strcat(line, game_label(label)); }
+
+// What an ability costs, as its record's word says: a number, or (below zero) a phrase made of the game's labels and the
+// literals between them, one shape for each of seven codes.
+static void ability_cost_text(char *line, int32_t v) {
+    enum { A = 124, B = 85, C = 709 };
+    if (v >= 0) {
+        char num[16];
+        snprintf(num, sizeof num, "%d", v);
+        strcat(line, num);
+        return;
+    }
+    switch (v) {
+        case -1: cat_label(line, A), strcat(line, text(0x68344c)); cat_label(line, B); break;
+        case -2: cat_label(line, A), strcat(line, text(0x683450)); break;
+        case -3: cat_label(line, B), strcat(line, text(0x683454)); break;
+        case -4: cat_label(line, C), strcat(line, text(0x683458)); break;
+        case -5: cat_label(line, A), strcat(line, text(0x68345c)), cat_label(line, B), strcat(line, text(0x683460)); break;
+        case -6: cat_label(line, A), strcat(line, text(0x683464)), cat_label(line, C), strcat(line, text(0x683468)); break;
+        case -7: cat_label(line, B), strcat(line, text(0x68346c)), cat_label(line, C), strcat(line, text(0x683470)); break;
+        default: break;
+    }
+}
+
+// An ability's page: its name, its cost (put into the game's text slots with the tech it needs and its description) and the
+// text of the help file for it.
+static void UI_THIS datalink_draw_ability(struct game_datalink *d) {
+    uint8_t sl[0x40] __attribute__((aligned(4)));
+    local_list_open(sl);
+    const int32_t *box = rect_at(d, 0x10384);
+    int32_t x = box[0] + 6, y = box[1] + 6, w = box[2] - 6 - x;
+    uint32_t rec = 0x9ab538 + 0x1c * d->entry;
+    set_page_font(d);
+    write_page_title(d, name_of(rec));
+    char *line = line_buf();
+    line[0] = 0;
+    ability_cost_text(line, word(rec + 0xc));
+    int tech = *(int16_t *)at(rec + 0x18);
+        game_parse_says(1, tech_name(tech, 0), -1, -1);
+    game_parse_say(2, word(rec + 4), -1, -1);
+    game_parse_says(3, line, -1, -1);
+    game_parse_num(0, tech + 0x222e0);
+    strlist_remove_all((struct game_strlist *)sl);
+    game_stringlist_load(sl, *(const char **)at(0x691b00), text(0x683474), 1, 0);
+    set_reader_look(d);
+        buffer_write_strings(&d->buf, (struct str_list *)sl, x, y, w, 0);
+    line[0] = 0;
+    strcat(line, text(0x683480));
+    char num[16];
+    snprintf(num, sizeof num, "%d", d->entry);
+    strcat(line, num);
+    void *viewer = (uint8_t *)d + 0x15c54;
+    game_stringbox_clear(viewer);
+    if (!game_stringlist_load((uint8_t *)d + 0x187c4, *(const char **)at(0x691b00), line, 1, 0)) {
+        game_stringbox_add_fixup(viewer);
+        UI_VCALL(void(UI_THIS *)(void *, int), viewer, VT_SHOW, 0);
+    }
+    graphic_win_soft_update_3(&d->win, box);
+    local_list_close(sl);
+}
+
+// ---- The page ------------------------------------------------------------------------------------------------------
+
+
+// The original's draw_entry (0x42bf10): the entry the list has chosen is shown. The page of a category is drawn by a function of
+// its own (the table below); before it the clip and the frames are put right and the four text viewers are hidden, after it the
+// window's updated rectangles are handed to the screen. The Tech Advances page is drawn here: its title, then the report window's
+// lab page for the tech, and in debug mode the entry number in a viewer.
+static void draw_tech_page(struct game_datalink *d) {
+    struct game_buffer *b = &d->buf;
+    buffer_set_font(b, &d->font[0], NULL, NULL, NULL);
+    buffer_set_text_color(b, 0xe0, -1, 1, 1);
+    char *line = line_buf();
+    line[0] = 0;
+    strcat(line, name_of(0x94f35c + 0x2c * d->entry));
+    (*game_char_upper)(line);
+    buffer_write_cent_l_7(b, line, rect_at(d, 0x10364), (int)strlen(line));
+    game_reportwin_reset(at(REPORTWIN));
+    *(int32_t *)at(0x885f40) = 2;
+    *(int32_t *)at(0x885f30) = d->entry;
+    ((void(UI_THIS *)(void *))(uintptr_t)game_va(0x498b30))(at(REPORTWIN));
+    line[0] = 0;
+    strcat(line, text(0x6834d8));
+    char num[16];
+    snprintf(num, sizeof num, "%d", d->entry);
+    strcat(line, num);
+    if (word(0x7d3930)) {
+        void *viewer = (uint8_t *)d + DL_VIEWER_D;
+        game_stringbox_clear(viewer);
+        game_stringlist_load((uint8_t *)d + 0x15c24, *(const char **)at(0x691b04), line, 1, 0);
+        game_stringbox_add_fixup(viewer);
+        UI_VCALL(void(UI_THIS *)(void *, int), viewer, VT_SHOW, 0);
+    }
+}
+
+static const uint32_t page_drawers[16] = {
+    0x42c2e0, 0x42c650, 0,        0x42c9c0, 0x42d610, 0x42def0, 0x42e2e0, 0x42e8e0,
+    0x42ee30, 0x431180, 0x42f490, 0x42fad0, 0x430090, 0x430770, 0,        0x430c80,
+};
+
+// The pages rebuilt (the others are the original's, called by address).
+static page_fn const page_ours[16] = {
+    [CAT_CONCEPT] = datalink_draw_concept,
+    [CAT_ADV_CONCEPT] = datalink_draw_adv_concept,
+    [CAT_EFFECT] = datalink_draw_effect,
+    [CAT_ABILITY] = datalink_draw_ability,
+};
+
+static void draw_entry(struct game_datalink *d) {
+    struct game_buffer *b = &d->buf;
+    const int32_t *full = (const int32_t *)((uint8_t *)b + 0x30);
+    buffer_set_clip(b, full);
+    if (d->category == CAT_ALL) game_reportwin_reset(at(REPORTWIN));
+    buffer_clear_links(b);
+    int id = dialog_get_selected_id((struct game_dlg *)list_part(d, 2));
+    int cat, entry;
+    datalink_split_id(id, &cat, &entry);
+    d->entry = entry;
+    if (!d->list_updating) d->history_count = datalink_history_push(d->history, d->history_count, datalink_make_id(cat, entry));
+    buffer_set_clip(b, rect_at(d, 0x103a4));
+    const int32_t *t = rect_at(d, 0x103c4);
+    int32_t r[4] = {t[0] - 0x17, t[1], t[2] - 9, t[3]};
+    buffer_box_sprite(b, r, at(0x78d690));
+    buffer_set_clip(b, full);
+    buffer_box_sprite(b, rect_at(d, 0x10334), at(0x78d528));
+    buffer_box_sprite(b, rect_at(d, 0x10364), at(FRAME_TITLE));
+    hide_part((uint8_t *)d + DL_VIEWER_D);
+    hide_part((uint8_t *)d + DL_VIEWER_A);
+    hide_part((uint8_t *)d + 0x15c54);
+    hide_part((uint8_t *)d + DL_STRINGBOX);
+    if (cat == CAT_TECH) draw_tech_page(d);
+    else if ((unsigned)cat < 16 && page_ours[cat]) page_ours[cat](d);
+    else if ((unsigned)cat < 16 && page_drawers[cat]) page_call(page_drawers[cat], d);
+    graphic_win_soft_update_3(&d->win, rect_at(d, 0x103b4));
+    graphic_win_soft_update_3((struct game_win *)at(MAIN_IFACE), rect_at(d, 0x10374));
+}
+
+static void UI_THIS draw_entry_hook(struct game_datalink *d) { draw_entry(d); }
 
 // ---- Filling the list --------------------------------------------------------------------------------------------
 
@@ -611,7 +933,9 @@ static const struct hook datalink_hooks[] = {
     UI_HOOK(0x432040, datalink_on_selected, 0x8b, 0x81, 0x38, 0x2a, 0x00, 0x00),  // mov
     UI_HOOK(0x432060, datalink_on_status, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push; mov; mov
     UI_HOOK(0x432210, datalink_on_iface_group_clicked, 0x55, 0x8b, 0xec, 0x53, 0x56),  // push; mov; push; push
+    UI_HOOK(0x42bf10, draw_entry_hook, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x64),  // push; mov; sub
     UI_HOOK(0x429180, datalink_exec, 0x55, 0x8b, 0xec, 0xa1, 0x1c, 0x7b, 0x9b, 0x00),  // push; mov; mov
+    UI_HOOK(0x431fc0, datalink_on_key_click, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),  // push; mov; mov
 };
 
 // Checked by the unit tests and the scenes, but no planted wrong value changed a snap for these (the scenes reach them with the
@@ -625,7 +949,6 @@ static const struct hook datalink_unproven[] __attribute__((unused)) = {
     UI_HOOK_CALL(0x42bd60, datalink_hide, 0x56, 0x8b, 0xf1, 0xe8, 0x28, 0xc1, 0x1c, 0x00),  // push; mov; call
     UI_HOOK(0x42bd80, datalink_remember, 0x55, 0x8b, 0xec, 0x8b, 0x81, 0x38, 0x2a, 0x00, 0x00),  // push; mov; mov
     UI_HOOK(0x42be00, datalink_back, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x34, 0x2a, 0x00, 0x00),  // push; mov; mov
-    UI_HOOK(0x431fc0, datalink_on_key_click, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),  // push; mov; mov
 };
 
 struct hook_module datalink_module = {"datalink", datalink_hooks, UI_HOOK_COUNT(datalink_hooks), NULL, NULL, -1};

@@ -1,0 +1,19 @@
+# The Datalinks' keys: Return and Escape close the window (the picture behind it shows), other keys go to the list, which
+# moves its choice and the page with it. The window is opened again after each close, and opens at the entry it had.
+25 load
+42 key F1
+47 snap open
+50 key Down
+54 snap down
+57 key End
+61 snap end
+64 key Return
+69 snap return-closed
+72 key F1
+77 snap reopened
+80 key Escape
+85 snap escape-closed
+88 key F1
+93 snap reopened-2
+96 key Escape
+102 close
