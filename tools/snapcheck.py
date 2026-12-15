@@ -233,7 +233,11 @@ def run(mode, steps, out, binary, timeout, save=None):
                CHIRON_SCRIPT="; ".join(script))
     env.pop("CHIRON_REIMPL", None)
     env.pop("CHIRON_SNAPSHOT", None)
-    args = [binary] + (["--original"] if mode.startswith(("original", "prepare")) else [])
+    # A window class of its own, so a window manager rule can keep test windows out of the way
+    # (SDL takes the class from these on X11 and Wayland).
+    for var in ("SDL_VIDEO_X11_WMCLASS", "SDL_VIDEO_WAYLAND_WMCLASS"):
+        env.setdefault(var, "chiron-test")
+    args =[binary] + (["--original"] if mode.startswith(("original", "prepare")) else [])
     with open(os.path.join(out, f"{mode}.log"), "w") as log:
         try:
             r = subprocess.run(["timeout", "-s", "INT", str(timeout)] + args, cwd=ROOT, env=env,
