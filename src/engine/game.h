@@ -3193,6 +3193,8 @@ extern void (*game_pop_style_tutorial)(void);
 extern void (*game_pop_style_normal)(void);
 extern void(__attribute__((thiscall)) * game_console_on_key_click)(void *console, int key, int aux);
 extern int (*game_terrain_poly)(void *buf, int a, int b, int faction, int c, int d, int tile_x, int tile_y, int x, int y);
+// alt_get_ocean_detail (0x462190): which depth step of the table at 0x6861f0 corner `corner` of side `side` of square (x, y) has.
+extern int (*game_alt_ocean_detail)(int x, int y, int side, int corner);
 extern int (*game_base_draw)(void *buf, int base, int x, int y, int a, int b);
 extern void(__attribute__((thiscall)) * game_tutwin_tour)(void *win);
 extern void(__attribute__((thiscall)) * game_tutwin_draw_arrow)(void *win);

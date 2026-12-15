@@ -1,0 +1,34 @@
+# The base and landmark names (MapWin's draw_base_names, see src/ui/mapwin.c), loaded from the game's autosave, with the
+# whole map shown (0x9a64c0 = 0x80) and the view drawn again (map_redraw) after each change: the names as the game shows
+# them; the first base's state bit 0x10 (its name's suffix) and its governor (0x80000001, then the mode bits 0x2000000)
+# with option 0x1000 of 0x9a6494, on as loaded (the second line: governor's mode and the item built); the debugging view (0x9a64c0 bit
+# 0x1000: the faction's plan for the region; white for the attack target); zoomed in (the landmarks' size) and out past -11
+# (no names).
+# Every poke writes a whole word (the words as loaded: base state 0x4000, options 0x2a7168, 0x9a64c0 0): a step's "or" is
+# lost when another step follows it in the script (its %7s reads "or;"). Words of 0x80000000 and up are written negative,
+# which the script's %i reads whole.
+25 load
+42 click 362 734         # the tutorial note's Close
+43 open tut_off
+44 poke 0x9a64c0 0x80
+45 open map_redraw
+48 snap names
+50 poke 0x97d070 0x4010
+52 open map_redraw
+55 snap second-line
+57 poke 0x97d078 -0x7fffffff
+58 open map_redraw
+61 snap governor
+63 poke 0x97d078 -0x7dffffff
+64 open map_redraw
+67 snap governor-2
+69 poke 0x9a64c0 0x1080
+70 open map_redraw
+73 snap debug
+75 poke 0x933448 4
+76 open map_redraw
+79 snap zoom-in
+81 poke 0x933448 -12
+82 open map_redraw
+85 snap zoom-out
+87 close

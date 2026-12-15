@@ -304,6 +304,7 @@ static int dwa_model_draw(int x, int y, int n, int unused) {
 // end of DesignWin drawing (group A)
 static const struct open_entry open_table[] = {
     {"status_redraw", 0x4b9ea0, {0}, 0x8c5568},  // StatusWin_redraw: the panel drawn again
+    {"map_redraw", 0x46a550, {1}, 0x9156b0, 0, 0, 1},  // MapWin_draw_map(1) of the Console's map: the whole view drawn again and put on screen
     {"status_on_redraw", 0x4b8890, {0}, 0x8c5568},
     {"status_resize", 0x4b4990, {0}, 0x8c5568},  // StatusWin_UNK1: the fonts made again
     {"status_left", 0x4b89c0, {0}, 0x8c5568},  // the arrows

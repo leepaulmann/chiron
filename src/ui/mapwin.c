@@ -46,8 +46,21 @@
 // battle animation) and the method draw_cursor (0x46ad60; leaving it out changed no snap of input.scene or a scene in the view
 // mode). The cursor frame that draw_radius draws over the cursor square (the Texture call at the game words
 // 0x939288..0x9392b0) was planted out with no snap changing: written from the disassembly but not yet shown.
-// Still the original's: draw_base_names (0x467de0, M3b), the destination lines
-// (M3b), gen_terrain_poly (M5), draw_radius_2 (unreferenced).
+// Still the original's: the destination lines (direct_dest_line, dest_line, draw_base_dest: M3b), draw_radius_2
+// (unreferenced).
+// STATUS (M5). gen_terrain_poly (0x4632d0, mapwin_terrain_poly) is hooked; checked by mapwin_terrain.scene (9 snaps, all
+// matching the original). Plants that changed snaps: the texture variant flipped, the ground's lights, the masks, the sea,
+// the landmarks, the grid, growth, borders, coast, rivers, improvements, the landmark sprites, in-sight, the flat colours,
+// influence, resources, temperature, the lift, the shading limits, the sprite scale, goodies, site values, the cursor's
+// points (the plain snap). Planted out with no snap changing (written from the disassembly, not yet shown): roads (the
+// loaded map has none), tp_number, the outline of unexplored squares, the world map's early return, the sea farm. The texture variant is a draw of the game's little generator seeded with the map square's ADDRESS, so the
+// map's place on the heap picks the look (the two terrain looks of the scenes); Chiron's HeapAlloc aligns large blocks to
+// 64 KB in test runs (CHIRON_FIXED_TIME) so that it is the same in every run. Called with drawing flag 0x10000000 the
+// original skips the ground and draws roads and the rest with points and lights it never set (its stack's leftovers, which
+// make large stray polygons); here the lights are 0, so that path differs and is not in the scene.
+// STATUS (M3b). draw_base_names (0x467de0, mapwin_draw_base_names) is hooked; checked by mapwin_names.scene (7 snaps, all
+// matching). Plants that changed snaps: the name's suffix, the debugging line, the governor's mode, the landmark names,
+// their size, the second line's place. The OBJECTIVE word is written from the disassembly but not shown (no objectives).
 // In shadow mode quiet.c keeps its hooks on the cdecl wrappers, set_center and focus: hooks_apply puts them in front of the
 // functions here, so drawing stays idle (and the centring held) inside a check as it did for the original's.
 // Differences from OpenSMACX/Thinker: none of these bodies is in either; the names are theirs where they have one.
@@ -63,7 +76,18 @@
 #include "../engine/bufobj.h"
 #include "../engine/button.h"
 #include "../engine/hooks.h"
+// From map.c (its header's on_map would clash with the one here).
+int bonus_at(int x, int y, int unused);
+int goody_at(int x, int y);
+int world_site(int x, int y, int sea);
+int whose_territory(int faction, int x, int y, int *base, int ignore_comm);
+int is_sensor(int x, int y);
+void site_set(int x, int y, int site);
+#include "../engine/base.h"
+#include "../engine/veh.h"
 #include "../engine/menu.h"
+#include "../engine/score.h"
+#include "../engine/sprite.h"
 #include "../engine/text.h"
 #include "../engine/texture.h"
 #include "../engine/win.h"
@@ -614,8 +638,783 @@ static struct game_buffer *buffer_of(uint8_t *mw) { return (struct game_buffer *
 // by one square a row, the rows below alternate between R and R - 1 (as the original has it).
 static int row_reach(int j, int big) { return big - (j > 0 ? j & 1 : j < 0 ? -j : 0); }
 
-// The ground of square (x, y) drawn into the window's Buffer at its place on the window (gen_terrain_poly, still the
-// original's).
+// ---- gen_terrain_poly (0x4632d0) ----------------------------------------------------------------------------------
+//
+// One square's ground, drawn into a Buffer at window pixel (px, py) (its top-left corner before the lift): its four triangles
+// textured by rainfall (or farm, or the 0x40 art), rocks over them, the sea's depth and the coast's quads, landmarks, the grid,
+// jungle, forest, fungus, territory borders, rivers, the influence lines, roads and mag tubes, the improvement and landmark
+// sprites, and the square values a window can print over it. A square no faction sees, or one asked for as kind 22 and up, gets
+// an outline only. The squares' corner and centre points are left in the game's globals (0x7d3c08, 0x7d3af0, 0x7f6644) for the
+// callers that draw over the square.
+enum {
+    TP_SHADE_LO = 0x6972cc, TP_SHADE_HI = 0x6972d0, TP_CENTRES = 0x7d3c08, TP_CORNERS = 0x7d3af0, TP_DEPTHS = 0x7f6644,
+    TP_SPRITE_NUM = 0x696d18, TP_SPRITE_DEN = 0x696d1c, TP_TEX_9 = 0x9bb548, TP_WORLD_MAPWIN = 0x8eb48c,
+    TP_DX8 = 0x66ef50, TP_DY8 = 0x66ef74, TP_DX4 = 0x66ef28, TP_DY4 = 0x66ef3c, TP_DX81 = 0x66efbc, TP_DY81 = 0x66f440,
+    TP_TRI_X = 0x685f20, TP_TRI_Y = 0x685f50, TP_TRI_CORNER = 0x685f80, TP_UV_TRI = 0x686090, TP_UV_SEA = 0x685ca8,
+    TP_UV_COAST = 0x6860f0, TP_DEPTH_OF = 0x6861f0, TP_RAIN_ART = 0x685484, TP_DIM_LIGHT = 0x686354, TP_COLORS = 0x68f9f0,
+    TP_FACTIONS = 0x96c9e0, TP_FACTION_SIZE = 0x20cc, TP_DIPLO = 0x18, TP_MOVING_X = 0x68e564, TP_MOVING_Y = 0x68e568,
+    TP_MOVING_VEH = 0x68e56c, TP_VEH_PROTO = 0x952832, TP_VEH_FACTION = 0x952836, TP_VEH_NEXT = 0x952858,
+    TP_VEH_PREV = 0x95285a, TP_PROTO_CHASSIS = 0x9ab88c, TP_CHASSIS_TRIAD = 0x94a379, TP_BASE_FACTION = 0x97d044,
+    TP_BASE_SEEN = 0x97d04a, TP_BASE_FACILITIES = 0x97d0cc, TP_BASE_SIZE = 0x134, TP_FLAGS_49C = 0x9a649c,
+    TP_OPTIONS_494 = 0x9a6494, TP_OPTIONS_490 = 0x9a6490, TP_WORD_488 = 0x9a6488, TP_HOME_X = 0x685478, TP_HOME_Y = 0x68547c,
+    TP_SITE_VALUES = 0x945b00, TP_TEXT_TABLE = 0x6f077c, TP_SPRITE_TABLE = 0x6f107c,
+};
+
+// Sprite and texture objects of the game's art, by address and index.
+static struct game_texture *tex(uint32_t addr, int i) { return game_at(addr + 0x70 * (uint32_t)i); }
+static void tp_sprite(struct game_buffer *b, uint32_t addr, int px, int py) {
+    sprite_draw_3(game_at(addr), b, *(uint8_t *)game_at(addr + 8), px, py);
+}
+static void tp_sprite_dest(struct game_buffer *b, uint32_t addr, int px, int py) {
+    sprite_draw_dest(game_at(addr), b, *(uint8_t *)game_at(addr + 8), px, py, game_at(TP_SPRITE_TABLE));
+}
+
+int mapwin_terrain_unit(int zoom, int scale, int div) {
+    int s = scale > 0 ? scale * 50 / div : (zoom * 50 + 800) / 16;
+    return (s + 1) / 4;
+}
+
+void mapwin_terrain_points(const int32_t *tx, const int32_t *ty, int n, int unit2, int unit, int px, int py, int32_t (*out)[2]) {
+    for (int i = 0; i < n; i++) out[i][0] = tx[i] * unit2 + px, out[i][1] = ty[i] * unit + py;
+}
+
+void mapwin_terrain_quads(const int32_t p[12][2], int32_t r[4][4][2]) {
+    for (int t = 0; t < 4; t++) {
+        int q = (t + 1) & 3;
+        const int32_t *a = p[3 * t], *b = p[3 * t + 1], *c = p[3 * t + 2], *d = p[3 * q + 1], *e = p[3 * q + 2];
+        r[q][0][0] = a[0], r[q][0][1] = a[1];
+        r[q][1][0] = (b[0] + c[0]) >> 1, r[q][1][1] = (b[1] + c[1]) >> 1;
+        r[q][2][0] = c[0], r[q][2][1] = c[1];
+        r[q][3][0] = (d[0] + e[0]) >> 1, r[q][3][1] = (d[1] + e[1]) >> 1;
+    }
+}
+
+void mapwin_terrain_coast(int sea, int32_t coast[4]) {
+    for (int k = 0; k < 8; k++) {
+        if (!(sea >> k & 1)) continue;
+        if (k & 1) coast[((k >> 1) - 2) & 3] |= 2;
+        else coast[((k >> 1) + 1) & 3] |= 4, coast[((k >> 1) - 2) & 3] |= 1;
+    }
+}
+
+int mapwin_terrain_distance(int dx, int dy) {
+    int far = dx > dy ? dx : dy, near = dx < dy ? dx : dy;
+    return far - ((((dx + dy) >> 1) - near + 1) >> 1);
+}
+
+void mapwin_terrain_borders(int differ, int owner, uint8_t marks[10]) {
+    memset(marks, 0, 10);
+    uint8_t v = (uint8_t)(owner + 1);
+    for (int k = 0; k < 8; k++) {
+        if (!(differ >> k & 1)) continue;
+        if (k & 1) marks[k + 1] = v;
+        else if (!k) marks[8] = marks[2] = marks[1] = v;
+        else marks[k] = marks[k + 2] = marks[k + 1] = v;
+    }
+}
+
+static const int32_t *table(uint32_t addr) { return game_at(addr); }
+static int32_t fac_word(int f, int off) { return word(TP_FACTIONS + (uint32_t)(f * TP_FACTION_SIZE + off)); }
+static int veh_faction(int v) { return *(uint8_t *)game_at(TP_VEH_FACTION + 0x34 * (uint32_t)v); }
+static int veh_proto(int v) { return *(int16_t *)game_at(TP_VEH_PROTO + 0x34 * (uint32_t)v); }
+static int veh_next(int v) { return *(int16_t *)game_at(TP_VEH_NEXT + 0x34 * (uint32_t)v); }
+static int veh_prev(int v) { return *(int16_t *)game_at(TP_VEH_PREV + 0x34 * (uint32_t)v); }
+static int proto_triad(int proto) {
+    int chassis = *(uint8_t *)game_at(TP_PROTO_CHASSIS + 0x34 * (uint32_t)proto);
+    return *(uint8_t *)game_at(TP_CHASSIS_TRIAD + 0x90 * (uint32_t)chassis);
+}
+static int land(const uint8_t *sq) { return (sq[0] & 0xe0) >= 0x60; }
+// The faction with a unit (bits & 1) or base (bits & 2) on a square, as `which` asks, or -1.
+static int holder(const uint8_t *sq, int which) {
+    if (*(uint32_t *)(sq + 8) & which && (sq[2] & 0xf) < 8) return sq[2] & 0xf;
+    return -1;
+}
+// Neighbour (x + dx, y + dy) with the column wrapped, or NULL off the map.
+static uint8_t *tp_near(int x, int y, int dx, int dy, int *nx, int *ny) {
+    *nx = wrap(x + dx, *game_map_width, *game_map_flat & 1), *ny = y + dy;
+    return on_map(*nx, *ny) ? square(*nx, *ny) : NULL;
+}
+// Whether a unit of `faction` carries the deep radar (ability 2) and can see the square from where it is (air, or sea on sea
+// and land on land).
+static int radar_sees(int v, int faction, int sea) {
+    if (veh_faction(v) != faction || !has_abil(veh_proto(v), 2)) return 0;
+    int triad = proto_triad(veh_proto(v));
+    return triad == 2 || (triad == 1) == sea;
+}
+
+// Whether `faction` has the square in sight now (option 0x9a6494 & 1: what no unit, base or sensor of it sees is drawn dim):
+// one of its units or bases within one square (or a pact partner's square holding one of its units), the unit that is moving
+// (0x68e564..), a sensor of its territory within two, a radar unit, or (when 0x9a6488 is set) a base with the Geosynchronous
+// Survey Pod (facility 41) within the radius of 25.
+static int tp_in_sight(int x, int y, int faction, int sea) {
+    int moving = word(TP_MOVING_VEH), found = 0;
+    for (int k = 0; k < 25; k++) {
+        int nx, ny;
+        uint8_t *n = tp_near(x, y, table(TP_DX81)[k], table(TP_DY81)[k], &nx, &ny);
+        if (!n) continue;
+        if (k < 9) {
+            int o = holder(n, 3);
+            if (o == faction) return 1;
+            if (word(TP_MOVING_X) >= 0 && veh_faction(moving) == faction && word(TP_MOVING_X) == nx && word(TP_MOVING_Y) == ny) return 1;
+            if (fac_word(faction, TP_DIPLO + 4 * o) & 1) {
+                for (int v = veh_at(nx, ny); v >= 0; v = veh_next(v))
+                    if (veh_faction(v) == faction) return 1;
+                if (found) return 1;
+            }
+        }
+        if (is_sensor(nx, ny) && (int8_t)n[7] == faction) return 1;
+        if (holder(n, 1) == faction) return 1;
+        if (word(TP_MOVING_X) == nx && word(TP_MOVING_Y) == ny && veh_faction(moving) == faction && has_abil(veh_proto(moving), 2)) {
+            int triad = proto_triad(veh_proto(moving));
+            if (triad == 2 || (triad == 1) == sea) return 1;
+        }
+        int o = holder(n, 2);
+        if (o != faction && !(fac_word(faction, TP_DIPLO + 4 * o) & 1)) continue;
+        int v = veh_at(nx, ny);
+        if (v < 0) continue;
+        while (veh_prev(v) >= 0) v = veh_prev(v);
+        for (; v >= 0; v = veh_next(v))
+            if (radar_sees(v, faction, sea)) {
+                found = 1;
+                break;
+            }
+    }
+    if (found) return 1;
+    if (!word(TP_WORD_488)) return 0;
+    for (int k = 0; k < 81; k++) {
+        int dx = table(TP_DX81)[k], dy = table(TP_DY81)[k], a = (dy - dx) >> 1, b = (dx + dy) >> 1;
+        if (a * a + b * b >= 25) continue;
+        int nx, ny;
+        uint8_t *n = tp_near(x, y, dx, dy, &nx, &ny);
+        if (!n || holder(n, 1) != faction) continue;
+        int base = base_at(nx, ny), off;
+        uint32_t mask;
+        bitmask(41, &off, &mask);
+        if (*(uint8_t *)game_at(TP_BASE_FACILITIES + TP_BASE_SIZE * (uint32_t)base + (uint32_t)off) & (uint8_t)mask) return 1;
+    }
+    return 0;
+}
+
+// What one call works with (the original's locals).
+struct tp {
+    struct game_buffer *buf;
+    uint8_t *mw, *sq;
+    int zoom, faction, flags, x, y, px, py;
+    int sea, rain, height, rock, art, unit, unit2, lift, owner, small, bare, lit, flat_view, rnd, rain_art, territory;
+    uint32_t items, art_bits;
+    int32_t coast[4], fungus, jungle_near, rain_near, jungle;
+    int32_t p[12][2], uv[12][2], uv_rock[12][2], light[3], lights[4], quads[4][4][2], uv_corner[16][2];
+};
+
+static int dim_color(const struct tp *t) { return t->lit ? -1 : 0x41; }
+static int32_t (*centres(void))[2] { return game_at(TP_CENTRES); }
+static int32_t (*corners(int s))[2] { return game_at(TP_CORNERS + 32 * (uint32_t)s); }
+static int32_t *depths(int s) { return game_at(TP_DEPTHS + 16 * (uint32_t)s); }
+
+// Which squares around (x, y) of the eight (bit k for neighbour (k - 1) & 7) have fungus on land of height 2 and up, jungle,
+// or (for a square with rainfall) sea or at least as much rain.
+static void tp_masks(struct tp *t) {
+    int x = t->x, y = t->y;
+    if (t->sea) {
+        if (!(t->items & MAP_FUNGUS)) return;
+        for (int k = 0; k < 8; k++) {
+            int nx, ny;
+            uint8_t *n = tp_near(x, y, table(TP_DX8)[(k - 1) & 7], table(TP_DY8)[(k - 1) & 7], &nx, &ny);
+            if (n && *(uint32_t *)(n + 8) & MAP_FUNGUS && (n[0] & 0xe0) >= 0x40) t->fungus |= 1 << k;
+        }
+        return;
+    }
+    int sea = 0;
+    for (int k = 0; k < 8; k++) {
+        int nx, ny;
+        uint8_t *n = tp_near(x, y, table(TP_DX8)[k], table(TP_DY8)[k], &nx, &ny);
+        if (n && !land(n)) sea |= 1 << k;
+    }
+    mapwin_terrain_coast(sea, t->coast);
+    t->jungle = (t->art_bits & 0x80000004) == 4;
+    if (!t->rain && !(t->items & MAP_FUNGUS) && !t->jungle) return;
+    for (int k = 0; k < 8; k++) {
+        int nx, ny;
+        uint8_t *n = tp_near(x, y, table(TP_DX8)[(k - 1) & 7], table(TP_DY8)[(k - 1) & 7], &nx, &ny);
+        if (!n) continue;
+        if (*(uint32_t *)(n + 8) & MAP_FUNGUS && (n[0] & 0xe0) >= 0x40) t->fungus |= 1 << k;
+        if (t->jungle && (*(uint32_t *)(n + 0xc) & 0x80000004) == 4 && land(n)) t->jungle_near |= 1 << k;
+        if (t->rain && (!land(n) || (n[0] >> 3 & 3) >= t->rain)) t->rain_near |= 1 << k;
+    }
+}
+
+// The four triangles' points, texture pairs and lights; the centre points and lights kept; the land's textures drawn (farm,
+// the 0x40 art, or by rainfall; rocks over them). A square in a territory shown by colour, or one drawn flat, is drawn later
+// as one colour.
+static void tp_ground(struct tp *t) {
+    const int32_t *uvt = table(TP_UV_TRI);
+    const uint8_t *rain_art = game_at(TP_RAIN_ART);
+    mapwin_terrain_points(table(TP_TRI_X), table(TP_TRI_Y), 12, t->unit2, t->unit, t->px, t->py, t->p);
+    for (int j = 0; j < 4; j++)
+        for (int i = 0; i < 3; i++) {
+            int e = 3 * j + i, f = e;
+            if (!t->sea && !(t->items & MAP_FARM) && t->rain && !t->flat_view) f = 3 * ((rain_art[2 * t->rain_near + 1] + j) & 3) + i;
+            t->uv[e][0] = uvt[2 * f], t->uv[e][1] = uvt[2 * f + 1];
+            if (t->rock) t->uv_rock[e][0] = uvt[2 * e], t->uv_rock[e][1] = uvt[2 * e + 1];
+            if (t->height >= 3 && t->rain) t->rain_art = rain_art[2 * t->rain_near];
+        }
+    for (int j = 0; j < 4; j++) {
+        for (int i = 0; i < 3; i++) {
+            int e = 3 * j + i, corner = table(TP_TRI_CORNER)[e];
+            if (t->height < 3) t->light[i] = j;
+            else if (!t->mw) t->light[i] = 0;
+            else {
+                t->p[e][1] -= mapwin_corner(t->mw, t->x, t->y, corner);
+                t->light[i] = t->lit ? mapwin_get_point_light(t->mw, t->x, t->y, corner) : word(TP_DIM_LIGHT);
+            }
+        }
+        centres()[j][0] = t->p[3 * j + 1][0], centres()[j][1] = t->p[3 * j + 1][1];
+        t->lights[j] = t->light[1];
+        if (t->sea || (t->territory && t->owner > 0) || t->flat_view) continue;
+        int32_t (*p)[2] = t->p + 3 * j, color = dim_color(t);
+        if (t->items & MAP_FARM && t->flags & 1)
+            texture_draw_3(tex(0x799238, 3 * t->rnd + t->rain), t->buf, &p[0][0], t->light, 3, &t->uv[3 * j][0], color);
+        else if (t->art_bits & 0x40)
+            texture_draw_3(tex(0x7ac220, 0), t->buf, &p[0][0], t->light, 3, uvt + 6 * j, color);
+        else if (t->rain == 0)
+            texture_draw_3(tex(0x799e48, 0), t->buf, &p[0][0], t->light, 3, &t->uv[3 * j][0], color);
+        else if (t->rain == 1)
+            texture_draw_3(tex(0x799eb8, t->rain_art), t->buf, &p[0][0], t->light, 3, &t->uv[3 * j][0], color);
+        else if (t->rain == 2)
+            texture_draw_3(tex(0x799738, t->rain_art), t->buf, &p[0][0], t->light, 3, &t->uv[3 * j][0], color);
+        if (t->rock)
+            texture_draw_trans_5(tex(0x76e9e0, t->rnd + 2 * t->rock - 2), t->buf, &p[0][0], t->light, 3, &t->uv_rock[3 * j][0], color);
+    }
+}
+
+// The colour a square is filled with instead of its textures, in *color (1), or 0 for none: with flag 0x1000000 the sea's, no-one's or the owner's
+// colour; a land square in a territory shown by colour (flag 0x10000 with 0x80000000) the owner's; a land square drawn flat
+// (0x80000000) by rainfall (flag 0x10) or height.
+static int tp_flat_color(const struct tp *t, int *color) {
+    if (t->flags & 0x1000000) *color = t->sea ? 0xa1 : t->owner == -1 ? 0x11 : word(TP_COLORS + 4 * (uint32_t)t->owner);
+    else if (t->sea) return 0;
+    else if (t->territory && t->owner > 0) *color = word(TP_COLORS + 4 * (uint32_t)t->owner);
+    else if (!t->flat_view) return 0;
+    else *color = t->flags & 0x10 ? 0x95 + 2 * t->rain : 2 * (14 - t->height);
+    return 1;
+}
+
+// The sea's four corner quads (and a coast side's on land): corners and depths into the globals, then on the sea the deep
+// water (depths past 16) and the shallows drawn.
+static void tp_sea(struct tp *t) {
+    for (int s = 0; s < 4; s++) {
+        if (!t->sea && !t->coast[s]) continue;
+        int32_t *depth = depths(s), (*corner)[2] = corners(s);
+        for (int k = 0; k < 4; k++) {
+            depth[k] = 0;
+            int c = ((s + k - 2) & 3) + 4 * s;
+            corner[k][0] = table(CORNER_DX)[c] * t->unit2 + t->px, corner[k][1] = table(CORNER_DY)[c] * t->unit + t->py;
+            depth[k] = word(TP_DEPTH_OF + 4 * (uint32_t)game_alt_ocean_detail(t->x, t->y, s, k));
+            t->uv_corner[4 * s + k][0] = table(TP_UV_SEA)[8 * s + 2 * k], t->uv_corner[4 * s + k][1] = table(TP_UV_SEA)[8 * s + 2 * k + 1];
+        }
+        if (!t->sea || t->flat_view) continue;
+        if (depth[0] >= 16 || depth[1] >= 16 || depth[2] >= 16 || depth[3] >= 16) {
+            int32_t z[4] = {depth[0] - 16, depth[1] - 16, depth[2] - 16, depth[3] - 16};
+            if (t->lit) texture_draw_2(tex(0x7a7890, 0), t->buf, &corner[0][0], z, 4, &t->uv_corner[4 * s][0]);
+            else texture_draw_3(tex(0x7a7890, 0), t->buf, &corner[0][0], z, 4, &t->uv_corner[4 * s][0], 0x41);
+        }
+        texture_draw_4(tex(0x7a7820, 0), t->buf, &corner[0][0], depth, 4, &t->uv_corner[4 * s][0], 0x10, dim_color(t));
+    }
+}
+
+// A landmark's picture over the square's centre points, turned by its table's second byte (the first is the picture, -1
+// for none): `with_light` false draws it unlit.
+static void tp_landmark(struct tp *t, uint32_t tab, uint32_t art_addr, const int32_t *uv, int with_light) {
+    int pic = *(int8_t *)game_at(tab + 2 * (uint32_t)t->art);
+    if (pic == -1) return;
+    int r = *(int8_t *)game_at(tab + 2 * (uint32_t)t->art + 1), at[4] = {r & 3, (r + 1) & 3, (r - 2) & 3, (r - 1) & 3};
+    int32_t pts[4][2], z[4];
+    for (int i = 0; i < 4; i++) pts[i][0] = centres()[at[i]][0], pts[i][1] = centres()[at[i]][1], z[i] = t->lights[at[i]];
+    int32_t uvs[8];
+    memcpy(uvs, uv, sizeof uvs);
+    if (with_light) texture_draw_trans_4(tex(art_addr, pic), t->buf, &pts[0][0], z, 4, uvs);
+    else texture_draw_upper_threshold_trans(tex(art_addr, pic), t->buf, &pts[0][0], 4, uvs);
+}
+
+static const int32_t UV_SQUARE[8] = {0, 0, 55, 0, 55, 55, 0, 55}, UV_TURNED[8] = {0, 55, 0, 0, 55, 0, 55, 55};
+
+// The square's grid lines to its two north neighbours (View's grid, 0x9a6490 & 0x100, or flag 0x4000000): over land in 0x25,
+// towards the sea in 0xbe; a sea square only drawn flat or with option 0x800000.
+static void tp_grid(struct tp *t) {
+    if (!(word(TP_OPTIONS_490) & 0x100 && !t->flat_view) && !(t->flags & 0x4000000)) return;
+    int own = land(t->sq), wide = word(TP_OPTIONS_494) & 0x800000;
+    if (!own && !t->flat_view && !wide) return;
+    int nx = wrap(t->x - 1, *game_map_width, *game_map_flat & 1);
+    for (int i = 1; i <= 2; i++) {
+        int ny = t->y - 1;
+        if (on_map(nx, ny)) {
+            int nl = land(square(nx, ny));
+            if (nl || t->flat_view || wide) {
+                int color = !nl ? 0xbe : own ? 0x25 : 0xbe;
+                buffer_line(t->buf, centres()[i - 1][0], centres()[i - 1][1], centres()[i & 3][0], centres()[i & 3][1], color);
+            }
+        }
+        nx = wrap(nx + 2, *game_map_width, *game_map_flat & 1);
+    }
+}
+
+// The four neighbours (the 4-neighbour table) whose `bits` word (at byte offset `off`) has `mask` set, as bits 0-3.
+static int tp_near4(const struct tp *t, int off, uint32_t mask, uint32_t want) {
+    int m = 0;
+    for (int k = 0; k < 4; k++) {
+        int nx, ny;
+        uint8_t *n = tp_near(t->x, t->y, table(TP_DX4)[k], table(TP_DY4)[k], &nx, &ny);
+        if (n && (*(uint32_t *)(n + off) & mask) == want) m |= 1 << k;
+    }
+    return m;
+}
+
+// The four texture pairs of an edge picture turned to fit the eight-neighbour mask `near` (the rain art table's second byte).
+static void tp_turned_uv(int near, int32_t uv[8]) {
+    int b = *(uint8_t *)game_at(TP_RAIN_ART + 2 * (uint32_t)near + 1);
+    for (int k = 0; k < 4; k++) {
+        const int32_t *pair = table(TP_UV_TRI + 24 * (uint32_t)((b + k) & 3) + 8);
+        uv[2 * k] = pair[0], uv[2 * k + 1] = pair[1];
+    }
+}
+
+// Jungle, forest and fungus over the square.
+static void tp_growth(struct tp *t) {
+    const uint8_t *rain_art = game_at(TP_RAIN_ART);
+    if (t->jungle && !t->sea && !t->bare) {
+        int32_t uv[8];
+        *(int32_t *)game_at(TP_TEX_9) = 9;
+        tp_turned_uv(t->jungle_near, uv);
+        texture_draw_upper_threshold_trans(tex(0x789c28, rain_art[2 * t->jungle_near]), t->buf, &centres()[0][0], 4, uv);
+    }
+    if (t->flat_view) return;
+    if (t->items & MAP_FOREST && t->height >= 3 && t->flags & 1 && !t->bare) {
+        int m = tp_near4(t, 8, MAP_FOREST, MAP_FOREST);
+        int32_t uv[8];
+        memcpy(uv, UV_SQUARE, sizeof uv);
+        *(int32_t *)game_at(TP_TEX_9) = 9;
+        texture_draw_trans_4(tex(0x78a758, m), t->buf, &centres()[0][0], t->lights, 4, uv);
+    }
+    if (t->items & MAP_FUNGUS && t->height >= 2 && !t->bare && t->zoom > -10) {
+        int32_t uv[8];
+        *(int32_t *)game_at(TP_TEX_9) = 9;
+        tp_turned_uv(t->fungus, uv);
+        texture_draw_upper_threshold_trans_2(tex(0x776a80, rain_art[2 * t->fungus] + 15 * (t->sea != 0)), t->buf, &centres()[0][0], 4, uv,
+                                             dim_color(t));
+    }
+}
+
+// The viewing faction's territory borders (flag 0x10000): the edges towards neighbours of the same kind (land or sea) and
+// region that are not the owner's, marked through the border picture's mask.
+static void tp_borders(struct tp *t) {
+    if (!(t->flags & 0x10000)) return;
+    int vf = word(VIEW_FACTION);
+    if (!(fac_word(vf, 0) & 0x200) && !(t->sq[4] & 1u << (vf & 31)) && !(*(uint8_t *)game_at(VIEW_FLAGS) & 0x80)) return;
+    if (t->flat_view) return;
+    t->owner = whose_territory(vf, t->x, t->y, NULL, 0);
+    if (t->owner < 0) return;
+    int differ = 0, region = t->sq[3];
+    for (int k = 0; k < 8; k++) {
+        int nx, ny;
+        uint8_t *n = tp_near(t->x, t->y, table(TP_DX8)[k], table(TP_DY8)[k], &nx, &ny);
+        if (!n || !land(n) != !land(t->sq) || n[3] != region) continue;
+        if (whose_territory(word(VIEW_FACTION), nx, ny, NULL, 0) != t->owner) differ |= 1 << k;
+    }
+    if (!differ) return;
+    uint8_t marks[10];
+    mapwin_terrain_borders(differ, t->owner, marks);
+    int32_t uv[8] = {0, 0, 59, 0, 59, 59, 0, 59};
+    texture_draw_mask_dest(tex(0x78dd80, 0), t->buf, &centres()[0][0], marks, game_at(TP_TEXT_TABLE), 4, uv);
+}
+
+// A land square's coast: each side that meets the sea, its quad drawn with the shore picture through the coast table built
+// for that side (side 7 on alternate squares drawn with the second shore pattern).
+static void tp_coast(struct tp *t) {
+    if (t->zoom <= -8 || t->sea) return;
+    for (int s = 0; s < 4; s++) {
+        int e = t->coast[s];
+        if (!e) continue;
+        uint8_t m[53];
+        for (int i = 0; i < 53; i++) {
+            m[i] = *(uint8_t *)game_at(0x684730 + (uint32_t)e + 8 * (uint32_t)i);
+            if (m[i] > 1) m[i] = *(uint8_t *)game_at(0x787e56 + m[i]);
+        }
+        if (e == 7 && (t->y - t->x) & 2) {
+            m[5] = 0;
+            memset(m + 14, 0, 4);
+            for (int base = 18; base <= 26; base += 4)
+                for (int i = 0; i < 4; i++) m[base + i] = *(uint8_t *)game_at(0x787e5b - (uint32_t)i);
+        }
+        for (int k = 0; k < 4; k++)
+            t->uv_corner[4 * s + k][0] = table(TP_UV_COAST)[8 * s + 2 * k], t->uv_corner[4 * s + k][1] = table(TP_UV_COAST)[8 * s + 2 * k + 1];
+        texture_draw_coast_2(tex(0x7a7820, 0), t->buf, &t->quads[s][0][0], depths(s), tex(0x76e8a0, 0), m, 4, &t->uv_corner[4 * s][0],
+                             dim_color(t));
+    }
+}
+
+// A river's picture by its four neighbours with rivers (flag 0x400), and the lake picture over it with bit 0x200.
+static void tp_river(struct tp *t) {
+    if (!(t->flags & 0x400) || !(*(uint32_t *)(t->sq + 8) & MAP_RIVER) || t->sea) return;
+    int m = tp_near4(t, 8, MAP_RIVER, MAP_RIVER);
+    int32_t uv[8];
+    memcpy(uv, UV_SQUARE, sizeof uv);
+    *(int32_t *)game_at(TP_TEX_9) = 9;
+    texture_draw_trans_5(tex(0x7a7aa0, m), t->buf, &centres()[0][0], t->lights, 4, uv, dim_color(t));
+    if (*(uint32_t *)(t->sq + 8) & MAP_RIVER_LAKE)
+        texture_draw_trans_5(tex(0x7a7aa0, 0), t->buf, &centres()[0][0], t->lights, 4, uv, dim_color(t));
+}
+
+// Whether square (x, y) counts as inside the influence the lines show (0x9a6490 & 0x200): its using faction (unless not ours
+// and without a treaty bit 8) plus one for being within distance 2 of the home square (0x685478), taken as a sign.
+static int tp_influence(const struct tp *t, int x, int y) {
+    int o = square(x, y)[5] & 7;
+    if (t->faction >= 0 && o != t->faction && !(fac_word(t->faction, TP_DIPLO + 4 * o) & 8)) o = 0;
+    int dx = x - word(TP_HOME_X);
+    dx = dx < 0 ? -dx : dx;
+    if (!(*game_map_flat & 1) && dx > *game_map_half_width) dx = *game_map_width - dx;
+    int dy = y - word(TP_HOME_Y);
+    dx = dx < 0 ? -dx : dx, dy = dy < 0 ? -dy : dy;
+    int v = o + (mapwin_terrain_distance(dx, dy) <= 2);
+    return v > 0 ? 1 : v < 0 ? -1 : 0;
+}
+
+// The base on square (x, y) if `faction` may see it (its own, or seen), else -1.
+static int tp_base_seen(int faction, int x, int y) {
+    int b = base_at(x, y);
+    if (b >= 0 && faction >= 0) {
+        uint32_t at = TP_BASE_SIZE * (uint32_t)b;
+        if (*(uint8_t *)game_at(TP_BASE_FACTION + at) != faction && !(*(uint8_t *)game_at(TP_BASE_SEEN + at) & 1u << (faction & 31))) b = -1;
+    }
+    return b;
+}
+
+// Roads and mag tubes (flag 0x20) towards each neighbour with one (or with a base), and the lone crossing when none leads
+// anywhere.
+static void tp_roads(struct tp *t) {
+    int base = tp_base_seen(t->faction, t->x, t->y);
+    if (t->sea || (!(t->items & MAP_ROAD) && base < 0)) return;
+    int tube = t->items & 8 || base >= 0, any = 0, any_tube = 0;
+    int32_t uv[8];
+    for (int k = 0; k < 8; k++) {
+        int nx, ny;
+        uint8_t *n = tp_near(t->x, t->y, table(TP_DX8)[k], table(TP_DY8)[k], &nx, &ny);
+        if (!n || !land(n)) continue;
+        int dir = (k + 2) & 7;
+        uint32_t bits = t->faction >= 0 ? *(uint32_t *)(n + 0xc + 4 * t->faction) : *(uint32_t *)(n + 8);
+        int nb = tp_base_seen(t->faction, nx, ny);
+        if (!(bits & MAP_ROAD) && nb < 0) continue;
+        any = 1;
+        memcpy(uv, UV_SQUARE, sizeof uv);
+        if (tube && (bits & 8 || nb >= 0)) {
+            texture_draw_trans_4(tex(0x798e78, dir), t->buf, &centres()[0][0], t->lights, 4, uv);
+            any_tube = 1;
+        } else
+            texture_draw_trans_4(tex(0x792288, dir), t->buf, &centres()[0][0], t->lights, 4, uv);
+    }
+    if (base >= 0 || !((tube && !any_tube) || !any)) return;
+    memcpy(uv, UV_SQUARE, sizeof uv);
+    texture_draw_trans_4(tex(tube && !any_tube ? 0x798e08 : 0x792218, 0), t->buf, &centres()[0][0], t->lights, 4, uv);
+}
+
+// The landmark sprites of bits2's 0x2000, 0x4000 and 0x8000 landmarks, by the square's place in its landmark (the top byte).
+static void tp_landmark_sprites(struct tp *t, int px, int py) {
+    struct game_buffer *b = t->buf;
+    uint32_t w = *(uint32_t *)(t->sq + 0xc);
+    int32_t c = (int32_t)(w & 0xff000000);
+    if ((w & 0x80002000) == 0x2000) {
+        if (c < 0x2000000) tp_sprite(b, 0x7ac098 + 0x2c * (uint32_t)((int32_t)w >> 24), px, py);
+        else if (c > 0x4000000) tp_sprite(b, 0x7ac098 + 0x2c * (uint32_t)(((int32_t)w >> 24) - 3), px, py);
+    }
+    w = *(uint32_t *)(t->sq + 0xc);
+    c = (int32_t)(w & 0xff000000);
+    if ((w & 0x80004000) == 0x4000 && word(TP_WORD_488)) {
+        if (c == 0) tp_sprite(b, goody_at(t->x, t->y) ? 0x776758 : 0x799658, px, py);
+        else if (c < 0x8000000) tp_sprite(b, 0x776758 + 0x2c * (uint32_t)((int32_t)w >> 24), px, py);
+        else if (c == 0x8000000) tp_sprite(b, goody_at(t->x, t->y) ? 0x7768b8 : 0x799684, px, py);
+        else if (c == 0xa000000) tp_sprite(b, goody_at(t->x, t->y) ? 0x7768e4 : 0x7996b0, px, py);
+        else if (c == 0xc000000) tp_sprite(b, 0x776910, px, py);
+        else if (c == 0xf000000) tp_sprite(b, 0x77693c, px, py);
+        else if (c == 0x10000000) tp_sprite(b, 0x776968, px, py);
+        else if (c == 0x13000000) tp_sprite(b, goody_at(t->x, t->y) ? 0x776994 : 0x7996dc, px, py);
+        else if (c == 0x14000000) tp_sprite(b, 0x7769c0, px, py);
+    }
+    w = *(uint32_t *)(t->sq + 0xc);
+    c = (int32_t)(w & 0xff000000);
+    if ((w & 0x80008000) == 0x8000 && word(TP_WORD_488) && c < 0x6000000) tp_sprite(b, 0x7acd70 + 0x2c * (uint32_t)((int32_t)w >> 24), px, py);
+}
+
+// The improvements' sprites (flag 0x20): bunker, airbase, sensor, farm (by the yield, or enricher), mine, solar collector,
+// condenser, echelon mirror, borehole, the enricher's full farm, and the landmark sprites.
+static void tp_improvements(struct tp *t, int px, int py, int crop) {
+    struct game_buffer *b = t->buf;
+    uint32_t items = t->items;
+    int near = t->zoom > -8;
+    if (items & 0x800 && near && !t->sea) tp_sprite(b, 0x7ad010, px, py);
+    if (items & 0x40000 && near && !t->sea) tp_sprite(b, 0x7acc60, px, py);
+    if (items & MAP_SENSOR && near) tp_sprite_dest(b, 0x7a6830, px, py);
+    int farm = items & MAP_FARM;
+    if (farm && near && !t->sea) {
+        int n = crop - 1 < 0 ? 0 : crop - 1 > 3 ? 3 : crop - 1;
+        tp_sprite(b, (items & MAP_SOIL_ENRICHER ? 0x79a710 : 0x791fc8) + 0x2c * (uint32_t)n, px, py);
+    }
+    if (items & MAP_MINE && near) {
+        if (!t->sea) tp_sprite(b, 0x776a50, px, py);
+        else if (word(TP_WORD_488) || t->height == 2) tp_sprite(b, 0x789b68, px, py);
+    }
+    if (items & MAP_SOLAR && near) {
+        if (!t->sea) tp_sprite(b, 0x7991f8, px, py);
+        else if (word(TP_WORD_488) || t->height == 2) tp_sprite(b, 0x78a5b0, px, py);
+    }
+    if (items & MAP_CONDENSER && near) tp_sprite(b, 0x779390, px, py);
+    if (items & MAP_ECHELON_MIRROR && near) tp_sprite(b, 0x7abf60, px, py);
+    if (items & MAP_THERMAL_BORE && near) tp_sprite(b, (*(uint32_t *)(t->sq + 0xc) & 0x80001000) == 0x1000 ? 0x7acb88 : 0x78dd20, px, py);
+    if (farm && near && !t->sea && crop >= 5 && items & MAP_SOIL_ENRICHER) tp_sprite(b, 0x79a710, px, py);
+    tp_landmark_sprites(t, px, py);
+}
+
+// A number printed in the middle of the square on the window's own Buffer, in `color` with the window's second label font.
+static void tp_number(struct tp *t, int v, int color, int px, int py) {
+    struct game_buffer *b = buffer_of(t->mw);
+    char *s = game_at(STR_BUFFER);
+    snprintf(s, 32, "%d", v);
+    buffer_set_text_color(b, color, 0, 1, 1);
+    buffer_set_font(b, (struct font *)(t->mw + MAPWIN_FONT_B), NULL, NULL, NULL);
+    int32_t rect[4] = {px, py, px + 4 * t->unit2, py + 2 * t->unit2};
+    buffer_write_cent_l_7(b, s, rect, (int)strlen(s));
+}
+
+// The square's outline only (unseen squares, or kind 22 and up): the centre points lifted by the corners' cached heights.
+static void tp_outline(struct tp *t) {
+    for (int j = 0; j < 4; j++) {
+        for (int i = 0; i < 3; i++) {
+            int e = 3 * j + i;
+            t->p[e][0] = table(TP_TRI_X)[e] * t->unit2 + t->px, t->p[e][1] = table(TP_TRI_Y)[e] * t->unit + t->py;
+            if (!t->mw) continue;
+            int corner = table(TP_TRI_CORNER)[e], d = 0;
+            if (t->y < *game_map_height && t->x < *game_map_width) {
+                mapwin_corner(t->mw, t->x, t->y, corner);
+                uint8_t *cache = *(uint8_t **)(t->mw + MAPWIN_CACHE);
+                d = cache ? (int8_t)cache[((*game_map_width >> 1) * t->y + (t->x >> 1)) * 12 + corner + 4] : 0;
+            }
+            t->p[e][1] -= d;
+        }
+        centres()[j][0] = t->p[3 * j + 1][0], centres()[j][1] = t->p[3 * j + 1][1];
+    }
+    for (int i = 1; i <= 4; i++)
+        buffer_line(t->buf, centres()[i - 1][0], centres()[i - 1][1], centres()[i & 3][0], centres()[i & 3][1], 0xc2);
+}
+
+static void tp_cursor(const struct tp *t) {
+    int pl = word(PLAYER);
+    if (word(START_X + 4 * (uint32_t)pl) == t->x && word(START_Y + 4 * (uint32_t)pl) == t->y) memcpy(game_at(CURSOR_POINTS), centres(), 32);
+}
+
+static void tp_sprite_scale(int zoom) {
+    if (word(LIFT_SCALE) > 0) {
+        *(int32_t *)game_at(TP_SPRITE_NUM) = word(LIFT_SCALE);
+        *(int32_t *)game_at(TP_SPRITE_DEN) = word(LIFT_SCALE_DIV);
+    } else {
+        *(int32_t *)game_at(TP_SPRITE_DEN) = 16;
+        *(int32_t *)game_at(TP_SPRITE_NUM) = zoom + 16;
+    }
+}
+
+static void tp_shade_reset(void) {
+    *(int32_t *)game_at(TP_SHADE_LO) = -256;
+    *(int32_t *)game_at(TP_SHADE_HI) = 256;
+}
+
+// Whether `faction` (none if negative) has seen the square.
+static int tp_seen(int faction, const uint8_t *sq) {
+    return faction < 0 || fac_word(faction, 0) & 0x200 || sq[4] & 1u << (faction & 31);
+}
+
+static int UI_CDECL mapwin_terrain_poly(struct game_buffer *buf, uint8_t *mw, int zoom, int faction, int kind, int flags, int x, int y,
+                                        int px, int py) {
+    if (y < 0 || y >= *game_map_height || x < 0 || x >= *game_map_width) return 0;
+    struct tp t = {.buf = buf, .mw = mw, .zoom = zoom, .faction = faction, .flags = flags, .x = x, .y = y, .px = px, .py = py};
+    uint8_t *sq = t.sq = square(x, y);
+    uint32_t *bits2 = (uint32_t *)(sq + 0xc);
+    t.art_bits = *bits2;
+    if (mw && mw == game_at(TP_WORLD_MAPWIN) && !(flags & 0x80000000) && !(t.art_bits & 0x400000)) return 1;
+    // The ground's texture variant: one draw of the game's little generator, seeded with the square's address.
+    uint32_t random = (uint32_t)(uintptr_t)sq;
+    t.sea = !land(sq);
+    if (!t.sea) *(int32_t *)game_at(TP_SHADE_LO) = -4, *(int32_t *)game_at(TP_SHADE_HI) = 4;
+    if (t.art_bits & 0x103) t.art = (int32_t)*bits2 >> 24;
+    t.unit = mapwin_terrain_unit(zoom, word(LIFT_SCALE), word(LIFT_SCALE_DIV));
+    t.unit2 = 2 * t.unit;
+    if (mw) {
+        int sum = mapwin_corner(mw, x, y, 4);
+        sum += mapwin_corner(mw, x, y, 3);
+        sum += mapwin_corner(mw, x, y, 2);
+        sum += mapwin_corner(mw, x, y, 1);
+        t.lift = sum >> 2;
+    }
+    t.py += t.lift;
+    t.owner = faction;
+    if (faction < 0) {
+        t.owner = sq[5] & 7;
+        if (t.owner <= 0) t.owner = word(VIEW_FACTION);
+    }
+    t.rain = sq[0] >> 3 & 3, t.height = sq[0] >> 5, t.rock = sq[5] >> 6;
+    t.items = faction >= 0 && !(fac_word(faction, 0) & 0x200) ? *(uint32_t *)(sq + 0xc + 4 * faction) : *(uint32_t *)(sq + 8);
+    t.small = zoom < -6 || flags & 0x80000000;
+    // What the faction sees of it: everything (flag 0x1000000 draws plain ground), a square it has never seen as unexplored
+    // (no fungus, rain or rocks), or with option 0x9a6494 & 1 dim unless something of its own has it in sight. Bits2's
+    // 0x200000 records a square drawn as not in sight.
+    if (flags & 0x1000000) {
+        t.rain = t.rock = 0, t.items = 0, t.bare = 1, t.lit = 1;
+        *bits2 &= ~0x200000u;
+    } else if (word(TP_FLAGS_49C) & 0x100 && !(*(uint8_t *)game_at(VIEW_FLAGS) & 0x80) && !(fac_word(faction, 0) & 0x200) &&
+               !(sq[4] & (uint8_t)(1u << (faction & 31)))) {
+        t.items &= ~(uint32_t)MAP_FUNGUS, t.rain = t.rock = 0, t.bare = 1, t.lit = 0;
+        *bits2 |= 0x200000;
+    } else if (*(uint8_t *)game_at(VIEW_FLAGS) & 0x80 || faction < 1 || !(word(TP_OPTIONS_494) & 1) || zoom <= -8) {
+        t.lit = 1;
+        *bits2 &= ~0x200000u;
+    } else if (tp_in_sight(x, y, faction, t.sea)) {
+        t.lit = 1;
+        *bits2 &= ~0x200000u;
+    } else
+        *bits2 |= 0x200000;
+    t.flat_view = flags & 0x80000000;
+    if (!t.flat_view) tp_masks(&t);
+    t.px += 2 * t.unit2;
+    t.py += t.unit2;
+    int result = 0, crop = 0;
+    if (kind > 21 || (!(word(TP_FLAGS_49C) & 0x100) && !tp_seen(faction, sq))) {
+        if (!t.flat_view) {
+            tp_outline(&t);
+            tp_cursor(&t);
+        }
+        goto end;
+    }
+    random = random * 0x19660d + 0x3c6ef35f;
+    t.rnd = (int)((2 * (random & 0xffff)) >> 16);
+    if (!(flags & 0x10000000)) {
+        if (flags & 0x10000) {
+            int vf = word(VIEW_FACTION);
+            if ((fac_word(vf, 0) & 0x200 || sq[4] & 1u << (vf & 31) || *(uint8_t *)game_at(VIEW_FLAGS) & 0x80) && t.flat_view) {
+                t.territory = 1;
+                t.owner = whose_territory(vf, x, y, NULL, 0);
+            }
+        }
+        tp_ground(&t);
+        int color;
+        if (tp_flat_color(&t, &color)) {
+            buffer_poly(buf, &centres()[0][0], 4, color);
+            tp_shade_reset();
+            return 1;
+        }
+        mapwin_terrain_quads(t.p, t.quads);
+        if (!(flags & 0x2000000)) tp_sea(&t);
+        if (t.sea && t.flat_view) {
+            buffer_poly(buf, &centres()[0][0], 4, 0xbe);
+            tp_shade_reset();
+            return 1;
+        }
+        if (!t.bare && t.art_bits & 2 && t.art >= 0) tp_landmark(&t, 0x685a98, 0x78a340, UV_SQUARE, t.art != 0);
+        if (t.art_bits & 0x100 && !t.bare && t.art >= 0) tp_landmark(&t, 0x685afc, 0x7797f8, UV_TURNED, 1);
+        if (t.art_bits & 1 && !t.bare && t.art >= 0) tp_landmark(&t, 0x685bd4, 0x788100, UV_TURNED, 1);
+        tp_grid(&t);
+        tp_cursor(&t);
+        t.px -= 2 * t.unit2;
+        t.py -= t.lift + t.unit2;
+        tp_sprite_scale(zoom);
+        if (flags & 0x200 && !t.bare) {
+            if ((*bits2 & 0x80000008) == 8) tp_sprite(buf, 0x78a700, t.px, t.py);
+            else if ((*bits2 & 0x80000400) == 0x400) tp_sprite(buf, 0x78a72c, t.px, t.py);
+        }
+        tp_growth(&t);
+        tp_borders(&t);
+        tp_coast(&t);
+        tp_river(&t);
+    }
+    tp_sprite_scale(zoom);
+    if (t.flat_view && !(flags & 0x10000000)) goto end;
+    if (faction >= 0 && !(fac_word(faction, 0) & 0x200) && !(sq[4] & 1u << (faction & 31))) goto end;
+    px = t.px, py = t.py;
+    if (word(TP_OPTIONS_490) & 0x200 && !t.flat_view) {
+        int inside = tp_influence(&t, x, y);
+        for (int k = 0; k < 4; k++) {
+            int nx, ny;
+            if (!tp_near(x, y, table(TP_DX4)[k], table(TP_DY4)[k], &nx, &ny)) continue;
+            if (tp_influence(&t, nx, ny) != inside)
+                buffer_line(buf, centres()[(k + 1) & 3][0], centres()[(k + 1) & 3][1], centres()[(k + 2) & 3][0], centres()[(k + 2) & 3][1],
+                            0xf9);
+        }
+    }
+    if (flags & 1 && t.items & MAP_FARM && t.sea) tp_sprite(buf, 0x7a6860, px, py);
+    int roads = flags & 0x20;
+    if (roads) tp_roads(&t);
+    if ((roads && t.items & MAP_FARM && zoom > -8) || flags & 0x1000) crop = crop_yield(t.owner, -1, x, y, 0);
+    int resources = flags & 0x200;
+    if (resources) {
+        int r = bonus_at(x, y, 0);
+        if (r && zoom > -8) {
+            if (r == 4) tp_sprite(buf, 0x78a700 + 0x2c * (uint32_t)(t.sea != 0), px, py);
+            else {
+                int e = (((x >> 1) + y) & 1) + 2 * (t.sea != 0) + 4 * r - 4;
+                sprite_draw_dest(game_at(0x75b230 + 0x2c * (uint32_t)e), buf, *(uint8_t *)game_at(0x75b238 + 0x2c * (uint32_t)e), px, py,
+                                 game_at(TP_SPRITE_TABLE));
+            }
+        }
+    }
+    if (roads) tp_improvements(&t, px, py, crop);
+    if (resources && zoom > -8) {
+        if (goody_at(x, y)) {
+            uint32_t w = *bits2, c = w & 0xff000000;
+            if ((w & 0x80004000) != 0x4000 || (c != 0 && c != 0x8000000 && c != 0xa000000 && c != 0x13000000))
+                tp_sprite(buf, 0x77aff8 + 0x2c * (uint32_t)(t.sea + 2 * ((7 * x + 5 * y) % 3)), px, py);
+        }
+        if (*(uint32_t *)(sq + 8) & MAP_MONOLITH) tp_sprite_dest(buf, 0x75b098, px, py);
+    }
+    if (!t.sea) {
+        int temperature = flags & 8;
+        if (temperature) tp_sprite(buf, 0x791c58 + 0x2c * (uint32_t)(t.small + 2 * (sq[0] & 7)), px, py);
+        if (!t.flat_view && flags & 0x10) {
+            if (t.small && temperature) t.small++;
+            tp_sprite(buf, 0x7a99a0 + 0x2c * (uint32_t)(t.small + 3 * t.rain), px, py);
+        }
+    }
+    if (mw) {
+        if (flags & 4) {
+            int v;
+            if (*(uint32_t *)(sq + 8) & MAP_BASE_RADIUS) v = 0;
+            else if (!(v = sq[2] >> 4)) {
+                v = world_site(x, y, 0);
+                site_set(x, y, v);
+            }
+            *(char *)game_at(STR_BUFFER) = 0;
+            // set_text_color and set_font are called whether or not the number is printed.
+            struct game_buffer *b = buffer_of(mw);
+            char *s = game_at(STR_BUFFER);
+            snprintf(s, 32, "%d", v);
+            buffer_set_text_color(b, land(square(x, y)) ? 0xff : 0xfc, 0, 1, 1);
+            buffer_set_font(b, (struct font *)(mw + MAPWIN_FONT_B), NULL, NULL, NULL);
+            if (v && !t.sea) {
+                int32_t rect[4] = {px, py, px + 4 * t.unit2, py + 2 * t.unit2};
+                buffer_write_cent_l_7(b, s, rect, (int)strlen(s));
+            }
+        }
+        if (flags & 0x4000)
+            tp_number(&t, *(int32_t *)((uint8_t *)*(void **)game_at(TP_SITE_VALUES) + 4 * ((*game_map_width >> 1) * y + (x >> 1))), 0xff, px, py);
+        // Twice, as the original does.
+        for (int twice = 0; twice < 2; twice++)
+            if (flags & 0x80000 && sq[5] & 0x38) tp_number(&t, sq[5] >> 3 & 7, word(TP_COLORS + 4 * (uint32_t)(sq[5] >> 3 & 7)), px, py);
+    }
+    result = 1;
+end:
+    if (word(LIFT_SCALE) > 0 && mw) *(int32_t *)(mw + 8) = 99999;
+    *(int32_t *)game_at(TP_SPRITE_NUM) = 1;
+    *(int32_t *)game_at(TP_SPRITE_DEN) = 1;
+    tp_shade_reset();
+    return result;
+}
+
+// The ground of square (x, y) drawn into the window's Buffer at its place on the window (gen_terrain_poly, through the
+// game's pointer, so that CHIRON_SKIP of 0x4632d0 gives it back alone).
 static void terrain_at(uint8_t *mw, int x, int y, int faction) {
     int px, py;
     mapwin_tile_to_pixel(mw, x, y, &px, &py);
@@ -895,6 +1694,139 @@ static void UI_THIS mapwin_draw_wars(uint8_t *mw) {
         }
         y += wars_line(font);
     }
+}
+
+enum {
+    BN_SUFFIX = 0x686358, BN_COLOR_A = 0x68fa30, BN_COLOR_B = 0x68fa50, BN_TARGET_X = 0x96cdd0, BN_TARGET_Y = 0x96cdd4,
+    BN_FACTION_SIZE = 0x20cc, BN_BEFORE = 0x682e9c, BN_AFTER = 0x682e94, BN_CLOSE = 0x682e98, BN_REGION_PLAN = 0x96e35c,
+    BN_PLAN_NAMES = 0x945fe0, BN_PROTO_NAMES = 0x9ab868, BN_FACILITY_NAMES = 0x9a4b68, BN_OBJECTIVE_LABEL = 0x382,
+    BN_GOVERNOR_LABEL = 0x289, BN_LANDMARK_COUNT = 0x949890, BN_LANDMARKS = 0x949894, BN_LANDMARK_SIZE = 0x28,
+    BN_FACTIONS = 0x96c9e0, BN_DRAW_BASE_DEST = 0x467970,
+};
+
+// A name's place below a square at pixel (px, py) (tile_to_pixel): moved right by the column step and down by 3.5 square
+// units (halved towards zero), plus `lines` lines of the window's first font.
+void mapwin_name_place(int unit, int step, int line, int px, int py, int *tx, int *ty) {
+    *ty = 7 * unit / 2 + line + py;
+    *tx = px + step;
+}
+
+static void bn_place(uint8_t *mw, int px, int py, int lines, int *tx, int *ty) {
+    int line = lines ? wars_line((struct font *)(mw + MAPWIN_FONT_A)) : 0;
+    mapwin_name_place(*(int32_t *)(mw + MAPWIN_UNIT), *(int32_t *)(mw + MAPWIN_STEP_X), line, px, py, tx, ty);
+}
+
+// What a base builds first: a unit's name, or (a negative item) a facility's, through the game's strings.
+static const char *bn_item(int q) {
+    if (q >= 0) return (const char *)game_at(BN_PROTO_NAMES + (uint32_t)(q * 0x34));
+    return game_strings_get(game_strings, *(char **)game_at((uint32_t)(BN_FACILITY_NAMES - q * 0x30)));
+}
+
+// The base names (0x467de0), drawn when the game is under way (the words 0x93a940 or 0x9b2070, or bit 0x80 of 0x9a649c), each
+// line centred in the window's Buffer, clipped to the whole Buffer meanwhile. The bases' destination lines first
+// (draw_base_dest(0)); then, with drawing flag 0x800 and option 0x2000 of 0x9a6494 and the zoom above -11, every base the
+// faction in view sees (all of them with bit 0x80 of 0x9a64c0) that is in view: its name (and the string 0x686358 when it is
+// the faction's and state bit 0x10 is set) in its faction's two colours (white for an attacked target with view bit 0x1000,
+// when that view is in debugging mode or the faction's bit of 0x9a64e8 is clear), in the first font, below the square. A
+// second line, one line lower: in the debugging view (bits 0x1000 and 0x80, zoom above -4) the faction's plan for the
+// square's region and the first item built, in brackets; otherwise, unless option 0x1000 or drawing flag 0x8000000 shows
+// more, the word OBJECTIVE (upper case, when the base is one and the 0x20000000 option allows it); with them, for a base of the
+// faction in view or one it spies on, the objective word or the governor's mode, then the first item. Then the landmarks'
+// names, white, in the third font at a size of one (two and more when zoomed in), for each one the faction has seen in view,
+// unless its square holds a base's territory mark (items bit 1, owner below 8). The clip is put back.
+static void UI_THIS mapwin_draw_base_names(uint8_t *mw) {
+    if (!word(WORD_93A940) && !word(WORD_9B2070) && !(*(uint8_t *)game_at(WORD_9A649C) & 0x80)) return;
+    struct game_buffer *buf = buffer_of(mw);
+    int32_t saved[4];
+    memcpy(saved, (uint8_t *)buf + 0x20, sizeof saved);
+    buffer_set_clip(buf, (const int32_t *)((uint8_t *)buf + 0x30));
+    ((void(UI_THIS *)(void *, int))game_at(BN_DRAW_BASE_DEST))(mw, 0);
+    if (!(*(uint32_t *)(mw + MAPWIN_FLAGS) & 0x800) || !(word(GAME_OPTIONS) & 0x2000)) {
+        buffer_set_clip(buf, saved);
+        return;
+    }
+    if (*(int32_t *)(mw + MAPWIN_ZOOM) <= -11) {
+        buffer_set_clip(buf, saved);
+        return;
+    }
+    char text[256];
+    int player = word(VIEW_FACTION);
+    for (int i = 0; i < *game_base_count; i++) {
+        struct base *b = &game_bases[i];
+        if (!(*(uint8_t *)game_at(VIEW_FLAGS) & 0x80) && b->faction != player && !(b->visibility & (uint8_t)(1u << player))) continue;
+        if (!in_view(mw, b->x, b->y)) continue;
+        int px, py, tx, ty;
+        mapwin_tile_to_pixel(mw, b->x, b->y, &px, &py);
+        buffer_set_font(buf, (struct font *)(mw + MAPWIN_FONT_A), NULL, NULL, NULL);
+        text[0] = 0;
+        strcat(text, b->name);
+        if (b->state & 0x10 && b->faction == player) strcat(text, (char *)game_at(BN_SUFFIX));
+        buffer_set_text_color(buf, ((int32_t *)game_at(BN_COLOR_A))[b->faction], ((int32_t *)game_at(BN_COLOR_B))[b->faction], 1, 1);
+        uint32_t view = (uint32_t)word(VIEW_FLAGS);
+        if (view & 0x1000 && (view & 0x80 || !(*(uint8_t *)game_at(WORD_9A64E8) & (uint8_t)(1u << player)))) {
+            int32_t tgt_x = word(BN_TARGET_X + (uint32_t)(b->faction * BN_FACTION_SIZE));
+            if (tgt_x >= 0 && b->x == tgt_x && b->y == word(BN_TARGET_Y + (uint32_t)(b->faction * BN_FACTION_SIZE)))
+                buffer_set_text_color(buf, 0xff, 0, 1, 1);
+        }
+        bn_place(mw, px, py, 0, &tx, &ty);
+        buffer_write_cent_l_8(buf, text, tx, ty, (int)strlen(text));
+        view = (uint32_t)word(VIEW_FLAGS);
+        if (view & 0x1000 && view & 0x80 && *(int32_t *)(mw + MAPWIN_ZOOM) > -4) {
+            int region = square(b->x, b->y)[3];
+            text[0] = 0;
+            strcat(text, (char *)game_at(BN_BEFORE));
+            int plan = *(uint8_t *)game_at(BN_REGION_PLAN + (uint32_t)(b->faction * BN_FACTION_SIZE + region));
+            strcat(text, game_strings_get(game_strings, (char *)(uintptr_t)word(BN_PLAN_NAMES + 4 * (uint32_t)plan)));
+            strcat(text, (char *)game_at(BN_AFTER));
+            strcat(text, bn_item(b->queue[0]));
+            strcat(text, (char *)game_at(BN_CLOSE));
+        } else if ((!(word(GAME_OPTIONS) & 0x1000) && !(*(uint32_t *)(mw + MAPWIN_FLAGS) & 0x8000000)) ||
+                   (b->faction != player && !game_spying(b->faction))) {
+            if (!is_objective(i) || word(WORD_9A649C) & 0x20000000) continue;
+            text[0] = 0;
+            strcat(text, game_label(BN_OBJECTIVE_LABEL));
+            (*game_char_upper)(text);
+        } else {
+            text[0] = 0;
+            strcat(text, (char *)game_at(BN_BEFORE));
+            if (is_objective(i) && !(word(WORD_9A649C) & 0x20000000)) {
+                strcat(text, game_label(BN_OBJECTIVE_LABEL));
+                strcat(text, (char *)game_at(BN_AFTER));
+                (*game_char_upper)(text);
+            } else if (b->governor & 0x80000000 && b->governor & 1) {
+                int mode = b->governor & 0x1000000 ? 1 : b->governor & 0x2000000 ? 2 : b->governor & 0x4000000 ? 3
+                         : b->governor & 0x8000000 ? 4 : 0;
+                strcat(text, game_label(BN_GOVERNOR_LABEL + mode));
+                strcat(text, (char *)game_at(BN_AFTER));
+            }
+            strcat(text, bn_item(b->queue[0]));
+            strcat(text, (char *)game_at(BN_CLOSE));
+        }
+        bn_place(mw, px, py, 1, &tx, &ty);
+        buffer_write_cent_l_8(buf, text, tx, ty, (int)strlen(text));
+    }
+    int zoom = *(int32_t *)(mw + MAPWIN_ZOOM), size;
+    if (zoom <= 0) size = 1;
+    else if (word(LIFT_SCALE) > 0) size = word(LIFT_SCALE) / word(LIFT_SCALE_DIV);
+    else size = (zoom + 16) / 16;
+    buffer_set_text_color(buf, 0xff, 0, size, size);
+    buffer_set_font(buf, (struct font *)(mw + MAPWIN_FONT_C), NULL, NULL, NULL);
+    for (int j = 0; j < word(BN_LANDMARK_COUNT); j++) {
+        uint8_t *mark = game_at(BN_LANDMARKS + (uint32_t)(j * BN_LANDMARK_SIZE));
+        int x = *(int32_t *)mark, y = *(int32_t *)(mark + 4);
+        char *name = (char *)(mark + 8);
+        if (!(*(uint8_t *)game_at(VIEW_FLAGS) & 0x80) && !(word(BN_FACTIONS + (uint32_t)(player * BN_FACTION_SIZE)) & 0x200) &&
+            !(square(x, y)[4] & (uint8_t)(1u << player)))
+            continue;
+        if (!in_view(mw, x, y)) continue;
+        uint8_t *sq = square(x, y);
+        if (sq[8] & 1 && (sq[2] & 0xf) < 8) continue;
+        int px, py, tx, ty;
+        mapwin_tile_to_pixel(mw, x, y, &px, &py);
+        bn_place(mw, px, py, 0, &tx, &ty);
+        buffer_write_cent_l_8(buf, name, tx, ty, (int)strlen(name));
+    }
+    buffer_set_clip(buf, saved);
 }
 
 // The legend (drawing flag 0x20000): the numbers of the eight squares round the player's cursor (offsets and numbers from the
@@ -1502,7 +2434,9 @@ static const struct hook mapwin_hooks[] = {
     UI_HOOK(0x46a550, mapwin_draw_map, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x60),               // ...; sub esp, 0x60
     UI_HOOK(0x4688e0, mapwin_gen_overlays, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x7c),           // ...; sub esp, 0x7c
     UI_HOOK(0x4698d0, mapwin_draw_wars, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x1c),             // ...; sub esp, 0x1c
+    UI_HOOK(0x467de0, mapwin_draw_base_names, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x28, 0x01, 0x00, 0x00),  // ...; sub esp, 0x128
     UI_HOOK(0x469190, mapwin_gen_radius, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x3c),             // ...; sub esp, 0x3c
+    UI_HOOK(0x4632d0, mapwin_terrain_poly, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x28, 0x59, 0x65, 0x00),  // ...; push -1; push the handler
 };
 
 // Written but not hooked (kept compiled).

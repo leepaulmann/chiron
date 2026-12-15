@@ -131,8 +131,22 @@ BOOL WINAPI HeapDestroy(HANDLE h) {
     return TRUE;
 }
 
+// In test runs (CHIRON_FIXED_TIME set) a block of 8 KB or more starts 64 KB-aligned (before its header), so that its low 16
+// address bits are the same in every run: the map's terrain drawing (gen_terrain_poly) seeds a random choice of texture with
+// a square's address, and the map's place on the heap otherwise depends on the run's timing and the address space's layout.
+static int heap_aligned(void) {
+    static int on = -1;
+    if (on < 0) on = getenv("CHIRON_FIXED_TIME") != NULL;
+    return on;
+}
+
 void *WINAPI HeapAlloc(HANDLE h, DWORD flags, DWORD size) {
-    uint8_t *p = calloc(1, size + HDR);
+    uint8_t *p = NULL;
+    if (size >= 0x2000 && heap_aligned()) {
+        if (!posix_memalign((void **)&p, 0x10000, size + HDR)) memset(p, 0, size + HDR);
+        else p = NULL;
+    } else
+        p = calloc(1, size + HDR);
     if (!p) {
         fprintf(stderr, "chiron: HeapAlloc(%u bytes) failed\n", size);
         win32_set_last_error(ERROR_NOT_ENOUGH_MEMORY);
