@@ -1,0 +1,55 @@
+# The Console's cursor, unit mode and small unit orders, loaded from the game's autosave: the map cursor moved with the arrow
+# keys (cursor_next), the Scout Patrol in the base's unit bar made the active unit (set_move), then given orders by their keys:
+# h hold, l sentry, w wait (the next unit made ready: ready, ready_search), G home (go_home: the base becomes its home), Ctrl+R a
+# road (road_to: the scout is not a former, so the message that says so), p twice (set_patrol: the pick begins, cursor_on_2, and
+# ends), p again with the mouse over the map (selecting) and a click on a square (selected: the patrol is set). The
+# scout is the player's only unit, so an order that ends its moves ends the turn: the other factions move and the next turn starts
+# (human_turn: ready, focus, cursor_next), and a click on the scout in the unit bar makes it active again. A letter reaches the
+# game as a key press and its character (the `type` step a moment later), as Windows gives it. The Console's fields (but the words
+# its timers write), the main map's cursor words and the scout are state.
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state con_sel 0x939278 0x1c       # 0x23bc8..0x23be3: the screen size, the player, unit mode, the unit, the ready unit
+44 state con_move 0x9392a0 8         # 0x23bf0, 0x23bf4 (set_move)
+44 state con_survey 0x9392b0 4       # 0x23c00
+44 state con_ring 0x9392b8 0x108     # the cursor ring
+44 state con_pick 0x9393c0 0x18      # the pick: its kind and range, 0x23d18 .. 0x23d24
+44 state map_cursor 0x9345fc 8       # the main map's cursor picture and shape
+44 state scout 0x952828 0x34         # the Scout Patrol (also in the unit table)
+46 key Left              # the map cursor one square west (move_cursor)
+50 key Right             # and back, onto the base
+54 snap cursor
+56 click 240 728         # the Scout Patrol in the base's unit bar: unit mode (set_move)
+60 snap scout
+62 key h
+62.2 type h              # hold: the turn ends
+72 snap hold
+74 click 240 728
+78 snap scout-again
+80 key l
+80.2 type l              # sentry: the turn ends
+90 snap sentry
+92 click 240 728
+96 key w
+96.2 type w              # wait: the next unit (ready, ready_search); the scout again, which waits
+104 snap wait
+106 click 240 728
+110 key g
+110.2 type G             # home: the base becomes the scout's home
+114 snap home
+116 key Ctrl+r           # a road: the message that the scout is not a former
+120 snap road
+122 key p
+122.2 type p             # patrol: the pick begins (cursor_on_2)
+124 key p
+124.2 type p             # and ends
+128 snap patrol-twice
+130 key p
+130.2 type p
+132 move 600 300         # the mouse over the map (selecting)
+134 move 560 330
+136 snap patrol-pick
+138 click 560 330        # the square picked (selected): the scout goes on patrol
+146 snap patrol-set
+148 close

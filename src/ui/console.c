@@ -18,15 +18,27 @@
 // - close (0x51d7d0, reached first thing from init; 0x23bc8 set to -2: state con_word),
 // - menu_daemon (0x51d720; the fourth pick dropped: console_cursor.scene's "zoom" snap, the map not zoomed),
 // - pfncProcZoomKey (0x5150d0; zoom in by 4: console_map_menu.scene's zoom_in snap and the main map's state).
+// Proven by console_orders.scene (unit mode: the scout clicked in the unit bar, letter orders as a key and its character; each
+// plant, given with each, changed that scene's state or frames):
+// - cursor_next (0x5109b0; the ring's y two more: the cursor snap), focus (0x5108a0; group_count 4: every snap from scout on),
+//   update_data (0x514880; group_count 5), set_move (0x511520; the unit's state bit 0x10: the scout's state from the scout snap),
+//   ready (0x510f50; group_count 3: the wait snap, the next unit made ready), ready_search (0x510ce0; 0x23d24 set to 3: no unit
+//   is made ready, the turn's first unit is not shown and the scene goes no further), wait (0x4d04a0; state bit 4 as well as 2),
+//   hold (0x4d24c0; three more turns: the hold snap's order_turns), sentry (0x4d2220; order_turns 5), go_home (0x4d7de0; the
+//   next base as home), road_to (0x4d7be0; the message for land units at sea in place of the formers' one: the road snap's
+//   frame), set_patrol (0x4d7ee0; two waypoints), cursor_on_2 (0x510490; the pick's range 7), selecting (0x5105c0; the cursor of
+//   kind 1 in place of the patrol's 8: patrol-pick's map_cursor), selected (0x5107e0; the pick's kind left at 9: patrol-set).
 // Written but NOT hooked (kept compiled in console_unhooked):
 // - the MAP menu's toggles, survey, base labels, cursor ring and centre (toggle_flatten, toggle_grid, toggle_base_grid,
 //   toggle_dest, toggle_patrol, survey, base_names, prev_cursor, next_cursor, center): console_map_menu.scene and
 //   console_cursor.scene pick every one of these lines and the original's frames show each take effect, but no plant in these
 //   functions changed anything: the menu's commands do the same work inline in menu_proc (the toggles have no caller at all;
 //   veh_key's Shift+P also inlines the patrol toggle). They need a path that reaches them (keys through on_key_click) first.
-// - the cursor and turn-flow functions (cursor_next, focus, set_view, set_cursor, update_data, 0x510c90) and the orders skip
-//   and wait: they run every turn, but a scene that ends turn 1 lands on turn 2 with TURN COMPLETE up, out of unit mode, so the
-//   W and Space keys never reach wait and skip, and a plant in cursor_next (no ring push) changed no snap. Unproven.
+// - cursor_on (0x510400; no caller in the game's code), cursor_off (0x510520; a second p does not reach it, the pick stays),
+//   move_cursor (0x5148b0; reached only through a table, not by the arrow keys outside unit mode), set_view (0x511480),
+//   set_cursor (0x5147e0), cursor_to (0x510c90), skip (0x4d0450; space cannot be sent as a character from a scene), explore
+//   (0x4d8f40; reached by /, but the scout then wanders off and nothing after it in the scene can use it, so it is left out):
+//   the others' plants changed nothing in console_orders.scene.
 // - on_sys_close (slot 0x38): a scene's `close` ends the process in DefWindowProc, so nothing can see it.
 // - set_*preferences, set_ai, survey2, menu_detail/simple, base_me, menu_update, 0x51d760, 0x515430, clear_group: not reached by
 //   any scene yet (several have no static caller).
@@ -43,6 +55,7 @@
 #include "../engine/menu.h"
 #include "../engine/sprite.h"
 #include "../engine/strlist.h"
+#include "../engine/tech.h"
 #include "../engine/win.h"
 #include "ui.h"
 
@@ -718,10 +731,348 @@ static int UI_THIS console_set_cursor(struct game_console *c, int x, int y) {
 
 // update_data (0x514880): the info panel changed (`a` passed on), the status window and the main map's caption drawn again.
 static void UI_THIS console_update_data(struct game_console *c, int a) {
-    (void)c;
     info_change(a);
     status_redraw();
     main_caption();
+}
+
+// ---- The mouse cursor on the maps --------------------------------------------------------------------------------
+
+enum {
+    CURSOR_SPRITES = 0x93aa70, CURSOR_SPRITE_SIZE = 0x2c,  // the map cursors' pictures, one by kind
+    CURSOR_HOT_X = 0x93aa10, CURSOR_HOT_Y = 0x93aa40,      // and their hot spots
+    CURSOR_OUT_OF_RANGE = 5,                               // the cursor of a pick beyond its range
+    IDC_ARROW = 0x7f00,
+};
+
+typedef void(UI_THIS *win_cursor_sprite_fn)(void *w, void *sprite, int hx, int hy);
+
+// A map window's GraphicWin (its virtual base).
+static void *mw_win(uint8_t *mw) { return mw + ((int32_t *)*(uint32_t **)mw)[1]; }
+// The mouse cursor shown again after a change (0x5fca30).
+static void cursor_refresh(void) { ((void_fn)game_at(0x5fca30))(); }
+
+// The map cursor of kind `type` set on every map window that is on (the Console always) and does not show it already, then
+// the mouse cursor shown again.
+static void set_map_cursors(int type) {
+    uint8_t *sprite = (uint8_t *)game_at(CURSOR_SPRITES) + CURSOR_SPRITE_SIZE * type;
+    for (int i = 0; i < 8; i++) {
+        uint8_t *mw = map_win(i);
+        if (!mw || (i && !*mw_word(mw, MAPWIN_ON))) continue;
+        if (*(uint8_t **)(mw + MAPWIN_CURSOR) == sprite) continue;
+        ((win_cursor_sprite_fn)game_at(0x5ec740))(mw_win(mw), sprite, word_at(CURSOR_HOT_X)[type], word_at(CURSOR_HOT_Y)[type]);
+        *(uint8_t **)(mw + MAPWIN_CURSOR) = sprite;
+    }
+    cursor_refresh();
+}
+
+// The map windows' cursors put back to the arrow: each window that is on (the Console always) and has a map cursor set, or a
+// shape other than the arrow, gets the arrow; one that draws a pick's lines (flags 0xc40000) has them cleared and its map drawn
+// again; and the mouse cursor is shown again after each window.
+static void clear_map_cursors(void) {
+    for (int i = 0; i < 8; i++) {
+        uint8_t *mw = map_win(i);
+        if (!mw || (i && !*mw_word(mw, MAPWIN_ON))) continue;
+        if (*mw_word(mw, MAPWIN_CURSOR) || *mw_word(mw, MAPWIN_CURSOR_SHAPE) != IDC_ARROW) {
+            ((win_int_fn)game_at(0x5ec7c0))(mw_win(mw), IDC_ARROW);
+            *mw_word(mw, MAPWIN_CURSOR_SHAPE) = IDC_ARROW;
+            *mw_word(mw, MAPWIN_CURSOR) = 0;
+        }
+        int32_t *flags = mw_word(map_win(i), MAPWIN_FLAGS);
+        if (*flags & 0xc40000) {
+            *flags &= ~0xc40000;
+            draw_map(map_win(i));
+        }
+        cursor_refresh();
+    }
+}
+
+// cursor_on (0x510400): the map cursor of kind `type` on the map windows (the pick's kind is not kept).
+static void UI_THIS console_cursor_on(struct game_console *c, int type) {
+    (void)c;
+    set_map_cursors(type);
+}
+
+// cursor_on_2 (0x510490): a pick begins: its kind and range (or -1) kept, and its map cursor on the map windows.
+static void UI_THIS console_cursor_on_2(struct game_console *c, int type, int range) {
+    c->cursor_range = range;
+    c->cursor_type = type;
+    set_map_cursors(type);
+}
+
+// cursor_off (0x510520): the pick ended, the map windows' cursors back to the arrow.
+static void UI_THIS console_cursor_off(struct game_console *c) {
+    c->cursor_type = 0;
+    clear_map_cursors();
+}
+
+// selected (0x5107e0): as cursor_off, when a pick is on; answers the pick's kind (0 for none).
+static int UI_THIS console_selected(struct game_console *c) {
+    int type = c->cursor_type;
+    if (!type) return 0;
+    c->cursor_type = 0;
+    clear_map_cursors();
+    return type;
+}
+
+// selecting (0x5105c0): the mouse over the square (x, y) during a pick. With no pick answers 0, with a plain look (kind 1) 1.
+// Otherwise the map cursor shows the pick's own kind, or the out-of-range cursor when the square is further from the selected
+// unit than the pick's range (when it has one), or, for a patrol (kind 8), when valid_patrol refuses the square. Answers 1.
+static int UI_THIS console_selecting(struct game_console *c, int x, int y) {
+    int type = c->cursor_type;
+    if (type == 1) return 1;
+    if (!type) return 0;
+    if (c->cursor_range >= 0) {
+        const struct veh *v = &game_vehs[c->veh];
+        struct console_map m = {*game_map_width, *game_map_height, *word_at(0x68faf0), *(uint8_t *)game_at(0x94988c) & 1};
+        if (console_distance(x - v->x, y - v->y, &m) > c->cursor_range) {
+            set_map_cursors(CURSOR_OUT_OF_RANGE);
+            return 1;
+        }
+    }
+    if (c->cursor_type == 8 && !((int (*)(int, int, int))game_at(0x4cd6a0))(c->veh, x, y)) {
+        set_map_cursors(CURSOR_OUT_OF_RANGE);
+        return 1;
+    }
+    set_map_cursors(c->cursor_type);
+    return 1;
+}
+
+// ---- Selecting the unit ------------------------------------------------------------------------------------------
+
+enum { NET_GAME = 0x93f660 };
+
+static int call_veh_ready(int veh) { return ((int_ret_fn)game_at(0x5c1b70))(veh); }
+static int call_veh_selectable(int veh) { return ((int_ret_fn)game_at(0x5c1a20))(veh); }
+static void ambience_veh(int veh) { ((int_fn)game_at(0x446d10))(veh); }
+static int not_my_turn(void) { return ((int (*)(void))game_at(0x52dc70))(); }
+
+static int console_ready_search(struct game_console *c, int veh);
+static int UI_THIS console_focus(struct game_console *c, int x, int y, int faction);
+
+// ready_search (0x510ce0): the player's unit to give orders to next, or -1. The search is from the unit `veh` if it is the
+// player's (else from the map cursor, `veh` then counting as -1): the nearest ready unit (veh_ready) not waiting (state bit 2), by
+// console_base_rank; of two as near the earlier, unless the later is the selected unit. A network game searches first only among
+// units on an order or automated (state 0x200 or 0x4000, or 0x1000200), and before that takes the unit kept ready (0x23be0,
+// then cleared) if it is still the player's and ready. When a pass finds none, every unit's waiting bit is cleared (but the
+// selected unit's, on the first pass, when the search is from a unit) and the search is made again, three passes in all.
+// 0x23d24 tells whether the find was the network's first pass.
+static int UI_THIS console_ready_search_entry(struct game_console *c, int veh) { return console_ready_search(c, veh); }
+static int console_ready_search(struct game_console *c, int veh) {
+    int best = 9999, found = -1, cx, cy;
+    int player = console()->player;
+    if (veh >= 0 && game_vehs[veh].faction == player) {
+        cx = game_vehs[veh].x;
+        cy = game_vehs[veh].y;
+    } else {
+        veh = -1;
+        cx = cursor_x(console());
+        cy = cursor_y(console());
+    }
+    struct console_map m = {*game_map_width, *game_map_height, *word_at(0x68faf0), *(uint8_t *)game_at(0x94988c) & 1};
+    int pass = *word_at(NET_GAME) ? -1 : 0;
+    for (; pass < 3; pass++) {
+        int total = *word_at(VEH_TOTAL);
+        if (*word_at(NET_GAME) && pass == 0 && c->ready_veh >= 0 && c->ready_veh < total
+            && game_vehs[c->ready_veh].faction == console()->player && call_veh_ready(c->ready_veh)) {
+            found = c->ready_veh;
+            c->ready_veh = -1;
+            break;
+        }
+        for (int i = 0; i < *word_at(VEH_TOTAL); i++) {
+            if (!call_veh_ready(i)) continue;
+            uint32_t st = game_vehs[i].state;
+            if (pass < 0 && !(st & 0x200) && (st & 0x1000200) != 0x1000200 && !(st & 0x4000) && !game_vehs[i].order) continue;
+            if (game_vehs[i].state & 2) continue;
+            int rank = console_base_rank(cx - game_vehs[i].x, cy - game_vehs[i].y, &m);
+            if (rank < best) {
+                best = rank;
+                found = i;
+            } else if (rank == best && i == c->veh) {
+                found = i;
+            }
+        }
+        if (found >= 0) break;
+        if (pass >= 0) {
+            int n = *word_at(VEH_TOTAL);
+            for (int i = 0; i < n; i++)
+                if (pass || i != c->veh || veh < 0) game_vehs[i].state &= ~2u;
+        }
+    }
+    c->word_23d24 = *word_at(NET_GAME) && pass < 0;
+    return found;
+}
+
+// Whether the square (x, y) is far enough inside the Console's view that the map need not move to show a unit there: three
+// squares in from each edge (the columns taken round the map when it wraps). A square of high ground (altitude 4 up) is drawn
+// higher, so it needs its altitude in more rows from the top.
+static int in_view(struct game_console *c, int x, int y) {
+    uint8_t *mw = (uint8_t *)c;
+    int w = *game_map_width;
+    if (y >= 0 && y < *game_map_height && x >= 0 && x < w) {
+        uint8_t climate = (*game_map)[(*word_at(0x68faf0) * y + (x >> 1))].climate;
+        if ((climate & 0xe0) > 0x60 && y - (climate >> 5) + 3 < *mw_word(mw, 0x1dda8) + 3) return 0;
+    }
+    int top = *mw_word(mw, 0x1dda8);
+    if (y < top + 3) return 0;
+    if (y >= *mw_word(mw, 0x1ddd8) + *mw_word(mw, 0x1ddd0) + top - 3) return 0;
+    int left = *mw_word(mw, 0x1dda4);
+    if (!(*(uint8_t *)game_at(0x94988c) & 1)) {
+        if (x < left + 3) x += w;
+        if (x >= *mw_word(mw, 0x1ddd4) + *mw_word(mw, 0x1ddcc) + left - 3) x -= w;
+    }
+    if (x < left + 3) return 0;
+    return x < *mw_word(mw, 0x1ddd4) + *mw_word(mw, 0x1ddcc) + left - 3;
+}
+
+// ready (0x510f50): the next unit made the selected one (ready_search from the selected unit, or from the cursor when 0x23d18 says
+// so). In unit mode, a unit not on an order (or on one from 0x18 up, the moves to a place) gets the cursor, the panels and the
+// caption, and the map moves to it (focus; or, if focus did not move it and the unit is near the edge of the view, the view is
+// centred on it), unless the preference 0x80000 keeps the view for a unit on an order; then the menu bar is updated, the input
+// flushed and the unit's count of tries cleared. Then a unit of the player's in a base with an autoforward route for its kind of
+// unit (and not on an order) is sent there (order 0x18), and one just built (flag 0x1000) plays its sound (by its kind and arms).
+// Its ambient sound is played and the input flushed.
+static void UI_THIS console_ready(struct game_console *c) {
+    c->view_a = 0;
+    draw_cursor_all();
+    int v = console_ready_search(c, c->word_23d18 ? -1 : c->veh);
+    c->veh = v;
+    c->word_23d18 = 0;
+    if (v < 0 || !console()->veh_mode) return;
+    struct veh *u = &game_vehs[v];
+    if (!u->order || (int8_t)u->order >= 0x18) {
+        int x = u->x, y = u->y;
+        c->view_a = 0;
+        survey_off(c);
+        draw_cursor();
+        console_cursor_next(c, x, y);
+        info_change(0);
+        status_redraw();
+        main_caption();
+        u = &game_vehs[c->veh];
+        int keep = (*word_at(GAME_MORE_PREFS) & 0x80000)
+            && (u->order || (u->state & 0x200) || (u->state & 0x1000200) == 0x1000200);
+        if (!keep && !console_focus(c, u->x, u->y, u->faction)) {
+            u = &game_vehs[c->veh];
+            if (!in_view(c, u->x, u->y)) ((mw_center_fn)game_at(0x46b1f0))((uint8_t *)c, u->x, u->y, 1);
+        }
+        call_menu_update(c, c->veh);
+        game_flush_input();
+        game_vehs[c->veh].iter_count = 0;
+    }
+    u = &game_vehs[c->veh];
+    int base = game_base_at(u->x, u->y);
+    u = &game_vehs[c->veh];
+    if (!u->order && !(u->state & 0x200) && (u->state & 0x1000200) != 0x1000200 && !(u->state & 0x4000) && base >= 0) {
+        int triad = game_chassis[game_protos[u->proto].chassis].triad;
+        int16_t dest = *(int16_t *)((uint8_t *)&game_bases[base] + 0x110 + 2 * triad);
+        if (dest >= 0 && dest != base) {
+            u->order = 0x18;
+            game_vehs[c->veh].waypoint_x[0] = (int16_t)game_bases[dest].x;
+            game_vehs[c->veh].waypoint_y0 = (int16_t)game_bases[dest].y;
+        }
+    }
+    u = &game_vehs[c->veh];
+    if (u->faction == console()->player && (u->flags & 0x1000) && !u->order && !(u->state & 0x200)) {
+        u->flags &= ~0x1000;
+        u = &game_vehs[c->veh];
+        const struct unit_proto *p = &game_protos[u->proto];
+        int chassis = p->chassis, armed = game_weapons[p->weapon].offense != 0, sound;
+        switch (game_chassis[chassis].triad) {
+        case 0: sound = !chassis && armed ? 0x40 : armed ? 0x41 : 0x42; break;
+        case 1: sound = armed ? 0x45 : 0x46; break;
+        case 2: sound = !game_chassis[chassis].range ? 0x43 : game_chassis[chassis].range == 1 ? 0x44 : 0x47; break;
+        default: sound = -1; break;
+        }
+        if (sound >= 0) game_fx_play_loc(game_at(0x749cf8), sound, u->x, u->y);
+    }
+    ambience_veh(c->veh);
+    game_flush_input();
+}
+
+// set_move (0x511520): unit mode for the selected unit. A network game does nothing while another player moves (0x93a938,
+// 0x93e944, and either not_my_turn in a simultaneous game or the faction's bit of 0x93e8ec, or 0x93e8e0). Out of unit mode, or
+// with `force`, unit mode begins (the cursors drawn again around it, the turn's state word cleared). A unit that cannot be
+// selected gives way to the next (ready); else its ambient sound plays. The unit then, if it can be selected, is seen around
+// (spot_all, at the start of its move in a single player game) and gets the cursor; at the start of unit mode also the panels, the
+// caption, the map's focus and the menu bar. With no unit, unit mode ends (sound 30, as set_view) and the status window and the
+// map go to the cursor.
+static void UI_THIS console_set_move(struct game_console *c, int force) {
+    int began = 0;
+    if (*word_at(NET_GAME)) {
+        if (*word_at(FOCUS_ANYWAY) || *word_at(0x93e944)) return;
+        if (*word_at(0x9a681c) & 0x10) {
+            if (not_my_turn()) return;
+        } else if ((*word_at(0x93e8ec) & (1 << c->player)) || *word_at(0x93e8e0)) {
+            return;
+        }
+    }
+    if (!console()->veh_mode || force) {
+        c->veh_mode = 0;
+        c->view_a = 0;
+        c->view_b = 1;
+        began = 1;
+        survey_off(c);
+        draw_cursor_all();
+        c->veh_mode = 1;
+        c->turn_state = 0;
+    }
+    if (!call_veh_selectable(c->veh)) {
+        console_ready(c);
+        began = 0;
+    } else {
+        ambience_veh(c->veh);
+    }
+    if (c->veh >= 0 && call_veh_selectable(c->veh)) {
+        if (!game_vehs[c->veh].moves_spent && !*word_at(NET_GAME)) ((void (*)(int, int))game_at(0x5b6260))(c->veh, 0);
+        int x = game_vehs[c->veh].x, y = game_vehs[c->veh].y;
+        c->view_a = 0;
+        survey_off(c);
+        draw_cursor();
+        console_cursor_next(c, x, y);
+        if (began) {
+            info_change(0);
+            status_redraw();
+            main_caption();
+            console_focus(c, cursor_x(console()), cursor_y(console()), game_vehs[c->veh].faction);
+            call_menu_update(c, c->veh);
+        }
+        c->moved = 1;
+        return;
+    }
+    c->turn_state = 0;
+    if (console()->veh_mode) {
+        game_ambience(0x1e);
+        c->veh_mode = 0;
+        c->view_a = 1;
+        c->view_b = 1;
+        survey_off(c);
+        draw_cursor_all();
+        info_change(0);
+        status_redraw();
+        main_caption();
+        call_menu_update(c, c->veh);
+    }
+    status_set_loc(cursor_x(console()), cursor_y(console()));
+    console_focus(c, cursor_x(console()), cursor_y(console()), c->player);
+}
+
+// move_cursor (0x5148b0): the map cursor one square in direction `dir` (the game's tables of steps), if that is on the map
+// (round it when it wraps): the cursor drawn there, the status window drawn again, both view words set, the cursor drawn again,
+// and the main map's focus there.
+static void UI_THIS console_move_cursor(struct game_console *c, int dir) {
+    struct console_map m = {*game_map_width, *game_map_height, *word_at(0x68faf0), *(uint8_t *)game_at(0x94988c) & 1};
+    int x, y;
+    if (!console_step(cursor_x(console()), cursor_y(console()), word_at(0x66ef50)[dir], word_at(0x66ef74)[dir], &m, &x, &y)) return;
+    c->view_a = 0;
+    survey_off(c);
+    draw_cursor();
+    console_cursor_next(c, x, y);
+    status_redraw();
+    c->view_a = 1;
+    c->view_b = 1;
+    draw_cursor();
+    map_focus(console_map(), x, y);
 }
 
 // ---- Small unit orders ------------------------------------------------------------------------------------------
@@ -752,6 +1103,167 @@ static void UI_THIS console_wait(struct game_console *c, int veh) {
     c->turn_state = 0;
 }
 
+// The unit's square: a base of some faction is there (a base's square has the base bit and an owner 0 to 7).
+static int veh_in_base(const struct map_tile *sq) {
+    int owner = sq->owner_site & 0xf;
+    return (sq->bits & MAP_BASE) && owner < 8 && owner >= 0;
+}
+static struct map_tile *veh_square(int veh) {
+    return &(*game_map)[*word_at(0x68faf0) * game_vehs[veh].y + (game_vehs[veh].x >> 1)];
+}
+static int veh_triad(int veh) { return game_chassis[game_protos[game_vehs[veh].proto].chassis].triad; }
+// The network daemon's lock on a unit (0 when it is taken), and its release.
+static int lock_veh(int *veh) { return game_net_lock_veh(game_at(NET_DAEMON), veh, 0, -1, -1, 0); }
+static void unlock_veh(void) { game_net_unlock_veh(game_at(NET_DAEMON)); }
+
+// hold (0x4d24c0, h with `turns` 0, H with 10; its `this` is not used): the unit put on hold (order 2) for `turns` turns, once the
+// network daemon lets go of it. A land unit at sea may hold only in a base; an air unit with a range only in a base or at an
+// airbase (0x40000). The unit is then synchronised, the base screen told, its square drawn again, and a supply unit (plan 12) in a
+// base of its own faction is sent on (the network's order with no direction).
+static void UI_THIS console_hold(struct game_console *c, int veh, int turns) {
+    (void)c;
+    if (lock_veh(&veh)) return;
+    struct map_tile *sq = veh_square(veh);
+    int x = game_vehs[veh].x, y = game_vehs[veh].y;
+    int triad = veh_triad(veh);
+    if ((sq->climate & 0xe0) < 0x60 && triad == 0 && !veh_in_base(sq)) {
+        unlock_veh();
+        return;
+    }
+    const struct rules_chassis *ch = &game_chassis[game_protos[game_vehs[veh].proto].chassis];
+    if (ch->triad == 2 && ch->range && !veh_in_base(sq) && !(sq->bits & 0x40000)) {
+        unlock_veh();
+        return;
+    }
+    game_vehs[veh].order_turns = (int16_t)(turns);
+    game_vehs[veh].order = 2;
+    game_synch_veh(veh);
+    game_net_await_synch(game_at(NET_DAEMON));
+    unlock_veh();
+    game_base_win_check_veh(game_at(BASEWIN), veh);
+    game_draw_tile(x, y, 1);
+    if (game_protos[game_vehs[veh].proto].plan != 12) return;
+    sq = &(*game_map)[*word_at(0x68faf0) * y + (x >> 1)];
+    int owner = (sq->bits & MAP_BASE) && (sq->owner_site & 0xf) < 8 ? sq->owner_site & 0xf : -1;
+    if (owner == game_vehs[veh].faction) game_net_order_veh(game_at(NET_DAEMON), veh, -1, 0);
+}
+
+// sentry (0x4d2220, l): the unit on sentry (veh_sleep) for `turns` turns (0 for no end). An air unit out of a base and off an
+// airbase is asked about first (stack_check: unless something carries it, popp; a no leaves it as it is). A land unit out of a
+// base and off an airbase whose stack has an air unit of plan 7 is asked about too, in the words for the player's kind of faction
+// (its rule flag 0x80). Then the unit is synchronised, the turn's state word cleared and its square drawn again.
+static void UI_THIS console_sentry(struct game_console *c, int veh, int turns) {
+    if (veh_triad(veh) == 2) {
+        struct map_tile *sq = veh_square(veh);
+        if (!veh_in_base(sq) && !(sq->bits & 0x40000) && !game_stack_check(veh, 6, 0x80, -1, -1)) return;
+    }
+    if (veh_triad(veh) == 0) {
+        struct map_tile *sq = veh_square(veh);
+        if (!veh_in_base(sq) && !(sq->bits & 0x40000) && veh >= 0) {
+            int top = veh;
+            while (game_vehs[top].prev_in_stack >= 0) top = game_vehs[top].prev_in_stack;
+            for (int v = top; v >= 0; v = game_vehs[v].next_in_stack) {
+                const struct unit_proto *p = &game_protos[game_vehs[v].proto];
+                if (game_chassis[p->chassis].triad != 2 || p->plan != 7) continue;
+                int alien = ((uint8_t *)&game_faction_defs[c->player])[0x508] & 0x80;
+                if (!game_popp(*game_script_file, (char *)game_at(alien ? 0x6887c4 : 0x6887d8), 0,
+                               (char *)game_at(alien ? 0x6887b4 : 0x6887cc), 0))
+                    return;
+                break;
+            }
+        }
+    }
+    if (lock_veh(&veh)) return;
+    game_veh_sleep(veh);
+    if (turns) game_vehs[veh].order_turns = (int16_t)turns;
+    game_synch_veh(veh);
+    game_net_await_synch(game_at(NET_DAEMON));
+    unlock_veh();
+    c->turn_state = 0;
+    game_draw_tile(game_vehs[veh].x, game_vehs[veh].y, 1);
+}
+
+// set_patrol (0x4d7ee0, P): the unit's patrol points cleared and, unless a patrol pick is on already (then it ends:
+// cursor_off), every map window that is on (the Console always) shows the patrol orders (flag 0x400000, drawn with them) and the
+// pick of the patrol's square begins (cursor_on_2 on the Console by its address: kind 8, no range).
+static void UI_THIS console_set_patrol(struct game_console *c, int veh) {
+    game_vehs[veh].waypoint_count = 0;
+    if (c->cursor_type == 8) {
+        console_cursor_off(c);
+        return;
+    }
+    for (int i = 0; i < 8; i++) {
+        uint8_t *mw = map_win(i);
+        if (!mw || (i && !*mw_word(mw, MAPWIN_ON))) continue;
+        *mw_word(mw, MAPWIN_FLAGS) |= 0x400000;
+        ((mw_int_fn)game_at(0x467970))(map_win(i), 1);
+    }
+    console_cursor_on_2(console(), 8, -1);
+}
+
+// explore (0x4d8f40, /): the unit's order cleared and its state set to explore (0x4000), synchronised through the network
+// daemon.
+static void UI_THIS console_explore(struct game_console *c, int veh) {
+    (void)c;
+    if (lock_veh(&veh)) return;
+    game_vehs[veh].order = 0;
+    game_vehs[veh].state |= 0x4000;
+    game_synch_veh(veh);
+    game_net_await_synch(game_at(NET_DAEMON));
+    unlock_veh();
+}
+
+// go_home (0x4d7de0, Shift+G): in a base of its own faction the unit takes the base as its home (the base screen told about its
+// old home, if it had one, and the new, and the panels updated: update_data); in another faction's base nothing; out of a base
+// it is sent home (action_home). Each change is synchronised through the network daemon.
+static void UI_THIS console_go_home(struct game_console *c, int veh) {
+    if (lock_veh(&veh)) return;
+    int base = game_base_at(game_vehs[veh].x, game_vehs[veh].y);
+    if (base < 0) {
+        ((void (*)(int, int))game_at(0x4cbaa0))(veh, 0);
+        game_synch_veh(veh);
+        game_net_await_synch(game_at(NET_DAEMON));
+        unlock_veh();
+        return;
+    }
+    if (game_bases[base].faction != game_vehs[veh].faction) {
+        unlock_veh();
+        return;
+    }
+    int old = game_vehs[veh].home_base;
+    game_vehs[veh].home_base = (int16_t)(base);
+    game_synch_veh(veh);
+    game_net_await_synch(game_at(NET_DAEMON));
+    unlock_veh();
+    if (old >= 0) game_base_win_check_base(game_at(BASEWIN), old);
+    game_base_win_check_base(game_at(BASEWIN), base);
+    console_update_data(c, 0);
+}
+
+// road_to (0x4d7be0, R with 0x1b, Shift+R with 0x1c a magtube): a pick of where to build a road to, for a former (plan 9) on
+// land; any other unit gets the network message that says why not (not a former, not a land unit, at sea). A magtube needs its
+// tech (0x691940) first, and then nothing happens without it. The pick is kind 3 for a magtube, 2 for a road, with no range
+// (cursor_on_2 on the Console by its address).
+static void netmsg(uint32_t label) { game_netmsg_pop(game_at(0x805338), (char *)game_at(label), 5000, 0, NULL); }
+static void UI_THIS console_road_to(struct game_console *c, int veh, int order) {
+    (void)c;
+    const struct unit_proto *p = &game_protos[game_vehs[veh].proto];
+    if (p->plan != 9) {
+        netmsg(0x688e18);
+        return;
+    }
+    if (game_chassis[p->chassis].triad) {
+        netmsg(0x688e2c);
+        return;
+    }
+    if ((veh_square(veh)->climate & 0xe0) < 0x60) {
+        netmsg(0x688e38);
+        return;
+    }
+    if (order == 0x1c && !has_tech(*word_at(0x691940), game_vehs[veh].faction)) return;
+    console_cursor_on_2(console(), order == 0x1c ? 3 : 2, -1);
+}
+
 // ---- Hooks ----------------------------------------------------------------------------------------------------
 
 static const struct hook console_hooks[] = {
@@ -760,6 +1272,21 @@ static const struct hook console_hooks[] = {
     UI_HOOK_CALL(0x51d890, console_init, 0x53, 0x56, 0x8b, 0xf1, 0xe8, 0x37, 0xff, 0xff, 0xff),    // push ebx; push esi; mov esi, ecx; call close
     UI_HOOK(0x51d720, console_menu_daemon, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),                   // push ebp; mov ebp, esp; mov eax, [ebp+8]
     UI_HOOK(0x5150d0, console_proc_zoom_key, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),  // push ebp; mov ebp, esp; sub esp, 16
+    UI_HOOK(0x510490, console_cursor_on_2, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c, 0x53),           // ...; mov eax, [ebp+12]; push ebx
+    UI_HOOK(0x5105c0, console_selecting, 0x55, 0x8b, 0xec, 0x53, 0x56, 0x8b, 0xf1),             // ...; push ebx; push esi; mov esi, ecx
+    UI_HOOK(0x5107e0, console_selected, 0x55, 0x8b, 0xec, 0x51, 0x8b, 0x81, 0x10, 0x3d, 0x02, 0x00),  // ...; push ecx; mov eax, [ecx+0x23d10]
+    UI_HOOK(0x510ce0, console_ready_search_entry, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x1c),          // ...; sub esp, 28
+    UI_HOOK(0x510f50, console_ready, 0x55, 0x8b, 0xec, 0x51, 0x56, 0x57),                       // ...; push ecx; push esi; push edi
+    UI_HOOK(0x511520, console_set_move, 0x55, 0x8b, 0xec, 0x51, 0xa1, 0x60, 0xf6, 0x93, 0x00),  // ...; push ecx; mov eax, [0x93f660]
+    UI_HOOK(0x4d24c0, console_hold, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08),                        // ...; sub esp, 8
+    UI_HOOK(0x4d2220, console_sentry, 0x55, 0x8b, 0xec, 0x51, 0x8b, 0x55, 0x08),                // ...; push ecx; mov edx, [ebp+8]
+    UI_HOOK(0x4d7ee0, console_set_patrol, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),                  // ...; mov eax, [ebp+8]
+    UI_HOOK(0x4d7de0, console_go_home, 0x55, 0x8b, 0xec, 0x53, 0x56, 0x6a, 0x00),               // ...; push ebx; push esi; push 0
+    UI_HOOK(0x5109b0, console_cursor_next, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c, 0x53),  // ...; mov eax, [ebp+12]; push ebx
+    UI_HOOK(0x5108a0, console_focus, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08),  // ...; sub esp, 8
+    UI_HOOK(0x514880, console_update_data, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0xb9, 0xa0, 0xd2, 0x7a, 0x00),  // ...; mov eax, [ebp+8]; mov ecx, InfoWin
+    UI_HOOK(0x4d04a0, console_wait, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x56),  // ...; mov eax, [ebp+8]; push esi
+    UI_HOOK(0x4d7be0, console_road_to, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x56),              // ...; mov eax, [ebp+8]; push esi
     // NOT HOOKED (written; no plant showed in a scene, see the header):
     // UI_HOOK(0x515400, console_center, 0xa1, 0xb8, 0x92, 0x93, 0x00, 0x6a, 0x01),    // mov eax, [0x9392b8]; push 1
     // UI_HOOK(0x515450, console_survey, 0x8b, 0x81, 0x00, 0x3c, 0x02, 0x00, 0x56),    // mov eax, [ecx+0x23c00]; push esi
@@ -769,16 +1296,16 @@ static const struct hook console_hooks[] = {
     // UI_HOOK(0x5156f0, console_toggle_base_grid, 0xa1, 0x90, 0x64, 0x9a, 0x00, 0x68, 0x0b, 0x02),  // mov eax, [0x9a6490]; push 0x20b
     // UI_HOOK(0x515740, console_toggle_dest, 0xa1, 0x3c, 0x3c, 0x7d, 0x00, 0x6a, 0x01),  // mov eax, [0x7d3c3c]; push 1
     // UI_HOOK(0x515ef0, console_toggle_patrol, 0xa1, 0x3c, 0x3c, 0x7d, 0x00, 0x56, 0x57),  // mov eax, [0x7d3c3c]; push esi; push edi
-    // UI_HOOK(0x5109b0, console_cursor_next, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c, 0x53),   // ...; mov eax, [ebp+12]; push ebx
-    // UI_HOOK(0x5108a0, console_focus, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08),               // ...; sub esp, 8
     // UI_HOOK(0x510a60, console_prev_cursor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),          // push esi; mov esi, ecx; push edi; xor edi, edi
     // UI_HOOK(0x510b70, console_next_cursor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),
+    // UI_HOOK(0x510400, console_cursor_on, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x8b, 0x5d, 0x08),         // ...; push ecx; push ebx; mov ebx, [ebp+8]
+    // UI_HOOK(0x510520, console_cursor_off, 0x56, 0x57, 0xc7, 0x81, 0x10, 0x3d, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00),  // push esi; push edi; mov [ecx+0x23d10], 0
+    // UI_HOOK(0x5148b0, console_move_cursor, 0x55, 0x8b, 0xec, 0x8b, 0x15, 0xb8, 0x92, 0x93, 0x00),  // ...; mov edx, [0x9392b8]
+    // UI_HOOK(0x4d8f40, console_explore, 0x55, 0x8b, 0xec, 0x6a, 0x00, 0x6a, 0xff),               // ...; push 0; push -1
     // UI_HOOK(0x510c90, console_cursor_to, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1, 0x33, 0xc0),  // ...; push esi; mov esi, ecx; xor eax, eax
     // UI_HOOK(0x511480, console_set_view, 0x55, 0x8b, 0xec, 0xa1, 0x88, 0x92, 0x93, 0x00),  // ...; mov eax, [0x939288]
-    // UI_HOOK(0x5147e0, console_set_cursor, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c, 0x56),   // ...; mov eax, [ebp+12]; push esi
-    // UI_HOOK(0x514880, console_update_data, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0xb9),  // ...; mov eax, [ebp+8]; mov ecx, InfoWin
-    // UI_HOOK(0x4d0450, console_skip, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0x7d, 0x08),    // ...; push esi; push edi; mov edi, [ebp+8]
-    // UI_HOOK(0x4d04a0, console_wait, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x56),          // ...; mov eax, [ebp+8]; push esi
+    // UI_HOOK(0x5147e0, console_set_cursor, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c, 0x56),  // ...; mov eax, [ebp+12]; push esi
+    // UI_HOOK(0x4d0450, console_skip, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0x7d, 0x08),  // ...; push esi; push edi; mov edi, [ebp+8]
 };
 
 // Written but not hooked (kept compiled; see the header).
@@ -789,8 +1316,9 @@ void *console_unhooked[] = {(void *)console_menu_update, (void *)console_reset_r
                             (void *)console_menu_simple, (void *)console_base_me, (void *)console_on_sys_close,
                             (void *)console_center, (void *)console_survey, (void *)console_base_names, (void *)console_toggle_flatten,
                             (void *)console_toggle_grid, (void *)console_toggle_base_grid, (void *)console_toggle_dest,
-                            (void *)console_toggle_patrol, (void *)console_cursor_next, (void *)console_focus, (void *)console_prev_cursor,
-                            (void *)console_next_cursor, (void *)console_cursor_to, (void *)console_set_view, (void *)console_set_cursor,
-                            (void *)console_update_data, (void *)console_skip, (void *)console_wait};
+                            (void *)console_toggle_patrol, (void *)console_prev_cursor, (void *)console_next_cursor,
+                            (void *)console_cursor_to, (void *)console_set_view, (void *)console_set_cursor, (void *)console_skip,
+                            (void *)console_cursor_on, (void *)console_cursor_off, (void *)console_move_cursor,
+                            (void *)console_explore};
 
 struct hook_module console_module = {"console", console_hooks, UI_HOOK_COUNT(console_hooks), NULL, NULL, -1};
