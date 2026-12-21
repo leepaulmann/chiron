@@ -434,7 +434,7 @@ void user32_present_if_due(void) {
 // "<seconds> <action>" steps separated by ';', where an action is
 // "click X Y" (left click in screen coordinates), "dblclick X Y",
 // "move X Y", "key NAME" (an SDL key name such as Return or Escape,
-// optionally "Ctrl+NAME"), "type TEXT" (typed characters, up to the next
+// optionally "Ctrl+NAME" or "Ctrl+Shift+NAME"), "type TEXT" (typed characters, up to the next
 // ';'), "snap FILE" (save the frame on screen as a BMP, and the game's state
 // beside it as FILE.state), "state NAME ADDR SIZE" (add a region to the
 // state), "open NAME" (call a screen's entry point, see scene.c), "rclick X Y" (a right
@@ -444,7 +444,7 @@ void user32_present_if_due(void) {
 //   CHIRON_SCRIPT="25 click 835 362; 40 every 0.5 key Return; 600 close"
 // Keys stay down for 150 ms, like a real press, so code that polls
 // GetAsyncKeyState sees them held.
-static SDL_Keycode held_key, held_mod;
+static SDL_Keycode held_key, held_mod, held_mod2;
 static Uint32 release_at;
 
 static void push_key(SDL_Keycode k, int down) {
@@ -457,7 +457,8 @@ static void push_key(SDL_Keycode k, int down) {
 static void release_keys(void) {
     if (held_key) push_key(held_key, 0);
     if (held_mod) push_key(held_mod, 0);
-    held_key = held_mod = 0;
+    if (held_mod2) push_key(held_mod2, 0);
+    held_key = held_mod = held_mod2 = 0;
 }
 
 static void push_click_button(int x, int y, int clicks, int button) {
@@ -509,10 +510,12 @@ static void run_action(const char *step) {
         handle_sdl_event(&e);
     } else if (sscanf(step, " key %63[^;]", name) == 1) {
         int ctrl = !strncasecmp(name, "Ctrl+", 5);
-        SDL_Keycode k = SDL_GetKeyFromName(name + (ctrl ? 5 : 0));
+        int shift = !strncasecmp(name + (ctrl ? 5 : 0), "Shift+", 6);
+        SDL_Keycode k = SDL_GetKeyFromName(name + (ctrl ? 5 : 0) + (shift ? 6 : 0));
         if (k != SDLK_UNKNOWN) {
             release_keys();
             if (ctrl) push_key(held_mod = SDLK_LCTRL, 1);
+            if (shift) push_key(held_mod2 = SDLK_LSHIFT, 1);
             push_key(k, 1);
             held_key = k;
             release_at = SDL_GetTicks() + 150;

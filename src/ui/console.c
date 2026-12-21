@@ -34,6 +34,9 @@
 //   console_cursor.scene pick every one of these lines and the original's frames show each take effect, but no plant in these
 //   functions changed anything: the menu's commands do the same work inline in menu_proc (the toggles have no caller at all;
 //   veh_key's Shift+P also inlines the patrol toggle). They need a path that reaches them (keys through on_key_click) first.
+// - unload (0x4d04e0; the scout has no cargo and no carrier ability, so the early return runs and nothing a snap
+//   could see happens — a transport made by a scene's host step would carry units, but the order's own path needs the
+//   carrier selected and its cargo woken, more machine than the order is worth),
 // - cursor_on (0x510400; no caller in the game's code), cursor_off (0x510520; a second p does not reach it, the pick stays),
 //   move_cursor (0x5148b0; reached only through a table, not by the arrow keys outside unit mode), set_view (0x511480),
 //   set_cursor (0x5147e0), cursor_to (0x510c90), skip (0x4d0450; space cannot be sent as a character from a scene), explore
@@ -50,12 +53,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../engine/base.h"
 #include "../engine/bufobj.h"
 #include "../engine/game.h"
 #include "../engine/menu.h"
+#include "../engine/move.h"
+#include "../engine/score.h"
 #include "../engine/sprite.h"
 #include "../engine/strlist.h"
 #include "../engine/tech.h"
+#include "../engine/veh.h"
 #include "../engine/win.h"
 #include "ui.h"
 
@@ -1264,6 +1271,411 @@ static void UI_THIS console_road_to(struct game_console *c, int veh, int order) 
     console_cursor_on_2(console(), order == 0x1c ? 3 : 2, -1);
 }
 
+// designate (0x4d7cf0, Ctrl+D; its `this` is not used): the unit's "designated" bit (state 0x80) switched for an armed
+// unit (a weapon with offense, as every order that hands the unit over gates on), and a message that says which way it
+// went, with the unit's name. Nothing else: the bit is what messages and the score read.
+static void UI_THIS console_designate(struct game_console *c, int veh) {
+    (void)c;
+    if (!game_weapons[game_protos[game_vehs[veh].proto].weapon].offense) return;
+    if (lock_veh(&veh)) return;
+    game_vehs[veh].state ^= 0x80u;
+    game_synch_veh(veh);
+    unlock_veh();
+    game_parse_says(0, (char *)&game_protos[game_vehs[veh].proto], -1, -1);
+    netmsg(game_vehs[veh].state & 0x80 ? 0x688e44 : 0x688e50);
+}
+
+// automate (0x4d8a70; A with type 0, the terraform keys with the kind of automation, menu items for the rest; its
+// `this` is not used): the unit put on automation of `type`, kept in its order_auto_type byte. A former (plan 9) is
+// checked first: kinds 1 and 2 (roads) only for a land former on land, 2 (a magtube network) only with the tech
+// (0x691940), 4 and 5 only where no faction's base stands. Kind 0xa instead begins a pick on the map (cursor kind
+// 0xb) for an air unit with a weapon — where to automate. Otherwise the unit's destination waypoints are cleared
+// (kind 0xb sends it home first, by action_home, when its chassis has a range, keeping the move order's waypoint),
+// its order and waypoint count cleared, and its state put on an order (bit 0x200, the two goal bits cleared).
+static void UI_THIS console_automate(struct game_console *c, int veh, int type) {
+    (void)c;
+    const struct unit_proto *p = &game_protos[game_vehs[veh].proto];
+    if (p->plan == 9) {
+        if (type == 1 || type == 2) {
+            if (veh_triad(veh)) return;
+            if ((veh_square(veh)->climate & 0xe0) < 0x60) return;
+        }
+        if (type == 2) {
+            if (!has_tech(*word_at(0x691940), game_vehs[veh].faction)) return;
+        } else if (type == 4 || type == 5) {
+            struct map_tile *sq = veh_square(veh);
+            if ((sq->bits & MAP_BASE) && (sq->owner_site & 0xf) < 8) return;
+        }
+    }
+    if (type == 0xa) {
+        if (game_chassis[p->chassis].triad != 2 || !game_weapons[p->weapon].offense) return;
+        game_vehs[veh].order = 0;
+        console_cursor_on_2(console(), 0xa, -1);
+        return;
+    }
+    if (lock_veh(&veh)) return;
+    if (type == 0xb) {
+        struct veh *v = &game_vehs[veh];
+        v->waypoint_x[1] = v->x;
+        v->waypoint_y[1] = v->y;
+        if (game_chassis[game_protos[v->proto].chassis].range) {
+            ((void (*)(int, int))game_at(0x4cbaa0))(veh, 0);  // action_home
+            v = &game_vehs[veh];
+            if (v->order == 0x18) {
+                v->waypoint_x[1] = v->waypoint_x[0];
+                v->waypoint_y[1] = v->waypoint_y0;
+            }
+        }
+        game_vehs[veh].order = 0;
+    }
+    struct veh *v = &game_vehs[veh];
+    v->order_auto_type = (uint8_t)type;
+    v->order = 0;
+    v->state = (v->state & ~0x03000000u) | 0x200;
+    v->waypoint_count = 0;
+    game_synch_veh(veh);
+    game_net_await_synch(game_at(NET_DAEMON));
+    unlock_veh();
+}
+
+// convoy (0x4d8fa0, o for a supply unit): in a base the base's supply window opened (game_supply_options, with the
+// attack-mode word 0x93e904 set to 3 for it). Out of a base the unit needs a home base and a square a convoy may cross
+// (can_convoy: no former in the stack, no base working the square); the message then names the three resources the
+// route would carry (counted by resource_yield from the home base, singular or plural) and its base, and the player
+// picks what to convoy (X_pop's list, 0x40): the answer goes in the unit's order_auto_type and its order becomes a
+// convoy (3).
+static void UI_THIS console_convoy(struct game_console *c, int veh) {
+    if (lock_veh(&veh)) return;
+    struct veh *v = &game_vehs[veh];
+    int base = game_base_at(v->x, v->y);
+
+    if (base >= 0) {
+        *game_veh_attack_flags = 3;
+        game_supply_options(veh, base);
+        unlock_veh();
+        return;
+    }
+    if (v->home_base < 0) {
+        unlock_veh();
+        return;
+    }
+    if (!can_convoy(v->x, v->y)) {
+        netmsg(0x688ed4);
+        unlock_veh();
+        return;
+    }
+    for (int i = 0; i < 3; i++) {
+        int count = resource_yield(i, c->player, v->home_base, v->x, v->y);
+        game_parse_num(0, count);
+        game_parse_say(0, (int)(intptr_t) *(char **)(0x946158 + 8 * (size_t)i + (count == 1 ? 0 : 4)), -1, -1);
+    }
+    game_parse_says(3, game_bases[v->home_base].name, -1, -1);
+    int answer = ((int (*)(char *, int, int))game_at(0x5bf3f0))((char *)game_at(0x688ee0), 0x40, 0);
+    if (answer >= 0) {
+        v = &game_vehs[veh];
+        v->order = 3;
+        v->order_auto_type = (uint8_t)answer;
+        game_synch_veh(veh);
+        game_net_await_synch(game_at(NET_DAEMON));
+    }
+    unlock_veh();
+}
+
+// arty (0x4d9170, f; its `this` is not used): an artillery duel begins, for a unit that can artillery (can_arty with
+// sea allowed) that is ready on the player's own turn. At sea the unit must be air or in a base. The pick of the
+// target square begins (cursor kind 0xa, the artillery range from the rules), and the map window is given the mouse's
+// place at once, as a mouse move over it would. At sea only a sea unit (or one in a base) may duel.
+static void UI_THIS console_arty(struct game_console *c, int veh) {
+    (void)c;
+    if (!can_arty(game_vehs[veh].proto, 1)) return;
+    if (not_my_turn()) {
+        netmsg(0x688ef0);
+        return;
+    }
+    if (!veh_ready(veh)) {
+        netmsg(0x688ef8);
+        return;
+    }
+    struct map_tile *sq = veh_square(veh);
+    if ((sq->climate & 0xe0) < 0x60 && veh_triad(veh) != 1 && !veh_in_base(sq)) {
+        netmsg(0x688f04);
+        return;
+    }
+    console_cursor_on_2(console(), 0xa, *word_at(0x949744));
+    int32_t x, y;
+    win_get_mouse_pos(&console()->win, &x, &y);
+    UI_VCALL(void(UI_THIS *)(void *, int, int), &console()->win, 0x44, x, y);
+}
+
+// The parts of disband and its kin shared with the popups: the string built in the game's buffer (0x645470 is the
+// CRT's strcat), and the alien rule flag of a faction (its faction_def byte 0x508).
+static void cat_text(char *dst, uint32_t src) { ((char *(*)(char *, const char *))game_at(0x645470))(dst, (const char *)game_at(src)); }
+static int alien_faction(int faction) { return ((uint8_t *)&game_faction_defs[faction])[0x508] & 0x80; }
+
+// disband (0x4d2ac0, C in unit mode, the right-click menu, the Orders menu): a unit that may not be disbanded
+// (flags 0x20; the editor's view-all lets it go anyway) tells the player so. Another faction's unit is only
+// disbanded in a network game or the editor. The question names the unit (and the open country when out of a base)
+// and its kind by the player's rules (alien or human words for air, sea and land); agreeing (the answer 1) adds the
+// unit's cost as minerals to a base it stands in — half its cost times the cost factor, unless its weapon is psi or
+// it is the fifteenth design, and only for a design of its own or any basic one... the original adds them for every
+// prototype from 0x40 up and for the basic ones whose weapon's offense is not negative — and then the unit is gone
+// (game_kill). The answer 2 takes the unit apart without the minerals (action_destruct); 0 leaves it.
+static void UI_THIS console_disband(struct game_console *c, int veh) {
+    if ((game_vehs[veh].flags & VEH_FLAG_UNK_20) && !(*word_at(0x9a64c0) & 0x40)) {
+        netmsg(0x688898);
+        return;
+    }
+    if (game_net_lock_veh(game_at(NET_DAEMON), &veh, 4, -1, -1, 0)) return;
+    struct veh *v = &game_vehs[veh];
+    if (v->faction != c->player && !*word_at(NET_GAME) && !(*word_at(0x9a64c0) & 0x80)) {
+        unlock_veh();
+        return;
+    }
+    c->turn_state = 0;
+    v = &game_vehs[veh];
+    int base = game_base_at(v->x, v->y);
+    game_parse_says(0, (char *)&game_protos[v->proto], -1, -1);
+    *game_str_buffer = 0;
+    cat_text(game_str_buffer, 0x6888a4);
+    if (base < 0) cat_text(game_str_buffer, 0x6888ac);
+    int triad = veh_triad(veh);
+    uint32_t label = alien_faction(c->player)
+        ? (triad == 2 ? 0x6888b0 : triad == 1 ? 0x6888c0 : 0x6888d0)
+        : (triad == 2 ? 0x6888e0 : triad == 1 ? 0x6888ec : 0x6888fc);
+    int answer = game_popp(*game_script_file, game_str_buffer, 0, (char *)game_at(label), 0);
+
+    if (!answer) {
+        unlock_veh();
+        return;
+    }
+    v = &game_vehs[veh];
+    int minerals = answer != 2
+        && (v->proto >= 0x40 || (game_weapons[game_protos[v->proto].weapon].offense >= 0 && v->proto != 0xf));
+    if (base >= 0 && minerals) {
+        struct base *b = &game_bases[base];
+        int amount = cost_factor(v->faction, 1, -1) * game_protos[v->proto].cost / 2;
+        b->minerals += amount;
+        b->minerals_2 = b->minerals;
+        b->production_last = b->queue_size;
+        game_synch_base(base);
+        game_base_win_check_base(game_at(BASEWIN), base);
+    }
+    if (*word_at(NET_GAME)) {
+        game_message_veh(0x2407, veh, answer, 0);
+        game_net_await_exec(game_at(NET_DAEMON), 1);
+        return;
+    }
+    if (answer == 2) {
+        action_destruct(veh);
+        return;
+    }
+    game_kill(veh);
+}
+
+// disband_2 (0x4d2de0, C out of unit mode): the top unit on the square (x, y) disbanded (disband). With none there,
+// the editor (the view-all bit 0x40, no network game) may take a whole base apart instead: after the game's own
+// step before the deed (0x5abf20) the base is named, the question asked in the words of its faction's rules, and
+// agreeing kills the base, redraws the map and the status window, and eliminates its faction.
+static void UI_THIS console_disband_2(struct game_console *c, int x, int y) {
+    int veh = game_veh_at(x, y);
+    if (veh >= 0) {
+        console_disband(c, veh);
+        return;
+    }
+    if (!(*word_at(0x9a64c0) & 0x40)) return;
+    if (*word_at(NET_GAME)) return;
+    ((void (*)(void))game_at(0x5abf20))();
+    int base = game_base_at(x, y);
+    if (base < 0) return;
+    game_parse_says(0, game_bases[base].name, -1, -1);
+    int faction = game_bases[base].faction;
+    int answer = game_popp(*game_script_file, (char *)game_at(alien_faction(faction) ? 0x688918 : 0x688930), 0,
+                           (char *)game_at(alien_faction(faction) ? 0x688908 : 0x688920), 0);
+    if (!answer) return;
+    game_base_kill(base);
+    draw_map_all();
+    status_redraw();
+    game_eliminate_player(faction, 0);
+}
+
+// oblit (0x4d5d30, b for an armed unit that is no colony pod or former): a base of the unit's own faction
+// obliterated. Only on the player's own turn, with the unit ready, standing in such a base that holds no secret
+// project (is_objective). The question names the base, in the words of the player's rules and with the atrocities
+// count (0x949860) picking the angrier form; agreeing (in a network game the message carries it instead) calls the
+// game's obliteration.
+static void UI_THIS console_oblit(struct game_console *c, int veh) {
+    (void)c;
+    if (not_my_turn()) {
+        netmsg(0x688ccc);
+        return;
+    }
+    if (!veh_ready(veh)) {
+        netmsg(0x688cd4);
+        return;
+    }
+    struct veh *v = &game_vehs[veh];
+    int base = game_base_at(v->x, v->y);
+    if (base < 0) {
+        netmsg(0x688ce0);
+        return;
+    }
+    if (game_bases[base].faction != v->faction) {
+        netmsg(0x688cec);
+        return;
+    }
+    if (is_objective(base)) {
+        netmsg(0x688cfc);
+        return;
+    }
+    if (game_net_lock_veh(game_at(NET_DAEMON), &veh, 4, -1, -1, 0)) return;
+    v = &game_vehs[veh];
+    base = game_base_at(v->x, v->y);
+    if (base < 0 || game_bases[base].faction != v->faction) return;
+    game_parse_says(0, game_bases[base].name, -1, -1);
+    int atrocities = *word_at(0x949860);
+    uint32_t label = alien_faction(v->faction)
+        ? (atrocities ? 0x688d20 : 0x688d28)
+        : (atrocities ? 0x688d40 : 0x688d48);
+    int answer = game_popp(*game_script_file, (char *)game_at(label), 0,
+                           (char *)game_at(alien_faction(v->faction) ? 0x688d10 : 0x688d30), 0);
+
+    if (!answer) {
+        unlock_veh();
+        return;
+    }
+    if (game_net_daemon_add_global(game_at(NET_DAEMON))) return;
+    if (*word_at(NET_GAME)) {
+        game_message_veh(0x2409, veh, base, 0);
+        game_net_await_exec(game_at(NET_DAEMON), 1);
+        return;
+    }
+    action_oblit(veh, base);
+}
+
+// give_veh (0x4d26a0, Ctrl+Shift+U): the unit handed to the faction whose territory it stands in, once that faction
+// is known (the diplomacy word's bits 0x8 met and 0x10 clear; the unit's own faction, or none, or an unknown faction,
+// goes on to the checks of the unit itself: a basic design may only be given when its weapon is psi — a negative
+// offense — or it is the probe team, the fifteenth design). An air unit may not stand just anywhere (a faction's base
+// or an airbase, else the message). The leader of the faction that would take it and the unit are named, and the
+// question asked — one form for the psi and probe units, another with the unit's kind for the rest; the answer 2
+// leaves the unit where it is (given to no one). A network game sends the message instead of the game's own give, and
+// neither path releases the daemon's lock (the original does not either).
+static void UI_THIS console_give_veh(struct game_console *c, int veh) {
+    if (game_net_lock_veh(game_at(NET_DAEMON), &veh, 4, -1, -1, 0)) return;
+    struct veh *v = &game_vehs[veh];
+    int x = v->x, y = v->y, whose = *word_at(0x939284);
+    if (v->faction != whose) {
+        unlock_veh();
+        return;
+    }
+    int other = game_whose_territory(whose, x, y, 0, 0);
+    if (other == c->player || other < 0) goto checks;
+    uint32_t diplo = game_factions[c->player].diplo_status[other];
+    if (!(diplo & 0x8)) goto checks;
+    if (!(diplo & 0x10)) goto leader;
+checks:
+    if (v->proto >= 0x40) goto refuse;
+    if (game_weapons[game_protos[v->proto].weapon].offense >= 0 && v->proto != 0xf) goto refuse;
+    other = 0;
+leader:;
+    int triad = game_chassis[game_protos[game_vehs[veh].proto].chassis].triad;
+    if (triad == 2) {
+        struct map_tile *sq = &(*game_map)[(*word_at(0x68faf0) * y + (x >> 1))];
+        int owner = (sq->bits & 1) ? sq->owner_site & 0xf : 0xf;
+        if (!(owner < 8 && owner >= 0) && !(sq->bits & 0x40000)) {
+            unlock_veh();
+            netmsg(0x6887ec);
+            return;
+        }
+    }
+    // the leader of the faction that would take it, then the unit, for the question's words
+    uint8_t *fd = (uint8_t *)&game_faction_defs[other];
+    *(uint32_t *)game_at(0x9bbfec) = *(uint32_t *)(fd + 0x2fc);
+    *(uint32_t *)game_at(0x9bbff0) = *(uint32_t *)(fd + 0x300);
+    game_parse_says(0, (char *)(fd + 0x2e4), -1, -1);
+    game_parse_says(1, (char *)&game_protos[game_vehs[veh].proto], -1, -1);
+    int answer;
+    if (game_vehs[veh].proto < 0x40
+        && (game_weapons[game_protos[game_vehs[veh].proto].weapon].offense < 0 || game_vehs[veh].proto == 0xf)) {
+        // a psi or probe unit
+        if (other) {
+            answer = game_popp(*game_script_file, (char *)game_at(0x688808), 0, (char *)game_at(0x6887f8), 0);
+            if (!answer) {
+                unlock_veh();
+                return;
+            }
+            if (answer == 2) other = 0;
+        } else {
+            answer = game_popp(*game_script_file, (char *)game_at(0x688824), 0, (char *)game_at(0x688814), 0);
+            if (!answer) {
+                unlock_veh();
+                return;
+            }
+        }
+    } else {
+        uint32_t label = alien_faction(c->player)
+            ? (triad == 2 ? 0x688830 : triad == 1 ? 0x688840 : 0x688850)
+            : (triad == 2 ? 0x688868 : triad == 1 ? 0x688874 : 0x688884);
+        answer = game_popp(*game_script_file, (char *)game_at(alien_faction(c->player) ? 0x688860 : 0x688890), 0,
+                           (char *)game_at(label), 0);
+        if (!answer) {
+            unlock_veh();
+            return;
+        }
+    }
+    if (*word_at(NET_GAME)) {
+        game_message_veh(0x2416, veh, other, 0);
+        game_net_await_exec(game_at(NET_DAEMON), 1);
+        return;
+    }
+    ((void (*)(int, int))game_at(0x4cede0))(veh, other);
+    return;
+refuse:
+    unlock_veh();
+    netmsg(0x6887e0);
+}
+
+// unload (0x4d04e0, u; NOT HOOKED, see the header): the units carried set down. A unit with no cargo and no carrier
+// ability (0x80) does nothing. The stack under the carrier is walked: a unit on board (order 1) is taken off it, and
+// one of the carrier's own medium wakes and is made the selected unit (set_move) when it has not moved; the message
+// says when nothing could be unloaded.
+static void UI_THIS console_unload(struct game_console *c, int veh) {
+    if (lock_veh(&veh)) return;
+    if (!game_veh_cargo(veh) && !game_has_abil(game_vehs[veh].proto, 0x80)) {
+        unlock_veh();
+        return;
+    }
+    int medium = game_has_abil(game_vehs[veh].proto, 0x80) ? 2 : 0;
+    int v = veh;
+    if (v >= 0)
+        while (game_vehs[v].next_in_stack >= 0) v = game_vehs[v].next_in_stack;
+    int found = 0;
+    for (; v >= 0; v = game_vehs[v].prev_in_stack) {
+        if (game_vehs[v].order == 1) {
+            game_vehs[v].order = 0;
+            game_synch_veh(v);
+        }
+        if (veh_triad(v) == medium) {
+            found |= 1;
+            if (veh_unmoved(v) && !game_vehs[v].order) {
+                console()->veh = v;
+                found |= 2;
+            }
+        }
+    }
+    unlock_veh();
+    if (!found) {
+        netmsg(0x688568);
+        return;
+    }
+    if (!(found & 2)) {
+        netmsg(0x688574);
+        return;
+    }
+    c->turn_state = 0;
+    console_set_move(c, 1);
+}
+
 // ---- Hooks ----------------------------------------------------------------------------------------------------
 
 static const struct hook console_hooks[] = {
@@ -1287,6 +1699,14 @@ static const struct hook console_hooks[] = {
     UI_HOOK(0x514880, console_update_data, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0xb9, 0xa0, 0xd2, 0x7a, 0x00),  // ...; mov eax, [ebp+8]; mov ecx, InfoWin
     UI_HOOK(0x4d04a0, console_wait, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x56),  // ...; mov eax, [ebp+8]; push esi
     UI_HOOK(0x4d7be0, console_road_to, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x56),              // ...; mov eax, [ebp+8]; push esi
+    UI_HOOK(0x4d7cf0, console_designate, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x8d, 0x0c, 0x40),  // ...; lea ecx,[eax+eax*2]
+    UI_HOOK(0x4d8a70, console_automate, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x53, 0x8b, 0x5d, 0x0c),  // ...; mov ebx,[ebp+12]
+    UI_HOOK(0x4d8fa0, console_convoy, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x18, 0x6a, 0x00, 0x6a, 0xff),  // ...; sub esp,24; push 0; push -1
+    UI_HOOK(0x4d9170, console_arty, 0x55, 0x8b, 0xec, 0x51, 0x56, 0x57, 0x8b, 0x7d, 0x08),    // ...; push ecx; push esi; push edi; mov edi,[ebp+8]
+    UI_HOOK(0x4d2ac0, console_disband, 0x55, 0x8b, 0xec, 0x51, 0x8b, 0x45, 0x08, 0x53, 0x56, 0x8b, 0xf1),  // ...; mov esi,ecx
+    UI_HOOK(0x4d2de0, console_disband_2, 0x55, 0x8b, 0xec, 0x53, 0x56, 0x8b, 0x75, 0x0c),     // ...; mov esi,[ebp+12]
+    UI_HOOK(0x4d5d30, console_oblit, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x33, 0xd2),         // ...; xor edx,edx
+    UI_HOOK(0x4d26a0, console_give_veh, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x56, 0x57, 0x6a, 0x00),  // ...; push 0
     // NOT HOOKED (written; no plant showed in a scene, see the header):
     // UI_HOOK(0x515400, console_center, 0xa1, 0xb8, 0x92, 0x93, 0x00, 0x6a, 0x01),    // mov eax, [0x9392b8]; push 1
     // UI_HOOK(0x515450, console_survey, 0x8b, 0x81, 0x00, 0x3c, 0x02, 0x00, 0x56),    // mov eax, [ecx+0x23c00]; push esi
@@ -1319,6 +1739,6 @@ void *console_unhooked[] = {(void *)console_menu_update, (void *)console_reset_r
                             (void *)console_toggle_patrol, (void *)console_prev_cursor, (void *)console_next_cursor,
                             (void *)console_cursor_to, (void *)console_set_view, (void *)console_set_cursor, (void *)console_skip,
                             (void *)console_cursor_on, (void *)console_cursor_off, (void *)console_move_cursor,
-                            (void *)console_explore};
+                            (void *)console_explore, (void *)console_unload};
 
 struct hook_module console_module = {"console", console_hooks, UI_HOOK_COUNT(console_hooks), NULL, NULL, -1};

@@ -394,6 +394,17 @@ static const struct open_entry open_table[] = {
     {"cw_iface_s10", 0x427120, {0, 0, 0, 0}, 0x6ff694},
     {"cw_close", 0x427160, {0}, 0x6fec80},
     {"hall_of_fame", 0x44ae50, {0}},  // void hall_of_fame(int final): 0 only shows the list
+    // Console_give_veh(veh): the one order whose key (Ctrl+Shift+U) the script host cannot send without the game
+    // taking it for the quit question.
+    {"console_give_veh", 0x4d26a0, {0}, 0x9156b0, 0, 0, 1},
+    // Console_convoy(veh) for any unit a scene wants it on (the o key only reaches a supply unit), and
+    // Console_oblit(veh): its popup is answered with a key, whose follow-up character ends the turn, so a scene
+    // calls it where no later step needs the mouse.
+    {"console_convoy", 0x4d8fa0, {0}, 0x9156b0, 0, 0, 1},
+    {"console_oblit", 0x4d5d30, {0}, 0x9156b0, 0, 0, 1},
+    // Console_disband_2(x, y): the same, at a square the scene names (out of unit mode the D key reaches it, but a
+    // scene that has just answered another popup with a key finds the turn rolled and the key lost).
+    {"console_disband_2", 0x4d2de0, {63, 29}, 0x9156b0, 0, 0, 1},
     {"info_tick", 0x459150, {10, 0, 0, 0}, 0x7ad2a0, 0, 0x7ad34c},  // InfoWin_timer_proc(10): one tick of the info panel's clock, made by hand (a scene stops the real clock with the panel's `suspended` word, which is lifted for the call)
     {"info_tick20", 0x459150, {10, 0, 0, 0}, 0x7ad2a0, 19, 0x7ad34c},  // twenty of them
     {"info_daemon", 0x459260, {10, 0, 0, 0}, 0, 9, 0x7ad34c, 1},  // InfoWin_timer_daemon(10), the clock's callback: ten ticks
@@ -711,6 +722,38 @@ static int status_draw(int a, int b, int c, int d) {
     ((draw_call)game_at(0x4b8830))(game_at(0x8c5568), a, b, c, d, 0);
     return 0;
 }
+// `make_veh proto faction`: one unit of basic design `proto` for `faction` made on the first unit's square, on top of
+// its stack and ready for orders (some unit orders — the supply convoy, an artillery duel — need a unit the autosave's
+// scout is not). It answers the new unit's id.
+static int make_veh(int proto, int faction, int u1, int u2) {
+    (void)u1, (void)u2;
+    int id = *game_veh_count;
+    if (id >= 2048) return -1;
+    game_vehs[id] = game_vehs[0];
+    struct veh *v = &game_vehs[id];
+    v->proto = (int16_t)proto;
+    v->faction = (uint8_t)faction;
+    v->state &= ~(2u | 0x200u | 0x4000u);
+    v->flags = 0;
+    v->damage = 0;
+    v->lurking = 0;
+    v->order = 0;
+    v->order_auto_type = 0;
+    v->waypoint_count = 0;
+    v->order_turns = 0;
+    v->moves_spent = 0;
+    v->iter_count = 0;
+    v->home_base = -1;
+    int top = 0;
+    while (game_vehs[top].prev_in_stack >= 0) top = game_vehs[top].prev_in_stack;
+    game_vehs[top].prev_in_stack = (int16_t)id;
+    v->prev_in_stack = -1;
+    v->next_in_stack = (int16_t)top;
+    *game_veh_count = id + 1;
+    typedef void(__attribute__((thiscall)) * redraw_call)(void *);
+    ((redraw_call)game_at(0x4b9ea0))(game_at(0x8c5568));  // the panel drawn again, so the new unit is in the strip
+    return id;
+}
 // ---- Steps for the battle window (src/ui/battlewin.c) ----
 // The window's methods called by hand, each with the arguments its own number of stack bytes wants (an open entry passes three):
 // `bw_status open`, `bw_button id`, `bw_group group a b`, `bw_down x y`, `bw_noop which a b` (which: 0 left_click, 1 right_click, 2
@@ -879,6 +922,7 @@ static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
 } host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+    {"make_veh", make_veh},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain},
     // MessageWin
     {"mw_message", mw_message},

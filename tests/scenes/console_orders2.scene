@@ -1,0 +1,60 @@
+# The Console's small unit orders, second batch, loaded from the game's autosave: the Scout Patrol in the base's unit
+# bar made the active unit (set_move), then Ctrl+D designate (the unit's designated bit and a message) and give_veh
+# (called through the scene host's open table: the game takes its key, Ctrl+Shift+U, for the quit question). Two more
+# units are made on the square by the scene's host step for the orders the scout cannot take: a Supply Crawler (o:
+# convoy, in a base the supply options with the attack-mode word) and a Unity Gunship (f: arty, the pick of the target
+# square begins; then A: automate — the scout is still waiting for orders, so the turn holds). The two orders whose
+# popups are answered with a key come last, for the key's follow-up character ends the turn and later clicks would be
+# lost: D disband on the gunship (Down and Return pick the second choice — the unit's minerals go to the base and it
+# is gone) and, called through the open table where no key can reach them any more, disband_2 at the cursor's square
+# and oblit on the scout
+# the open table; Return takes the default, "no"). A letter reaches the game as
+# a key press and its character (the `type` step a moment later), as Windows gives it; Ctrl+D comes as the key press
+# alone. The Console's fields (but the words its timers write), the main map's cursor words, the scout, the word convoy
+# sets and the attack-mode word are state.
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state con_sel 0x939278 0x1c       # 0x23bc8..0x23be3: the screen size, the player, unit mode, the unit, the ready unit
+44 state con_move 0x9392a0 8         # 0x23bf0, 0x23bf4 (set_move)
+44 state con_survey 0x9392b0 4       # 0x23c00
+44 state con_ring 0x9392b8 0x108     # the cursor ring
+44 state con_pick 0x9393c0 0x18      # the pick: its kind and range, 0x23d18 .. 0x23d24
+44 state map_cursor 0x9345fc 8       # the main map's cursor picture and shape
+44 state scout 0x952828 0x34         # the Scout Patrol (also in the unit table)
+44 state attack 0x93e904 4           # the attack-mode word convoy sets
+46 key Left               # the map cursor onto the base
+50 key Right
+54 click 240 728         # the Scout Patrol in the base's unit bar: unit mode (set_move)
+58 key Ctrl+d            # designate: the scout's designated bit, the message
+62 snap designate
+64 open console_give_veh # give_veh: the scout may not be given away
+68 snap give
+80 host make_veh 5 1     # a Supply Crawler on the base's square, on top of the stack
+82 click 240 728         # it in the unit bar (the newest unit takes the first slot): unit mode
+86 key o
+86.2 type o              # convoy: in the base, the supply options (the attack-mode word set to 3)
+90 snap convoy
+108 host make_veh 22 1   # a Unity Gunship (a sea design with a gun) on the square
+110 click 240 728        # it in the unit bar: unit mode
+114 key f
+114.2 type f             # arty: the pick of the target square begins
+118 snap arty
+120 key a
+120.2 type A             # automate: the gunship automated
+124 snap automate
+126 key d
+126.2 type D             # disband: the gunship's popup ("Really disband ...?")
+130 snap disband-pop
+132 key Down             # the second choice
+133 key Return           # confirmed: the minerals to the base, the gunship gone
+136 snap disband-done
+148 open console_disband_2  # out of unit mode now: disband_2 at the base's square, where the crawler stands
+152 snap disband2-pop
+154 key Return           # the default choice: the crawler keeps
+156 snap disband2-done
+158 open console_oblit   # oblit on the scout: the popup that asks before a base is obliterated
+162 snap oblit-pop
+164 key Return           # the default choice ("No, let them live."): the base stays
+168 snap oblit-done
+170 close
