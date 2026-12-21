@@ -1,0 +1,13 @@
+# The Datalinks' Faction Profiles: the category's first page (the list is not sorted; the factions in the game's
+# order), then a click on the fourth and the last of its seven rows (a row is 16 pixels apart from y 80).
+25 load
+42 key F1
+47 snap open
+50 click 900 581           # Faction Profiles
+54 snap fac-r0
+57 click 200 140           # row 3
+61 snap fac-r3
+64 click 200 188           # row 6: the last
+68 snap fac-r6
+71 key Escape
+77 close

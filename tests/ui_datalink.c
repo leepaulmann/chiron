@@ -73,6 +73,39 @@ int main(void) {
     EXPECT(in[2], 107);
     EXPECT(in[3], 57);
 
+    // The Social Engineering models: group and choice in it (the original's 53-words-a-record arithmetic,
+    // folded into 0xd4 strides; the heading of a group is the record's start, its choices 0x14 in).
+    EXPECT(datalink_social_group(0), 0);
+    EXPECT(datalink_social_group(4), 0);
+    EXPECT(datalink_social_group(5), 1);
+    EXPECT(datalink_social_group(19), 3);
+    EXPECT(datalink_social_item(0), -1);   // a heading
+    EXPECT(datalink_social_item(1), 0);
+    EXPECT(datalink_social_item(4), 3);
+    EXPECT(datalink_social_item(5), -1);
+    EXPECT(datalink_social_item(7), 1);
+    EXPECT(datalink_social_name_off(0, -1), 0);
+    EXPECT(datalink_social_name_off(0, 0), 0x14);
+    EXPECT(datalink_social_name_off(0, 3), 0x20);
+    EXPECT(datalink_social_name_off(1, -1), 0xd4);
+    EXPECT(datalink_social_name_off(3, 2), 0x298);
+    EXPECT(datalink_social_tech_off(0, 0), 4);
+    EXPECT(datalink_social_tech_off(2, 1), 0x1b0);
+    EXPECT(datalink_social_effects_off(0, 0), 0x24);
+    EXPECT(datalink_social_effects_off(1, 2), 0x150);
+    EXPECT(datalink_social_effects_off(3, 3), 0x324);
+
+    // Where a block of effects starts (the division rounds towards zero, as the original's does).
+    EXPECT(datalink_social_effects_y(100, 200, 20, 3), 120);
+    EXPECT(datalink_social_effects_y(100, 200, 19, 5), 102);
+    EXPECT(datalink_social_effects_y(100, 150, 20, 3), 95);
+    EXPECT(datalink_social_effects_y(100, 151, 20, 3), 96);  // -9 / 2 is -4, not -5
+
+    // A font's line height: height and first when a font is set, else the ascent.
+    EXPECT(datalink_font_line_height(-1, 5, 7), 5);
+    EXPECT(datalink_font_line_height(0, 5, 7), 7);
+    EXPECT(datalink_font_line_height(2, 5, 7), 9);
+
     if (failures) return 1;
     printf("ui_datalink: ok\n");
     return 0;
