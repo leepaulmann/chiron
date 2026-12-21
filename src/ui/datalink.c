@@ -10,14 +10,14 @@
 // Not rebuilt (they stay with the original, and what is hooked calls them by address):
 //  - the constructor, the destructors and init (0x429300, which builds the window and its eighteen buttons at start-up, where no
 //    scene can plant a value), because they could not be proved;
-//  - the pages of the units, chassis, reactors, weapons, defenses, factions and terraforming (draw_unit ... draw_terraform; draw_entry calls
-//    them by address, through the table page_drawers), and the three-dimensional previews (0x42beb0). The pages of the concepts, the
-//    advanced concepts, the effects, the abilities, the facilities, the projects and the social models, and the Tech page that
+//  - the pages of the units, chassis, reactors, weapons, defenses and terraforming (draw_unit ... draw_terraform; draw_entry calls them by
+//    address, through the table page_drawers), and the three-dimensional previews (0x42beb0). The pages of the concepts, the advanced
+//    concepts, the effects, the abilities, the facilities, the projects, the social models, the factions, and the Tech page that
 //    draw_entry draws itself, are rebuilt;
 //  - the empty handlers (on_left_click, on_mouse_move, on_group_clicked, the SubInterface's stubs and the bare `ret` entries):
 //    a function that does nothing can have no plant that changes a snap.
 //
-// Proven by a planted wrong value that changed a snap (scenes datalink_cats, datalink_debug, datalink_nav, datalink_pages, datalink_pages2, datalink_keys): every other hook and every rebuilt page.
+// Proven by a planted wrong value that changed a snap (scenes datalink_cats, datalink_debug, datalink_nav, datalink_pages, datalink_pages2, datalink_faction, datalink_keys): every other hook and every rebuilt page (the faction page's quote section draws nothing in either run, so a wrong label there changes no snap).
 // Left off (datalink_unproven): make/parse/construct id, close, hide, remember and back.
 // Differences from the original that can't be seen: the exception frames are not reproduced; the concept pages do not build (and take apart again) the large scratch object the original makes and never uses; the identification numbers are
 // written with snprintf, not _itoa; the project list's "The " is cut with a local copy, not by the original's two strcpy calls; the reader is closed by one call sequence in every page (the original's pages close its two string lists
@@ -775,6 +775,62 @@ static void UI_THIS datalink_draw_social(struct game_datalink *d) {
     reader_close(reader);
 }
 
+// ---- The faction page ---------------------------------------------------------------------------------------------
+
+// A Faction Profile: the faction's name, its badge (the game's table at 0x78eecc, drawn as it is), then the text
+// of the faction's own help file (each faction's record names one) beside the badge, the second block under
+// where the first ended (a line lower), the quote section from the same file, and the identification numbers in
+// the game's debug mode. The first wrapped line of these pages comes in 0x14 (a word of the Buffer), and at 800
+// pixels wide the second block goes through the window's own string box instead of the reader.
+static void UI_THIS datalink_draw_faction(struct game_datalink *d) {
+    uint8_t reader[READER_SIZE] __attribute__((aligned(16)));
+    reader_open(reader);
+    const int32_t *box = rect_at(d, 0x10334);
+    int32_t x = box[0] + 5, y = box[1] + 5;
+    set_page_font(d);
+    uint32_t rec = 0x59c * d->entry;  // the faction's record (the ids begin at 1)
+    write_page_title(d, (const char *)at(0x946dd4 + rec));
+    struct game_sprite *badge = (struct game_sprite *)at(0x78eecc + 0x65c * d->entry);
+    sprite_draw_2(badge, &d->buf, badge->key, x, y, 1, 1);
+    const char *file = (const char *)at(0x946a54 + rec);
+    int32_t tx = x + badge->full_w + 5;  // the text begins beside the badge
+    reader_load(reader, file, text(0x6834e0));
+    put32(&d->buf, 0x10, 0x14);  // the first wrapped line of these pages comes in 0x14 (the Buffer's indent word)
+    buffer_set_font(&d->buf, &d->font[5], NULL, NULL, NULL);
+    buffer_set_text_color(&d->buf, 0x98, -1, 1, 1);
+    buffer_set_text_color2(&d->buf, 0x96, -1, 1, 1);
+    buffer_set_text_color_hyper(&d->buf, 0xfe, -1, 1, 1);
+    int32_t w = box[2] - 5 - tx;
+    int32_t y2 = buffer_write_strings(&d->buf, (struct str_list *)(reader + READER_LIST), tx, y, w, 0)
+               + datalink_font_line_height(d->font[5].first, d->font[5].ascent, d->font[5].height);
+    if (word(SCREEN_WIDTH) == 0x320) {
+        put32(&d->buf, 0x10, 0);
+        void *viewer = (uint8_t *)d + DL_STRINGBOX;
+        game_stringbox_clear(viewer);
+        if (!game_stringlist_load((uint8_t *)d + 0x1b364, file, text(0x6834ec), 1, 0)) {
+            game_stringbox_add_fixup(viewer);
+            UI_VCALL(void(UI_THIS *)(void *, int), viewer, VT_SHOW, 0);
+        }
+    } else {
+        reader_load(reader, file, text(0x6834f8));
+        buffer_set_font(&d->buf, &d->font[6], NULL, NULL, NULL);
+        buffer_write_strings(&d->buf, (struct str_list *)(reader + READER_LIST), tx, y2, w, 0);
+        put32(&d->buf, 0x10, 0);
+    }
+    char *line = line_buf();
+    line[0] = 0;
+    strcat(line, text(0x683504));
+    reader_load(reader, file, line);
+    if (word(0x7d3930)) {
+        void *viewer = (uint8_t *)d + DL_VIEWER_D;
+        game_stringbox_clear(viewer);
+        game_stringlist_load((uint8_t *)d + 0x15c24, file, text(0x68350c), 1, 0);
+        game_stringbox_add_fixup(viewer);
+        UI_VCALL(void(UI_THIS *)(void *, int), viewer, VT_SHOW, 0);
+    }
+    reader_close(reader);
+}
+
 // ---- The page ------------------------------------------------------------------------------------------------------
 
 
@@ -823,6 +879,7 @@ static page_fn const page_ours[16] = {
     [CAT_FACILITY] = datalink_draw_facility,
     [CAT_PROJECT] = datalink_draw_project,
     [CAT_SOCIAL] = datalink_draw_social,
+    [CAT_FACTION] = datalink_draw_faction,
 };
 
 static void draw_entry(struct game_datalink *d) {
