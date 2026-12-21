@@ -626,7 +626,7 @@ static void set_reader_look_tech(struct game_datalink *d, int tech) {
     buffer_set_text_color_hyper(&d->buf, 0x96, -1, 1, 1);
 }
 
-// The shape the facility and project pages share (`pb` numbers this page's plants): the title, the icon from the
+// The shape the facility and project pages share: the title, the icon from the
 // game's table of them (scaled to the icon box's width — the projects all at the scale of their table's first),
 // the numbers the text asks for (the maintenance times the faction's cost factor, and the upkeep as the game
 // figures it for a facility or the record's own cost word for a project; then the tech it needs), the help file's
@@ -634,7 +634,7 @@ static void set_reader_look_tech(struct game_datalink *d, int tech) {
 // identification numbers in the game's debug mode (a word nothing sets in play).
 static void facility_project_page(struct game_datalink *d, uint32_t rec, int facility, int32_t icon_index,
                                   uint32_t icon_table, uint32_t icon_den, uint32_t label1, uint32_t label2,
-                                  uint32_t label3, int number, int pb) {
+                                  uint32_t label3, int number) {
     uint8_t reader[READER_SIZE] __attribute__((aligned(16)));
     reader_open(reader);
     const int32_t *box = rect_at(d, 0x10384);
@@ -690,7 +690,7 @@ static void facility_project_page(struct game_datalink *d, uint32_t rec, int fac
 // 0x9a4b68 + 0x30 * entry; the icons in the game's table at 0x787200, one per id, each at its own scale.
 static void UI_THIS datalink_draw_facility(struct game_datalink *d) {
     facility_project_page(d, 0x9a4b68 + 0x30 * d->entry, 1, d->entry, 0x787200, 0, 0x68348c, 0x683494, 0x68349c,
-                          d->entry, 50);
+                          d->entry);
 }
 
 // A Secret Project's page: a facility's page over the project records (from 0x9a5888, ids from 70 — the same run
@@ -698,7 +698,7 @@ static void UI_THIS datalink_draw_facility(struct game_datalink *d) {
 // record; its numbers in the file are one less than the entry (the ids begin at 70).
 static void UI_THIS datalink_draw_project(struct game_datalink *d) {
     facility_project_page(d, 0x9a4b68 + 0x30 * d->entry, 0, d->entry - 70, 0x759320, 0x759338, 0x6834a4, 0x6834b0,
-                          0x6834bc, d->entry - 70, 55);
+                          0x6834bc, d->entry - 70);
 }
 
 // ---- The social page ----------------------------------------------------------------------------------------------
