@@ -1,0 +1,45 @@
+# The Datalinks' pages, second batch: the Base Facilities, Secret Projects and Society Models, each with a click
+# on many rows of its list (the first is shown when the category is chosen; a row is 16 pixels apart from y 80).
+# The Society Models' list is not sorted: its groups' headings are rows 0, 5, 10 and 15, their choices the four
+# rows after each, so these clicks show headings as well as choices with several effects.
+25 load
+42 key F1
+47 snap open
+50 click 900 701           # Base Facilities
+54 snap fac-r0
+57 click 200 92            # row 0
+61 snap fac-r1
+64 click 200 149           # row 4
+68 snap fac-r4
+71 click 200 206           # row 7
+75 snap fac-r7
+78 click 200 320           # row 15
+82 snap fac-r15
+85 click 200 472           # row 24
+89 snap fac-r24
+92 click 900 677           # Secret Projects
+96 snap prj-r0
+99 click 200 92            # row 0
+103 snap prj-r1
+106 click 200 187          # row 6
+110 snap prj-r6
+113 click 200 320          # row 15
+117 snap prj-r15
+120 click 200 453          # row 23
+124 snap prj-r23
+127 click 900 653          # Society Models
+131 snap soc-r0            # row 0: a heading (its group's own page)
+134 click 200 100          # row 1: the group's first choice
+138 snap soc-r1
+141 click 200 130          # row 3: the group's last choice
+145 snap soc-r3
+148 click 200 168          # row 5: the second group's heading
+152 snap soc-r5
+155 click 200 206          # row 7: its third choice
+159 snap soc-r7
+162 click 200 320          # row 15: the fourth group's heading
+166 snap soc-r15
+169 click 200 376          # row 18: the fourth group's third choice
+173 snap soc-r18
+176 key Escape
+182 close

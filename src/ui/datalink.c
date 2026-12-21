@@ -10,17 +10,18 @@
 // Not rebuilt (they stay with the original, and what is hooked calls them by address):
 //  - the constructor, the destructors and init (0x429300, which builds the window and its eighteen buttons at start-up, where no
 //    scene can plant a value), because they could not be proved;
-//  - the pages of the units, chassis, reactors, weapons, defenses, facilities, projects, social models, factions and terraforming
-//    (draw_unit ... draw_terraform; draw_entry calls them by address, through the table page_drawers), and the three-dimensional
-//    previews (0x42beb0). The pages of the concepts, the advanced concepts, the effects and the abilities, and the Tech page
-//    that draw_entry draws itself, are rebuilt;
+//  - the pages of the units, chassis, reactors, weapons, defenses, factions and terraforming (draw_unit ... draw_terraform; draw_entry calls
+//    them by address, through the table page_drawers), and the three-dimensional previews (0x42beb0). The pages of the concepts, the
+//    advanced concepts, the effects, the abilities, the facilities, the projects and the social models, and the Tech page that
+//    draw_entry draws itself, are rebuilt;
 //  - the empty handlers (on_left_click, on_mouse_move, on_group_clicked, the SubInterface's stubs and the bare `ret` entries):
 //    a function that does nothing can have no plant that changes a snap.
 //
-// Proven by a planted wrong value that changed a snap (scenes datalink_cats, datalink_debug, datalink_nav, datalink_pages, datalink_keys): every other hook.
+// Proven by a planted wrong value that changed a snap (scenes datalink_cats, datalink_debug, datalink_nav, datalink_pages, datalink_pages2, datalink_keys): every other hook and every rebuilt page.
 // Left off (datalink_unproven): make/parse/construct id, close, hide, remember and back.
 // Differences from the original that can't be seen: the exception frames are not reproduced; the concept pages do not build (and take apart again) the large scratch object the original makes and never uses; the identification numbers are
-// written with snprintf, not _itoa; the project list's "The " is cut with a local copy, not by the original's two strcpy calls.
+// written with snprintf, not _itoa; the project list's "The " is cut with a local copy, not by the original's two strcpy calls; the reader is closed by one call sequence in every page (the original's pages close its two string lists
+// inline or by the virtual call, in slightly different orders, with the same effect).
 // Differences from OpenSMACX/Thinker: they have none of these bodies; the field names are our own.
 #include "datalink.h"
 
@@ -29,11 +30,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../engine/base.h"
 #include "../engine/buffer.h"
 #include "../engine/bufobj.h"
 #include "../engine/button.h"
 #include "../engine/game.h"
 #include "../engine/scroll.h"
+#include "../engine/sprite.h"
 #include "../engine/strlist.h"
 #include "../engine/tech.h"
 #include "../engine/text.h"
@@ -74,6 +77,24 @@ void datalink_item_text(char *out, const char *name, const char *separator, int 
 void datalink_title_inner(const int32_t *rect, int32_t *out) {
     int32_t l = rect[0] + 3, t = rect[1] + 3, r = rect[2] - 3, b = rect[3] - 3;
     out[0] = l, out[1] = t, out[2] = r, out[3] = b;
+}
+
+int datalink_social_group(int entry) { return entry / 5; }
+
+int datalink_social_item(int entry) { return entry % 5 - 1; }
+
+int datalink_social_name_off(int group, int item) { return 0xd4 * group + (item >= 0 ? 0x14 + 4 * item : 0); }
+
+int datalink_social_tech_off(int group, int item) { return 0xd4 * group + 4 + 4 * item; }
+
+int datalink_social_effects_off(int group, int item) { return 0xd4 * group + 0x24 + 44 * item; }
+
+int datalink_social_effects_y(int top, int bottom, int line_h, int count) {
+    return top + (bottom - top - line_h * count) / 2;
+}
+
+int datalink_font_line_height(int32_t first, int32_t ascent, int32_t height) {
+    return first >= 0 ? height + first : ascent;
 }
 
 // ---- The object ------------------------------------------------------------------------------------------
@@ -147,7 +168,7 @@ enum {
     SAVED_A = 0x885f30,
     SAVED_B = 0x885f40,
     SAVED_C = 0x8a4160,
-    SAVED_C_NEW = 0x939284,
+    CURRENT_FACTION = 0x939284,
 
     REPORT_BUTTON_CLICKED = 0x4986d0,
     REPORT_PASSOVER = 0x49b220,
@@ -157,9 +178,11 @@ enum {
     TITLE_CONCEPT = 0xb20, TITLE_ADV = 0xb24, TITLE_ALL = 0xb28, TITLE_UNIT = 0xb2c, TITLE_CHASSIS = 0xb30, TITLE_REACTOR = 0xb34,
     TITLE_WEAPON = 0xb38, TITLE_DEFENSE = 0xb3c, TITLE_ABILITY = 0xb40, TITLE_TERRAFORM = 0xb44, TITLE_FACILITY = 0xb48,
     TITLE_PROJECT = 0xb4c, TITLE_SOCIAL = 0xb50, TITLE_EFFECT = 0xb54, TITLE_TECH = 0xb58, TITLE_FACTION = 0xb5c,
+    LABEL_NO_EFFECTS = 0xfd4,  // what a social choice with no effects at all shows instead
 };
 
 static void *at(uint32_t addr) { return game_at(addr); }
+
 static const int32_t *rect_at(const struct game_datalink *d, int off) { return (const int32_t *)((const uint8_t *)d + off); }
 static int32_t word(uint32_t addr) { return *(int32_t *)game_at(addr); }
 // The tile a look of the window is drawn with: a Buffer the game's global points to.
@@ -592,6 +615,166 @@ static void UI_THIS datalink_draw_ability(struct game_datalink *d) {
     local_list_close(sl);
 }
 
+// ---- The facility and project pages -------------------------------------------------------------------------------
+
+// The look of a page whose text comes from the reader when the entry names a tech it needs: the link font is put
+// in only then (an entry with no tech draws no links as links).
+static void set_reader_look_tech(struct game_datalink *d, int tech) {
+    buffer_set_font(&d->buf, &d->font[5], NULL, NULL, tech >= 0 ? &d->font[8] : NULL);
+    buffer_set_text_color(&d->buf, 0x98, -1, 1, 1);
+    buffer_set_text_color2(&d->buf, 0x96, -1, 1, 1);
+    buffer_set_text_color_hyper(&d->buf, 0x96, -1, 1, 1);
+}
+
+// The shape the facility and project pages share (`pb` numbers this page's plants): the title, the icon from the
+// game's table of them (scaled to the icon box's width — the projects all at the scale of their table's first),
+// the numbers the text asks for (the maintenance times the faction's cost factor, and the upkeep as the game
+// figures it for a facility or the record's own cost word for a project; then the tech it needs), the help file's
+// description (which starts beside the icon) and the quote under it, both read through the reader, and the
+// identification numbers in the game's debug mode (a word nothing sets in play).
+static void facility_project_page(struct game_datalink *d, uint32_t rec, int facility, int32_t icon_index,
+                                  uint32_t icon_table, uint32_t icon_den, uint32_t label1, uint32_t label2,
+                                  uint32_t label3, int number, int pb) {
+    uint8_t reader[READER_SIZE] __attribute__((aligned(16)));
+    reader_open(reader);
+    const int32_t *box = rect_at(d, 0x10384);
+    int32_t x = box[0] + 3, y = box[1] + 3;
+    set_page_font(d);
+    write_page_title(d, name_of(rec));
+    const int32_t *irect = rect_at(d, 0x10354);
+    int32_t iw = irect[2] - irect[0];
+    struct game_sprite *icon = (struct game_sprite *)at(icon_table + 0x2c * icon_index);
+    int32_t den = icon_den ? (int32_t)word(icon_den) : icon->full_w;
+    sprite_draw_2(icon, &d->buf, icon->key, irect[0], irect[1], iw, den);
+    x += iw + 6;  // the text begins beside the icon
+    int tech = word(rec + 0x14);
+    int maint = word(rec + 0xc) * cost_factor(word(CURRENT_FACTION), 1, -1);
+    game_parse_num(0, maint);
+    if (facility)
+        game_parse_num(1, fac_maint(d->entry, word(CURRENT_FACTION)));
+    else
+        game_parse_num(1, word(rec + 0x10));
+    game_parse_says(1, tech_name(tech, 0), -1, -1);
+    game_parse_num(2, tech + 0x222e0);
+    char *line = line_buf();
+    line[0] = 0;
+    strcat(line, text(label1));
+    reader_load(reader, *(const char **)at(0x691b00), line);
+    set_reader_look_tech(d, tech);
+    buffer_write_strings(&d->buf, (struct str_list *)(reader + READER_LIST), x, y, box[2] - 3 - x, 0);
+    line[0] = 0;
+    strcat(line, text(label2));
+    char num[16];
+    snprintf(num, sizeof num, "%d", number);
+    strcat(line, num);
+    reader_load(reader, *(const char **)at(0x691b00), line);
+    set_reader_look_tech(d, tech);
+    const int32_t *qbox = rect_at(d, 0x10394);
+    int32_t qx = qbox[0] + 3;
+    buffer_write_strings(&d->buf, (struct str_list *)(reader + READER_LIST), qx, qbox[1] + 3, qbox[2] - 3 - qx, 0);
+    line[0] = 0;
+    strcat(line, text(label3));
+    snprintf(num, sizeof num, "%d", number);
+    strcat(line, num);
+    if (word(0x7d3930)) {
+        void *viewer = (uint8_t *)d + DL_VIEWER_D;
+        game_stringbox_clear(viewer);
+        game_stringlist_load((uint8_t *)d + 0x15c24, *(const char **)at(0x691b04), line, 1, 0);
+        game_stringbox_add_fixup(viewer);
+        UI_VCALL(void(UI_THIS *)(void *, int), viewer, VT_SHOW, 0);
+    }
+    reader_close(reader);
+}
+
+// A Base Facility's page. The facility records run from 0x9a4b98 and their ids from 1, so the record lies at
+// 0x9a4b68 + 0x30 * entry; the icons in the game's table at 0x787200, one per id, each at its own scale.
+static void UI_THIS datalink_draw_facility(struct game_datalink *d) {
+    facility_project_page(d, 0x9a4b68 + 0x30 * d->entry, 1, d->entry, 0x787200, 0, 0x68348c, 0x683494, 0x68349c,
+                          d->entry, 50);
+}
+
+// A Secret Project's page: a facility's page over the project records (from 0x9a5888, ids from 70 — the same run
+// of records, so the same base serves) with the icons from 0x759320 and the scale taken from that table's first
+// record; its numbers in the file are one less than the entry (the ids begin at 70).
+static void UI_THIS datalink_draw_project(struct game_datalink *d) {
+    facility_project_page(d, 0x9a4b68 + 0x30 * d->entry, 0, d->entry - 70, 0x759320, 0x759338, 0x6834a4, 0x6834b0,
+                          0x6834bc, d->entry - 70, 55);
+}
+
+// ---- The social page ----------------------------------------------------------------------------------------------
+
+// A Society Model's page: the title (a choice's, or its group's own for a heading), the tech a choice needs, the
+// help file's text for it, and in the box under the page the choice's effects: each its number (ending where the
+// text column starts) and the effect's name as a link to the effect's own page. A heading shows nothing there; a
+// choice with no effects at all shows the game's line for that instead.
+static void UI_THIS datalink_draw_social(struct game_datalink *d) {
+    uint8_t reader[READER_SIZE] __attribute__((aligned(16)));
+    reader_open(reader);
+    int group = datalink_social_group(d->entry), item = datalink_social_item(d->entry);
+    const int32_t *box = rect_at(d, 0x10384);
+    int32_t x = box[0] + 3, y = box[1] + 3;
+    set_page_font(d);
+    int noff = datalink_social_name_off(group, item);
+    write_page_title(d, name_of(0x94b000 + noff));
+    if (item >= 0) {
+        int tech = word(0x94b000 + datalink_social_tech_off(group, item));
+        game_parse_says(0, tech_name(tech, 0), -1, -1);
+        game_parse_num(0, tech + 0x222e0);
+    }
+    char *line = line_buf();
+    line[0] = 0;
+    strcat(line, text(0x6834c4));
+    char num[16];
+    snprintf(num, sizeof num, "%d", group);
+    strcat(line, num);
+    if (item >= 0) {
+        snprintf(num, sizeof num, "%d", item);
+        strcat(line, num);
+    }
+    reader_load(reader, *(const char **)at(0x691b00), line);
+    set_reader_look(d);
+    buffer_write_strings(&d->buf, (struct str_list *)(reader + READER_LIST), x, y, box[2] - 3 - x, 0);
+    const int32_t *ebox = rect_at(d, 0x10394);
+    int32_t l = ebox[0] + 3, t = ebox[1] + 3, r = ebox[2] - 3, b = ebox[3] - 3;
+    if (item < 0) {
+        reader_close(reader);
+        return;
+    }
+    const int32_t *effects = (const int32_t *)at(0x94b000 + datalink_social_effects_off(group, item));
+    int n = 0;
+    for (int i = 0; i < 11; i++) n += effects[i] != 0;
+    int32_t ex = l + 0x14;
+    if (n == 0) {
+        int32_t rect[4] = {ex, t, r, b};
+        const char *s = game_label(LABEL_NO_EFFECTS / 4);
+        if (s) buffer_write_l_4(&d->buf, s, rect, (int)strlen(s));
+    } else {
+        int h = datalink_font_line_height(d->font[5].first, d->font[5].ascent, d->font[5].height);
+        int ey = datalink_social_effects_y(t, b, h, n);
+        for (uint32_t rec = 0x946598; rec < 0x946a10; rec += 0x68) {
+            int i = (rec - 0x946598) / 0x68;
+            int32_t v = effects[i];
+            if (!v) continue;
+            line[0] = 0;
+            snprintf(num, sizeof num, "%d", v);
+            strcat(line, num);
+            buffer_write_right_l_5(&d->buf, line, ex, ey, (int)strlen(line));
+            line[0] = 0;
+            strcat(line, text(0x682820));
+            char id[16];
+            snprintf(id, sizeof id, "%d", 130000 + i);
+            strcat(line, text(0x683544));
+            strcat(line, (const char *)at(rec));
+            strcat(line, text(0x683540));
+            strcat(line, id);
+            strcat(line, text(0x68353c));
+            buffer_write_l_3(&d->buf, line, ex, ey, (int)strlen(line));
+            ey += h;
+        }
+    }
+    reader_close(reader);
+}
+
 // ---- The page ------------------------------------------------------------------------------------------------------
 
 
@@ -637,6 +820,9 @@ static page_fn const page_ours[16] = {
     [CAT_ADV_CONCEPT] = datalink_draw_adv_concept,
     [CAT_EFFECT] = datalink_draw_effect,
     [CAT_ABILITY] = datalink_draw_ability,
+    [CAT_FACILITY] = datalink_draw_facility,
+    [CAT_PROJECT] = datalink_draw_project,
+    [CAT_SOCIAL] = datalink_draw_social,
 };
 
 static void draw_entry(struct game_datalink *d) {
@@ -889,7 +1075,7 @@ static void UI_THIS datalink_exec(struct game_datalink *d, int kind, int id) {
     d->saved_a = word(SAVED_A);
     d->saved_b = word(SAVED_B);
     d->saved_c = word(SAVED_C);
-    *(int32_t *)at(SAVED_C) = word(SAVED_C_NEW);
+    *(int32_t *)at(SAVED_C) = word(CURRENT_FACTION);
     datalink_set_cat(d, kind, 1);
     d->entry = id;
     listbox_set_selected_id((struct game_listbox *)d->list, datalink_make_id(d->category, id));
