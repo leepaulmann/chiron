@@ -53,13 +53,29 @@
 //   a (activate), b's air and armed paths (oblit; a pod's b is console_orders3's), g/G/I (console_orders4 and _orders
 //   walk g, Shift+G, I), the convoy of o for a supply unit, Ctrl+D (console_orders2), Ctrl+R (console_orders), Ctrl+U
 //   (console_orders4) and Ctrl+Shift+U (the game takes it for the quit question), and the network game's guard.
+// Proven by console_keys2.scene (menu commands sent by the host's `menu ID` step, as the menus and on_key_click send them):
+// - menu_proc (0x51bc70, from menu_daemon and on_key_click; plants in each region of its switch: 0x51 calling the simple
+//   menus' work, the detail snap's message; 0x20a toggling the base grid in place of the grid, grid_on; 0x216 moving the
+//   ring on in place of back, prev's ring state; 0x9f3 automation 2 for 1, every snap from auto1 on; 0x321 sentry for one
+//   turn, the units state from the sentry snap on; 0x720 the next lesson, the lesson0 snap; the terraform ids' item one
+//   more, from tf_mine on). The preamble's inlined cursor_off (the pick's kind set to 1 in place of 0) changed nothing: the
+//   pick is cleared again before any snap. Through it Chiron's toggles, survey, base names, centre, patrol orders and cursor
+//   ring run in place of the original's inlined copies.
+// - survey (0x515450, also on_key_click's T; the mode 3 after 1, the survey2 to patrol_on snaps) and next_cursor (0x510b70,
+//   also Shift+Backspace; the ring left where it is, every snap from next on).
+//   Not walked by a scene: the network game's filter and log, the scenario editor's lock and its commands (0x600..0x61b,
+//   0xa00..0xa54), the preference pages (0x53..0x58), save, load, retire and quit (0x59..0x5d), 0x105..0x115 (the reports,
+//   help, datalinks, the hall of fame), the landmarks (0x211, 0x212), 0x213, the ACTION ids other than 0x30a, 0x314, 0x315,
+//   0x31c, 0x321, 0x322 and 0x9f1..0x9f6 (found a base, obliterate, artillery, convoy, destroy, disband, activate, go_home,
+//   go_to, assemble, explore, unload, upgrade, give, designate, skip, patrol, 0x9f0 and 0x9f7..0x9f9), the help pages, the
+//   lessons past 0x720, the movies, chat, custom faction, time controls and the end of the turn (0x750..0x808). 0x103 (the
+//   design workshop) is walked but its unit picture animates, so its snap is only a rough check.
 // See the notes in each order for what the original does that OpenSMACX does not say.
 // Written but NOT hooked (kept compiled in console_unhooked):
-// - the MAP menu's toggles, survey, base labels, cursor ring and centre (toggle_flatten, toggle_grid, toggle_base_grid,
-//   toggle_dest, toggle_patrol, survey, base_names, prev_cursor, next_cursor, center): console_map_menu.scene and
-//   console_cursor.scene pick every one of these lines and the original's frames show each take effect, but no plant in these
-//   functions changed anything: the menu's commands do the same work inline in menu_proc (the toggles have no caller at all;
-//   veh_key's Shift+P also inlines the patrol toggle). They need a path that reaches them (keys through on_key_click) first.
+// - the MAP menu's toggles, base labels, prev_cursor and centre (toggle_flatten, toggle_grid, toggle_base_grid, toggle_dest,
+//   toggle_patrol, base_names, prev_cursor, center): Chiron's menu_proc and veh_key call them (console_keys1 and 2), but the
+//   game's own code has no caller of their addresses (its menu_proc and veh_key inline them), so a hook would change nothing
+//   until on_key_click is rebuilt (it calls none of them either).
 // - unload (0x4d04e0; the scout has no cargo and no carrier ability, so the early return runs and nothing a snap
 //   could see happens — a transport made by a scene's host step would carry units, but the order's own path needs the
 //   carrier selected and its cargo woken, more machine than the order is worth),
@@ -72,8 +88,9 @@
 //   inlines its own copies at 0x4d7058), so nothing can reach them; console_sort_by_key and console_sort_by_name are
 //   their tested pure parts, which Chiron's go_to calls.
 // - on_sys_close (slot 0x38): a scene's `close` ends the process in DefWindowProc, so nothing can see it.
-// - set_*preferences, set_ai, survey2, menu_detail/simple, base_me, menu_update, 0x51d760, 0x515430, clear_group: not reached by
-//   any scene yet (several have no static caller).
+// - set_*preferences (on_key_click's and menu_proc's 0x53..0x58), set_ai, survey2, menu_detail/simple (menu_proc's 0x51
+//   and 0x52, which inline them in the game's code), base_me, menu_update, 0x51d760, 0x515430, clear_group: not reached by any
+//   scene yet (several have no static caller).
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the field names are Thinker's where it has one (cOwner,
 // InVehMode, VehID, the cursor ring), our own elsewhere.
@@ -3369,7 +3386,7 @@ static void governor_directives(int faction) {
 // The ids 0x900..0x912 are terraform orders by their item (id - 0x900). Then by the id (the original's inlined work done by
 // calling the matching Console function here, where it is the same code; see the header for what this means for those):
 // - GAME: 0x51 detailed and 0x52 simple menus, 0x53..0x58 the preference pages (0, 2, 1, 3, 4, 5), 0x59 save, 0x5a load,
-//   0x5b retire, 0x5c and 0x5d quit, 0x103 the faction's score window (0x583cb0), 0x105 0x5b5620, 0x106 governor directives,
+//   0x5b retire, 0x5c and 0x5d quit, 0x103 the design workshop (0x583cb0), 0x105 0x5b5620, 0x106 governor directives,
 //   0x107 the research picker (set_tech) unless the game flags have 0x200, 0x108 and 0x701 help (0x44cb60 page 2), 0x109..0x10f
 //   the reports (0x4ac9a0.. 0x4acb80), 0x110 0x476a50, 0x111 the hall of fame, 0x113 the datalinks (0x479c00 open or
 //   0x479970), 0x114 corner the market, 0x115 the scenario's objectives, 0x200 unit mode (set_move) unless edit_lock (then
@@ -3675,11 +3692,12 @@ static const struct hook console_hooks[] = {
     UI_HOOK(0x4d52a0, console_destroy, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
     UI_HOOK(0x4d3470, console_terraform, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
     UI_HOOK(0x4d7f60, console_use_ability, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
-    // UI_HOOK(0x51bc70, console_menu_proc, 0x55, 0x8b, 0xec, 0xa1, 0x40, 0xa9, 0x93, 0x00),  // ...; mov eax, [0x93a940]
+    UI_HOOK(0x51bc70, console_menu_proc, 0x55, 0x8b, 0xec, 0xa1, 0x40, 0xa9, 0x93, 0x00),  // ...; mov eax, [0x93a940]
     UI_HOOK(0x5171d0, console_veh_key, 0x55, 0x8b, 0xec, 0xa1, 0x60, 0xf6, 0x93, 0x00),  // ...; mov eax, [0x93f660]
+    UI_HOOK(0x515450, console_survey, 0x8b, 0x81, 0x00, 0x3c, 0x02, 0x00, 0x56),  // mov eax, [ecx+0x23c00]; push esi (T)
+    UI_HOOK(0x510b70, console_next_cursor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),  // push esi; mov esi, ecx; ... (Shift+Backspace)
     // NOT HOOKED (written; no plant showed in a scene, see the header):
     // UI_HOOK(0x515400, console_center, 0xa1, 0xb8, 0x92, 0x93, 0x00, 0x6a, 0x01),    // mov eax, [0x9392b8]; push 1
-    // UI_HOOK(0x515450, console_survey, 0x8b, 0x81, 0x00, 0x3c, 0x02, 0x00, 0x56),    // mov eax, [ecx+0x23c00]; push esi
     // UI_HOOK(0x515600, console_base_names, 0xa1, 0x94, 0x64, 0x9a, 0x00, 0xf6, 0xc4, 0x10),  // mov eax, [0x9a6494]; test ah, 0x10
     // UI_HOOK(0x515640, console_toggle_flatten, 0xa1, 0x94, 0x64, 0x9a, 0x00, 0x68, 0x09, 0x02),  // mov eax, [0x9a6494]; push 0x209
     // UI_HOOK(0x5156a0, console_toggle_grid, 0xa1, 0x90, 0x64, 0x9a, 0x00, 0x68, 0x0a, 0x02),     // mov eax, [0x9a6490]; push 0x20a
@@ -3687,7 +3705,6 @@ static const struct hook console_hooks[] = {
     // UI_HOOK(0x515740, console_toggle_dest, 0xa1, 0x3c, 0x3c, 0x7d, 0x00, 0x6a, 0x01),  // mov eax, [0x7d3c3c]; push 1
     // UI_HOOK(0x515ef0, console_toggle_patrol, 0xa1, 0x3c, 0x3c, 0x7d, 0x00, 0x56, 0x57),  // mov eax, [0x7d3c3c]; push esi; push edi
     // UI_HOOK(0x510a60, console_prev_cursor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),          // push esi; mov esi, ecx; push edi; xor edi, edi
-    // UI_HOOK(0x510b70, console_next_cursor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),
     // UI_HOOK(0x510400, console_cursor_on, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x8b, 0x5d, 0x08),         // ...; push ecx; push ebx; mov ebx, [ebp+8]
     // UI_HOOK(0x510520, console_cursor_off, 0x56, 0x57, 0xc7, 0x81, 0x10, 0x3d, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00),  // push esi; push edi; mov [ecx+0x23d10], 0
     // UI_HOOK(0x5148b0, console_move_cursor, 0x55, 0x8b, 0xec, 0x8b, 0x15, 0xb8, 0x92, 0x93, 0x00),  // ...; mov edx, [0x9392b8]
@@ -3704,13 +3721,12 @@ void *console_unhooked[] = {(void *)console_menu_update, (void *)console_reset_r
                             (void *)console_set_base_preferences, (void *)console_set_av_preferences, (void *)console_set_map_preferences,
                             (void *)console_desktop_again, (void *)console_survey2, (void *)console_menu_detail,
                             (void *)console_menu_simple, (void *)console_base_me, (void *)console_on_sys_close,
-                            (void *)console_center, (void *)console_survey, (void *)console_base_names, (void *)console_toggle_flatten,
+                            (void *)console_center, (void *)console_base_names, (void *)console_toggle_flatten,
                             (void *)console_toggle_grid, (void *)console_toggle_base_grid, (void *)console_toggle_dest,
-                            (void *)console_toggle_patrol, (void *)console_prev_cursor, (void *)console_next_cursor,
+                            (void *)console_toggle_patrol, (void *)console_prev_cursor,
                             (void *)console_cursor_to, (void *)console_set_view, (void *)console_set_cursor, (void *)console_skip,
                             (void *)console_cursor_on, (void *)console_cursor_off, (void *)console_move_cursor,
                             (void *)console_explore, (void *)console_unload,
-                            (void *)console_sort_by_key_entry, (void *)console_sort_bases,
-                            (void *)console_menu_proc};
+                            (void *)console_sort_by_key_entry, (void *)console_sort_bases};
 
 struct hook_module console_module = {"console", console_hooks, UI_HOOK_COUNT(console_hooks), NULL, NULL, -1};
