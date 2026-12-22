@@ -573,6 +573,9 @@ void(__attribute__((thiscall)) *game_model_view)(void *m, const float *position,
 void(__attribute__((thiscall)) *game_model_light)(void *m, uint32_t angle_bits, int a, int b);
 void(__attribute__((thiscall)) *game_model_scale)(void *m, uint32_t scale_bits);
 void(__attribute__((thiscall)) *game_model_add)(void *m, const void *data, int flag);
+void(__attribute__((thiscall)) *game_model_add_at)(void *m, const void *data, const void *matrix, int flag);
+void(__attribute__((thiscall)) *game_model_add_tex)(void *m, const void *data, const void *table, int flag);
+void(__attribute__((thiscall)) *game_model_add_at_tex)(void *m, const void *data, const void *table, const void *matrix, int flag);
 void(__attribute__((thiscall)) *game_model_draw)(void *m, void *buf, int x, int y, int n);
 void(__attribute__((thiscall)) *game_model_draw_special)(void *m, void *buf, int x, int y, int n, const void *data, int k);
 void(__attribute__((thiscall)) *game_model_draw_unavailable)(void *m, void *buf, int x, int y, int a, int b);
@@ -1969,6 +1972,9 @@ void game_bind(struct pe_image *exe) {
     game_model_light = (void *)code_at(exe, 0x618370);
     game_model_scale = (void *)code_at(exe, 0x6183b0);
     game_model_add = (void *)code_at(exe, 0x617f20);
+    game_model_add_at = (void *)code_at(exe, 0x617920);
+    game_model_add_tex = (void *)code_at(exe, 0x618080);
+    game_model_add_at_tex = (void *)code_at(exe, 0x617aa0);
     game_model_draw_special = (void *)code_at(exe, 0x6171a0);
     game_model_draw_unavailable = (void *)code_at(exe, 0x617620);
     game_model_build_chassis = (void *)code_at(exe, 0x4c2470);
