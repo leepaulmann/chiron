@@ -16,9 +16,9 @@
 // do_image_buttons.
 // Not hooked (still the original's): on_sys_close and on_lose_mouse_capture (no scene resizes, closes or loses the
 // capture of a map window), the rest of the life cycle (ctor 0x4626e0, dtor, init, init_2, init_dummy, close, the system set-up and
-// shut-down, terrain_fixup: run before a scene's first step or after its last, so no plant can show), clear_terrain and
-// clear_alt (quiet.c holds them in shadow mode), get_relative_alt, and the virtual-table thunks at 0x421820..0x421950 (they only
-// step `this` back by the word before it, which is 0, and jump; they stay as the original's bytes).
+// shut-down, terrain_fixup: run before a scene's first step or after its last, so no plant can show), and the virtual-table
+// thunks at 0x421820..0x421950 (they only step `this` back by the word before it, which is 0, and jump; they stay as the
+// original's bytes). clear_terrain, clear_alt and get_relative_alt: see STATUS (M6).
 // STATUS (M2). All eight hooked, each with the plant that changed a snap. On a scene loading the first-turn save and snapping
 // the map (first_turn.scene's start, with the mouse wheel turned, which does not zoom): calculate_dimensions (0x462980; the
 // square unit one larger: the whole map), tile_to_pixel (0x462f00; one pixel right: every map snap of first_turn),
@@ -46,8 +46,7 @@
 // battle animation) and the method draw_cursor (0x46ad60; leaving it out changed no snap of input.scene or a scene in the view
 // mode). The cursor frame that draw_radius draws over the cursor square (the Texture call at the game words
 // 0x939288..0x9392b0) was planted out with no snap changing: written from the disassembly but not yet shown.
-// Still the original's: the destination lines (direct_dest_line, dest_line, draw_base_dest: M3b), draw_radius_2
-// (unreferenced).
+// Still the original's: draw_radius_2 (unreferenced).
 // STATUS (M5). gen_terrain_poly (0x4632d0, mapwin_terrain_poly) is hooked; checked by mapwin_terrain.scene (9 snaps, all
 // matching the original). Plants that changed snaps: the texture variant flipped, the ground's lights, the masks, the sea,
 // the landmarks, the grid, growth, borders, coast, rivers, improvements, the landmark sprites, in-sight, the flat colours,
@@ -61,12 +60,30 @@
 // STATUS (M3b). draw_base_names (0x467de0, mapwin_draw_base_names) is hooked; checked by mapwin_names.scene (7 snaps, all
 // matching). Plants that changed snaps: the name's suffix, the debugging line, the governor's mode, the landmark names,
 // their size, the second line's place. The OBJECTIVE word is written from the disassembly but not shown (no objectives).
+// STATUS (M6, M3c). The mouse handlers and the destination lines are hooked, checked by tests/scenes/mapwin_mouse.scene
+// (17 snaps, all matching the original), each with the plant (Chiron with it against Chiron without) that changed snaps:
+// on_left_click (0x46eba0; told it was a right click: the go-to's release, "goto-done" on), on_right_click (0x46ebe0;
+// told it was a left one: the popup menu's, "rmenu" on), on_right_down (0x46ec10; the press word set, so click ignores
+// it: no popup menu, "rmenu" on), on_left_down (0x46ed30; no go-to timer started: "goto-drag" on), on_mouse_move
+// (0x46f000; the box's text left out: the drag snaps), on_nc_hittest (0x46f660; 2 on the strip: "nc-hit-strip"'s
+// answer), on_nc_left_down (0x46f700; the buttons swapped: "nc-zoom-in"), on_button_clicked (0x46f8c0; zoom in and out
+// swapped: "zoom-in" on), direct_dest_line (0x4672c0; another colour) and dest_line (0x467430; the path's steps left out):
+// the drag snaps; draw_base_dest (0x467970; both loops left out: "routes", through the moves the last line sets, 0x7d3b70,
+// since the route lines' dashes move with a counter and count as animation). The Console's map reaches the nc handlers
+// only through its own (0x50f680, 0x50fb10), so the scene calls MapWin's directly (scene.c's mw_* entries).
+// click (0x46d5d0), right_menu (0x46c0d0) and the editor's UNK4 (0x46c020) are still the original's (mapwin_click calls
+// click by address).
+// Written but NOT hooked: clear_alt (0x46fb90), clear_terrain (0x46fd90) and get_relative_alt (0x46fe00). Planted wrong
+// values (the cells zeroed, the corner heights 3 higher) changed no snap of mapwin_mouse.scene: they are called when
+// heights change, when a map is built, and by the status panel's square picture, which no scene here draws. quiet.c
+// holds the first two in shadow mode either way.
 // In shadow mode quiet.c keeps its hooks on the cdecl wrappers, set_center and focus: hooks_apply puts them in front of the
 // functions here, so drawing stays idle (and the centring held) inside a check as it did for the original's.
 // Differences from OpenSMACX/Thinker: none of these bodies is in either; the names are theirs where they have one.
 #include "mapwin.h"
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -123,6 +140,39 @@ enum {
 enum { MAPWIN_WIN = 0x21a6c, MAPWIN_CACHE = 0x4, MAPWIN_FLAGS = 0x1dd70, FLAGS_NO_BUTTONS = 0x80000000, CONSOLE = 0x9156b0, STR_BUFFER = 0x9b86a0 };
 
 // ---- Pure parts -------------------------------------------------------------------------------------------------
+
+// The distance a straight destination line counts (dest_line, 0x467430): the columns apart (the shorter way round a map
+// that wraps, when they are more than half its width apart) and the rows apart, added.
+int mapwin_square_span(int x1, int y1, int x2, int y2, int width, int half_width, int flat) {
+    int dx = abs(x1 - x2);
+    if (!flat && dx > half_width) dx = width - dx;
+    return abs(y1 - y2) + dx;
+}
+
+// A destination line's colour by the move's kind (direct_dest_line, 0x4672c0): land 0xfa, sea 0xfe, air 0xf9; any other kind
+// takes the first square's row as its colour (the original reads the wrong argument). Off the go-to's box a sea line is put
+// one pixel lower and right and an air line one higher (*dx, *dy), for a shadow.
+int mapwin_line_color(int kind, int y1, int boxed, int *dx, int *dy) {
+    *dx = *dy = 0;
+    switch (kind) {
+    case 0: return 0xfa;
+    case 1:
+        if (!boxed) *dx = *dy = 1;
+        return 0xfe;
+    case 2:
+        if (!boxed) *dy = -1;
+        return 0xf9;
+    default: return y1;
+    }
+}
+
+// The button of a map window's frame under (x, y) (on_nc_left_down, 0x46f700): four buttons 0x11 wide, every 0x15 pixels
+// from the strip's left, on rows 14 to 30, are buttons 3, 2, 1 and 0; -1 for none.
+int mapwin_frame_button(int x, int y, int left) {
+    for (int id = 3; id >= 0; id--, left += 0x15)
+        if (x >= left && x < left + 0x11 && y >= 0xe && y < 0x1f) return id;
+    return -1;
+}
 
 void mapwin_middle(int width, int height, int *x, int *y) {
     int cy = height / 2, cx = width / 2;
@@ -2389,6 +2439,560 @@ static int UI_THIS mapwin_unk2(void *mw) {
 
 static void UI_THIS mapwin_nothing(void *mw) { (void)mw; }
 
+// The words and game addresses of the destination lines and the mouse handlers.
+
+enum {
+    MAP_READY = 0x90d938, MAP_BUSY = 0x7f67c4, WORD_93A934 = 0x93a934, PICK_TYPE = 0x9393c0, EDIT_PRESS_2 = 0x9b7ac0,
+    GO_WINDOW = 0x68a5cc, GO_TIME = 0x939e60, GO_TIMER = 0x50f170, GO_RESET = 0x50ef50, EDITOR_UNDO = 0x5abf20,
+    EDITOR_KEYS = 0x4e1f40, STATUSWIN = 0x8c5568, INFOWIN = 0x7ad2a0, STATUS_TITLE = 0x4b4a20, STATUS_RESET = 0x4b8970,
+    INFO_RESET = 0x459280, PROC_ZOOM_KEY = 0x5150d0, UPDATE_CURSOR = 0x5f1820, SET_CURSOR_3 = 0x5ec7c0, SELECTING = 0x5105c0,
+    MAPWIN_EDITOR = 0x46b510, PATH_MOVES = 0x7d3b70, MOVE_RATE = 0x949738, TITLE_BUFFER = 0x93755c,
+    VEH_X = 0x952828, VEH_Y = 0x95282a, VEH_STATE = 0x95282c, VEH_PROTO = 0x952832, VEH_WAYPOINTS = 0x95283a,
+    VEH_WAYPOINT_X = 0x95283c, VEH_WAYPOINT_Y = 0x952844, PROTO_CHASSIS = 0x9ab88c, CHASSIS_TRIAD = 0x94a379,
+    BASE_X = 0x97d040, BASE_Y = 0x97d042, BASE_SIZE = 0x134, TEXT_SEP = 0x682820, TEXT_AFTER_LOC = 0x682e94,
+    TEXT_AFTER_TURNS = 0x6863a0, TEXT_SLASH = 0x6863a4, IDC_ARROW = 0x7f00, VK_SHIFT = 0x10, VK_CONTROL = 0x11,
+    VK_SCROLL = 0x91,
+    // The window's own words for the mouse (from the object's start).
+    MAPWIN_PRESS_7C = 0x1dd7c, MAPWIN_PRESS_84 = 0x1dd84, MAPWIN_PRESS_88 = 0x1dd88, MAPWIN_EDIT_MODE = 0x1dd8c,
+    MAPWIN_EDIT_X = 0x1dd90, MAPWIN_EDIT_Y = 0x1dd94, MAPWIN_LINE_X = 0x1dde4, MAPWIN_LINE_Y = 0x1ddf8,
+    MAPWIN_HOVER_X = 0x1de0c, MAPWIN_HOVER_Y = 0x1de10, MAPWIN_LINE_PROTO = 0x1de14, MAPWIN_LINE_TRIAD = 0x1de18,
+    MAPWIN_LINE_PATROL = 0x1de1c, MAPWIN_LINE_COUNT = 0x1de20, MAPWIN_GO_BASE = 0x1de24,
+};
+#define MW(off) (*(int32_t *)(mw + (off)))
+
+// ---- Destination lines (M3) -------------------------------------------------------------------------------------
+
+enum {
+    PATH = 0x945b00, PATH_FIND = 0x59a530, STEP_DIR = 0x5a6630, PORT_TO_PORT = 0x50e160, PORT_TO_REGION = 0x50de50,
+    PROTO_SPEED = 0x5c13b0, HEX_COST = 0x593510, PROTO_WEAPON = 0x9ab88d, WEAPON_OFFENSE = 0x94ae68, CURSOR_BASE = 0x9a6534,
+    BASE_FACTION = 0x97d044, FACTION_FLAGS = 0x96c9e0, FACTION_SIZE = 0x20cc, PEN_MASK = 0x939fd4, WORD_9A649C_ = 0x9a649c,
+    BASES_MADE = 0x9a64cc, VEHS_MADE = 0x9a64c8, BASE_DESTS = 0x97d150,
+};
+
+// The square's byte at `off` (3: the region, 4: the factions that have seen it).
+static uint8_t square_byte(int x, int y, int off) {
+    return *((uint8_t *)*game_map + (y * *game_map_half_width + (x >> 1)) * 44 + off);
+}
+
+// A straight line between the middles of two squares, in a colour by the kind of the move (land 0xfa, sea 0xfe, air 0xf9;
+// for any other kind the original takes the first square's row as the colour; 0xfb while +0x1dd84 is set). On the box over
+// the map (`boxed`, the go-to's preview) the points are put into the box's own place and the line drawn plainly in its
+// Buffer; otherwise into the window's Buffer as a pattern line (`dash` and `gap`), sea lines one pixel lower and right and
+// air lines one higher, for a shadow.
+static void UI_THIS mapwin_direct_dest_line(uint8_t *mw, int x1, int y1, int x2, int y2, int kind, int dash, int gap, int boxed) {
+    ((void (*)(int, int))game_at(UPDATE_CURSOR))(0, 1);
+    int32_t ax, ay, bx, by;
+    mapwin_tile_to_pixel(mw, x1, y1, &ax, &ay);
+    mapwin_tile_to_pixel(mw, x2, y2, &bx, &by);
+    ax += *(int32_t *)(mw + MAPWIN_STEP_X), bx += *(int32_t *)(mw + MAPWIN_STEP_X);
+    ay += *(int32_t *)(mw + MAPWIN_STEP_Y), by += *(int32_t *)(mw + MAPWIN_STEP_Y);
+    int sx, sy, color = mapwin_line_color(kind, y1, boxed, &sx, &sy);
+    ax += sx, bx += sx, ay += sy, by += sy;
+    if (*(int32_t *)(mw + 0x1dd84)) color = 0xfb;
+    if (boxed) {
+        win_screen_to_client_2((struct game_win *)win_of(mw), &ax, &ay);
+        win_screen_to_client_2((struct game_win *)win_of(mw), &bx, &by);
+        buffer_line(game_at(TITLE_BUFFER), ax, ay, bx, by, color);
+        return;
+    }
+    buffer_pat_line(buffer_of(mw), ax, ay, bx, by, 0, color, dash, gap, (dash + gap - 1) & word(PEN_MASK));
+}
+
+static int square_span(int x1, int y1, int x2, int y2) {
+    return mapwin_square_span(x1, y1, x2, y2, *game_map_width, *game_map_half_width, *game_map_flat & 1);
+}
+
+// The line of a unit's move (or a base's, with proto -1) from square 1 to square 2, as the path finder would take it, and
+// the turns it takes (0x7d3b70, in moves). A move that cannot follow a path (a land move between two regions, a sea move
+// whose ports or regions do not join, any air move) is one straight line; so is a path that fails, runs over twice the
+// map's width, or enters a square the faction has not seen (unless it sees everything). The path is walked twice: once to
+// check it, then again drawing each step that touches the view (direct_dest_line) and adding up the steps' costs.
+static void UI_THIS mapwin_dest_line(uint8_t *mw, int x1, int y1, int x2, int y2, int proto, int faction, int triad, int patrol,
+                                     int dash, int gap, int boxed) {
+    int direct = 0;
+    if (triad == 0) {
+        direct = square_byte(x1, y1, 3) != square_byte(x2, y2, 3);
+    } else if (triad == 1) {
+        int b1 = game_base_at(x1, y1), b2 = game_base_at(x2, y2), joined;
+        if (b1 >= 0 && b2 >= 0) joined = ((int (*)(int, int))game_at(PORT_TO_PORT))(b1, b2);
+        else if (b1 >= 0) joined = ((int (*)(int, int))game_at(PORT_TO_REGION))(b1, square_byte(x2, y2, 3));
+        else if (b2 >= 0) joined = ((int (*)(int, int))game_at(PORT_TO_REGION))(b2, square_byte(x1, y1, 3));
+        else joined = square_byte(x1, y1, 3) == square_byte(x2, y2, 3);
+        direct = !joined;
+    } else if (triad == 2) {
+        direct = 1;
+    }
+    for (int pass = 0; !direct && pass < 2; pass++) {
+        ((void (*)(int, int))game_at(UPDATE_CURSOR))(0, 1);
+        int x = x1, y = y1, steps = 0, dir = -1;
+        *(int32_t *)game_at(PATH_MOVES) = 0;
+        for (;;) {
+            ((void (*)(int, int))game_at(UPDATE_CURSOR))(0, 1);
+            int flags = patrol ? 0x80 : 0xc0;
+            if (!*(uint8_t *)game_at(WEAPON_OFFENSE + *(uint8_t *)game_at(PROTO_WEAPON + proto * 0x34) * 0x10)) {
+                int b = word(CURSOR_BASE);
+                if (b < 0 || *(uint8_t *)game_at(BASE_FACTION + b * BASE_SIZE) != faction) flags |= 0x10;
+            }
+            if ((square_span(x, y, x2, y2) & ~1) <= 2) {
+                dir = ((int (*)(int, int, int, int))game_at(STEP_DIR))(x, y, x2, y2);
+            } else {
+                dir = ((int(UI_THIS *)(void *, int, int, int, int, int, int, int, int))game_at(PATH_FIND))(
+                    game_at(PATH), x, y, x2, y2, proto, faction, flags, dir);
+                if (dir < 0) {
+                    direct = 1;
+                    break;
+                }
+            }
+            int ox = x, oy = y;
+            x += ((int32_t *)game_at(LEGEND_DX))[dir];
+            if (!(*game_map_flat & 1)) {
+                if (x < 0) x += *game_map_width;
+                else if (x >= *game_map_width) x -= *game_map_width;
+            }
+            y += ((int32_t *)game_at(LEGEND_DY))[dir];
+            if (pass) {
+                if (proto >= 0) {
+                    int speed = ((int (*)(int))game_at(PROTO_SPEED))(proto);
+                    *(int32_t *)game_at(PATH_MOVES) += ((int (*)(int, int, int, int, int, int, int))game_at(HEX_COST))(
+                        proto, faction, ox, oy, x, y, speed == word(MOVE_RATE));
+                }
+                if (in_view(mw, ox, oy) || in_view(mw, x, y)) mapwin_direct_dest_line(mw, ox, oy, x, y, triad, dash, gap, boxed);
+            }
+            if (x == x2 && y == y2) break;
+            if (!(*(uint32_t *)game_at(FACTION_FLAGS + faction * FACTION_SIZE) & 0x200) && !(square_byte(x, y, 4) & (1 << faction)) &&
+                !(*(uint8_t *)game_at(VIEW_FLAGS) & 0x80) && !(word(WORD_9A649C_) & 0x100))
+                direct = 1;
+            if (++steps > 2 * *game_map_width) {
+                direct = 1;
+                break;
+            }
+            if (direct) break;
+        }
+    }
+    if (!direct) return;
+    *(int32_t *)game_at(PATH_MOVES) = (square_span(x1, y1, x2, y2) >> 1) * word(MOVE_RATE);
+    mapwin_direct_dest_line(mw, x1, y1, x2, y2, triad, dash, gap, boxed);
+}
+
+
+// The standing lines of the viewing faction: with drawing flag 0x40000, each base's three delivery routes (the bases kept at
+// +0x110, a land, a sea and an air line in turn) where either end is in view; with flag 0x400000, the convoy and patrol routes
+// of its units on a standing route (state 0x1000200: round their waypoints), and with 0x800000 those on a go-to (order
+// 0x18: from the unit to its first waypoint, then on through the rest when state bit 0x2000000 is set). When `redraw` is set
+// and a line was drawn, the window is redrawn.
+static void UI_THIS mapwin_draw_base_dest(uint8_t *mw, int redraw) {
+    uint32_t flags = *(uint32_t *)(mw + MAPWIN_FLAGS);
+    int drew = 0, player = word(VIEW_FACTION);
+    if (flags & 0x40000) {
+        for (int b = 0; b < word(BASES_MADE); b++) {
+            uint8_t *base = game_at(BASE_X + b * BASE_SIZE);
+            if (base[4] != player) continue;
+            for (int k = 0; k < 3; k++) {
+                int d = ((int16_t *)(base + 0x110))[k];
+                if (d < 0) continue;
+                int x = *(int16_t *)base, y = *(int16_t *)(base + 2);
+                int dx = *(int16_t *)game_at(BASE_X + d * BASE_SIZE), dy = *(int16_t *)game_at(BASE_Y + d * BASE_SIZE);
+                if (!in_view(mw, x, y) && !in_view(mw, dx, dy)) continue;
+                mapwin_dest_line(mw, x, y, dx, dy, 10, word(VIEW_FACTION), k, 0, 3, 5, 0);
+                drew = 1;
+            }
+        }
+    }
+    if (flags & 0xc00000) {
+        for (int v = 0; v < word(VEHS_MADE); v++) {
+            uint8_t *veh = game_at(VEH_X + v * VEH_SIZE);
+            int faction = veh[0xe];
+            if (faction != word(VIEW_FACTION)) continue;
+            uint32_t route = *(uint32_t *)(veh + 4) & 0x1000200;
+            int standing = route == 0x1000200 && *(uint32_t *)(mw + MAPWIN_FLAGS) & 0x400000;
+            if (!standing && !(veh[0x11] == 0x18 && *(uint32_t *)(mw + MAPWIN_FLAGS) & 0x800000)) continue;
+            int proto = *(int16_t *)(veh + 0xa);
+            int triad = *(uint8_t *)game_at(CHASSIS_TRIAD + *(uint8_t *)game_at(PROTO_CHASSIS + proto * 0x34) * 0x90);
+            const int16_t *wx = (const int16_t *)(veh + 0x14), *wy = (const int16_t *)(veh + 0x1c);
+            if (standing) {
+                for (int i = 0; i < veh[0x12] + (veh[0x12] > 1); i++) {
+                    int n = veh[0x12] + 1, a = i % n, c = (i + 1) % n;
+                    mapwin_dest_line(mw, wx[a], wy[a], wx[c], wy[c], proto, veh[0xe], triad,
+                                     (*(uint32_t *)(veh + 4) & 0x1000200) == 0x1000200, 3, 5, 0);
+                }
+            } else {
+                mapwin_dest_line(mw, *(int16_t *)veh, *(int16_t *)(veh + 2), wx[0], wy[0], *(int16_t *)(veh + 0xa), faction, triad,
+                                 route == 0x1000200, 2, 2, 0);
+                if (*(uint32_t *)(veh + 4) & 0x2000000)
+                    for (int k = 0; k < veh[0x12]; k++)
+                        mapwin_dest_line(mw, wx[k], wy[k], wx[k + 1], wy[k + 1], *(int16_t *)(veh + 0xa), veh[0xe], triad,
+                                         (*(uint32_t *)(veh + 4) & 0x1000200) == 0x1000200, 2, 2, 0);
+            }
+            drew = 1;
+        }
+    }
+    if (redraw && drew) UI_VCALL(void(UI_THIS *)(void *), win_of(mw), 0xfc);
+}
+
+// ---- The corner cache's small helpers (M1) ----------------------------------------------------------------------
+
+// The cache cell of square (x, y): 12 bytes, the first four the corners' offsets, then five more cached words' bytes.
+static uint8_t *cache_cell(uint8_t *mw, int x, int y) {
+    return *(uint8_t **)(mw + MAPWIN_CACHE) + 12 * ((*game_map_width >> 1) * y + (x >> 1));
+}
+
+// The squares within `radius` of (x, y) (the game's radius tables; the original reads the count one entry on, at 0x66f8c8),
+// on the map (wrapped round a map that wraps), have their cache cells' bytes 4 to 8 cleared to 0xff, to be worked out again.
+static void UI_THIS mapwin_clear_alt(uint8_t *mw, int x, int y, int radius) {
+    if (!*(uint8_t **)(mw + MAPWIN_CACHE)) return;
+    int n = game_radius_count[radius + 1];
+    for (int i = 0; i < n; i++) {
+        int sx = x + game_radius_x[i];
+        if (!(*game_map_flat & 1)) {
+            if (sx < 0) sx += *game_map_width;
+            else if (sx >= *game_map_width) sx -= *game_map_width;
+        }
+        int sy = y + game_radius_y[i];
+        if (sy < 0 || sy >= *game_map_height || sx < 0 || sx >= *game_map_width) continue;
+        memset(cache_cell(mw, sx, sy) + 4, 0xff, 5);
+    }
+}
+
+// The whole cache cleared to 0xff (bytes 0 to 3 of every cell, then 4 to 8), to be worked out again.
+static void UI_THIS mapwin_clear_terrain(uint8_t *mw) {
+    uint8_t **cache = (uint8_t **)(mw + MAPWIN_CACHE);
+    if (!*cache) return;
+    for (int i = 0; i < word(TILE_COUNT); i++) memset(*cache + 12 * i, 0xff, 4);
+    if (!*cache) return;
+    for (int i = 0; i < word(TILE_COUNT); i++) memset(*cache + 12 * i + 4, 0xff, 5);
+}
+
+// The relative height of a corner of square (x, y), 0 to 15, as the unit animation uses it: the corner's offset worked out
+// first (into the cache; its answer is not used), then 0 without a cache, 4 for corner 0, else nibble corner - 1 of the
+// cell's word at byte 10.
+static int UI_THIS mapwin_get_relative_alt(uint8_t *mw, int x, int y, int corner) {
+    mapwin_corner(mw, x, y, corner);
+    if (!*(uint8_t **)(mw + MAPWIN_CACHE)) return 0;
+    if (!corner) return 4;
+    uint16_t w = *(uint16_t *)(cache_cell(mw, x, y) + 10);
+    return (w >> (((corner - 1) * 4) & 0x1f)) & 0xf;
+}
+
+// ---- The mouse (M6; this = the Win part, as the virtual table calls them) --------------------------------------
+
+typedef int16_t(__attribute__((stdcall)) * key_state_fn)(int key);
+// The key's state through the game's import table (the journal's wrapper in shadow mode): GetAsyncKeyState (0x669330) or
+// GetKeyState (0x66932c). "Held" is any bit of the answer's high byte, as the original tests the byte.
+static int async_key(int key) { return (*(key_state_fn *)game_at(0x669330))(key); }
+static int key_state(int key) { return (*(key_state_fn *)game_at(0x66932c))(key); }
+static int high_byte(int v) { return (v >> 8) & 0xff; }
+
+// The scenario editor's keys at a press on the map: shift and control held, or scroll lock on and control up, in the editor
+// (0x9a64c0 bit 0x40). The original reads control a second time, unused, when the test fails at the scroll-lock step or later.
+static int editor_keys(void) {
+    if (!(high_byte(async_key(VK_SHIFT)) && high_byte(async_key(VK_CONTROL)))) {
+        if (!(key_state(VK_SCROLL) & 1) || high_byte(async_key(VK_CONTROL))) return 0;
+    }
+    return *(uint8_t *)game_at(VIEW_FLAGS) & 0x40;
+}
+
+// The window takes the mouse's presses (the edit-press pair at 0x9b7abc, if no window has it) and is sent a move to (x, y).
+static void take_mouse(uint8_t *mw, int x, int y) {
+    if (!*game_edit_press) {
+        *(int32_t *)game_at(EDIT_PRESS_2) = 0;
+        *game_edit_press = (struct game_win *)win_of(mw);
+    }
+    UI_VCALL(void(UI_THIS *)(void *, int, int), win_of(mw), 0x44, x, y);
+}
+
+static void UI_THIS mapwin_click(uint8_t *mw, int x, int y, int right) {
+    ((void(UI_THIS *)(void *, int, int, int))game_at(0x46d5d0))(mw, x, y, right);
+}
+
+// A left or right click on the map (once the map is ready, 0x90d938): click with the button.
+static void UI_THIS mapwin_on_left_click(uint8_t *win, int x, int y) {
+    if (word(MAP_READY)) mapwin_click(win - MAPWIN_WIN, x, y, 0);
+}
+static void UI_THIS mapwin_on_right_click(uint8_t *win, int x, int y) {
+    if (word(MAP_READY)) mapwin_click(win - MAPWIN_WIN, x, y, 1);
+}
+
+// The right button went down: a destination being shown is ended (the status panel's title put back), the press words
+// cleared; with no pick on and the editor's keys, the editor's second mode (2) starts at the press.
+static void UI_THIS mapwin_on_right_down(uint8_t *win, int x, int y) {
+    uint8_t *mw = win - MAPWIN_WIN;
+    if (!word(MAP_READY)) return;
+    if (MW(MAPWIN_TRACKS_MOUSE)) ((void(UI_THIS *)(void *, int))game_at(STATUS_TITLE))(game_at(STATUSWIN), 0);
+    MW(MAPWIN_PRESS_7C) = 0;
+    MW(MAPWIN_TRACKS_MOUSE) = 0;
+    MW(MAPWIN_EDIT_MODE) = 0;
+    MW(MAPWIN_PRESS_84) = 0;
+    MW(MAPWIN_HOVER_X) = -1;
+    MW(MAPWIN_PRESS_88) = 0;
+    if (word(PICK_TYPE)) return;
+    if (!editor_keys()) {
+        async_key(VK_CONTROL);
+        return;
+    }
+    MW(MAPWIN_EDIT_MODE) = 2;
+    MW(MAPWIN_EDIT_Y) = -1;
+    MW(MAPWIN_EDIT_X) = -1;
+    take_mouse(mw, x, y);
+}
+
+// The left button went down. Any go-to in progress is reset and the press words cleared. Nothing more in a network game's
+// wait (0x93a938) or on a spare window. A patrol pick (kind 8) starts following the mouse at once: the box over the map that
+// names the destination (0x937118) cleared to colour 9 and shown, and a move sent. With no pick, the editor's keys start
+// the editor's first mode (after its undo step); otherwise, unless control is held or the editor's own keys are down, a press
+// on a square of the map (any press, when 0x939288 is set and the drawing flag 0x40000 is not) arms the go-to timer: at once
+// with shift held outside the editor, else after a second (a third of one when 0x939288 is set). With the drawing flag
+// 0x40000 the press must be near one of the viewing faction's bases (kept at +0x1de24).
+static void UI_THIS mapwin_on_left_down(uint8_t *win, int px, int py) {
+    uint8_t *mw = win - MAPWIN_WIN;
+    if (!word(MAP_READY)) return;
+    ((void (*)(void))game_at(GO_RESET))();
+    MW(MAPWIN_PRESS_7C) = 0;
+    MW(MAPWIN_TRACKS_MOUSE) = 0;
+    MW(MAPWIN_EDIT_MODE) = 0;
+    MW(MAPWIN_HOVER_X) = -1;
+    MW(MAPWIN_PRESS_88) = 0;
+    MW(MAPWIN_PRESS_84) = 0;
+    if (word(WORD_93A938) || MW(MAPWIN_TOGGLE_B)) return;
+    int pick = word(PICK_TYPE);
+    if (pick) {
+        if (pick != 8) return;
+        MW(MAPWIN_TRACKS_MOUSE) = 1;
+        if (!*game_edit_press) {
+            *(int32_t *)game_at(EDIT_PRESS_2) = 0;
+            *game_edit_press = (struct game_win *)win_of(mw);
+        }
+        graphic_win_fill(game_at(TITLE_WIN), 9);
+        game_win_show(game_at(TITLE_WIN), 0);
+        UI_VCALL(void(UI_THIS *)(void *, int, int), win_of(mw), 0x44, px, py);
+        return;
+    }
+    if (editor_keys()) {
+        ((void (*)(void))game_at(EDITOR_UNDO))();
+        MW(MAPWIN_EDIT_MODE) = 1;
+        MW(MAPWIN_EDIT_Y) = -1;
+        MW(MAPWIN_EDIT_X) = -1;
+        take_mouse(mw, px, py);
+        return;
+    }
+    if (high_byte(async_key(VK_CONTROL))) return;
+    if (((int(UI_THIS *)(void *))game_at(EDITOR_KEYS))(game_at(CONSOLE))) return;
+    uint32_t flags = (uint32_t)MW(MAPWIN_FLAGS);
+    int x = 0, y = 0;
+    if (!word(WORD_939288) || flags & 0x40000) {
+        if (mapwin_pixel_to_tile(mw, px, py, &x, &y)) return;
+        if (y < 0 || y >= *game_map_height || x < 0 || x >= *game_map_width) return;
+    }
+    if (flags & 0x40000) {
+        int base = game_base_find2(x, y, word(VIEW_FACTION));
+        MW(MAPWIN_GO_BASE) = base;
+        if (base < 0) return;
+    }
+    *(int32_t *)game_at(GO_WINDOW) = MW(MAPWIN_TOGGLE_B);
+    if (high_byte(async_key(VK_SHIFT)) && !(*(uint8_t *)game_at(VIEW_FLAGS) & 0x40)) {
+        ((void (*)(int))game_at(GO_TIMER))(3);
+        return;
+    }
+    ((void(UI_THIS *)(void *, void *, int, int, int))game_at(0x616350))(game_at(GO_TIME), game_at(GO_TIMER), 3,
+                                                                       word(WORD_939288) ? 333 : 1000, 5);
+}
+
+static int16_t veh_word(uint32_t field, int veh) { return *(int16_t *)game_at(field + veh * VEH_SIZE); }
+static uint8_t veh_byte(uint32_t field, int veh) { return *(uint8_t *)game_at(field + veh * VEH_SIZE); }
+
+// The square a destination line goes from or to: waypoint i - 1 of the unit, or (i == 0) its own square.
+static int line_x(int veh, int i) { return i ? veh_word(VEH_WAYPOINT_X - 2 + 2 * i, veh) : veh_word(VEH_X, veh); }
+static int line_y(int veh, int i) { return i ? veh_word(VEH_WAYPOINT_Y - 2 + 2 * i, veh) : veh_word(VEH_Y, veh); }
+
+// The mouse is over square (x, y) while the window follows it: the selected unit's next waypoint (a patrol pick, or a go-to
+// of a unit already given waypoints, state bit 0x2000000) or its only one (a go-to) is set to the square, and the
+// destination line drawn leg by leg from the unit through its waypoints (and back to it, for a patrol with waypoints),
+// each leg kept in the window's line words. With no unit, a line from the base pressed on (+0x1de24) is drawn; the
+// original puts the square's ROW in the line's second x and leaves its second y as it was.
+static void follow_lines(uint8_t *mw, int x, int y) {
+    int veh = word(ACTIVE_VEH);
+    if (veh < 0) {
+        ((void (*)(int, int))game_at(UPDATE_CURSOR))(0, 1);
+        MW(MAPWIN_LINE_PROTO) = 10;
+        int base = MW(MAPWIN_GO_BASE);
+        MW(MAPWIN_LINE_X) = *(int16_t *)game_at(BASE_X + base * BASE_SIZE);
+        MW(MAPWIN_LINE_Y) = *(int16_t *)game_at(BASE_Y + base * BASE_SIZE);
+        MW(MAPWIN_LINE_X + 4) = y;
+        MW(MAPWIN_LINE_TRIAD) = 2;
+        MW(MAPWIN_LINE_PATROL) = 0;
+        MW(MAPWIN_LINE_COUNT) = 1;
+        mapwin_dest_line(mw, MW(MAPWIN_LINE_X), MW(MAPWIN_LINE_Y), MW(MAPWIN_LINE_X + 4), MW(MAPWIN_LINE_Y + 4), MW(MAPWIN_LINE_PROTO),
+                  word(VIEW_FACTION), MW(MAPWIN_LINE_TRIAD), MW(MAPWIN_LINE_PATROL), 3, 5, 1);
+        return;
+    }
+    MW(MAPWIN_LINE_PROTO) = veh_word(VEH_PROTO, veh);
+    int patrol = word(PICK_TYPE) == 8;
+    MW(MAPWIN_LINE_PATROL) = patrol;
+    int n = veh_byte(VEH_WAYPOINTS, veh);
+    if (patrol || (word(PICK_TYPE) == 1 && *(uint32_t *)game_at(VEH_STATE + veh * VEH_SIZE) & 0x2000000)) {
+        *(int16_t *)game_at(VEH_WAYPOINT_X + 2 * n + veh * VEH_SIZE) = (int16_t)x;
+        *(int16_t *)game_at(VEH_WAYPOINT_Y + 2 * veh_byte(VEH_WAYPOINTS, veh) + veh * VEH_SIZE) = (int16_t)y;
+    } else if (word(PICK_TYPE) == 1) {
+        *(int16_t *)game_at(VEH_WAYPOINT_X + veh * VEH_SIZE) = (int16_t)x;
+        *(int16_t *)game_at(VEH_WAYPOINT_Y + veh * VEH_SIZE) = (int16_t)y;
+        *(uint8_t *)game_at(VEH_WAYPOINTS + veh * VEH_SIZE) = 0;
+    }
+    int chassis = *(uint8_t *)game_at(PROTO_CHASSIS + veh_word(VEH_PROTO, veh) * 0x34);
+    MW(MAPWIN_LINE_TRIAD) = *(uint8_t *)game_at(CHASSIS_TRIAD + chassis * 0x90);
+    for (int i = 0;; i++) {
+        int n = veh_byte(VEH_WAYPOINTS, veh);
+        if (i >= n + (MW(MAPWIN_LINE_PATROL) && n ? 1 : 0) + 1) break;
+        ((void (*)(int, int))game_at(UPDATE_CURSOR))(0, 1);
+        int x1 = line_x(veh, i), y1 = line_y(veh, i);
+        int j = (i + 1) % (n + 2);
+        int x2 = line_x(veh, j), y2 = line_y(veh, j);
+        MW(MAPWIN_LINE_X + 4 * i) = x1;
+        MW(MAPWIN_LINE_Y + 4 * i) = y1;
+        MW(MAPWIN_LINE_X + 4 * i + 4) = x2;
+        MW(MAPWIN_LINE_Y + 4 * i + 4) = y2;
+        MW(MAPWIN_LINE_COUNT) = i + 1;
+        mapwin_dest_line(mw, x1, y1, x2, y2, MW(MAPWIN_LINE_PROTO), word(VIEW_FACTION), MW(MAPWIN_LINE_TRIAD), MW(MAPWIN_LINE_PATROL), 3,
+                  5, 1);
+    }
+}
+
+static void cat_label(int i) { strcat(game_at(STR_BUFFER), game_label(i)); }
+static void cat_text_at(uint32_t addr) { strcat(game_at(STR_BUFFER), game_at(addr)); }
+static void cat_number(int v) {  // the original's itoa in base 10
+    char num[16];
+    snprintf(num, sizeof(num), "%d", v);
+    strcat(game_at(STR_BUFFER), num);
+}
+
+// The text of the box over the map while the window follows the mouse: what is being picked (a patrol, label 410; label 433
+// when +0x1dd84 is set; else a go-to, 411), the square's place, and the turns the path takes (label 412) as a whole number
+// and a fraction of the move rate. Written in the box's Buffer at the mouse's height below the map's square height, moved
+// left by the text's share of the mouse's place across the main window.
+static void follow_text(uint8_t *mw, int px, int py, int x, int y) {
+    char *buf = game_at(STR_BUFFER);
+    buf[0] = 0;
+    cat_label(word(PICK_TYPE) == 8 ? 410 : MW(MAPWIN_PRESS_84) ? 433 : 411);
+    cat_text_at(TEXT_SEP);
+    game_say_loc(buf, x, y, 0, 2, 0);
+    cat_text_at(TEXT_AFTER_LOC);
+    cat_label(412);
+    cat_text_at(TEXT_AFTER_TURNS);
+    int moves = word(PATH_MOVES), rate = word(MOVE_RATE);
+    cat_number(moves / rate);
+    if (moves % rate) {
+        cat_text_at(TEXT_SEP);
+        cat_number(moves % rate);
+        cat_text_at(TEXT_SLASH);
+        cat_number(rate);
+    }
+    struct game_buffer *b = game_at(TITLE_BUFFER);
+    buffer_set_text_color(b, 0x9f, 0x41, 1, 1);
+    buffer_set_font(b, game_find_font(0xc, 1), 0, 0, 0);
+    uint8_t *console = game_at(CONSOLE);
+    int span = *(int32_t *)(win_of(console) + 0x4c4);
+    int w = buffer_text_width(b, buf);
+    buffer_write_l_3(b, buf, px - w * px / span, word(CONSOLE + MAPWIN_TILE_H) + py, (int)strlen(buf));
+}
+
+// The mouse moved over the map (not while the map is busy, 0x7f67c4, or a network game waits, or on a spare window). Off
+// the map nothing happens. In an editor mode the editor paints the square. With no pick the mouse cursor is put back to the
+// arrow. While the window follows the mouse (a go-to or patrol pick armed by a press), the input is let through once and,
+// when the mouse is on a new square, the box over the map cleared, the destination lines drawn and the text written; the box
+// is then put on screen.
+static void UI_THIS mapwin_on_mouse_move(uint8_t *win, int px, int py) {
+    uint8_t *mw = win - MAPWIN_WIN;
+    if (word(MAP_BUSY) || word(WORD_93A934) || word(WORD_93A938) || !word(MAP_READY) || MW(MAPWIN_TOGGLE_B)) return;
+    int x, y;
+    if (mapwin_pixel_to_tile(mw, px, py, &x, &y)) return;
+    if (y < 0 || y >= *game_map_height || x < 0 || x >= *game_map_width) return;
+    int mode = MW(MAPWIN_EDIT_MODE);
+    if (mode) {
+        ((void(UI_THIS *)(void *, int, int, int))game_at(MAPWIN_EDITOR))(mw, x, y, mode == 2);
+        return;
+    }
+    if (!((int(UI_THIS *)(void *, int, int))game_at(SELECTING))(game_at(CONSOLE), x, y)) {
+        if (MW(MAPWIN_CURSOR) || MW(MAPWIN_CURSOR_SHAPE) != IDC_ARROW) {
+            ((void(UI_THIS *)(void *, int))game_at(SET_CURSOR_3))(win_of(mw), IDC_ARROW);
+            MW(MAPWIN_CURSOR_SHAPE) = IDC_ARROW;
+            MW(MAPWIN_CURSOR) = 0;
+        }
+        return;
+    }
+    if (MW(MAPWIN_TRACKS_MOUSE)) {
+        *(int32_t *)game_at(MAP_BUSY) = 1;
+        game_do_all_non_input();
+        *(int32_t *)game_at(MAP_BUSY) = 0;
+        if (MW(MAPWIN_HOVER_X) != x || MW(MAPWIN_HOVER_Y) != y) {
+            graphic_win_fill(game_at(TITLE_WIN), 9);
+            MW(MAPWIN_HOVER_X) = x;
+            MW(MAPWIN_HOVER_Y) = y;
+            follow_lines(mw, x, y);
+            follow_text(mw, px, py, x, y);
+        }
+    }
+    graphic_win_soft_update_2(game_at(TITLE_WIN));
+}
+
+// ---- The frame's buttons (for a spare window; the Console has hit tests of its own) ------------------------------
+
+// The frame's button strip: 0x5b pixels left of the window's right edge, rows 14 to 31.
+static void button_strip(uint8_t *mw, int32_t r[4], int width) {
+    uint8_t *win = win_of(mw);
+    r[0] = *(int32_t *)(win + 0x154) - *(int32_t *)(win + 0x14c) - 0x5b;
+    r[1] = 0xe;
+    r[2] = r[0] + width;
+    r[3] = 0x1f;
+}
+
+// A hit test on the frame: the button strip (0x50 wide) answers 1 (the client area), anything else the Win's own test.
+static int UI_THIS mapwin_on_nc_hittest(uint8_t *win, int x, int y) {
+    uint8_t *mw = win - MAPWIN_WIN;
+    int32_t r[4];
+    button_strip(mw, r, 0x50);
+    if (in_box_2(x, y, r)) return 1;
+    return win_on_nc_hittest((struct game_win *)win_of(mw), x, y);
+}
+
+// A press on the frame: a button of the strip (mapwin_frame_button) is told to the window through slot 0xb0.
+static void UI_THIS mapwin_on_nc_left_down(uint8_t *win, int x, int y) {
+    uint8_t *mw = win - MAPWIN_WIN;
+    int32_t r[4];
+    button_strip(mw, r, 0x11);
+    int id = mapwin_frame_button(x, y, r[0]);
+    if (id >= 0) UI_VCALL(void(UI_THIS *)(void *, int), win_of(mw), 0xb0, id);
+}
+
+// A button of the window (or Return, -1, and Escape, -2, through the Win's key handling): the info and status panels reset
+// first. 0 closes a spare window (off, its cache freed); 1 and 2 zoom in and out (the Console's zoom command, with the
+// window's number); 3 flips a spare window's drawing flag 0x40000000 and captions the window with label 256 or 257.
+static void UI_THIS mapwin_on_button_clicked(uint8_t *win, int id) {
+    uint8_t *mw = win - MAPWIN_WIN;
+    ((void(UI_THIS *)(void *))game_at(INFO_RESET))(game_at(INFOWIN));
+    ((void(UI_THIS *)(void *))game_at(STATUS_RESET))(game_at(STATUSWIN));
+    switch (id) {
+    case 0:
+        if (!MW(MAPWIN_TOGGLE_B)) break;
+        MW(MAPWIN_ON) = 0;
+        if (MW(MAPWIN_CACHE)) {
+            game_free(*(void **)(mw + MAPWIN_CACHE));
+            MW(MAPWIN_CACHE) = 0;
+        }
+        graphic_win_close((struct game_win *)win_of(mw));
+        break;
+    case 1:
+    case 2:
+        ((void(UI_THIS *)(void *, int, int))game_at(PROC_ZOOM_KEY))(game_at(CONSOLE), id == 1 ? 0x203 : 0x204, MW(MAPWIN_TOGGLE_B));
+        break;
+    case 3:
+        if (!MW(MAPWIN_TOGGLE_B)) break;
+        MW(MAPWIN_FLAGS) ^= 0x40000000;
+        *(char *)game_at(STR_BUFFER) = 0;
+        cat_label(MW(MAPWIN_FLAGS) & 0x40000000 ? 0x100 : 0x101);
+        win_set_caption((struct game_win *)win_of(mw), game_at(STR_BUFFER));
+        break;
+    }
+}
+#undef MW
+
 // ---- Hooks ----------------------------------------------------------------------------------------------------
 
 #define LONE_RET 0xc3, 0x90, 0x90, 0x90, 0x90
@@ -2437,11 +3041,26 @@ static const struct hook mapwin_hooks[] = {
     UI_HOOK(0x467de0, mapwin_draw_base_names, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x28, 0x01, 0x00, 0x00),  // ...; sub esp, 0x128
     UI_HOOK(0x469190, mapwin_gen_radius, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x3c),             // ...; sub esp, 0x3c
     UI_HOOK(0x4632d0, mapwin_terrain_poly, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x28, 0x59, 0x65, 0x00),  // ...; push -1; push the handler
+    UI_HOOK(0x4672c0, mapwin_direct_dest_line, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),          // ...; sub esp, 0x10
+    UI_HOOK(0x467430, mapwin_dest_line, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x20),                 // ...; sub esp, 0x20
+    UI_HOOK(0x467970, mapwin_draw_base_dest, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x20),            // ...; sub esp, 0x20
+    // UI_HOOK(0x46fb90, mapwin_clear_alt, 0x55, 0x8b, 0xec, 0x8b, 0x41, 0x04),                 // ...; mov eax, [ecx+4]
+    // UI_HOOK(0x46fd90, mapwin_clear_terrain, 0x8b, 0x41, 0x04, 0x53, 0x56, 0x57),             // mov eax, [ecx+4]; push ebx, esi, edi
+    // UI_HOOK(0x46fe00, mapwin_get_relative_alt, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),          // ...; mov eax, [ebp+12]
+    UI_HOOK(0x46eba0, mapwin_on_left_click, 0x55, 0x8b, 0xec, 0xa1, 0x38, 0xd9, 0x90, 0x00),   // ...; mov eax, [0x90d938]
+    UI_HOOK(0x46ebe0, mapwin_on_right_click, 0x55, 0x8b, 0xec, 0xa1, 0x38, 0xd9, 0x90, 0x00),
+    UI_HOOK(0x46ec10, mapwin_on_right_down, 0x55, 0x8b, 0xec, 0xa1, 0x38, 0xd9, 0x90, 0x00),
+    UI_HOOK(0x46ed30, mapwin_on_left_down, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08),                 // ...; sub esp, 8
+    UI_HOOK(0x46f000, mapwin_on_mouse_move, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x68),               // ...; sub esp, 0x68
+    UI_HOOK(0x46f660, mapwin_on_nc_hittest, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),               // ...; sub esp, 0x10
+    UI_HOOK(0x46f700, mapwin_on_nc_left_down, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),
+    UI_HOOK(0x46f8c0, mapwin_on_button_clicked, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1),            // ...; push esi; mov esi, ecx
 };
 
 // Written but not hooked (kept compiled).
 void *mapwin_unhooked[] = {(void *)mapwin_on_redraw,         (void *)mapwin_main_caption,      (void *)mapwin_draw_cursor,
                            (void *)mapwin_draw_tile_all,     (void *)mapwin_draw_tiles_all,    (void *)mapwin_draw_tile_fixup,
-                           (void *)mapwin_draw_tile_fixup_2, (void *)mapwin_draw_tile};
+                           (void *)mapwin_draw_tile_fixup_2, (void *)mapwin_draw_tile,       (void *)mapwin_clear_alt,
+                           (void *)mapwin_clear_terrain,     (void *)mapwin_get_relative_alt};
 
 struct hook_module mapwin_module = {"mapwin", mapwin_hooks, UI_HOOK_COUNT(mapwin_hooks), NULL, NULL, -1};

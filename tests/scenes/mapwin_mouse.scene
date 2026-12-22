@@ -1,0 +1,67 @@
+# The main map's mouse handlers (MapWin, see src/ui/mapwin.c), loaded from the game's autosave: the mouse over the map with no
+# pick (on_mouse_move puts the arrow back), a press held on the map until the go-to arms (on_left_down, the go-to timer), the
+# mouse dragged with the button held (on_mouse_move: the destination line and the box with its text over the map; dest_line and
+# direct_dest_line), over squares not yet seen (a straight line), the button let go (on_left_click: click moves the unit); a
+# patrol pick (p) pressed and dragged the same way (on_left_down's patrol path) and let go; a right click (on_right_down,
+# on_right_click: the map's popup menu) and its first line; the units' route lines (draw_base_dest, drawing flags 0xc00000);
+# the window's buttons (on_button_clicked, zoom in and out) and the frame's button strip (on_nc_left_down, on_nc_hittest),
+# which the Console reaches only through its own handlers, called directly (scene.c's mw_* steps). The Console's map words, the
+# pick, the go-to's words and the scout are state. "down" and "up" hold the left button across steps. The box's text shows
+# two to three seconds after the mouse's last move, so a drag's snap waits four and a half (in a burst that caught it coming
+# up, the text would be taken for animation and skipped).
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state mw_mouse 0x93342c 0xbc     # the main map's words 0x1dd7c..0x1de38 (presses, editor, lines, hover, go-to base)
+44 state map_cursor 0x9345fc 8      # the main map's cursor picture and shape
+44 state con_pick 0x9393c0 0x18     # the pick: its kind and range
+44 state go_window 0x68a5cc 4
+44 state scout 0x952828 0x34
+44 state path_moves 0x7d3b70 4      # the moves of the last destination line drawn (the route lines' dashes move with
+                                    # a counter, so their pixels count as animation; the moves they set do not)
+45 move 600 300          # the mouse over the map, no pick
+46 move 640 320
+47 snap hover
+49.2 click 240 728       # the Scout Patrol in the base's unit bar: unit mode
+52.2 snap scout
+54.4 down 512 330        # a press held on the map: the go-to arms after a second
+56.9 move 470 320        # dragged: the destination line along the path, and its box
+57.9 move 420 330
+62.9 snap goto-drag
+65.1 move 300 220        # over squares not yet seen: a straight line
+66.1 move 250 200
+70.6 snap goto-far
+73.1 move 420 330
+73.6 up 420 330          # let go: the scout goes there; the next turn starts with the scout ready again
+78.6 snap goto-done
+81.6 key p
+81.8 type p              # a patrol pick
+83.6 snap patrol-pick
+85.8 down 560 330        # pressed: the window follows the mouse at once
+87.8 move 520 360
+88.8 move 480 380
+93.8 snap patrol-drag
+96 up 480 380            # the click sets the patrol; the turn ends
+100 snap patrol-done
+102.2 rclick 600 300     # the map's popup menu
+105.2 snap rmenu
+107.4 click 670 312      # Move cursor to here
+110.4 snap rmenu-closed
+112.6 host make_veh 2 1  # a second Scout Patrol on the scout's square, put on a go-to to (61,31): its route line
+113.6 host veh_goto 61 31
+114.1 poke 0x933420 0xc00000 or  # the main map's drawing flags for the units' standing routes and go-tos (draw_base_dest)
+114.6 open map_redraw
+117.1 snap routes
+119.3 open mw_zoom_in    # the window's button 1 (on_button_clicked)
+122.3 snap zoom-in
+124.5 open mw_zoom_out
+127.5 snap zoom-out
+129.7 open mw_nc_zoom_in # the frame's button 1 (on_nc_left_down)
+132.7 snap nc-zoom-in
+134.9 open mw_nc_zoom_out
+137.9 snap nc-zoom-out
+140.1 open mw_nc_hit_strip  # the frame's hit test on the button strip (on_nc_hittest: 1)
+141.1 snap nc-hit-strip
+143.3 open mw_nc_hit_caption
+144.3 snap nc-hit-caption
+147.3 close

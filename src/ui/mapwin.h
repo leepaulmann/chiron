@@ -73,3 +73,8 @@ void mapwin_terrain_borders(int differ, int owner, uint8_t marks[10]);
 // Where a name line is written, centred, below a square whose pixel is (px, py): right by the column step, down by 3.5 square
 // units (7 * unit / 2, toward zero) plus `line` (0, or the first font's line height for the second line).
 void mapwin_name_place(int unit, int step, int line, int px, int py, int *tx, int *ty);
+
+// Destination lines and the frame's buttons (dest_line, direct_dest_line, on_nc_left_down): see mapwin.c.
+int mapwin_square_span(int x1, int y1, int x2, int y2, int width, int half_width, int flat);
+int mapwin_line_color(int kind, int y1, int boxed, int *dx, int *dy);
+int mapwin_frame_button(int x, int y, int left);

@@ -438,7 +438,8 @@ void user32_present_if_due(void) {
 // ';'), "snap FILE" (save the frame on screen as a BMP, and the game's state
 // beside it as FILE.state), "state NAME ADDR SIZE" (add a region to the
 // state), "open NAME" (call a screen's entry point, see scene.c), "rclick X Y" (a right
-// click), "wheel N" (notches of the mouse wheel), "poke ADDR VALUE [or]" (set a word of the game's memory from the game thread, to put
+// click), "down X Y" and "up X Y" (the left button pressed and let go, for a press held across steps; moves between them
+// drag), "wheel N" (notches of the mouse wheel), "poke ADDR VALUE [or]" (set a word of the game's memory from the game thread, to put
 // the game in a state a scene cannot reach by playing) or "close" (the window's close button).
 // "<seconds> every <interval> <action>" repeats an action from then on:
 //   CHIRON_SCRIPT="25 click 835 362; 40 every 0.5 key Return; 600 close"
@@ -490,6 +491,16 @@ static void run_action(const char *step) {
         push_click(x, y, 1);
     } else if (sscanf(step, " rclick %d %d", &x, &y) == 2) {
         push_click_button(x, y, 1, SDL_BUTTON_RIGHT);
+    } else if (sscanf(step, " down %d %d", &x, &y) == 2 || sscanf(step, " up %d %d", &x, &y) == 2) {
+        // The left button alone, pressed or let go at (x, y) (the mouse moved there first), for a press held over steps.
+        int down = !strncmp(step + strspn(step, " "), "down", 4);
+        SDL_Event e = {.type = SDL_MOUSEMOTION};
+        e.motion.x = x, e.motion.y = y;
+        SDL_PushEvent(&e);
+        e = (SDL_Event){.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP};
+        e.button.button = SDL_BUTTON_LEFT, e.button.state = down ? SDL_PRESSED : SDL_RELEASED, e.button.clicks = 1;
+        e.button.x = x, e.button.y = y;
+        SDL_PushEvent(&e);
     } else if (sscanf(step, " wheel %d", &x) == 1) {
         // Notches of the wheel (positive away from the user), at the mouse's last place.
         SDL_Event e = {.type = SDL_MOUSEWHEEL};

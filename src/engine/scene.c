@@ -302,7 +302,40 @@ static int dwa_model_draw(int x, int y, int n, int unused) {
     return 0;
 }
 // end of DesignWin drawing (group A)
+// MapWin's mouse handlers on the main map (src/ui/mapwin.c), called directly as the Console's virtual table never reaches
+// some of them: the Console's map's Win part (0x9156b0 + 0x21a6c) is their `this`. A button of the window (on_button_clicked),
+// a press on the frame's button `button` (on_nc_left_down; the strip is placed from the right edge of the Console's window, its
+// Win base at 0x9156b0 + 0x23d94), and the frame's hit test (on_nc_hittest: on the strip, `where` 0, or on the caption, 1),
+// whose answer is kept.
+enum { MW_CONSOLE_WIN_PART = 0x93711c, MW_CONSOLE_WIN = 0x939444 };
+static int mw_strip_left(void) {
+    const uint8_t *win = game_at(MW_CONSOLE_WIN);
+    return *(const int32_t *)(win + 0x154) - *(const int32_t *)(win + 0x14c) - 0x5b;
+}
+static int mw_button(int id, int unused, int unused2, int unused3) {
+    (void)unused, (void)unused2, (void)unused3;
+    ((void(__attribute__((thiscall)) *)(void *, int))game_at(0x46f8c0))(game_at(MW_CONSOLE_WIN_PART), id);
+    return id;
+}
+static int mw_nc_down(int button, int unused, int unused2, int unused3) {
+    (void)unused, (void)unused2, (void)unused3;
+    int x = mw_strip_left() + 0x15 * (3 - button) + 5;
+    ((void(__attribute__((thiscall)) *)(void *, int, int))game_at(0x46f700))(game_at(MW_CONSOLE_WIN_PART), x, 20);
+    return x;
+}
+static int mw_nc_hit(int where, int unused, int unused2, int unused3) {
+    (void)unused, (void)unused2, (void)unused3;
+    int x = where ? 100 : mw_strip_left() + 10, y = where ? 5 : 20;
+    return ((int(__attribute__((thiscall)) *)(void *, int, int))game_at(0x46f660))(game_at(MW_CONSOLE_WIN_PART), x, y);
+}
+// end of MapWin's mouse handlers
 static const struct open_entry open_table[] = {
+    {"mw_zoom_in", 0, {1}, 0, 0, 0, 0, mw_button},
+    {"mw_zoom_out", 0, {2}, 0, 0, 0, 0, mw_button},
+    {"mw_nc_zoom_in", 0, {1}, 0, 0, 0, 0, mw_nc_down},
+    {"mw_nc_zoom_out", 0, {2}, 0, 0, 0, 0, mw_nc_down},
+    {"mw_nc_hit_strip", 0, {0}, 0, 0, 0, 0, mw_nc_hit},
+    {"mw_nc_hit_caption", 0, {1}, 0, 0, 0, 0, mw_nc_hit},
     {"status_redraw", 0x4b9ea0, {0}, 0x8c5568},  // StatusWin_redraw: the panel drawn again
     {"map_redraw", 0x46a550, {1}, 0x9156b0, 0, 0, 1},  // MapWin_draw_map(1) of the Console's map: the whole view drawn again and put on screen
     {"status_on_redraw", 0x4b8890, {0}, 0x8c5568},
@@ -754,6 +787,18 @@ static int make_veh(int proto, int faction, int u1, int u2) {
     ((redraw_call)game_at(0x4b9ea0))(game_at(0x8c5568));  // the panel drawn again, so the new unit is in the strip
     return id;
 }
+// `veh_goto x y`: the newest unit (make_veh's) on a go-to to (x, y) (order 0x18, the one waypoint), so that its route
+// line shows with the map's drawing flag 0x800000 (MapWin's draw_base_dest); the scout itself would not do, since the
+// Console puts the unit it waits on back to no orders.
+static int veh_goto(int x, int y, int u1, int u2) {
+    (void)u1, (void)u2;
+    struct veh *v = &game_vehs[*game_veh_count - 1];
+    v->order = 0x18;
+    v->waypoint_count = 0;
+    v->waypoint_x[0] = (int16_t)x;
+    v->waypoint_y[0] = (int16_t)y;
+    return *game_veh_count - 1;
+}
 // ---- Steps for the battle window (src/ui/battlewin.c) ----
 // The window's methods called by hand, each with the arguments its own number of stack bytes wants (an open entry passes three):
 // `bw_status open`, `bw_button id`, `bw_group group a b`, `bw_down x y`, `bw_noop which a b` (which: 0 left_click, 1 right_click, 2
@@ -922,7 +967,7 @@ static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
 } host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
-    {"make_veh", make_veh},
+    {"make_veh", make_veh}, {"veh_goto", veh_goto},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain},
     // MessageWin
     {"mw_message", mw_message},
