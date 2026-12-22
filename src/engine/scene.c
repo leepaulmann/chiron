@@ -467,6 +467,15 @@ static const struct open_entry open_table[] = {
     {"plan_close", 0x48bc50, {0}, 0x834d70, 0, 0, 1},
     {"plan_unk1", 0x48b3c0, {0}, 0x834d70, 0, 0, 1},
     {"plan_back", 0x48b3f0, {0}, 0x834d70, 0, 0, 1},
+    // The comm window (src/ui/diplopop.c): DiploPop_start(faction) on the object at 0x733990, as diplomacy opens it when a faction
+    // talks to the player (it is not modal: the window stays up, the main loop running, until stop takes it down, as diplomacy_ends
+    // does), and its methods called by hand (on the window, or on its interface part, 0xa14 into it).
+    {"diplo_pop_2", 0x43f2b0, {2}, 0x733990, 0, 0, 1},
+    {"diplo_pop_3", 0x43f2b0, {3}, 0x733990, 0, 0, 1},
+    {"diplo_pop_stop", 0x43f5c0, {0}, 0x733990, 0, 0, 1},
+    {"diplo_pop_pair", 0x43fa90, {0}, 0x733990, 0, 0, 1},       // draw_pair, as diplomacy_caption calls it (into the interface's Buffer only)
+    {"dp_iface_code1", 0x440620, {0, 0, 0x3e9}, 0x7343a4, 0, 0, 1},  // the interface's group call with a code other than the world's and the map's
+    {"dp_iface_btn2", 0x440550, {2}, 0x7343a4, 0, 0, 1},  // the interface's button call: the map button
     {"social_open", 0x5b5620, {1}, 0, 0, 0, 1},  // social_select(1): the Social Engineering window (src/ui/socialwin.c), modal
     {"social_open_2", 0x5b5620, {2}, 0, 0, 0, 1},  // for faction 2: another faction's models and effects
     // The new-technology window (src/ui/newtechwin.c): exec(tech, flag) is modal, and the handlers are called by hand for what no click reaches

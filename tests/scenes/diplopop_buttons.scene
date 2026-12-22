@@ -1,0 +1,40 @@
+# The comm window's buttons that open other windows (see src/ui/diplopop.c): Datalinks (the faction's entry, with the talks flag
+# set while it is up), closed with its Exit button, and Profile (the intelligence report on the faction), closed with its Close
+# button; then the interface's group call with a code that is neither the world's nor the map's (it is taken as the map button's
+# click), and the map button's click itself, made by hand on the window's interface part after the world button has put the
+# headquarters panel away. Then stop.
+# The state regions are those of diplopop.scene, and the leader's flic is masked as there.
+# Leave time after each step; the snaps take 2 s each.
+mask 135 590 240 705
+25 load
+40 state dp_work 0x735a44 0xa4
+40 state dp_fac 0x734424 4
+40 state dp_iface 0x7343a4 8
+40 state dp_btn2 0x737b98 4
+40 state dp_talks 0x737cd0 4
+40 state dp_flags 0x733a28 8
+40 state iface_slot 0x7ae800 4
+40 state iface_top 0x7d392c 4
+42 click 362 734
+44 open tut_off
+48 open diplo_pop_2
+55 snap open
+58 click 390 728
+64 snap datalinks
+67 click 636 512
+72 snap datalinks-closed
+75 click 634 728
+81 snap profile
+84 click 636 520
+89 snap profile-closed
+92 click 932 741
+96 snap world
+99 open dp_iface_code1
+103 snap code-other
+106 click 932 741
+110 snap world-again
+113 open dp_iface_btn2
+117 snap button-2
+120 open diplo_pop_stop
+124 snap closed
+127 close

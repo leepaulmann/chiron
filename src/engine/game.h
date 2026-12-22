@@ -1824,6 +1824,10 @@ extern void(GAME_THIS *game_buffer_draw_multi)(void *b, void *to, int color, int
 extern void(GAME_THIS *game_flic_ctor)(void *f), (GAME_THIS *game_flic_dtor)(void *f), (GAME_THIS *game_palette_dtor)(void *p);
 extern int(GAME_THIS *game_flic_load)(void *f, void *buffer, char *file, int a, int b, int c);
 extern int(GAME_THIS *game_flic_frame)(void *f, int a, int b);
+// The flic player's rewind (0x62a280: back to the first frame) and Win_set_modal (0x5ee190: flags, aux, the window it is modal
+// over), which the comm window (src/ui/diplopop.c) calls.
+extern int(GAME_THIS *game_flic_rewind)(void *f);
+extern void(GAME_THIS *game_win_set_modal)(void *win, int flags, int aux, void *over);
 extern void(GAME_THIS *game_wave_init)(void *wave, char *file, int unk);
 extern void(GAME_THIS *game_map_win_tile_to_pixel)(void *win, int x, int y, int *px, int *py);
 extern void(GAME_THIS *game_graphic_win_update_2)(void *win, int *rect, int unk);
