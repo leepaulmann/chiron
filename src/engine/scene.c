@@ -754,6 +754,15 @@ static int make_veh(int proto, int faction, int u1, int u2) {
     ((redraw_call)game_at(0x4b9ea0))(game_at(0x8c5568));  // the panel drawn again, so the new unit is in the strip
     return id;
 }
+// `veh_init proto faction dx dy`: a unit of basic design `proto` for `faction` made by the game's own veh_init on the square
+// (dx, dy) from the first unit's, alone there or on top of what stands there (orders that need a unit away from the base:
+// a colony pod founding one, a unit over a square's improvements). It answers the new unit's id.
+static int host_veh_init(int proto, int faction, int dx, int dy) {
+    int id = game_veh_init(proto, faction, game_vehs[0].x + dx, game_vehs[0].y + dy);
+    typedef void(__attribute__((thiscall)) * redraw_call)(void *);
+    ((redraw_call)game_at(0x4b9ea0))(game_at(0x8c5568));
+    return id;
+}
 // ---- Steps for the battle window (src/ui/battlewin.c) ----
 // The window's methods called by hand, each with the arguments its own number of stack bytes wants (an open entry passes three):
 // `bw_status open`, `bw_button id`, `bw_group group a b`, `bw_down x y`, `bw_noop which a b` (which: 0 left_click, 1 right_click, 2
@@ -922,7 +931,7 @@ static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
 } host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
-    {"make_veh", make_veh},
+    {"make_veh", make_veh}, {"veh_init", host_veh_init},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain},
     // MessageWin
     {"mw_message", mw_message},

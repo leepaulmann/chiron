@@ -28,6 +28,12 @@
 //   next base as home), road_to (0x4d7be0; the message for land units at sea in place of the formers' one: the road snap's
 //   frame), set_patrol (0x4d7ee0; two waypoints), cursor_on_2 (0x510490; the pick's range 7), selecting (0x5105c0; the cursor of
 //   kind 1 in place of the patrol's 8: patrol-pick's map_cursor), selected (0x5107e0; the pick's kind left at 9: patrol-set).
+// Proven by console_orders3.scene (the big unit orders; units made by the scene's host steps):
+// - new_base (0x4cf7c0, b; a pod joining the base adds 2 to its size: the bases state from the join snap on),
+// - destroy (0x4d52a0, d; the popup's title by triad swapped, air for land: the destroy-pop frame only),
+// - use_ability (0x4d7f60, i; the drop range one more: the drop snap's pick state),
+// - terraform (0x4d3470, r; the former's order one past the road's: the units state from the road snap on).
+// See the notes in each order for what the original does that OpenSMACX does not say.
 // Written but NOT hooked (kept compiled in console_unhooked):
 // - the MAP menu's toggles, survey, base labels, cursor ring and centre (toggle_flatten, toggle_grid, toggle_base_grid,
 //   toggle_dest, toggle_patrol, survey, base_names, prev_cursor, next_cursor, center): console_map_menu.scene and
@@ -42,6 +48,11 @@
 //   set_cursor (0x5147e0), cursor_to (0x510c90), skip (0x4d0450; space cannot be sent as a character from a scene), explore
 //   (0x4d8f40; reached by /, but the scout then wanders off and nothing after it in the scene can use it, so it is left out):
 //   the others' plants changed nothing in console_orders.scene.
+// - the go_to list's sorts (0x4d5f70 by key, 0x4d5ff0 by base name): the game's code has no caller of either (go_to's
+//   list callback, 0x4d7040, inlines its own copies), so nothing can reach them; console_sort_by_key and
+//   console_sort_by_name are their tested pure parts.
+// - go_to (0x4d61a0, g and G), goto_routine (0x4d6070) and the list callback (0x4d7040): not written; go_to alone is a
+//   0x648c-byte frame with a popup of its own, two switch tables and many paths, more than this round could prove.
 // - on_sys_close (slot 0x38): a scene's `close` ends the process in DefWindowProc, so nothing can see it.
 // - set_*preferences, set_ai, survey2, menu_detail/simple, base_me, menu_update, 0x51d760, 0x515430, clear_group: not reached by
 //   any scene yet (several have no static caller).
@@ -52,9 +63,13 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
 
 #include "../engine/base.h"
 #include "../engine/bufobj.h"
+#include "../engine/faction.h"
 #include "../engine/game.h"
 #include "../engine/menu.h"
 #include "../engine/move.h"
@@ -112,6 +127,49 @@ uint32_t console_ai_bits(const int32_t words[4]) {
     for (int i = 0; i < 4; i++)
         if (words[i]) v |= 1u << i;
     return v;
+}
+
+int console_destroy_lists(int item, uint32_t square_bits, uint32_t item_bit) {
+    if (item == 5 ? (square_bits & 8) : item == 0 ? (square_bits & 0x80000) : item == 11) return 0;
+    return item_bit && (square_bits & item_bit) && item != 10;
+}
+
+int console_tectonic_count(uint8_t climate, const int32_t *table) {
+    int alt = (climate >> 5) + 1;
+    if (alt > 6) return table[6];
+    if (alt > 3) return table[alt];
+    return 1;
+}
+
+static void swap_words(int32_t *a, int32_t *b) {
+    int32_t t = *a;
+    *a = *b;
+    *b = t;
+}
+
+void console_sort_by_key(int32_t *items, int32_t *keys, int n) {
+    int swapped;
+    do {
+        swapped = 0;
+        for (int i = 0; i < n - 1; i++) {
+            if (keys[i] >= keys[i + 1]) continue;
+            swapped = 1;
+            swap_words(&keys[i], &keys[i + 1]);
+            swap_words(&items[i], &items[i + 1]);
+        }
+    } while (swapped);
+}
+
+void console_sort_by_name(int32_t *ids, int count, const char *(*name)(int id)) {
+    int swapped;
+    do {
+        swapped = 0;
+        for (int i = 0; i < count - 1; i++) {
+            if (strcasecmp(name(ids[i]), name(ids[i + 1])) <= 0) continue;
+            swapped = 1;
+            swap_words(&ids[i], &ids[i + 1]);
+        }
+    } while (swapped);
 }
 
 // ---- The object -------------------------------------------------------------------------------------------------
@@ -1635,6 +1693,808 @@ refuse:
     netmsg(0x6887e0);
 }
 
+// ---- new_base -------------------------------------------------------------------------------------------------
+
+// The gender and plural words the next parse_says takes (its own arguments are always -1 here).
+static void parse_gender(int32_t gender, int32_t plural) {
+    *word_at(0x9bbfec) = gender;
+    *word_at(0x9bbff0) = plural;
+}
+static int sq_ocean(const struct map_tile *sq) { return (sq->climate & 0xe0) < 0x60; }
+static struct map_tile *square_at(int x, int y) { return &(*game_map)[*game_map_half_width * y + (x >> 1)]; }
+
+// Whether a faction's base (owner below 8) stands on one of the eight squares round (x, y): the map wraps unless flat.
+static int base_next_to(int x, int y) {
+    int flat = *game_map_flat & 1, w = *game_map_width;
+    for (int i = 0; i < 8; i++) {
+        int nx = x + game_radius_near_x[i];
+        if (!flat) {
+            if (nx < 0) nx += w;
+            else if (nx >= w) nx -= w;
+        }
+        int ny = y + game_radius_near_y[i];
+        if (ny < 0 || ny >= *game_map_height || nx < 0 || nx >= w) continue;
+        struct map_tile *sq = square_at(nx, ny);
+        if (!(sq->bits & MAP_BASE)) continue;
+        int owner = sq->owner_site & 0xf;
+        if (owner < 8 && owner >= 0) return 1;
+    }
+    return 0;
+}
+
+// The checks new_base makes twice, before the name is asked and again once the unit is locked: a colony pod (plan 8)
+// on its own medium (a sea pod at sea, a land pod on land), not on fungus above the ocean floor or on a monolith. The
+// first failing check's message label, or 0.
+static uint32_t pod_refusal(int veh, uint32_t not_pod, uint32_t medium, uint32_t fungus, uint32_t monolith) {
+    const struct unit_proto *p = &game_protos[game_vehs[veh].proto];
+    if (p->plan != 8) return not_pod;
+    struct map_tile *sq = veh_square(veh);
+    if (sq_ocean(sq) != (game_chassis[p->chassis].triad == 1)) return medium;
+    if ((sq->bits & MAP_FUNGUS) && (sq->climate & 0xe0) >= 0x40) return fungus;
+    if (sq->bits & MAP_MONOLITH) return monolith;
+    return 0;
+}
+
+// Another faction's territory: what its leader says. In a pact the base may not be built (a message); under a treaty
+// or in a network game the player is asked (X_pop) and may give up (the answer 0 ends the order); otherwise the
+// other faction's leader speaks up (wants_to_speak, with the diplomacy caption word set to 8) and, if the player
+// founds the base anyway, says something angry (one of seven, by game_random) and the two are no longer talking
+// (diplomacy_ends). Answers 0 when new_base is to end there.
+static int territory_check(int faction, int x, int y) {
+    int other = game_whose_territory(faction, x, y, 0, 0);
+    if (!game_factions[faction].base_count || other < 0 || other == faction) return 1;
+    uint32_t diplo = game_factions[faction].diplo_status[other];
+    if (diplo & 0x10) return 1;
+    struct faction_def *mine = &game_faction_defs[faction], *theirs = &game_faction_defs[other];
+    int ocean = sq_ocean(square_at(x, y));
+    parse_gender(mine->leader_female, 0);
+    game_parse_says(0, mine->leader_title, -1, -1);
+    game_parse_says(1, game_get_pact_hood(faction, other), -1, -1);
+    parse_gender(theirs->noun_gender, theirs->noun_plural);
+    game_parse_says(2, theirs->noun, -1, -1);
+    game_parse_says(3, theirs->adjective, -1, -1);
+    parse_gender(theirs->leader_female, 0);
+    game_parse_says(5, theirs->leader_title, -1, -1);
+    parse_gender(theirs->leader_female, 0);
+    game_parse_says(6, theirs->leader_name, -1, -1);
+    if (diplo & 1) {
+        netmsg(ocean ? 0x6883c8 : 0x6883d4);
+        return 0;
+    }
+    if (diplo & 2) return game_x_pop((char *)game_at(ocean ? 0x6883e0 : 0x6883ec), 0) != 0;
+    if (*word_at(NET_GAME)) return game_x_pop((char *)game_at(ocean ? 0x6883f8 : 0x688404), 0) != 0;
+    *game_diplo_caption_off = 8;
+    wants_to_speak(faction, other);
+    game_parse_says(0, theirs->adjective, -1, -1);
+    parse_gender(mine->leader_female, 0);
+    game_parse_says(1, mine->leader_title, -1, -1);
+    parse_gender(mine->leader_female, 0);
+    game_parse_says(2, mine->leader_name, -1, -1);
+    game_parse_says(3, mine->adj_insult_faction, -1, -1);
+    if (!game_x_pops((char *)game_at(ocean ? 0x688410 : 0x688424), game_faction_portraits[other], 0)) {
+        game_diplomacy_ends(faction, other);
+        return 0;
+    }
+    *game_str_buffer = 0;
+    parse_gender(mine->leader_female, 0);
+    game_parse_says(0, mine->leader_title, -1, -1);
+    parse_gender(mine->leader_female, 0);
+    game_parse_says(1, mine->leader_name, -1, -1);
+    game_parse_says(2, mine->adj_insult_faction, -1, -1);
+    game_parse_says(3, mine->adj_leader, -1, -1);
+    game_parse_says(4, game_get_phrase(other, 0xd), -1, -1);
+    game_parse_says(5, game_get_noun_phrase(faction, 0xa), -1, -1);
+    cat_text(game_str_buffer, 0x688438);
+    char num[16];
+    snprintf(num, sizeof(num), "%d", game_random(0, 7));
+    strcat(game_str_buffer, num);
+    game_x_pops(game_str_buffer, game_faction_portraits[other], 0);
+    game_diplomacy_ends(faction, other);
+    return 1;
+}
+
+// The base map's preview of a new base's square (the map drawn again when the preference to show it is on).
+static void redraw_if_preview(void) {
+    if (*word_at(GAME_MORE_PREFS) & 0x200) draw_map_all();
+}
+
+// new_base (0x4cf7c0, b for a colony pod): a base founded where the pod stands, or the pod added to a base already
+// there. The pod and its square are checked first (pod_refusal; then rocky land with no base, the player's turn and
+// the unit ready), each failure a message. A new base may not be next to another (a message), and in another
+// faction's territory its leader has a say (territory_check); then when the faction's base count is a multiple of
+// the number psych_check gives, the player is warned that its bases are many (popp; a negative answer ends it). The
+// name comes from name_base and, for a new base, is asked of the player (X_pop_ask; the map's home square words
+// 0x685478 point at the square meanwhile, -99 after; cancelled, the order ends). The founding sound, then the unit is
+// locked and checked again. Joining a base adds one to its population and the pod is gone (killed, or the network
+// message in a network game). A new base is built by action_build (or the network message, and the base looked up
+// after); the turn's search for a ready unit runs (none left sets the flag word's bit 4), the base is named in the
+// founding message (popp, in the words of the player's rules and its medium; a network message in a network game),
+// and the base screen opens on it.
+static void UI_THIS console_new_base(struct game_console *c, int veh) {
+    int x = game_vehs[veh].x, y = game_vehs[veh].y, faction = game_vehs[veh].faction;
+    uint32_t refusal = pod_refusal(veh, 0x688360, 0x688370, 0x68837c, 0x68838c);
+    if (refusal) {
+        netmsg(refusal);
+        return;
+    }
+    int base = game_base_at(x, y);
+    struct map_tile *sq = square_at(x, y);
+    if ((sq->rocky_lock & 0xc0) > 0x40 && !sq_ocean(sq) && base < 0) {
+        netmsg(0x68839c);
+        return;
+    }
+    if (not_my_turn()) {
+        netmsg(0x6883a8);
+        return;
+    }
+    if (!veh_ready(veh)) {
+        netmsg(0x6883b0);
+        return;
+    }
+    if (base < 0) {
+        if (base_next_to(x, y)) {
+            netmsg(0x6883bc);
+            return;
+        }
+        if (!territory_check(faction, x, y)) return;
+        int content, limit;
+        psych_check(faction, &content, &limit);
+        int count = game_factions[faction].base_count;
+        if (count && count % limit == 0) {
+            game_parse_num(0, limit);
+            if (game_popp(*game_script_file, (char *)game_at(count == limit ? 0x688450 : 0x68845c), 0x40,
+                          (char *)game_at(0x688440), 0) < 0)
+                return;
+        }
+    }
+    char name[0x100];
+    name[0] = 0;
+    name_base(faction, name, 0, sq_ocean(square_at(x, y)));
+    if (base < 0) {
+        *word_at(0x685478) = x;
+        *word_at(0x68547c) = y;
+        redraw_if_preview();
+        int cancelled = game_x_pop_ask((char *)game_at(0x68846c), 0x17, name, 0, 0);
+        *word_at(0x68547c) = -99;
+        *word_at(0x685478) = -99;
+        if (cancelled) {
+            redraw_if_preview();
+            return;
+        }
+        strcpy(name, game_parse_text);
+    }
+    game_ambience(0xd1);
+    if (not_my_turn()) {
+        netmsg(0x688474);
+        redraw_if_preview();
+        return;
+    }
+    if (game_net_lock_veh(game_at(NET_DAEMON), &veh, 4, -1, -1, 0)) {
+        redraw_if_preview();
+        return;
+    }
+    refusal = pod_refusal(veh, 0x68847c, 0x68848c, 0x688498, 0x6884a8);
+    if (!refusal && !veh_ready(veh)) refusal = 0x6884b8;
+    if (refusal) {
+        unlock_veh();
+        netmsg(refusal);
+        redraw_if_preview();
+        return;
+    }
+    base = game_base_at(x, y);
+    if (base >= 0) {
+        game_bases[base].pop_size += 1;
+        game_synch_base(base);
+        if (*word_at(NET_GAME)) game_message_veh(0x2407, veh, 0, 0);
+        else game_kill(veh);
+        game_base_win_check_base(game_at(BASEWIN), base);
+        game_net_await_exec(game_at(NET_DAEMON), 1);
+        return;
+    }
+    if (base_next_to(x, y)) {
+        unlock_veh();
+        netmsg(0x6884c4);
+        redraw_if_preview();
+        return;
+    }
+    if (*word_at(NET_GAME)) {
+        game_log_say5((char *)game_at(0x6884d0), name, veh, faction, 0);
+        game_message_base(0x2408, veh, name, 0);
+        game_net_await_exec(game_at(NET_DAEMON), 1);
+        base = game_base_at(x, y);
+    } else {
+        game_log_say((char *)game_at(0x6884ec), 0, 0, 0);
+        base = action_build(veh, name);
+        if (base < 0) return;
+    }
+    if (console_ready_search(c, -1) < 0) *word_at(0x9a64c0) |= 4;
+    game_parse_says(0, game_bases[base].name, -1, -1);
+    game_parse_num(0, *word_at(0x9a64d8));
+    if (*word_at(NET_GAME)) {
+        netmsg(0x688504);
+    } else {
+        int ocean = sq_ocean(square_at(x, y));
+        if (alien_faction(faction))
+            game_popp(*game_script_file, (char *)game_at(0x688530), 0, (char *)game_at(ocean ? 0x688510 : 0x688520), 0);
+        else
+            game_popp(*game_script_file, (char *)game_at(0x68855c), 0, (char *)game_at(ocean ? 0x68853c : 0x68854c), 0);
+    }
+    if (!*word_at(NET_GAME)) game_base_win_zoom(game_at(BASEWIN), base, 1);
+    console_update_data(console(), 1);
+}
+
+// ---- The popup the big orders keep on their stacks ------------------------------------------------------------
+
+// The originals build a Popup (0x5394 bytes) in their frames with its constructor and take it apart, inlined, member by
+// member on the way out (councwin.c's popup_end is the same sequence; some exits of the originals call one wrapper,
+// 0x406e60, for the four steps in the middle, which does the same).
+enum { POPUP_SIZE = 0x5400, POPUP_DIALOGS = 0x21d0 };
+static void popup_end(uint8_t *pop) {
+    *(uint32_t *)pop = game_va(0x6695c8);
+    *(uint32_t *)(pop + 0x444) = game_va(0x6695c0);
+    game_popup_close(pop);
+    *(uint32_t *)(pop + 0x3230) = game_va(0x669d58);
+    *(uint32_t *)(pop + 0x3674) = game_va(0x669d50);
+    game_scroll_close(pop + 0x3230);
+    game_flat_button_dtor(pop + 0x4828);
+    game_flat_button_dtor(pop + 0x3cdc);
+    game_graphic_win_dtor(pop + 0x3230);
+    game_base_pop_dtor(pop);
+}
+
+// destroy (0x4d52a0, d; the right-click menu): a terrain improvement under the unit taken away. Only on the player's own
+// turn with the unit ready (asked before and after the unit is locked), for an armed unit or a former (weapon mode 9),
+// not in a faction's base, and an air unit anywhere but a land or sea unit only on its own medium. The popup lists the
+// square's improvements by their names for land or sea (the terraform rules) but for item 11, item 10, item 5 when the
+// square has bit 8 and item 0 when it has bit 0x80000; with
+// none the message, with one it is taken (as the item 0, the original's quirk: the bit is not passed), with more the
+// player picks (Escape ends it). Another faction's territory may cost a treaty (break_treaty; called off, the order
+// ends; without a pact the double-cross, or its network messages). The turn's state word is cleared and the deed is
+// done (action_destroy, or the network message).
+static void UI_THIS console_destroy(struct game_console *c, int veh) {
+    uint8_t pop[POPUP_SIZE] __attribute__((aligned(16)));
+    game_popup_ctor(pop);
+    if (not_my_turn()) {
+        netmsg(0x688c68);
+        popup_end(pop);
+        return;
+    }
+    if (!veh_ready(veh)) {
+        netmsg(0x688c70);
+        popup_end(pop);
+        return;
+    }
+    if (lock_veh(&veh)) {
+        popup_end(pop);
+        return;
+    }
+    if (not_my_turn()) {
+        netmsg(0x688c7c);
+        unlock_veh();
+        popup_end(pop);
+        return;
+    }
+    if (!veh_ready(veh)) {
+        netmsg(0x688c84);
+        unlock_veh();
+        popup_end(pop);
+        return;
+    }
+    struct veh *v = &game_vehs[veh];
+    int x = v->x, y = v->y, faction = v->faction;
+    struct map_tile *sq = square_at(x, y);
+    int ocean = sq_ocean(sq);
+    const struct unit_proto *p = &game_protos[v->proto];
+    const struct rules_weapon *w = &game_weapons[p->weapon];
+    if (!w->offense && w->mode != 9) {
+        netmsg(0x688c90);
+        unlock_veh();
+        popup_end(pop);
+        return;
+    }
+    if ((sq->bits & MAP_BASE) && (sq->owner_site & 0xf) < 8) {
+        unlock_veh();
+        netmsg(0x688c9c);
+        popup_end(pop);
+        return;
+    }
+    int triad = game_chassis[p->chassis].triad;
+    if (triad != 2 && (triad == 1) != ocean) {
+        unlock_veh();
+        netmsg(0x688ca4);
+        popup_end(pop);
+        return;
+    }
+    uint32_t bits = sq->bits;
+    game_popup_start(pop, (char *)game_at(0x9b8aa8), (char *)game_at(triad == 2 ? 0x688cb0 : 0x688cbc), -1, 0, 0x40, 0);
+    int count = 0;
+    for (int i = 0; i < TERRAFORM_COUNT; i++) {
+        uint32_t bit = game_terraform[i].bit;
+        if (!console_destroy_lists(i, bits, bit)) continue;
+        char *name = ocean ? game_terraform[i].name_sea : game_terraform[i].name;
+        game_dialogs_item(pop + POPUP_DIALOGS, game_strings_get(game_at(GAME_STRINGS), name), (int)bit);
+        count++;
+    }
+    if (!count) {
+        unlock_veh();
+        netmsg(0x688cc4);
+        popup_end(pop);
+        return;
+    }
+    int item = 0;
+    if (count >= 2) {
+        item = game_base_pop_exec_3(pop, 0, 0);
+        if (item == -1) {
+            unlock_veh();
+            popup_end(pop);
+            return;
+        }
+    }
+    int other = game_whose_territory(faction, x, y, 0, 0);
+    if (other >= 0 && other != faction) {
+        if (game_break_treaty(faction, other, 7)) {
+            unlock_veh();
+            popup_end(pop);
+            return;
+        }
+        if (!(game_factions[faction].diplo_status[other] & 0x10)) {
+            if (*word_at(NET_GAME)) {
+                game_message_data(0x2440, 0, faction, other, -1, 0);
+                game_net_await_exec(game_at(NET_DAEMON), 0);
+                game_message_data(0x2214, 0, 0, 0, 0, 0);
+            } else {
+                game_double_cross(faction, other, -1);
+            }
+        }
+    }
+    c->turn_state = 0;
+    if (*word_at(NET_GAME)) {
+        game_message_veh(0x2406, veh, item, 0);
+        game_net_await_exec(game_at(NET_DAEMON), 1);
+    } else {
+        action_destroy(veh, item, -1, -1);
+    }
+    popup_end(pop);
+}
+
+// use_ability (0x4d7f60, i): a missile's payload set off or a drop pod's drop begun. Only on the player's own turn. A
+// missile of plan 13 (tectonic) or 14 (fungal) on a missile chassis: not over a faction's base, a tectonic one not at
+// sea; each square it will touch (the tectonic one's count by the altitude, from the table 0x66f8b8 above altitude 3;
+// the fungal one's nine) that is another faction's territory under a pact, treaty or truce may cost the treaty
+// (break_treaty; called off, the order ends; else the double-cross or its network message), each such square locking
+// the unit once more (the original never unlocks those); then the unit is locked and the payload goes off
+// (action_tectonic, action_fungal, or the network messages). A unit with the drop pod ability (0x10) must not have
+// moved and be ready; the original's menu of the unit's abilities is asked only when the ability bits it counts hold
+// more than one, and it counts the drop pod's bit alone, so it never shows (written here as it is). The drop needs an
+// own base or an airbase under the unit, not one dropped this turn (state bit 0x20) and no moves spent (each refusal a
+// popup), and begins the pick of where (cursor kind 4, the drop range).
+static void UI_THIS console_use_ability(struct game_console *c, int veh) {
+    (void)c;
+    uint8_t pop[POPUP_SIZE] __attribute__((aligned(16)));
+    game_popup_ctor(pop);
+    int x = game_vehs[veh].x, y = game_vehs[veh].y, faction = game_vehs[veh].faction;
+    if (not_my_turn()) {
+        netmsg(0x688e60);
+        popup_end(pop);
+        return;
+    }
+    const struct unit_proto *p = &game_protos[game_vehs[veh].proto];
+    uint32_t drop = p->abilities & 0x10;
+    int missile = game_chassis[p->chassis].missile && (p->plan == 0xd || p->plan == 0xe);
+    if (!missile) {
+        if (!drop) {
+            netmsg(0x688e68);
+            popup_end(pop);
+            return;
+        }
+        if (game_vehs[veh].moves_spent || !veh_ready(veh)) {
+            netmsg(0x688e74);
+            popup_end(pop);
+            return;
+        }
+        uint32_t ability = drop;
+        if (game_bit_count(drop) > 1) {
+            game_base_pop_init(pop, 0x40, 0);
+            for (int i = 0; i < 29; i++) {
+                uint32_t bit = 1u << i;
+                if (game_has_abil(game_vehs[veh].proto, bit))
+                    game_dialogs_item(pop + POPUP_DIALOGS, game_strings_get(game_at(GAME_STRINGS), game_abilities[i].name), (int)bit);
+            }
+            int picked = game_base_pop_exec_3(pop, 0, 0);
+            if (picked < 0) {
+                popup_end(pop);
+                return;
+            }
+            ability = (uint32_t)picked;
+        }
+        if (ability & 0x10) {
+            struct map_tile *sq = square_at(x, y);
+            int own_base = (sq->bits & MAP_BASE) && (sq->owner_site & 0xf) < 8;
+            uint32_t refusal = 0;
+            if (!own_base && !(sq->bits & 0x40000)) refusal = 0x688e9c;
+            else if (game_vehs[veh].state & 0x20) refusal = 0x688ea8;
+            else if (game_vehs[veh].moves_spent) refusal = 0x688eb4;
+            if (refusal) {
+                game_x_pop((char *)game_at(refusal), 0);
+                popup_end(pop);
+                return;
+            }
+        }
+        if (ability == 0x10) console_cursor_on_2(console(), 4, drop_range(faction));
+        popup_end(pop);
+        return;
+    }
+    struct map_tile *sq = square_at(x, y);
+    if ((sq->bits & MAP_BASE) && (sq->owner_site & 0xf) < 8) {
+        netmsg(0x688e80);
+        popup_end(pop);
+        return;
+    }
+    int count;
+    if (p->plan == 0xd) {
+        if (sq_ocean(sq)) {
+            netmsg(0x688e8c);
+            popup_end(pop);
+            return;
+        }
+        count = console_tectonic_count(sq->climate, word_at(0x66f8b8));
+    } else {
+        count = 9;
+    }
+    int w = *game_map_width;
+    for (int i = 0; i < count; i++) {
+        int nx = x + game_radius_x[i];
+        if (!(*game_map_flat & 1)) {
+            if (nx < 0) nx += w;
+            else if (nx >= w) nx -= w;
+        }
+        int ny = y + game_radius_y[i];
+        if (ny < 0 || ny >= *game_map_height || nx < 0 || nx >= w) continue;
+        int other = game_whose_territory(faction, nx, ny, 0, 0);
+        if (other < 0 || other == faction || !(game_factions[faction].diplo_status[other] & 7)) continue;
+        if (game_net_lock_veh(game_at(NET_DAEMON), &veh, 2, -1, -1, 0)) {
+            popup_end(pop);
+            return;
+        }
+        if (game_break_treaty(faction, other, 7)) {
+            unlock_veh();
+            popup_end(pop);
+            return;
+        }
+        if (*word_at(NET_GAME)) {
+            game_message_data(0x2440, 0, faction, other, -1, 0);
+            game_net_await_exec(game_at(NET_DAEMON), 1);
+        } else {
+            game_double_cross(faction, other, -1);
+        }
+    }
+    if (game_net_lock_veh(game_at(NET_DAEMON), &veh, 2, -1, -1, 0)) {
+        popup_end(pop);
+        return;
+    }
+    int plan = game_protos[game_vehs[veh].proto].plan;
+    if (plan == 0xd) {
+        if (*word_at(NET_GAME)) {
+            game_message_veh(0x2417, veh, x, y);
+            game_net_await_exec(game_at(NET_DAEMON), 1);
+        } else {
+            action_tectonic(veh, x, y);
+        }
+    } else if (plan == 0xe) {
+        if (*word_at(NET_GAME)) {
+            game_message_veh(0x2418, veh, x, y);
+            game_net_await_exec(game_at(NET_DAEMON), 1);
+        } else {
+            action_fungal(veh, x, y);
+        }
+    }
+    popup_end(pop);
+}
+
+// ---- terraform ----------------------------------------------------------------------------------------------------
+
+// The terraform rules' table as the original walks it: by item and medium (preq_tech then preq_tech_sea, name then
+// name_sea, as int words), and past its nineteen items where the original's loop of twenty does.
+static int32_t *terraform_word(int item, int field) { return (int32_t *)game_at(0x691878 + 0x20 * (uint32_t)item + 4 * (uint32_t)field); }
+static int terraform_preq(int item, int sea) { return terraform_word(item, 2 + sea)[0]; }
+static uint32_t terraform_bit(int item) { return (uint32_t)terraform_word(item, 4)[0]; }
+static void say_name(int slot, int item, int sea) { game_parse_say(slot, terraform_word(item, sea)[0], -1, -1); }
+
+// A message naming the tech an improvement needs (say_tech into the game's string buffer), or the one with no tech
+// when the tech is disabled (negative).
+static void tech_refusal(int tech, uint32_t none, uint32_t named) {
+    if (tech < 0) {
+        netmsg(none);
+        return;
+    }
+    *game_str_buffer = 0;
+    game_say_tech(game_str_buffer, tech, 0);
+    game_parse_says(0, game_str_buffer, -1, -1);
+    netmsg(named);
+}
+
+// The refunds of raise and lower land's energy when the order is called off after it was paid.
+static void refund(struct game_console *c, int cost) {
+    if (!cost) return;
+    game_factions[c->player].energy_credits += cost;
+    game_synch_energy(c->player);
+    console_update_data(c, 0);
+}
+
+// terraform (0x4d3470; the former's keys and Orders menu items, with the improvement `item`): a former (plan 9) on its
+// own medium told to build an improvement. Some items are turned into others first: a road where there is one into a
+// magtube (when the rules have one for the medium), a farm order on fungus above the ocean floor into its removal
+// (10), on a land farm into a soil enricher (when there is one). Then the checks, each failure a message (some
+// silent): the item exists for the medium (else why not), a soil enricher needs a farm and a magtube a road, the
+// faction knows the tech (or a fungus removal by a former with the 0x2000 ability; the message names the tech), not in
+// a faction's base, not already there, not on a monolith (but roads and magtubes and item 11), the ocean floor only
+// for a faction with the rule (0x100) and tech 0x3e (but raise and lower), a square with bits2 0x2 (and not 0x80000000):
+// a message built from two labels unless the item is no farm or forest and the high byte is set, no farm or forest on
+// rocky land, and on fungus a road or other improvement needs the fungus techs (0x94977c, 0x949774). Then by item: a
+// solar collector needs energy_yield's consent; a thermal borehole not next to another or to one being dug by the
+// player's units, nor below a neighbour; an aquifer not next to a river; levelling needs rocks. Raise and lower land
+// need the rule bit 0x800000 clear and the altitude in range (lowering at the lowest gives the message and goes on,
+// the original's quirk), then cost energy (terraform_cost, asked in a popup whose second line, 0x688ba4, comes only
+// when the credits cover it; none when another former of the stack is on it), and each square it changes (the tectonic table by altitude) in
+// another faction's territory under a treaty may cost the treaty, as for a missile. Then an improvement that clears
+// another the square has is asked about (X_pop with the first such improvement named), and the former's order is
+// set (item + 4), synchronised and logged, the unit released (or handed to the network daemon), and the turn's
+// state word cleared.
+static void UI_THIS console_terraform(struct game_console *c, int veh, int item) {
+    uint8_t pop[POPUP_SIZE] __attribute__((aligned(16)));
+    game_popup_ctor(pop);
+    const struct unit_proto *p = &game_protos[game_vehs[veh].proto];
+    if (p->plan != 9) {
+        netmsg(0x6889f4);
+        popup_end(pop);
+        return;
+    }
+    int x = game_vehs[veh].x, y = game_vehs[veh].y, player = c->player;
+    struct map_tile *sq = square_at(x, y);
+    int alt = sq->climate & 0xe0, ocean = alt < 0x60;
+    int triad = game_chassis[p->chassis].triad;
+    if (triad != 2 && (triad == 1) != ocean) {
+        netmsg(0x688a08);
+        popup_end(pop);
+        return;
+    }
+    if (item == 5) {
+        if ((sq->bits & MAP_ROAD) && terraform_preq(6, ocean) >= -1) item = 6;
+    } else if (item == 0) {
+        if ((sq->bits & MAP_FUNGUS) && alt >= 0x40) item = 0xa;
+        else if ((sq->bits & MAP_FARM) && alt >= 0x60 && terraform_preq(1, ocean) >= -1) item = 1;
+    }
+    game_parse_say(6, word_at(0x96c8a8)[3 * item + ocean], -1, -1);
+    if (terraform_preq(item, ocean) < -1) {
+        netmsg(terraform_preq(item, !ocean) < -1 ? 0x688a14 : ocean ? 0x688a20 : 0x688a2c);
+        popup_end(pop);
+        return;
+    }
+    if ((item == 1 && !(sq->bits & MAP_FARM)) || (item == 6 && !(sq->bits & MAP_ROAD))) {
+        popup_end(pop);
+        return;
+    }
+    if (!game_terrain_avail(item, ocean, player) && !(item == 0xa && game_has_abil(game_vehs[veh].proto, 0x2000))) {
+        *game_str_buffer = 0;
+        game_say_tech(game_str_buffer, terraform_preq(item, ocean), 0);
+        game_parse_says(0, game_str_buffer, -1, -1);
+        netmsg(item == 6 ? 0x688a38 : item == 1 ? 0x688a40 : 0x688a48);
+        popup_end(pop);
+        return;
+    }
+    if ((sq->bits & MAP_BASE) && (sq->owner_site & 0xf) < 8) {
+        netmsg(0x688a58);
+        popup_end(pop);
+        return;
+    }
+    uint32_t bit = terraform_bit(item);
+    if (bit && (sq->bits & bit) == bit) {
+        say_name(0, item, ocean);
+        netmsg(0x688a60);
+        popup_end(pop);
+        return;
+    }
+    if ((sq->bits & MAP_MONOLITH) && bit && item != 5 && item != 6 && item != 0xb) {
+        netmsg(0x688a70);
+        popup_end(pop);
+        return;
+    }
+    if (ocean && alt < 0x40 && item != 0x10 && item != 0x11) {
+        uint32_t refusal = 0;
+        if (!(game_faction_defs[player].rule_flags & 0x100)) refusal = 0x688a80;
+        else if (!has_tech(0x3e, player)) refusal = 0x688a8c;
+        if (refusal) {
+            netmsg(refusal);
+            popup_end(pop);
+            return;
+        }
+    }
+    if ((sq->bits2 & 0x80000002) == 2 && ((bit & 0x208000) || !(sq->bits2 & 0xff000000))) {
+        *game_str_buffer = 0;
+        cat_text(game_str_buffer, 0x688a9c);
+        if (!(bit & 0x208000)) cat_text(game_str_buffer, 0x688aac);
+        game_netmsg_pop(game_at(0x805338), game_str_buffer, 5000, 0, NULL);
+        popup_end(pop);
+        return;
+    }
+    if (!ocean && (sq->rocky_lock & 0xc0) > 0x40 && (bit & 0x208000)) {
+        netmsg(0x688ab0);
+        popup_end(pop);
+        return;
+    }
+    if ((sq->bits & MAP_FUNGUS) && alt >= 0x40) {
+        int tech = -2;
+        uint32_t none = 0, named = 0;
+        if (bit & MAP_ROAD) tech = *word_at(0x94977c), none = 0x688abc, named = 0x688ac8;
+        else if (bit) tech = *word_at(0x949774), none = 0x688ad8, named = 0x688ae4;
+        if (none && !has_tech(tech, player)) {
+            tech_refusal(tech, none, named);
+            popup_end(pop);
+            return;
+        }
+    }
+    int flat = *game_map_flat & 1, w = *game_map_width;
+    if (item == 3) {
+        if (!energy_yield(player, -1, x, y, 1)) {
+            netmsg(0x688af4);
+            popup_end(pop);
+            return;
+        }
+    } else if (item == 0xe) {
+        int own_alt = sq->climate >> 5;
+        for (int i = 0; i < 8; i++) {
+            int nx = x + game_radius_near_x[i];
+            if (!flat) {
+                if (nx < 0) nx += w;
+                else if (nx >= w) nx -= w;
+            }
+            int ny = y + game_radius_near_y[i];
+            if (ny < 0 || ny >= *game_map_height || nx < 0 || nx >= w) continue;
+            struct map_tile *n = square_at(nx, ny);
+            if ((n->climate & 0xe0) < 0x60) continue;
+            uint32_t refusal = 0;
+            if (n->bits & MAP_THERMAL_BORE) refusal = 0x688b00;
+            for (int v = game_veh_at(nx, ny); !refusal && v >= 0; v = game_vehs[v].next_in_stack)
+                if (game_vehs[v].faction == player && game_vehs[v].order == 0x12) refusal = 0x688b10;
+            if (!refusal && (square_at(nx, ny)->climate >> 5) < own_alt) refusal = 0x688b20;
+            if (refusal) {
+                game_x_pop((char *)game_at(refusal), 0);
+                popup_end(pop);
+                return;
+            }
+        }
+    } else if (item == 0xf) {
+        for (int i = 0; i < 8; i++) {
+            int nx = x + game_radius_near_x[i];
+            if (!flat) {
+                if (nx < 0) nx += w;
+                else if (nx >= w) nx -= w;
+            }
+            int ny = y + game_radius_near_y[i];
+            if (ny < 0 || ny >= *game_map_height || nx < 0 || nx >= w) continue;
+            struct map_tile *n = square_at(nx, ny);
+            if ((n->climate & 0xe0) >= 0x60 && (n->bits & MAP_RIVER)) {
+                netmsg(0x688b2c);
+                popup_end(pop);
+                return;
+            }
+        }
+    } else if (item == 0x12) {
+        if (!(sq->rocky_lock & 0xc0)) {
+            game_x_pop((char *)game_at(0x688b38), 0);
+            popup_end(pop);
+            return;
+        }
+    } else if (item == 0x10 || item == 0x11) {
+        if (*word_at(0x9a649c) & 0x800000) {
+            netmsg(0x688b40);
+            popup_end(pop);
+            return;
+        }
+        if (item == 0x10 ? (alt < 0x60 ? alt >= 0x40 : alt >= 0xc0) : alt == 0x60) {
+            netmsg(item == 0x11 ? 0x688b70 : alt < 0x60 ? 0x688b50 : 0x688b5c);
+            popup_end(pop);
+            return;
+        }
+        if (item == 0x11 && alt == 0) netmsg(0x688b64);
+        int cost = 0;
+        game_log_say((char *)game_at(0x688b78), player, 0, 0);
+        if (!game_stack_check(veh, 9, item + 4, -1, -1)) {
+            cost = game_terraform_cost(x, y, player);
+            if (cost) {
+                game_parse_num(0, cost);
+                game_parse_num(1, game_factions[player].energy_credits);
+                *game_str_buffer = 0;
+                cat_text(game_str_buffer, 0x688b8c);
+                cat_text(game_str_buffer, item == 0x11 ? 0x688b98 : 0x688ba0);
+                game_popup_start(pop, (char *)game_at(0x9b8aa8), game_str_buffer, -1, 0, 0, 0);
+                if (game_factions[player].energy_credits >= cost) {
+                    game_popup_start(pop, (char *)game_at(0x9b8aa8), (char *)game_at(0x688ba4), -1, 0, 0x80, 0);
+                    game_log_say((char *)game_at(0x688bb0), 0, 0, 0);
+                }
+                if (!game_base_pop_exec_3(pop, 0, 0)) {
+                    game_log_say((char *)game_at(0x688bdc), 0, 0, 0);
+                    popup_end(pop);
+                    return;
+                }
+                game_log_say((char *)game_at(0x688bc8), 0, 0, 0);
+                game_factions[player].energy_credits -= cost;
+                game_synch_energy(player);
+                console_update_data(c, 0);
+            }
+        }
+        sq = square_at(x, y);
+        int count = 1;
+        if (item == 0x10) {
+            count = console_tectonic_count(sq->climate, word_at(0x66f8b8));
+        } else {
+            int a = (sq->climate >> 5) - 1;
+            if (a < 0) a = 0;
+            if (a < 3) count = word_at(0x66f8c8)[3 - a];
+        }
+        for (int i = 0; i < count; i++) {
+            int nx = x + game_radius_x[i];
+            if (!flat) {
+                if (nx < 0) nx += w;
+                else if (nx >= w) nx -= w;
+            }
+            int ny = y + game_radius_y[i];
+            if (ny < 0 || ny >= *game_map_height || nx < 0 || nx >= w) continue;
+            int other = game_whose_territory(player, nx, ny, 0, 0);
+            if (other < 0 || other == player || !(game_factions[player].diplo_status[other] & 7)) continue;
+            if (game_net_lock_veh(game_at(NET_DAEMON), &veh, 2, -1, -1, 0)) {
+                refund(c, cost);
+                popup_end(pop);
+                return;
+            }
+            if (game_break_treaty(player, other, 7)) {
+                refund(c, cost);
+                unlock_veh();
+                popup_end(pop);
+                return;
+            }
+            if (*word_at(NET_GAME)) {
+                game_message_data(0x2440, 0, player, other, -1, 0);
+                game_net_await_exec(game_at(NET_DAEMON), 1);
+            } else {
+                game_double_cross(player, other, -1);
+            }
+        }
+        if (game_tut_check(0x800)) game_popt(*(char **)game_at(0x691b14), (char *)game_at(0x688c00), -1, 0, 0);
+    }
+    sq = square_at(x, y);
+    alt = sq->climate & 0xe0;
+    if (item != 0xa && item != 0x10 && item != 0x11 && alt >= 0x40) {
+        uint32_t cleared = (uint32_t)terraform_word(item, 5)[0] & sq->bits;
+        if (cleared) {
+            for (int j = 0; j < 20; j++) {
+                if (!(terraform_bit(j) & cleared)) continue;
+                say_name(0, j, alt < 0x60);
+                if (!game_x_pop((char *)game_at(0x688c0c), 0)) {
+                    popup_end(pop);
+                    return;
+                }
+                break;
+            }
+        }
+    }
+    if (*word_at(0x93e940)) game_log_say((char *)game_at(0x688c14), 0, 0, 0);
+    if (!*word_at(0x93e940) && game_net_lock_veh(game_at(NET_DAEMON), &veh, 0, -1, -1, 0)) {
+        popup_end(pop);
+        return;
+    }
+    game_vehs[veh].order = (uint8_t)(item + 4);
+    game_synch_veh(veh);
+    game_log_say((char *)game_at(0x688c38), veh, item + 4, 0);
+    int moves = -1;
+    if (*word_at(NET_GAME)) moves = veh_speed(veh, 0) - game_vehs[veh].moves_spent;
+    if (moves >= 0 && (moves > 999 || moves != 0)) game_net_daemon_action(game_at(NET_DAEMON), veh, 1);
+    else unlock_veh();
+    game_log_say((char *)game_at(0x688c50), veh, item + 4, 0);
+    c->turn_state = 0;
+    popup_end(pop);
+}
+
 // unload (0x4d04e0, u; NOT HOOKED, see the header): the units carried set down. A unit with no cargo and no carrier
 // ability (0x80) does nothing. The stack under the carrier is walked: a unit on board (order 1) is taken off it, and
 // one of the carrier's own medium wakes and is made the selected unit (set_move) when it has not moved; the message
@@ -1676,6 +2536,12 @@ static void UI_THIS console_unload(struct game_console *c, int veh) {
     console_set_move(c, 1);
 }
 
+// The go-to list's two sorts as the game would call them (0x4d5f70, 0x4d5ff0; NOT HOOKED: nothing calls them, see the
+// header): items by their keys, and base ids by the bases' names, as many as there are bases.
+static const char *base_name(int id) { return game_bases[id].name; }
+static void UI_CDECL console_sort_by_key_entry(int32_t *items, int32_t *keys, int n) { console_sort_by_key(items, keys, n); }
+static void UI_CDECL console_sort_bases(int32_t *ids) { console_sort_by_name(ids, *game_base_count, base_name); }
+
 // ---- Hooks ----------------------------------------------------------------------------------------------------
 
 static const struct hook console_hooks[] = {
@@ -1707,6 +2573,10 @@ static const struct hook console_hooks[] = {
     UI_HOOK(0x4d2de0, console_disband_2, 0x55, 0x8b, 0xec, 0x53, 0x56, 0x8b, 0x75, 0x0c),     // ...; mov esi,[ebp+12]
     UI_HOOK(0x4d5d30, console_oblit, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x33, 0xd2),         // ...; xor edx,edx
     UI_HOOK(0x4d26a0, console_give_veh, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x56, 0x57, 0x6a, 0x00),  // ...; push 0
+    UI_HOOK(0x4cf7c0, console_new_base, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x7c, 0x01, 0x00, 0x00),  // ...; sub esp, 0x17c
+    UI_HOOK(0x4d52a0, console_destroy, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
+    UI_HOOK(0x4d3470, console_terraform, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
+    UI_HOOK(0x4d7f60, console_use_ability, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
     // NOT HOOKED (written; no plant showed in a scene, see the header):
     // UI_HOOK(0x515400, console_center, 0xa1, 0xb8, 0x92, 0x93, 0x00, 0x6a, 0x01),    // mov eax, [0x9392b8]; push 1
     // UI_HOOK(0x515450, console_survey, 0x8b, 0x81, 0x00, 0x3c, 0x02, 0x00, 0x56),    // mov eax, [ecx+0x23c00]; push esi
@@ -1739,6 +2609,7 @@ void *console_unhooked[] = {(void *)console_menu_update, (void *)console_reset_r
                             (void *)console_toggle_patrol, (void *)console_prev_cursor, (void *)console_next_cursor,
                             (void *)console_cursor_to, (void *)console_set_view, (void *)console_set_cursor, (void *)console_skip,
                             (void *)console_cursor_on, (void *)console_cursor_off, (void *)console_move_cursor,
-                            (void *)console_explore, (void *)console_unload};
+                            (void *)console_explore, (void *)console_unload,
+                            (void *)console_sort_by_key_entry, (void *)console_sort_bases};
 
 struct hook_module console_module = {"console", console_hooks, UI_HOOK_COUNT(console_hooks), NULL, NULL, -1};
