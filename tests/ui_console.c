@@ -97,6 +97,52 @@ int main(void) {
     EXPECT(few[1], 1);
     EXPECT(few[2], 2);
 
+    // upgrade's fit: an armed design with no weaker weapon and armor; the AI only built ones of the same group.
+    struct console_design o = {1, 1, 0, 3, 0, 1, 2, 1, 1, 0};
+    struct console_design n = {1, 1, 0, 3, 0, 1, 4, 2, 1, 0};
+    EXPECT(console_upgrade_fits(&o, &n, 0), 1);
+    n.built = 0;
+    EXPECT(console_upgrade_fits(&o, &n, 0), 0);  // a prototype: the player's only
+    EXPECT(console_upgrade_fits(&o, &n, 1), 1);
+    n.built = 1, n.group = 4;
+    EXPECT(console_upgrade_fits(&o, &n, 0), 0);
+    EXPECT(console_upgrade_fits(&o, &n, 1), 1);
+    n.group = 3, n.offense = 0;
+    EXPECT(console_upgrade_fits(&o, &n, 1), 0);  // a weaker weapon
+    n.offense = 1, n.plan = 3;
+    EXPECT(console_upgrade_fits(&o, &n, 0), 0);  // another plan
+    EXPECT(console_upgrade_fits(&o, &n, 1), 1);  // both combat plans: the player's
+    n.plan = 1, n.sets = 1;
+    EXPECT(console_upgrade_fits(&o, &n, 1), 0);
+    n.sets = 0, n.chassis = 1;
+    EXPECT(console_upgrade_fits(&o, &n, 1), 0);
+    // Weaker armor: the player's only, not to defense 1, and with a strictly stronger weapon for an armed design.
+    n.chassis = 0, o.defense = 3, n.defense = 2, n.offense = 2;
+    EXPECT(console_upgrade_fits(&o, &n, 0), 0);
+    EXPECT(console_upgrade_fits(&o, &n, 1), 1);
+    n.offense = 1;
+    EXPECT(console_upgrade_fits(&o, &n, 1), 0);
+    n.offense = 2, n.defense = 1;
+    EXPECT(console_upgrade_fits(&o, &n, 1), 0);
+    // An unarmed design: the same weapon, and weaker armor (not 1) is the player's.
+    o.offense = 0, o.weapon = 9, n.offense = 0, n.weapon = 9, n.defense = 2;
+    EXPECT(console_upgrade_fits(&o, &n, 1), 1);
+    n.weapon = 10;
+    EXPECT(console_upgrade_fits(&o, &n, 1), 0);
+    n.weapon = 9, n.active = 0;
+    EXPECT(console_upgrade_fits(&o, &n, 1), 0);
+    n.active = 1, n.obsolete = 1;
+    EXPECT(console_upgrade_fits(&o, &n, 1), 0);
+
+    // The AI's price: 300 at difficulty 3, top ranking 7: a discount of 300 * 3 / 10 / 1 = 90.
+    EXPECT(console_upgrade_ai_price(300, 3, 7, 5000, 6000, 0, 1, 0, 4), 210);   // 210 < 5000 / 7
+    EXPECT(console_upgrade_ai_price(300, 3, 7, 1400, 6000, 0, 1, 0, 4), -1);    // 1400 / 7 = 200: not below
+    EXPECT(console_upgrade_ai_price(300, 3, 7, 1500, 1000, 0, 0, 0, 2), 255);   // richer than the rival past 1000: 45 off
+    EXPECT(console_upgrade_ai_price(300, 3, 7, 1500, 1000, 0, 0, 0, 4), -1);    // 1500 / 6 = 250
+    EXPECT(console_upgrade_ai_price(300, 3, 7, 2500, 1000, 0, 0, 0, 4), 300);   // past 2000: no discount
+    EXPECT(console_upgrade_ai_price(300, 3, 7, 1500, 1000, 1, 0, 0, 4), 255);   // defensive: 1500 / 5 = 300
+    EXPECT(console_upgrade_ai_price(300, 3, 7, 1000, 900, 1, 0, 1, 4), -1);     // power: 1000 / 4 = 250
+    EXPECT(console_upgrade_ai_price(300, 3, 5, 5000, 6000, 0, 0, 0, 4), 270);   // top ranking 5: 90 / 3 = 30 off
     if (failures) return 1;
     printf("ui_console: all passed\n");
     return 0;
