@@ -127,6 +127,7 @@ add_executable(chiron
   src/ui/basewin.c
   src/ui/mapwin.c
   src/ui/console.c
+  src/ui/transitions.c
   src/ui/worldwin.c
   src/loader/pe.c
   src/loader/teb.c

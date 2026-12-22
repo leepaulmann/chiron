@@ -1,0 +1,25 @@
+# The transitions the battle window makes (src/ui/transitions.c): its report slides with flag 2 and no window (slide_show(NULL, 2)
+# draws the interface's marker and its panel again; slide_hide(NULL, 2) draws the marker as off), and it turns the interface's
+# alert on and off (0x45d2a0: the alert word at 0x7cff10 and the alert timer). The setup is battlewin.scene's: the status panel's
+# battle entry opens the report, which the window's status call ends. The flip hash (`flips`, see transitions.scene), the alert
+# word, the marker word and the mode stack are state at every snap.
+mask 495 580 730 680
+25 load
+44 host flips 1
+45 click 362 734
+46 state alert 0x7cff10 4
+46 state slid 0x7d3930 4
+46 state modes 0x7ae778 0xa8
+46 state depth 0x7d392c 4
+47 host status_stack 3 0 1 0
+48 host status_look 0 0
+50 snap before
+52 host status_draw 0 1 0 0
+56 snap report
+58 host bw_status 0
+62 snap closed
+64 host bw_status 1
+68 snap reopened
+70 host bw_status 0
+74 snap closed-again
+76 close
