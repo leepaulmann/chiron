@@ -1424,6 +1424,11 @@ extern void(__attribute__((thiscall)) *game_model_view)(void *m, const float *po
 extern void(__attribute__((thiscall)) *game_model_light)(void *m, uint32_t angle_bits, int a, int b);
 extern void(__attribute__((thiscall)) *game_model_scale)(void *m, uint32_t scale_bits);
 extern void(__attribute__((thiscall)) *game_model_add)(void *m, const void *data, int flag);
+// A part added through a matrix (0x617920), with its colours remapped by a table (0x618080), or both (0x617aa0).
+extern void(__attribute__((thiscall)) *game_model_add_at)(void *m, const void *data, const void *matrix, int flag);
+extern void(__attribute__((thiscall)) *game_model_add_tex)(void *m, const void *data, const void *table, int flag);
+extern void(__attribute__((thiscall)) *game_model_add_at_tex)(void *m, const void *data, const void *table, const void *matrix,
+                                                             int flag);
 extern void(__attribute__((thiscall)) *game_model_draw)(void *m, void *buf, int x, int y, int n);
 extern void(__attribute__((thiscall)) *game_model_draw_special)(void *m, void *buf, int x, int y, int n, const void *data, int k);
 extern void(__attribute__((thiscall)) *game_model_draw_unavailable)(void *m, void *buf, int x, int y, int a, int b);

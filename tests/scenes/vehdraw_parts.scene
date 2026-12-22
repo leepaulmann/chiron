@@ -1,0 +1,526 @@
+# The model builders (vehdraw.c: build_chassis, _weapon, _armor, _reactor and _abil, as the design workshop's draw_vehicle calls them
+# through its construct_vehicle), one design after another in the workshop's model viewer. The window is opened and its timer stopped
+# as in designwin_draw_stack.scene, so the vehicle is drawn only when the scene says, from the angle (0x731a20) and frame count
+# (0x71ff98) poked in; the animation clock the animated parts read (0x8e9f50, which the map's unit drawing also advances) is poked
+# too. Each design is poked into the window's fields (faction 0x7334a4, chassis 0x7334ac, weapon 0x7334b0, armor 0x7334b4,
+# abilities 0x7334b8, reactor 0x7334bc) and drawn (dwa_vehicle, put to the screen by dwa_update). The designs cover every chassis
+# (land, sea, air and the missile with each payload), the weapons' kinds (guns by strength, psi, the modules), the plated and shelled
+# armors and the probability sheath's plates, every reactor and a set of abilities. Then faction 1's rules are given the alien flag
+# (faction_def.rule_flags at 0x9474f4, bit 0x80) and the paths with the aliens' own shapes are drawn. Leave time after each step; the
+# snaps take 2 s.
+
+25 load
+42 state design 0x7334a4 0x7c
+44 click 362 734
+46 open give_techs_all
+47 open tut_off
+50 open design_open
+52 open dwa_stop_timer
+54 poke 0x7334ac 1
+54 poke 0x7334b0 1
+54 poke 0x7334b4 1
+54 poke 0x7334b8 0x0
+54 poke 0x7334bc 1
+54 poke 0x731a20 0
+54 poke 0x71ff98 11
+54 poke 0x8e9f50 7
+55 open dwa_vehicle
+55.5 open dwa_update
+56 snap speeder
+59 poke 0x7334ac 2
+59 poke 0x7334b0 2
+59 poke 0x7334b4 0
+59 poke 0x7334b8 0x0
+59 poke 0x7334bc 1
+59 poke 0x731a20 0
+59 poke 0x71ff98 11
+59 poke 0x8e9f50 7
+60 open dwa_vehicle
+60.5 open dwa_update
+61 snap hover
+64 poke 0x7334ac 2
+64 poke 0x7334b0 3
+64 poke 0x7334b4 2
+64 poke 0x7334b8 0x0
+64 poke 0x7334bc 2
+64 poke 0x731a20 0
+64 poke 0x71ff98 11
+64 poke 0x8e9f50 7
+65 open dwa_vehicle
+65.5 open dwa_update
+66 snap hover-plated
+69 poke 0x7334ac 3
+69 poke 0x7334b0 4
+69 poke 0x7334b4 3
+69 poke 0x7334b8 0x0
+69 poke 0x7334bc 1
+69 poke 0x731a20 0
+69 poke 0x71ff98 11
+69 poke 0x8e9f50 7
+70 open dwa_vehicle
+70.5 open dwa_update
+71 snap foil
+74 poke 0x7334ac 4
+74 poke 0x7334b0 5
+74 poke 0x7334b4 4
+74 poke 0x7334b8 0x0
+74 poke 0x7334bc 3
+74 poke 0x731a20 0
+74 poke 0x71ff98 11
+74 poke 0x8e9f50 7
+75 open dwa_vehicle
+75.5 open dwa_update
+76 snap cruiser-wall
+79 poke 0x7334ac 4
+79 poke 0x7334b0 6
+79 poke 0x7334b4 5
+79 poke 0x7334b8 0x0
+79 poke 0x7334bc 2
+79 poke 0x731a20 0
+79 poke 0x71ff98 11
+79 poke 0x8e9f50 7
+80 open dwa_vehicle
+80.5 open dwa_update
+81 snap cruiser-sheath
+84 poke 0x7334ac 5
+84 poke 0x7334b0 7
+84 poke 0x7334b4 6
+84 poke 0x7334b8 0x20
+84 poke 0x7334bc 1
+84 poke 0x731a20 0
+84 poke 0x71ff98 11
+84 poke 0x8e9f50 7
+85 open dwa_vehicle
+85.5 open dwa_update
+86 snap needle
+89 poke 0x7334ac 5
+89 poke 0x7334b0 8
+89 poke 0x7334b4 0
+89 poke 0x7334b8 0x0
+89 poke 0x7334bc 4
+89 poke 0x731a20 0
+89 poke 0x71ff98 11
+89 poke 0x8e9f50 7
+90 open dwa_vehicle
+90.5 open dwa_update
+91 snap needle-bare
+94 poke 0x7334ac 6
+94 poke 0x7334b0 9
+94 poke 0x7334b4 7
+94 poke 0x7334b8 0x0
+94 poke 0x7334bc 2
+94 poke 0x731a20 0
+94 poke 0x71ff98 11
+94 poke 0x8e9f50 7
+95 open dwa_vehicle
+95.5 open dwa_update
+96 snap copter
+99 poke 0x7334ac 6
+99 poke 0x7334b0 10
+99 poke 0x7334b4 0
+99 poke 0x7334b8 0x10
+99 poke 0x7334bc 1
+99 poke 0x731a20 0
+99 poke 0x71ff98 11
+99 poke 0x8e9f50 7
+100 open dwa_vehicle
+100.5 open dwa_update
+101 snap copter-bare
+104 poke 0x7334ac 7
+104 poke 0x7334b0 11
+104 poke 0x7334b4 8
+104 poke 0x7334b8 0x0
+104 poke 0x7334bc 3
+104 poke 0x731a20 0
+104 poke 0x71ff98 11
+104 poke 0x8e9f50 7
+105 open dwa_vehicle
+105.5 open dwa_update
+106 snap grav-stasis
+109 poke 0x7334ac 7
+109 poke 0x7334b0 12
+109 poke 0x7334b4 9
+109 poke 0x7334b8 0x8000
+109 poke 0x7334bc 4
+109 poke 0x731a20 0
+109 poke 0x71ff98 11
+109 poke 0x8e9f50 7
+110 open dwa_vehicle
+110.5 open dwa_update
+111 snap grav-psi
+114 poke 0x7334ac 8
+114 poke 0x7334b0 23
+114 poke 0x7334b4 0
+114 poke 0x7334b8 0x0
+114 poke 0x7334bc 1
+114 poke 0x731a20 0
+114 poke 0x71ff98 11
+114 poke 0x8e9f50 7
+115 open dwa_vehicle
+115.5 open dwa_update
+116 snap missile-conv
+119 poke 0x7334ac 8
+119 poke 0x7334b0 24
+119 poke 0x7334b4 0
+119 poke 0x7334b8 0x0
+119 poke 0x7334bc 2
+119 poke 0x731a20 0
+119 poke 0x71ff98 11
+119 poke 0x8e9f50 7
+120 open dwa_vehicle
+120.5 open dwa_update
+121 snap missile-tect
+124 poke 0x7334ac 8
+124 poke 0x7334b0 25
+124 poke 0x7334b4 0
+124 poke 0x7334b8 0x0
+124 poke 0x7334bc 3
+124 poke 0x731a20 0
+124 poke 0x71ff98 11
+124 poke 0x8e9f50 7
+125 open dwa_vehicle
+125.5 open dwa_update
+126 snap missile-fung
+129 poke 0x7334ac 8
+129 poke 0x7334b0 16
+129 poke 0x7334b4 0
+129 poke 0x7334b8 0x0
+129 poke 0x7334bc 1
+129 poke 0x731a20 0
+129 poke 0x71ff98 11
+129 poke 0x8e9f50 7
+130 open dwa_vehicle
+130.5 open dwa_update
+131 snap missile-buster
+134 poke 0x7334ac 0
+134 poke 0x7334b0 1
+134 poke 0x7334b4 1
+134 poke 0x7334b8 0x0
+134 poke 0x7334bc 1
+134 poke 0x731a20 0
+134 poke 0x71ff98 11
+134 poke 0x8e9f50 7
+135 open dwa_vehicle
+135.5 open dwa_update
+136 snap inf-laser
+139 poke 0x7334ac 0
+139 poke 0x7334b0 15
+139 poke 0x7334b4 0
+139 poke 0x7334b8 0x0
+139 poke 0x7334bc 1
+139 poke 0x731a20 0
+139 poke 0x71ff98 11
+139 poke 0x8e9f50 7
+140 open dwa_vehicle
+140.5 open dwa_update
+141 snap inf-psi
+144 poke 0x7334ac 0
+144 poke 0x7334b0 17
+144 poke 0x7334b4 1
+144 poke 0x7334b8 0x0
+144 poke 0x7334bc 1
+144 poke 0x731a20 0
+144 poke 0x71ff98 11
+144 poke 0x8e9f50 7
+145 open dwa_vehicle
+145.5 open dwa_update
+146 snap inf-colony
+149 poke 0x7334ac 0
+149 poke 0x7334b0 18
+149 poke 0x7334b4 0
+149 poke 0x7334b8 0x1
+149 poke 0x7334bc 2
+149 poke 0x731a20 0
+149 poke 0x71ff98 11
+149 poke 0x8e9f50 7
+150 open dwa_vehicle
+150.5 open dwa_update
+151 snap inf-former
+154 poke 0x7334ac 0
+154 poke 0x7334b0 21
+154 poke 0x7334b4 0
+154 poke 0x7334b8 0x0
+154 poke 0x7334bc 1
+154 poke 0x731a20 0
+154 poke 0x71ff98 11
+154 poke 0x8e9f50 7
+155 open dwa_vehicle
+155.5 open dwa_update
+156 snap inf-probe
+159 poke 0x7334ac 0
+159 poke 0x7334b0 2
+159 poke 0x7334b4 4
+159 poke 0x7334b8 0x0
+159 poke 0x7334bc 1
+159 poke 0x731a20 0
+159 poke 0x71ff98 11
+159 poke 0x8e9f50 7
+160 open dwa_vehicle
+160.5 open dwa_update
+161 snap inf-wall
+164 poke 0x7334ac 0
+164 poke 0x7334b0 19
+164 poke 0x7334b4 2
+164 poke 0x7334b8 0x0
+164 poke 0x7334bc 3
+164 poke 0x731a20 0
+164 poke 0x71ff98 11
+164 poke 0x8e9f50 7
+165 open dwa_vehicle
+165.5 open dwa_update
+166 snap inf-transport
+169 poke 0x7334ac 1
+169 poke 0x7334b0 21
+169 poke 0x7334b4 1
+169 poke 0x7334b8 0x0
+169 poke 0x7334bc 1
+169 poke 0x731a20 0
+169 poke 0x71ff98 11
+169 poke 0x8e9f50 7
+170 open dwa_vehicle
+170.5 open dwa_update
+171 snap speeder-probe
+174 poke 0x7334ac 1
+174 poke 0x7334b0 21
+174 poke 0x7334b4 2
+174 poke 0x7334b8 0x0
+174 poke 0x7334bc 1
+174 poke 0x731a20 0
+174 poke 0x71ff98 11
+174 poke 0x8e9f50 7
+175 open dwa_vehicle
+175.5 open dwa_update
+176 snap speeder-probe-armored
+179 poke 0x7334ac 3
+179 poke 0x7334b0 19
+179 poke 0x7334b4 10
+179 poke 0x7334b8 0x80
+179 poke 0x7334bc 2
+179 poke 0x731a20 0
+179 poke 0x71ff98 11
+179 poke 0x8e9f50 7
+180 open dwa_vehicle
+180.5 open dwa_update
+181 snap foil-transport
+184 poke 0x7334ac 4
+184 poke 0x7334b0 20
+184 poke 0x7334b4 11
+184 poke 0x7334b8 0x200
+184 poke 0x7334bc 1
+184 poke 0x731a20 0
+184 poke 0x71ff98 11
+184 poke 0x8e9f50 7
+185 open dwa_vehicle
+185.5 open dwa_update
+186 snap cruiser-supply
+189 poke 0x7334ac 2
+189 poke 0x7334b0 13
+189 poke 0x7334b4 12
+189 poke 0x7334b8 0x400
+189 poke 0x7334bc 3
+189 poke 0x731a20 0
+189 poke 0x71ff98 11
+189 poke 0x8e9f50 7
+190 open dwa_vehicle
+190.5 open dwa_update
+191 snap hover-bolt
+194 poke 0x7334ac 1
+194 poke 0x7334b0 14
+194 poke 0x7334b4 13
+194 poke 0x7334b8 0x200000
+194 poke 0x7334bc 4
+194 poke 0x731a20 0
+194 poke 0x71ff98 11
+194 poke 0x8e9f50 7
+195 open dwa_vehicle
+195.5 open dwa_update
+196 snap speeder-string
+199 poke 0x7334ac 3
+199 poke 0x7334b0 1
+199 poke 0x7334b4 1
+199 poke 0x7334b8 0x42001
+199 poke 0x7334bc 1
+199 poke 0x731a20 0
+199 poke 0x71ff98 11
+199 poke 0x8e9f50 7
+200 open dwa_vehicle
+200.5 open dwa_update
+201 snap foil-abil
+204 poke 0x7334ac 1
+204 poke 0x7334b0 3
+204 poke 0x7334b4 0
+204 poke 0x7334b8 0xf000000
+204 poke 0x7334bc 2
+204 poke 0x731a20 0
+204 poke 0x71ff98 11
+204 poke 0x8e9f50 7
+205 open dwa_vehicle
+205.5 open dwa_update
+206 snap speeder-abil
+209 poke 0x7334ac 2
+209 poke 0x7334b0 12
+209 poke 0x7334b4 6
+209 poke 0x7334b8 0x8000
+209 poke 0x7334bc 1
+209 poke 0x731a20 0
+209 poke 0x71ff98 11
+209 poke 0x8e9f50 7
+210 open dwa_vehicle
+210.5 open dwa_update
+211 snap hover-resonance
+214 poke 0x9474f4 0x80 or
+214.5 poke 0x7334ac 0
+214.5 poke 0x7334b0 1
+214.5 poke 0x7334b4 2
+214.5 poke 0x7334b8 0x0
+214.5 poke 0x7334bc 1
+214.5 poke 0x731a20 0
+214.5 poke 0x71ff98 11
+214.5 poke 0x8e9f50 7
+215.5 open dwa_vehicle
+216 open dwa_update
+216.5 snap a-inf-laser
+219.5 poke 0x7334ac 0
+219.5 poke 0x7334b0 21
+219.5 poke 0x7334b4 0
+219.5 poke 0x7334b8 0x0
+219.5 poke 0x7334bc 1
+219.5 poke 0x731a20 0
+219.5 poke 0x71ff98 11
+219.5 poke 0x8e9f50 7
+220.5 open dwa_vehicle
+221 open dwa_update
+221.5 snap a-inf-probe
+224.5 poke 0x7334ac 0
+224.5 poke 0x7334b0 17
+224.5 poke 0x7334b4 0
+224.5 poke 0x7334b8 0x0
+224.5 poke 0x7334bc 1
+224.5 poke 0x731a20 0
+224.5 poke 0x71ff98 11
+224.5 poke 0x8e9f50 7
+225.5 open dwa_vehicle
+226 open dwa_update
+226.5 snap a-inf-colony
+229.5 poke 0x7334ac 0
+229.5 poke 0x7334b0 18
+229.5 poke 0x7334b4 0
+229.5 poke 0x7334b8 0x0
+229.5 poke 0x7334bc 1
+229.5 poke 0x731a20 0
+229.5 poke 0x71ff98 11
+229.5 poke 0x8e9f50 7
+230.5 open dwa_vehicle
+231 open dwa_update
+231.5 snap a-inf-former
+234.5 poke 0x7334ac 1
+234.5 poke 0x7334b0 1
+234.5 poke 0x7334b4 2
+234.5 poke 0x7334b8 0x2001
+234.5 poke 0x7334bc 2
+234.5 poke 0x731a20 0
+234.5 poke 0x71ff98 11
+234.5 poke 0x8e9f50 7
+235.5 open dwa_vehicle
+236 open dwa_update
+236.5 snap a-speeder
+239.5 poke 0x7334ac 2
+239.5 poke 0x7334b0 2
+239.5 poke 0x7334b4 3
+239.5 poke 0x7334b8 0x0
+239.5 poke 0x7334bc 1
+239.5 poke 0x731a20 0
+239.5 poke 0x71ff98 11
+239.5 poke 0x8e9f50 7
+240.5 open dwa_vehicle
+241 open dwa_update
+241.5 snap a-hover
+244.5 poke 0x7334ac 5
+244.5 poke 0x7334b0 7
+244.5 poke 0x7334b4 0
+244.5 poke 0x7334b8 0x0
+244.5 poke 0x7334bc 1
+244.5 poke 0x731a20 0
+244.5 poke 0x71ff98 11
+244.5 poke 0x8e9f50 7
+245.5 open dwa_vehicle
+246 open dwa_update
+246.5 snap a-needle-bare
+249.5 poke 0x7334ac 5
+249.5 poke 0x7334b0 4
+249.5 poke 0x7334b4 1
+249.5 poke 0x7334b8 0x0
+249.5 poke 0x7334bc 3
+249.5 poke 0x731a20 0
+249.5 poke 0x71ff98 11
+249.5 poke 0x8e9f50 7
+250.5 open dwa_vehicle
+251 open dwa_update
+251.5 snap a-needle
+254.5 poke 0x7334ac 6
+254.5 poke 0x7334b0 9
+254.5 poke 0x7334b4 9
+254.5 poke 0x7334b8 0x0
+254.5 poke 0x7334bc 2
+254.5 poke 0x731a20 0
+254.5 poke 0x71ff98 11
+254.5 poke 0x8e9f50 7
+255.5 open dwa_vehicle
+256 open dwa_update
+256.5 snap a-copter
+259.5 poke 0x7334ac 4
+259.5 poke 0x7334b0 5
+259.5 poke 0x7334b4 6
+259.5 poke 0x7334b8 0x0
+259.5 poke 0x7334bc 1
+259.5 poke 0x731a20 0
+259.5 poke 0x71ff98 11
+259.5 poke 0x8e9f50 7
+260.5 open dwa_vehicle
+261 open dwa_update
+261.5 snap a-cruiser
+264.5 poke 0x7334ac 3
+264.5 poke 0x7334b0 4
+264.5 poke 0x7334b4 0
+264.5 poke 0x7334b8 0x0
+264.5 poke 0x7334bc 1
+264.5 poke 0x731a20 0
+264.5 poke 0x71ff98 11
+264.5 poke 0x8e9f50 7
+265.5 open dwa_vehicle
+266 open dwa_update
+266.5 snap a-foil
+269.5 poke 0x7334ac 7
+269.5 poke 0x7334b0 1
+269.5 poke 0x7334b4 7
+269.5 poke 0x7334b8 0x0
+269.5 poke 0x7334bc 1
+269.5 poke 0x731a20 0
+269.5 poke 0x71ff98 11
+269.5 poke 0x8e9f50 7
+270.5 open dwa_vehicle
+271 open dwa_update
+271.5 snap a-grav
+274.5 poke 0x7334ac 1
+274.5 poke 0x7334b0 21
+274.5 poke 0x7334b4 1
+274.5 poke 0x7334b8 0x0
+274.5 poke 0x7334bc 1
+274.5 poke 0x731a20 0
+274.5 poke 0x71ff98 11
+274.5 poke 0x8e9f50 7
+275.5 open dwa_vehicle
+276 open dwa_update
+276.5 snap a-speeder-probe
+279.5 poke 0x7334ac 0
+279.5 poke 0x7334b0 3
+279.5 poke 0x7334b4 8
+279.5 poke 0x7334b8 0x0
+279.5 poke 0x7334bc 2
+279.5 poke 0x731a20 0
+279.5 poke 0x71ff98 11
+279.5 poke 0x8e9f50 7
+280.5 open dwa_vehicle
+281 open dwa_update
+281.5 snap a-inf-shell
+284.5 close
