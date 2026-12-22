@@ -21,6 +21,14 @@ void action_arty(int veh, int x, int y);
 void action_destruct(int veh);
 void action_tectonic(int veh, int x, int y);
 void action_fungal(int veh, int x, int y);
+// A missile shot down by `other`'s defenses (1) or not (0).
+int shoot_it(int faction, int other, int x, int y, int fungal);
+// An orbital strike on a faction's satellite of a kind (4: a base's facility).
+void action_sat_attack(int faction, int target, int kind, int base);
+// A unit, with those it carries, given to another faction.
+void action_give(int veh, int faction);
+// A unit's air drop at (x, y) (flags: 1 the player's order, 2 do it); 1 if dropped or allowed.
+int action_airdrop(int veh, int x, int y, int flags);
 // A unit's step in a direction (8 or a negative one: a stay); type 1 the
 // player sees it, 2 it happens. 1 if the unit moved or may go on.
 int order_veh(int veh, int dir, int type);

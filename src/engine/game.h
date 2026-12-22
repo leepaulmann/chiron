@@ -1970,6 +1970,7 @@ extern void(__attribute__((thiscall)) * game_spot_init)(void *spot, int n);
 extern void(__attribute__((thiscall)) * game_reportwin_draw[9])(void *rw);
 extern void(__attribute__((thiscall)) * game_reportif_draw[9])(void *ri);
 extern void(__attribute__((thiscall)) * game_reportif_report)(void *ri, int report, int a, int b);
+extern void(__attribute__((thiscall)) * game_reportif_on_redraw)(void *ri);  // the panel drawn again (0x4a3fc0)
 extern void(__attribute__((thiscall)) * game_reportwin_init)(void *rw), (__attribute__((thiscall)) * game_reportwin_reset)(void *rw);
 // The popup's combined widget's layout (0x6132a0): calls the layout of the part its type (at 0x180) says; answers 0, or what that did.
 extern int(__attribute__((thiscall)) * game_dialog_calc)(void *widget);
