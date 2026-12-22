@@ -1,0 +1,29 @@
+# BaseWin's on_iface_mouse_leave (0x41e3e0): with three items in the queue (poked), the mouse over the queue's second line
+# marks it, and the panel's mouse-leave (called by hand: the host sends no such event) takes the mark away; the mouse over the
+# garrison's unit shows the unit over production, and the mouse-leave puts production back. The screen's words are compared at
+# each snap.
+mask 130 625 310 715
+mask 702 624 760 680
+25 load
+48 click 362 734
+55 key b
+58 poke 0x97d08c 3
+59 poke 0x97d094 0xfffffffd
+60 poke 0x97d098 0xfffffffc
+61 poke 0x97d09c 0xfffffffa
+64 key Return
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+70 snap open
+72 move 190 618
+75 snap queue-hover
+77 open basewin_iface_leave
+80 snap queue-left
+82 move 265 722
+85 snap unit-hover
+87 open basewin_iface_leave
+90 snap unit-left
+92 poke 0x7ad34c 1
+93 click 650 523
+99 snap closed
+101 close

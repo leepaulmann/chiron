@@ -108,12 +108,23 @@
 // Plants in click's right-click bubbles (every bubble's text replaced, or moved 20 pixels) changed no snap: the bubbles the
 // scenes' right clicks bring up come by another path, so that half of click is written from the disassembly but unseen.
 // Written but not hooked: gov_activate (0x415f00; only other screens call it, at 0x4970d8, 0x4a65b0 and
-// 0x4a66ad, and no scene opens them), bubble_me_elmo2 and _2 (nothing in the executable calls them), on_iface_mouse_leave (called
-// by hand from a scene, its one visible effect is taking away the queue's mark, and with the queue empty there are no lines to
-// mark: the plant, the mark kept, changed nothing), on_iface_left_up (a citizen dragged onto the resource map and let go: the plant,
-// the drop not passed to the window, changed nothing a snap shows). Not written: the panels' click handlers, whose work is in
-// popups (pop_click, farm_click, garrison_click, facilities_click, queue_click; reached through game_at), UNK3 (0x415e60, no
-// caller in the executable), and the base editor.
+// 0x4a66ad, and no scene opens them), bubble_me_elmo2 and _2 (nothing in the executable calls them), on_iface_mouse_leave
+// (then: with the queue empty there was no mark to take away; hooked in round 6 J, below), on_iface_left_up (a citizen dragged
+// onto the resource map and let go: the plant, the drop not passed to the window, changed nothing a snap shows). Not written: UNK3
+// (0x415e60, no caller in the executable) and the base editor.
+// Round 6 J, the panels' click handlers (tests/scenes/basewin_clicks_fac.scene, _fac_all, _farm, _pop, _queue, _garrison and
+// _leave; iface_click and click still call them through game_at, which reaches these once hooked). Hooked, each with the plant
+// that changed a snap: facilities_click (0x40c070; the recycling value five times the cost made six: the question's number, the
+// reserves after it), and in the "Scrap ALL" path the count one more (the question's number); farm_click (0x40a1d0; the
+// specialist's type one more: the base's specialist words), pop_click (0x40a880; the job chosen one more: the specialist words),
+// queue_click (0x409200; the place a left click gives the next item one further: from the saved template on, the template, the
+// queue loaded from it and the popups), garrison_click (0x40b140; Hold giving the next
+// order: the unit's record and its icon), and on_iface_mouse_leave (0x41e3e0; with a full queue now, the line's mark kept: the
+// queue's pixels and the screen's words). Not hooked: on_iface_left_up again (a citizen dragged from the row onto a square now
+// that the base has specialists; the plant, the drop not passed on, still changed nothing: the drop reaches farm_click by
+// another path). gov_activate stays unhooked (no scene opens its callers), and the bubbles' source is still unknown.
+// The farm and pop scenes mask the citizens' row (130..620): its faces differ between the runs already as the screen opens,
+// before any handler runs, with no state differing, so pop_click and farm_click are checked through the base's record.
 // Plants that changed nothing, in hooked functions also proven another way: on_left_up's mouse not let go, on_mouse_move's
 // bubble not cleared, the queue's hover line one more (no mark is drawn on an empty queue), the governor's defaults without
 // production (that flag was set already), iface_click's bubble for the citizens' frame (the scene's right click there lands on a
@@ -4289,6 +4300,798 @@ static void UI_THIS basewin_iface_button_toggled(void *iface, int a, int b) {
     UI_VCALL(void(UI_THIS *)(void *, int, int), bw, VT_BUTTON_TOGGLED, a, b);
 }
 
+// ---- The panels' click handlers ------------------------------------------------------------------------------------------------
+
+// The screen drawn again over the base's numbers worked out afresh (with the citizens put to work), if it is shown, and the main
+// screen's panel with it.
+static void redraw_worked(struct game_basewin *bw) {
+    if (!win_is_visible(&bw->win)) return;
+    set_base(bw->base_id);
+    base_compute(1);
+    vredraw(bw);
+    game_graphic_win_redraw(main_win());
+}
+
+// The type of the base's specialist `i` (its first 16 are kept four bits each; the original reads and writes them by a signed
+// shift, so an index of -1 reaches the top four bits of the word before).
+static int32_t *specialist_word(struct base *b, int i) { return (int32_t *)b->specialist_types + (i >> 3); }
+static int nibble_type(struct base *b, int i) { return (*specialist_word(b, i) >> ((i & 7) * 4)) & 0xf; }
+static void set_specialist(struct base *b, int i, int type) {
+    int shift = (i & 7) * 4;
+    *specialist_word(b, i) &= ~(0xf << shift);
+    *specialist_word(b, i) |= type << shift;
+}
+
+enum {
+    STR_FARM_CLICK = 0x682870, STR_FARM_LOG = 0x68287c,
+    GOV_MANAGE_CITIZENS = 0x40,  // the governor's own choice of the worked squares, given up by a change by hand
+    GOV_EXPLORE = 0x1000000, GOV_DISCOVER = 0x2000000, GOV_BUILD = 0x4000000, GOV_CONQUER = 0x8000000,
+    BEST_NONE = 999,
+};
+static int clamp99(int v) { return v < 1 ? 1 : v > 99 ? 99 : v; }
+
+// The worked square a citizen is taken from when a square is clicked and the base has no specialist: the one whose yields count
+// least by the base's needs (nutrients against the surplus over what the citizens eat, minerals against the surplus over the
+// units' upkeep, energy against its intake), weighted by the faction's priorities (a human's governor's, or the AI's), or 0.
+static int least_square(int faction) {
+    struct base *b = *game_current_base;
+    int fight, growth, tech, wealth, power;
+    uint32_t gov = b->governor;
+    if ((*game_human_factions & (uint8_t)(1u << faction)) && (gov & GOV_ON)) {
+        growth = (gov & GOV_EXPLORE) != 0, tech = (gov & GOV_DISCOVER) != 0;
+        wealth = (gov & GOV_BUILD) != 0, power = (gov & GOV_CONQUER) != 0;
+        if (power) fight = 1;
+        else if (growth) fight = 0;
+        else if (!tech && !wealth) fight = game_factions[faction].ai_fight;
+        else fight = -1;
+    } else {
+        struct faction_data *f = &game_factions[faction];
+        growth = f->ai_growth, tech = f->ai_tech, wealth = f->ai_wealth, power = f->ai_power, fight = f->ai_fight;
+    }
+    int best = BEST_NONE, best_i = 0;
+    for (int i = 1; i < 21; i++) {
+        b = *game_current_base;
+        int x = game_radius_x[i] + b->x, w = *game_map_width;
+        if (!(*game_map_flat & 1)) {
+            if (x < 0) x += w;
+            else if (x >= w) x -= w;
+        }
+        int y = game_radius_y[i] + b->y;
+        if (y < 0 || y >= *game_map_height || x < 0 || x >= w || !(b->worked_tiles & (1u << i))) continue;
+        int d = clamp99(b->intake_2[RESOURCE_NUTRIENT] - b->pop_size * game_rules_basic->nutrient_intake_citizen);
+        int score = resource_yield(RESOURCE_NUTRIENT, faction, *game_current_base_id, x, y) * (growth + 3) * 4 / d;
+        d = clamp99((*game_current_base)->intake_2[RESOURCE_MINERAL] - *game_base_forces_upkeep);
+        score += resource_yield(RESOURCE_MINERAL, faction, *game_current_base_id, x, y) * (fight + power + 4) *
+                 (*game_current_base)->pop_size / d;
+        d = clamp99((*game_current_base)->intake_2[RESOURCE_ENERGY]);
+        score += resource_yield(RESOURCE_ENERGY, faction, *game_current_base_id, x, y) * (*game_current_base)->pop_size *
+                 (wealth + tech + 2) / d;
+        if (score < best) best = score, best_i = i;
+    }
+    return best_i;
+}
+
+// farm_click (0x40a1d0): a click on the resource map's square under (x, y) (either button), or a drag dropped there, on the
+// RESOURCE tab, for the player's base (or any while the game shows all). A square dragged onto another moves its worker; a
+// citizen dragged onto a free square goes to work there (the specialists after it moved up a place); a click on the base's own
+// square takes every citizen off (the base puts them back to work); on a worked square makes its worker a specialist (the best
+// type); on a free square that can be worked puts a specialist to work there or, with none, the citizen of the worked square
+// that counts least (least_square). The governor stops managing the citizens. Afterwards the screen is drawn again; a change
+// is logged. The base is locked meanwhile. A drag from the base's own square does nothing.
+static void UI_THIS basewin_farm_click(struct game_basewin *bw, int x, int y, int right) {
+    (void)right;  // the original pops it but never reads it
+    recompute(bw);
+    int faction = (*game_current_base)->faction;
+    if (faction != *game_current_faction && !(*game_state & STATE_SEE_ALL)) return;
+    if (bw->res_tab) return;
+    int32_t *d = drag(bw);
+    int from = -1;
+    if (!d[W_PRESS_KIND]) from = farm_get(bw, d[W_PRESS_X], d[W_PRESS_Y]);
+    int to = farm_get(bw, x, y);
+    if (from == to) from = -1;
+    else if (from == 0) return;
+    if (to < 0) return;
+    if (game_net_lock_base(game_net_daemon, *game_current_base_id, 0, -1, -1)) return;
+    game_log_say5(text(STR_FARM_CLICK), (*game_current_base)->name, to, 0, 0);
+    struct base *b = *game_current_base;
+    if (b->governor & GOV_MANAGE_CITIZENS) b->governor &= ~GOV_MANAGE_CITIZENS;
+    uint32_t mask = 1u << to;
+    if (d[W_PRESS_KIND] == KIND_CITIZEN) {
+        if (b->worked_tiles & mask) goto unchanged;
+        b->worked_tiles |= mask;
+        for (int i = d[W_PRESS_ID]; i < (*game_current_base)->specialist_total; i++) {
+            int type = i + 1 < 16 ? nibble_type(*game_current_base, i + 1) : game_best_specialist();
+            if (i + 1 < 17) set_specialist(*game_current_base, i, type);
+        }
+        b = *game_current_base;
+        if (b->specialist_total) b->specialist_total--;
+    } else if (from > 0) {
+        uint32_t was = 1u << from;
+        if (!(b->worked_tiles & was) || (b->worked_tiles & mask)) goto unchanged;
+        b->worked_tiles &= ~was;
+        (*game_current_base)->worked_tiles |= mask;
+    } else if (!to) {
+        b->worked_tiles = 0;
+        (*game_current_base)->specialist_total = 0;
+        (*game_current_base)->specialist_adjust = 0;
+    } else if (b->worked_tiles & mask) {
+        b->worked_tiles &= ~mask;
+        int type = game_best_specialist();
+        b = *game_current_base;
+        if (b->specialist_total < 16) set_specialist(b, b->specialist_total, type);
+        b->specialist_total++;
+    } else {
+        if (game_base_square_flags[to]) goto unchanged;
+        if (b->specialist_total) b->specialist_total--;
+        else {
+            int least = least_square(faction);
+            if (!least) goto unchanged;
+            b = *game_current_base;
+            b->worked_tiles &= ~(1u << least);
+        }
+        (*game_current_base)->worked_tiles |= mask;
+    }
+    redraw_worked(bw);
+    game_log_say(text(STR_FARM_LOG), *game_current_base_id, 0, 0);
+    game_net_unlock_base(game_net_daemon, *game_current_base_id);
+    return;
+unchanged:
+    redraw_worked(bw);
+    game_net_unlock_base(game_net_daemon, *game_current_base_id);
+}
+
+enum {
+    PIC_FAC_ALIEN = 0x682904, STR_FACMENU = 0x682914, PIC_FAC = 0x68291c,  // the facility's menu (both factions' labels alike)
+    PIC_PROJECT = 0x682934, STR_NOT_PROJECT = 0x682944,
+    STR_DONT_HAVE = 0x682960, STR_DURING_UPKEEP = 0x682988, STR_ONE_RECYCLE = 0x6829a8, STR_HQ_RECYCLE = 0x6829e0,
+    STR_PRESSURE_RECYCLE = 0x682a18, STR_FREE_RECYCLE = 0x682a58, STR_RECYCLE = 0x682a80, STR_RECYCLE_ALL = 0x682a8c,
+    STR_RECYCLE_NOTHING = 0x682a90, STR_RECYCLE_ALL_LOG = 0x682ab4, STR_RECYCLE_LOG = 0x682ad4,
+    FAC_SKY_HYDRO = 0x41,
+    FAC_ANSWER_HELP = 1, FAC_ANSWER_ALL = 3, LOCK_FACTION = 2,
+    BASE_STATE_RECYCLED = 0x200,    // a facility recycled at the base this turn
+    BASE_STATE_ARTIFACT_LINKED = 0x400,  // an Alien Artifact linked to the base's Network Node (which then brings nothing back)
+    INFO_SUSPENDED = 0x7ad330,      // the info panel's flag cleared before its redraw (0x458910, a lone ret)
+    ALT_LAND = 0x60,
+};
+// A popup about a facility from the script, with the alien factions' picture or the humans'; the answer.
+static int fac_pop(int alien, uint32_t label_alien, uint32_t pic_alien, uint32_t label, uint32_t pic) {
+    return game_popp(*game_script_file, text(alien ? label_alien : label), 0, text(alien ? pic_alien : pic), 0);
+}
+// Whether the base `b`'s square is under the sea (a Pressure Dome there cannot go).
+static int base_at_sea(const struct base *b) {
+    return ((*game_map)[b->y * *game_map_half_width + b->x / 2].climate & 0xe0) < ALT_LAND;
+}
+
+// facilities_click (0x40c070): a click on a facility of the list (either button), for the player's base (or any while the game
+// shows all): its menu, with the base's name and the facility's. The first answer opens its Datalinks page; the others recycle
+// it, at this base or (3) at every base of the faction. Recycling is refused, each with its message (the alien factions'
+// pictures differ): a secret project, a facility the base doesn't have (the satellites' range included), during a network game's
+// turn processing, a second one this turn, the Headquarters, a Pressure Dome under the sea, and a facility the faction gets free.
+// Then, the base locked (for all the faction's bases with 3), the player is asked (with the credits it brings back: five times the
+// cost for each base that has it, all of them if this base hasn't recycled yet this turn and none if it has, a quirk; nothing
+// for a Network Node an Alien Artifact was linked to, with a message of its own) and, agreed,
+// the facility goes (from every base of the faction with 3, the ones under the sea kept for a Pressure Dome, and each marked as
+// having recycled whether it had it or not; the others told), the credits are paid, the deed logged, and the screen, the main
+// screen and the info panel drawn again.
+static void UI_THIS basewin_facilities_click(struct game_basewin *bw, int id, int x, int y, int right) {
+    (void)x, (void)y, (void)right;
+    int faction = (*game_current_base)->faction;
+    if (faction != *game_current_faction && !(*game_state & STATE_SEE_ALL)) return;
+    game_parse_says(0, (*game_current_base)->name, -1, -1);
+    game_parse_say(1, (int)(uintptr_t)game_facilities[id].name, -1, -1);
+    int alien = (game_faction_defs[faction].rule_flags & RULE_ALIEN) != 0;
+    int answer = fac_pop(alien, STR_FACMENU, PIC_FAC_ALIEN, STR_FACMENU, PIC_FAC);
+    if (!answer) return;
+    if (answer == FAC_ANSWER_HELP) {
+        help_on(id);
+        return;
+    }
+    if (id >= PROJECT_FIRST) {
+        game_popp(*game_script_file, text(STR_NOT_PROJECT), 0, text(PIC_PROJECT), 0);
+        return;
+    }
+    int have = 0;
+    if (id < FAC_SKY_HYDRO) {
+        int offset;
+        uint32_t bit;
+        bitmask(id, &offset, &bit);
+        have = (game_bases[*game_current_base_id].facilities_built[offset] & (uint8_t)bit) != 0;
+    }
+    if (!have) {
+        fac_pop(alien, STR_DONT_HAVE, PIC_FAC_ALIEN, STR_DONT_HAVE, PIC_FAC);
+        return;
+    }
+    if (*game_control_turn && *game_net_multiplayer) {
+        game_x_pop(text(STR_DURING_UPKEEP), 0);
+        return;
+    }
+    if (((*game_current_base)->state & BASE_STATE_RECYCLED) && !(*game_state & STATE_SEE_ALL)) {
+        game_parse_says(0, (*game_current_base)->name, -1, -1);
+        fac_pop(alien, STR_ONE_RECYCLE, PIC_FAC_ALIEN, STR_ONE_RECYCLE, PIC_FAC);
+        return;
+    }
+    if (id == FAC_HQ) {
+        fac_pop(alien, STR_HQ_RECYCLE, PIC_FAC_ALIEN, STR_HQ_RECYCLE, PIC_FAC);
+        return;
+    }
+    if (id == FAC_PRESSURE_DOME && base_at_sea(*game_current_base)) {
+        fac_pop(alien, STR_PRESSURE_RECYCLE, PIC_FAC_ALIEN, STR_PRESSURE_RECYCLE, PIC_FAC);
+        return;
+    }
+    struct faction_def *def = &game_faction_defs[faction];
+    for (int i = 0; i < def->bonus_count; i++) {
+        int kind = def->bonus_id[i];
+        if (kind != BONUS_FACILITY && (kind != BONUS_FREEFAC || !has_tech(game_facilities[def->bonus_val1[i]].preq_tech, faction)))
+            continue;
+        if (id != def->bonus_val1[i]) continue;
+        game_parse_say(1, (int)(uintptr_t)game_facilities[id].name, -1, -1);
+        fac_pop(alien, STR_FREE_RECYCLE, PIC_FAC_ALIEN, STR_FREE_RECYCLE, PIC_FAC);
+        return;
+    }
+    if (game_net_lock_base(game_net_daemon, *game_current_base_id, answer == FAC_ANSWER_ALL ? LOCK_FACTION : 0, -1, -1)) return;
+    int value;
+    if (answer == FAC_ANSWER_ALL) {
+        int paying = 0, having = 0;
+        for (int i = 0; i < *game_base_count; i++) {
+            struct base *b = &game_bases[i];
+            if (b->faction != faction || (id == FAC_PRESSURE_DOME && base_at_sea(b))) continue;
+            int offset;
+            uint32_t bit;
+            bitmask(id, &offset, &bit);
+            if (!(b->facilities_built[offset] & (uint8_t)bit)) continue;
+            having++;
+            if (!((*game_current_base)->state & BASE_STATE_RECYCLED) || (*game_state & STATE_SEE_ALL)) paying++;
+        }
+        value = game_facilities[id].cost * paying * 5;
+        game_parse_num(0, value);
+        game_parse_num(1, having);
+        game_parse_say(0, (int)(uintptr_t)game_facilities[id].name, -1, -1);
+    } else {
+        value = game_facilities[id].cost * 5;
+        game_parse_say(0, (int)(uintptr_t)game_facilities[id].name, -1, -1);
+        game_parse_num(0, value);
+    }
+    game_str_buffer[0] = 0;
+    strcat(game_str_buffer, text(STR_RECYCLE));
+    if (answer == FAC_ANSWER_ALL) strcat(game_str_buffer, text(STR_RECYCLE_ALL));
+    else if (id == FAC_NETWORK_NODE && ((*game_current_base)->state & BASE_STATE_ARTIFACT_LINKED)) {
+        value = 0;
+        strcat(game_str_buffer, text(STR_RECYCLE_NOTHING));
+    }
+    if (!game_popp(*game_script_file, game_str_buffer, 0, text(alien ? PIC_FAC_ALIEN : PIC_FAC), 0)) {
+        *game_computed_base_id = -1;
+        base_compute(0);
+        game_net_unlock_base(game_net_daemon, *game_current_base_id);
+        return;
+    }
+    if (answer == FAC_ANSWER_ALL) {
+        for (int i = 0; i < *game_base_count; i++) {
+            struct base *b = &game_bases[i];
+            if (b->faction != faction || (id == FAC_PRESSURE_DOME && base_at_sea(b))) continue;
+            b->state |= BASE_STATE_RECYCLED;
+            game_set_fac(id, i, 0);
+            if (i != *game_current_base_id) game_synch_base(i);
+        }
+        game_factions[faction].energy_credits += value;
+        game_log_say(text(STR_RECYCLE_ALL_LOG), *game_current_base_id, 0, 0);
+    } else {
+        (*game_current_base)->state |= BASE_STATE_RECYCLED;
+        game_set_fac(id, *game_current_base_id, 0);
+        game_factions[faction].energy_credits += value;
+        game_log_say(text(STR_RECYCLE_LOG), *game_current_base_id, 0, 0);
+    }
+    *game_computed_base_id = -1;
+    base_compute(0);
+    game_net_unlock_base(game_net_daemon, *game_current_base_id);
+    *(int32_t *)game_at(INFO_SUSPENDED) = 0;
+    vredraw(bw);
+    game_graphic_win_redraw(main_win());
+}
+
+enum {
+    STR_CITIZEN = 0x68289c, STR_CITIZEN_TOO_SMALL = 0x6828ac, STR_BAR = 0x6828a4, STR_PLUS = 0x6828a8,
+    STR_COMMA = 0x682e90, STR_CITIZEN_LOG = 0x6828b8,
+    L_WORKER = 0x2c8,           // the popup's first line, a worker (its id BEST_NONE)
+    ENERGY_NAMES = 0x94a318,    // the economy's, psych's and labs' names (string handles, 8 bytes apart)
+    POP_SELECTED = 0xa44,       // the popup's line chosen when it opens
+    CITIZEN_POP_FLAGS = 0x40, CITIZEN_TOO_SMALL_FLAGS = 0x80,
+};
+static char *strings(int handle) { return game_strings_get(game_strings, (char *)(intptr_t)handle); }
+
+// pop_click (0x40a880): a click on a citizen (either button) of the player's base (or any while the game shows all); `id` is
+// the specialist's place, or below 0 a worker. A popup lists a worker and the kinds of specialist the faction has (an obsolete
+// one only if it is the citizen's own), each with what it adds; at a base below the size for specialists only those adding at
+// least two psych, and then the popup's text says so with that size. The citizen's own kind is chosen to begin with. Another
+// choice, once the base is locked: the governor stops managing the citizens; a worker chosen takes a specialist off (the base
+// puts it to work); a specialist chosen for a worker takes the worker off the square a drag was pressed on (or, for a click,
+// the last worked square) and adds the specialist; for a specialist it changes its kind. The change is logged and the screen
+// and the main screen drawn again.
+static void UI_THIS basewin_pop_click(struct game_basewin *bw, int id, int x, int y, int right) {
+    (void)x, (void)y, (void)right;
+    uint8_t pop[POP_SIZE];
+    game_popup_ctor(pop);
+    recompute(bw);
+    if ((*game_current_base)->faction != *game_current_faction && !(*game_state & STATE_SEE_ALL)) {
+        pop_end(pop);
+        return;
+    }
+    int type = BEST_NONE;
+    if (id >= 0) type = id < 16 ? nibble_type(*game_current_base, id) : game_best_specialist();
+    if (type < 0) type = 1;
+    int selected = BEST_NONE, too_small = 0;
+    game_popup_start(pop, game_pop_file, text(STR_CITIZEN), -1, 0, CITIZEN_POP_FLAGS, 0);
+    game_str_buffer[0] = 0;
+    strcat(game_str_buffer, lab(L_WORKER));
+    game_dialogs_item(pop + POP_DIALOGS, game_str_buffer, BEST_NONE);
+    for (int k = 0; k < CITIZEN_KINDS; k++) {
+        struct citizen *c = &game_citizens[k];
+        int faction = (*game_current_base)->faction;
+        if (!has_tech(c->preq_tech, faction)) continue;
+        if (has_tech(c->obsol_tech, (*game_current_base)->faction) && k != type) continue;
+        if ((*game_current_base)->pop_size < game_rules_basic->min_base_size_specialists && c->psych < 2) {
+            too_small = 1;
+            continue;
+        }
+        game_str_buffer[0] = 0;
+        strcat(game_str_buffer, strings((int)(intptr_t)c->name));
+        strcat(game_str_buffer, text(STR_BAR));
+        char adds[256], num[80];
+        adds[0] = 0;
+        const int32_t *value = &c->econ;
+        for (int r = 0; r < 3; r++) {
+            if (!value[r]) continue;
+            if (strlen(adds)) strcat(adds, text(STR_COMMA));
+            strcat(adds, text(STR_PLUS));
+            snprintf(num, sizeof num, "%d", value[r]);
+            strcat(adds, num);
+            strcat(adds, text(STR_SPACE_2));
+            strcat(adds, strings(((int32_t *)game_at(ENERGY_NAMES))[2 * r]));
+        }
+        strcat(game_str_buffer, adds);
+        game_dialogs_item(pop + POP_DIALOGS, game_str_buffer, k);
+        if (k == type) selected = k;
+    }
+    if (too_small) {
+        game_parse_num(0, game_rules_basic->min_base_size_specialists);
+        game_popup_start(pop, game_pop_file, text(STR_CITIZEN_TOO_SMALL), -1, 0, CITIZEN_TOO_SMALL_FLAGS, 0);
+    }
+    *(int32_t *)(pop + POP_SELECTED) = selected;
+    int choice = game_base_pop_exec_3(pop, 0, 0);
+    if (choice < 0 || choice == type || game_net_lock_base(game_net_daemon, *game_current_base_id, 0, -1, -1)) {
+        pop_end(pop);
+        return;
+    }
+    struct base *b = *game_current_base;
+    if (b->governor & GOV_MANAGE_CITIZENS) b->governor &= ~GOV_MANAGE_CITIZENS;
+    b = *game_current_base;
+    if (choice == BEST_NONE) {
+        if (b->specialist_total) b->specialist_total--;
+    } else {
+        int place = id;
+        if (type == BEST_NONE) {
+            int32_t *d = drag(bw);
+            int square = 0;
+            if (!d[W_PRESS_KIND]) square = farm_get(bw, d[W_PRESS_X], d[W_PRESS_Y]);
+            else
+                for (square = 20; square > 0 && !(b->worked_tiles & (1u << square)); square--)
+                    ;
+            b = *game_current_base;
+            if (square > 0) {
+                b->worked_tiles &= ~(1u << square);
+                b = *game_current_base;
+            }
+            place = b->specialist_total++;
+            b = *game_current_base;
+        }
+        if (place < 16) set_specialist(b, place, choice);
+    }
+    game_log_say(text(STR_CITIZEN_LOG), *game_current_base_id, 0, 0);
+    redraw_worked(bw);
+    game_net_unlock_base(game_net_daemon, *game_current_base_id);
+    pop_end(pop);
+}
+
+enum {
+    STR_QUEUE_MENU = 0x68283c,  // "QUEUE", then 1 (a line of the queue) or 2 (past its end)
+    STR_DELETE_QUEUE = 0x682844, STR_TEMPLATE_NAME = 0x682850, STR_OVERWRITE_TEMPLATE = 0x68285c,
+    FN_POP_MENU = 0x59d690,     // a menu from the script at a point of the screen: the line chosen, or -1
+    FN_SYNCH_FACTION = 0x5934b0,  // tells the other players of a faction's record (a no-op outside network games)
+    POPMENU_SIZE = 0x62d4, POPMENU_PULLDOWN = 0x537c, POPMENU_DIALOGS = 0x21d0,
+    VTABLE_POPMENU = 0x66a8a8, VTABLE_POPMENU_BUF = 0x66a8a0, VTABLE_PULLDOWN = 0x66a738, VTABLE_PULLDOWN_BUF = 0x66a730,
+    PICKER_LOCKED = 0x1584,     // set while the production picker opened from the queue may not take another line
+    TEMPLATES = 8, TEMPLATE_NAME_LEN = 0x17,
+    TEMPLATE_NAMES = 0x470, TEMPLATE_SIZES = 0x530, TEMPLATE_ITEMS = 0x550,  // in the faction's record: 8 names of 0x18 bytes,
+                                                                            // their queues' sizes, and 8 queues of 10
+    QUEUE_ITEMS = 10, PROTOS_PER_FACTION = 64,
+};
+typedef int (*pop_menu_fn)(char *label, int x, int y, int flags);
+typedef void (*synch_faction_fn)(int faction);
+
+// The menu the template lines are listed in, built on the stack as the original builds it (a Popup with a pull-down), and taken
+// down: the pull-down first, then the popup as pop_end does.
+static void popmenu_make(uint8_t *menu) {
+    game_popup_ctor(menu);
+    pulldown_ctor((struct game_pulldown *)(menu + POPMENU_PULLDOWN));
+    *(uint32_t *)menu = game_va(VTABLE_POPMENU);
+    *(uint32_t *)(menu + 0x444) = game_va(VTABLE_POPMENU_BUF);
+    *(uint32_t *)(menu + POPMENU_PULLDOWN) = game_va(VTABLE_PULLDOWN);
+    *(uint32_t *)(menu + POPMENU_PULLDOWN + 0x444) = game_va(VTABLE_PULLDOWN_BUF);
+}
+static void popmenu_end(uint8_t *menu) {
+    pulldown_dtor((struct game_pulldown *)(menu + POPMENU_PULLDOWN));
+    pop_end(menu);
+}
+static uint8_t *faction_record(int faction) { return (uint8_t *)&game_factions[faction]; }
+static char *template_name(int faction, int t) { return (char *)faction_record(faction) + TEMPLATE_NAMES + 0x18 * t; }
+static int32_t *template_size(int faction, int t) { return (int32_t *)(faction_record(faction) + TEMPLATE_SIZES) + t; }
+static int32_t *template_items(int faction, int t) { return (int32_t *)(faction_record(faction) + TEMPLATE_ITEMS) + QUEUE_ITEMS * t; }
+
+// The faction's templates listed at (x, y) of the screen; the one chosen, or below 0. The base's numbers are worked out again.
+static int pick_template(struct game_basewin *bw, uint8_t *menu, int faction, int x, int y) {
+    game_popmenu_init(menu);
+    for (int t = 0; t < TEMPLATES; t++) game_dialogs_item(menu + POPMENU_DIALOGS, template_name(faction, t), t);
+    int t = game_popmenu_exec(menu, x, y, (int)game_va(POP_EXEC_CALLBACK));
+    recompute(bw);
+    return t;
+}
+
+// queue_click (0x409200): a click on a line of the queue (`id` 2 on; 0 and 1 are production's). The line where the queue's next
+// item would go (words_40b18[5]) takes no click. A left click makes that line the place for the next item (at most just past
+// the queue's end), marks no line, and, unless the production picker is open and may not take another line, opens the picker
+// for that line with the base locked (production). A right click (not while the picker is open) brings up the queue's menu
+// (the item's name in its text; past the queue's end a shorter one without "remove"): choose the line as with a left click
+// (the picker in any case); remove the line (past the end: the next item's place moved up instead); clear the queue (asked); save
+// the queue as one of the faction's eight templates (named, and asked before one is overwritten; each design kept with its
+// group); or load a template (each design replaced, if its faction has a better one, by an active design of the same group not
+// obsolete for it), the faction's counts of units being built kept. The base is locked meanwhile, except where the picker is open.
+// Quirks kept: saving lets go of a base it never locked; loading leaves the base locked when no template is chosen; loading
+// counts one line past the queue's end, both of the old queue and of the template, on the way.
+static void UI_THIS basewin_queue_click(struct game_basewin *bw, int id, int x, int y, int right) {
+    uint8_t menu[POPMENU_SIZE] __attribute__((aligned(4)));
+    popmenu_make(menu);
+    int faction = (*game_current_base)->faction;
+    int32_t *d = drag(bw);
+    struct game_win *picker = (struct game_win *)bw->prodpicker;
+    if (id <= 1) goto end;
+    int slot = id - 2;
+    if (slot == d[W_QUEUE_ADD]) goto end;
+    if (!right) {
+        int next = (*game_current_base)->queue_size + 1;
+        d[W_QUEUE_ADD] = next < slot ? next : slot;
+        d[W_QUEUE_HOVER] = 0;
+        basewin_draw_queue(bw, 1);
+        if (win_is_visible(picker) && *(int32_t *)((uint8_t *)bw + PICKER_LOCKED)) goto end;
+        if (game_net_lock_base(game_net_daemon, *game_current_base_id, 0, -1, -1)) goto end;
+        basewin_production(bw, slot, 1);
+        game_net_unlock_base(game_net_daemon, *game_current_base_id);
+        goto end;
+    }
+    if (win_is_visible(picker)) goto end;
+    int beyond = slot > (*game_current_base)->queue_size;
+    if (!beyond) {
+        int item = (*game_current_base)->queue[slot];
+        if (item >= 0) game_parse_says(0, game_protos[item].name, -1, -1);
+        else game_parse_say(0, (int)(uintptr_t)game_facilities[-item].name, -1, -1);
+    }
+    win_client_to_screen_2(main_win(), &x, &y);
+    game_str_buffer[0] = 0;
+    strcat(game_str_buffer, text(STR_QUEUE_MENU));
+    char num[16];
+    snprintf(num, sizeof num, "%d", beyond + 1);
+    strcat(game_str_buffer, num);
+    int choice = ((pop_menu_fn)game_at(FN_POP_MENU))(game_str_buffer, x + 2, y, 0) + 1;
+    if (beyond && choice > 1) choice++;
+    switch (choice - 1) {
+    case 0: {  // this line for the next item
+        int next = (*game_current_base)->queue_size + 1;
+        d[W_QUEUE_ADD] = next < slot ? next : slot;
+        d[W_QUEUE_HOVER] = 0;
+        basewin_draw_queue(bw, 1);
+        if (win_is_visible(picker)) goto end;
+        if (game_net_lock_base(game_net_daemon, *game_current_base_id, 0, -1, -1)) goto end;
+        basewin_production(bw, slot, 1);
+        game_net_unlock_base(game_net_daemon, *game_current_base_id);
+        break;
+    }
+    case 1:  // remove the line
+        if (!win_is_visible(picker) && game_net_lock_base(game_net_daemon, *game_current_base_id, 0, -1, -1)) goto end;
+        if (slot > (*game_current_base)->queue_size) {
+            d[W_QUEUE_ADD]--;
+            if (d[W_QUEUE_ADD] <= 1) d[W_QUEUE_ADD] = 1;
+        } else {
+            if (slot < 9)
+                for (int k = slot; k < 9; k++) (*game_current_base)->queue[k] = (*game_current_base)->queue[k + 1];
+            int size = --(*game_current_base)->queue_size;
+            if (d[W_QUEUE_ADD] > size) d[W_QUEUE_ADD] = size > 1 ? size : 1;
+            basewin_draw_queue(bw, 1);
+        }
+        if (!win_is_visible(picker)) game_net_unlock_base(game_net_daemon, *game_current_base_id);
+        break;
+    case 2:  // clear the queue
+        if (!win_is_visible(picker) && game_net_lock_base(game_net_daemon, *game_current_base_id, 0, -1, -1)) goto end;
+        if (game_x_pop(text(STR_DELETE_QUEUE), 0)) {
+            (*game_current_base)->queue_size = 0;
+            basewin_draw_queue(bw, 1);
+        }
+        if (!win_is_visible(picker)) game_net_unlock_base(game_net_daemon, *game_current_base_id);
+        break;
+    case 3: {  // save as a template
+        int t = pick_template(bw, menu, faction, x, y);
+        if (t < 0 || (*game_state & STATE_SCENARIO_EDIT)) break;
+        char *name = template_name(faction, t);
+        if (game_x_pop_ask(text(STR_TEMPLATE_NAME), TEMPLATE_NAME_LEN, name, 0, 0)) break;
+        if (!game_x_pop(text(STR_OVERWRITE_TEMPLATE), 0)) break;
+        strcpy(name, game_parse_text);
+        *template_size(faction, t) = (*game_current_base)->queue_size;
+        int32_t *items = template_items(faction, t);
+        for (int k = 0; k < QUEUE_ITEMS; k++) {
+            int item = (*game_current_base)->queue[k];
+            if (item >= 0) item += game_protos[item].group << 16;
+            items[k] = item;
+        }
+        ((synch_faction_fn)game_at(FN_SYNCH_FACTION))(faction);
+        game_net_unlock_base(game_net_daemon, *game_current_base_id);
+        basewin_draw_queue(bw, 1);
+        popmenu_end(menu);
+        return;
+    }
+    case 4: {  // load a template
+        if (game_net_lock_base(game_net_daemon, *game_current_base_id, 0, -1, -1)) {
+            popmenu_end(menu);
+            return;
+        }
+        int t = pick_template(bw, menu, faction, x, y);
+        if (t < 0 || (*game_state & STATE_SCENARIO_EDIT)) break;
+        uint8_t *queued = game_factions[faction].units_queue;
+        struct base *b = *game_current_base;
+        for (int k = 0; k <= b->queue_size; k++)
+            if (b->queue[k] >= 0) queued[b->queue[k]]--;
+        b->queue_size = *template_size(faction, t);
+        int32_t *items = template_items(faction, t);
+        for (int k = 0; k <= (*game_current_base)->queue_size; k++) {
+            int item = items[k];
+            if (item >= 0) {
+                int proto = item & 0xffff, group = item >> 16;
+                item = proto;
+                if (game_protos[proto].group != group || (game_protos[proto].obsolete_factions & (1u << faction))) {
+                    for (int j = 0; j < PROTOS_PER_FACTION; j++) {
+                        struct unit_proto *p = &game_protos[faction * PROTOS_PER_FACTION + j];
+                        if ((p->flags & PROTO_FLAG_ACTIVE) && !(p->obsolete_factions & (1u << faction)) && p->group == group)
+                            item = faction * PROTOS_PER_FACTION + j;
+                    }
+                }
+            }
+            (*game_current_base)->queue[k] = item;
+            if (item >= 0) queued[item]++;
+        }
+        game_net_unlock_base(game_net_daemon, *game_current_base_id);
+        basewin_draw_queue(bw, 1);
+        popmenu_end(menu);
+        return;
+    }
+    }
+end:
+    popmenu_end(menu);
+}
+
+enum {
+    PREF_CLICK_ACTIVATES = 0x40000,  // the game's option that a left click on a unit in a base activates it
+    GAME_OPTIONS = 0x9a6494,
+    NET_BUSY_A = 0x93e93c, NET_BUSY_B = 0x93e944,  // in a network game, set while units can't be ordered
+    CONSOLE_PICKED = 0x93929c,  // set when a unit is picked from a screen for the console to move
+    MENU_VEH = 0x93e908,        // the unit the menu is about (its callback may change it)
+    REPORT_WIN = 0x876478, REPORT_IF = 0x885f38, FN_REPORT_DONE = 0x4a3930,
+    FN_SET_MOVE = 0x511520, FN_CONSOLE_DISBAND = 0x4d2ac0, FN_CONSOLE_UNSET = 0x511480,
+    VEH_STATE_ORDERS = 0x8004200,   // a unit with these doesn't activate on a click
+    VEH_STATE_CLEAR = 0x3004200,    // cleared when a unit is activated
+    VEH_STATE_ON_HOLD = 0x4200, VEH_STATE_PATROL = 0x1000200, VEH_STATE_WAYPOINTS = 0x2000200,
+    ORDER_HOLD = 2, ORDER_GO_HOME = 0x18,
+    L_ACTIVATE = 0xb6c, L_ACTIVATE_GO = 0x958, L_EDIT = 0xdfc, L_SENTRY = 0xb70, L_HOLD = 0xb74, L_DISBAND = 0xb78,
+    L_REHOME = 0xb7c, L_HOME_BASE = 0xb80, L_GO_HOME = 0xb84, L_LOCATE = 0x910,
+    ID_U_ACTIVATE = 1, ID_U_GO = 2, ID_U_SENTRY = 10, ID_U_HOLD = 11, ID_U_DISBAND = 12, ID_U_REHOME = 20,
+    ID_U_HOME_BASE = 21, ID_U_GO_HOME = 30, ID_U_LOCATE = 31, ID_U_EDIT = 90,
+    MENU_SEPARATOR = 0x63, MENU_ITEMS = 0xa20, MAIN_MAP_PTR = 0x7d3c3c,
+};
+// The JAIL message (each of the five refusals has its own copy of the label).
+enum { STR_JAIL_A = 0x6828dc, STR_JAIL_B = 0x6828e4, STR_JAIL_C = 0x6828ec, STR_JAIL_D = 0x6828f4, STR_JAIL_E = 0x6828fc };
+typedef void(UI_THIS *console_int_fn)(void *console, int a);
+typedef void(UI_THIS *win_void_fn)(void *w);
+
+static void console_call(uint32_t fn, int a) { ((console_int_fn)game_at(fn))(game_at(CONSOLE_OBJ), a); }
+// The unit handed to the console to move: picked, the console in move mode; then the base screen closes (the main map centred on
+// the unit unless it is well in view), or from the bases' report that report closes.
+// (The original inlines basewin_exit here, with MapWin's in-view test.)
+static void close_for_console(struct game_basewin *bw) {
+    if (win_is_visible((struct game_win *)game_at(BASEWIN_BASE))) basewin_exit(bw);
+    else if (win_is_visible((struct game_win *)game_at(REPORT_WIN))) ((win_void_fn)game_at(FN_REPORT_DONE))(game_at(REPORT_IF));
+}
+static void hand_to_console(struct game_basewin *bw, int veh) {
+    *game_veh_ref_map_1 = veh;
+    console_call(FN_SET_MOVE, 1);
+    *(int32_t *)game_at(CONSOLE_PICKED) = 1;
+    close_for_console(bw);
+}
+// The screens drawn again after an order: the base screen (its numbers worked out again and its garrison), or the bases' report.
+static void after_order(void) {
+    struct game_basewin *g = game_at(BASEWIN_BASE);
+    game_net_unlock_veh(game_net_daemon);
+    if (!win_is_visible(&g->win)) {
+        if (win_is_visible((struct game_win *)game_at(REPORT_WIN))) game_graphic_win_redraw(game_at(REPORT_WIN));
+        return;
+    }
+    if (win_is_visible(&g->win)) {
+        set_base(g->base_id);
+        base_compute(1);
+        vredraw(g);
+        game_graphic_win_redraw(main_win());
+    }
+    basewin_draw_garrison(g, 1);
+}
+// An order told to the other players.
+static void told(int veh) {
+    game_synch_veh(veh);
+    game_net_await_synch(game_net_daemon);
+}
+
+// garrison_click (0x40b140): a click on a unit of the garrison or of those the base supports (also reached from the bases'
+// report, through 0x40b120), only for the player's unit and, in a network game, while units may be ordered. With the option that
+// a click activates a unit, a left click on a unit that can move and has no orders (an alien's unit, one with orders, is woken
+// first: its orders taken off once it is locked) hands it to the console. Otherwise a menu at the mouse: activate (for a unit with
+// orders, on hold, or on a patrol or waypoints it hasn't finished), activate and move, the scenario editor's edit, sentry, hold,
+// disband; for a unit from another base, make this its home (the player's base) and open its home base; for one of this base's
+// own off its square, go home (on the same landmass, or not a land unit) and show it on the map. Once the unit is locked (and still
+// the player's): the orders a jailed unit can't take bring the JAIL message; the others are carried out, told to the other
+// players, and the screens drawn again.
+static void UI_THIS basewin_garrison_click(struct game_basewin *bw, int veh, int x, int y, int right) {
+    struct game_pulldown menu;
+    pulldown_ctor(&menu);
+    struct veh *v = &game_vehs[veh];
+    if (v->faction != *game_current_faction) goto end;
+    if (*game_net_multiplayer && (word(NET_BUSY_A) || word(NET_BUSY_B) || *game_control_turn)) goto end;
+    if (!right && (word(GAME_OPTIONS) & PREF_CLICK_ACTIVATES)) {
+        if (v->faction && veh_selectable(veh) && !v->order && !(v->state & VEH_STATE_ORDERS)) {
+            hand_to_console(bw, veh);
+            goto end;
+        }
+        if (!veh_selectable(veh)) goto end;
+        if (game_net_lock_veh(game_net_daemon, &veh, 0, -1, -1, 0)) goto end;
+        *game_veh_ref_map_1 = veh;
+        game_vehs[veh].order = 0;
+        game_vehs[veh].state &= ~VEH_STATE_CLEAR;
+        told(veh);
+        game_net_unlock_veh(game_net_daemon);
+        hand_to_console(bw, veh);
+        goto end;
+    }
+    if (win_is_visible((struct game_win *)game_at(BASEWIN_BASE))) win_client_to_screen_2(main_win(), &x, &y);
+    else if (win_is_visible((struct game_win *)game_at(REPORT_WIN))) win_client_to_screen_2(game_at(REPORT_WIN), &x, &y);
+    if (game_vehs[veh].faction != *game_current_faction) goto end;
+    pulldown_init(&menu.win, 0);
+    v = &game_vehs[veh];
+    if (v->order || (v->state & VEH_STATE_ON_HOLD) || (v->state & VEH_STATE_PATROL) == VEH_STATE_PATROL ||
+        ((v->state & VEH_STATE_WAYPOINTS) == VEH_STATE_WAYPOINTS && v->patrol_point < v->waypoint_count))
+        game_pulldown_add_item(&menu, ID_U_ACTIVATE, lab(L_ACTIVATE));
+    game_pulldown_add_item(&menu, ID_U_GO, lab(L_ACTIVATE_GO));
+    if (*game_state & STATE_EDITOR) game_pulldown_add_item(&menu, ID_U_EDIT, lab(L_EDIT));
+    pulldown_add_separator(&menu, MENU_SEPARATOR);
+    game_pulldown_add_item(&menu, ID_U_SENTRY, lab(L_SENTRY));
+    game_pulldown_add_item(&menu, ID_U_HOLD, lab(L_HOLD));
+    game_pulldown_add_item(&menu, ID_U_DISBAND, lab(L_DISBAND));
+    int home = game_vehs[veh].home_base;
+    if (home >= 0 && home != *game_current_base_id) {
+        pulldown_add_separator(&menu, MENU_SEPARATOR);
+        if (game_bases[*game_current_base_id].faction == game_vehs[veh].faction)
+            game_pulldown_add_item(&menu, ID_U_REHOME, lab(L_REHOME));
+        game_pulldown_add_item(&menu, ID_U_HOME_BASE, lab(L_HOME_BASE));
+    }
+    v = &game_vehs[veh];
+    if (v->home_base == *game_current_base_id) {
+        struct base *b = *game_current_base;
+        if (v->x != b->x || v->y != b->y) {
+            const struct map_tile *at = &(*game_map)[v->y * *game_map_half_width + v->x / 2];
+            const struct map_tile *home_at = &(*game_map)[b->y * *game_map_half_width + b->x / 2];
+            if (at->region == home_at->region || game_chassis[game_protos[v->proto].chassis].triad) {
+                pulldown_add_separator(&menu, MENU_SEPARATOR);
+                game_pulldown_add_item(&menu, ID_U_GO_HOME, lab(L_GO_HOME));
+            }
+            game_pulldown_add_item(&menu, ID_U_LOCATE, lab(L_LOCATE));
+        }
+    }
+    int asked = veh;
+    *(int32_t **)game_at(MENU_VEH) = &veh;
+    game_pulldown_show(&menu, x, y, (void *)(uintptr_t)game_va(POP_EXEC_CALLBACK));
+    if (*game_state & STATE_SCENARIO_EDIT) goto end;
+    int sel = pulldown_get_selected(&menu);
+    int choice = sel < 0x40 ? *(int32_t *)((uint8_t *)&menu + MENU_ITEMS + sel * 0x14) : -1;
+    if (veh != asked) goto end;
+    if (game_net_lock_veh(game_net_daemon, &veh, 0, -1, -1, 0)) goto end;
+    v = &game_vehs[veh];
+    if (v->faction != *game_current_faction) {
+        game_net_unlock_veh(game_net_daemon);
+        goto end;
+    }
+    switch (choice) {
+    case ID_U_ACTIVATE:
+        if (veh_jail(veh)) game_x_pop(text(STR_JAIL_A), 0);
+        else {
+            v->order = 0;
+            told(veh);
+        }
+        break;
+    case ID_U_GO:
+        if (veh_jail(veh)) {
+            game_x_pop(text(STR_JAIL_B), 0);
+            break;
+        }
+        v->order = 0;
+        v->state &= ~VEH_STATE_CLEAR;
+        told(veh);
+        hand_to_console(bw, veh);
+        game_net_unlock_veh(game_net_daemon);
+        goto end;
+    case ID_U_SENTRY:
+        if (veh_jail(veh)) game_x_pop(text(STR_JAIL_C), 0);
+        else {
+            game_veh_sleep(veh);
+            told(veh);
+        }
+        break;
+    case ID_U_HOLD:
+        if (veh_jail(veh)) game_x_pop(text(STR_JAIL_D), 0);
+        else {
+            v->order = ORDER_HOLD;
+            told(veh);
+        }
+        break;
+    case ID_U_DISBAND:
+        game_net_unlock_veh(game_net_daemon);
+        console_call(FN_CONSOLE_DISBAND, veh);
+        if (win_is_visible((struct game_win *)game_at(BASEWIN_BASE))) {
+            vredraw(bw);
+            game_graphic_win_redraw(main_win());
+        } else if (win_is_visible((struct game_win *)game_at(REPORT_WIN))) {
+            game_graphic_win_redraw(game_at(REPORT_WIN));
+        }
+        goto end;
+    case ID_U_REHOME:
+        if (game_bases[bw->base_id].faction == v->faction) {
+            v->home_base = (int16_t)bw->base_id;
+            told(veh);
+        }
+        break;
+    case ID_U_HOME_BASE:
+        game_net_unlock_veh(game_net_daemon);
+        basewin_zoom(bw, game_vehs[veh].home_base, 0);
+        goto end;
+    case ID_U_GO_HOME:
+        if (veh_jail(veh)) {
+            game_x_pop(text(STR_JAIL_E), 0);
+            break;
+        }
+        v->state &= ~VEH_STATE_CLEAR;
+        v->order = ORDER_GO_HOME;
+        v->waypoint_x[0] = game_bases[v->home_base].x;
+        v->waypoint_y[0] = game_bases[v->home_base].y;
+        told(veh);
+        break;
+    case ID_U_LOCATE:
+        game_net_unlock_veh(game_net_daemon);
+        console_call(FN_CONSOLE_UNSET, 0);
+        game_map_win_set_center(*(void **)game_at(MAIN_MAP_PTR), game_vehs[veh].x, game_vehs[veh].y, 1);
+        game_console_set_cursor(game_at(CONSOLE_OBJ), game_vehs[veh].x, game_vehs[veh].y);
+        close_for_console(bw);
+        goto end;
+    case ID_U_EDIT:
+        game_editor_edit_veh(game_at(CONSOLE_OBJ), veh);
+        break;
+    default:
+        break;
+    }
+    after_order();
+end:
+    pulldown_dtor(&menu);
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------------------------
 
 #define PROLOGUE 0x55, 0x8b, 0xec              // push ebp; mov ebp, esp
@@ -4306,7 +5109,6 @@ static void *const basewin_unhooked[] __attribute__((unused)) = {
     (void *)basewin_bubble_me_elmo2,
     (void *)basewin_bubble_me_elmo2_2,
     (void *)basewin_gov_activate,
-    (void *)basewin_iface_mouse_leave,
     (void *)basewin_iface_left_up,
     (void *)basewin_close,
     (void *)basewin_unk5,
@@ -4344,6 +5146,11 @@ static const struct hook basewin_hooks[] = {
     // UI_HOOK(0x41b4a0, basewin_on_scrolled, PROLOGUE, 0x8b, 0x45, 0x08, 0x48, 0x75, 0x10),
     // UI_HOOK(0x41b4c0, basewin_on_scrolling, PROLOGUE, 0x8b, 0x55, 0x0c, 0x8b, 0x01),
     // UI_HOOK(0x41b4e0, basewin_on_button_toggled, RET8),
+    UI_HOOK(0x40a1d0, basewin_farm_click, PROLOGUE, 0x83, 0xec, 0x30),  // ...; sub esp, 0x30
+    UI_HOOK(0x40c070, basewin_facilities_click, PROLOGUE, 0x83, 0xec, 0x28),  // ...; sub esp, 0x28
+    UI_HOOK(0x40a880, basewin_pop_click, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // push ebp; mov ebp, esp; mov eax, fs:[0]
+    UI_HOOK(0x409200, basewin_queue_click, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // push ebp; mov ebp, esp; mov eax, fs:[0]
+    UI_HOOK(0x40b140, basewin_garrison_click, PROLOGUE, 0x6a, 0xff, 0x68, 0x83, 0x1a, 0x65, 0x00),  // ...; push -1; push the handler
     UI_HOOK(0x409100, basewin_farm_get, PROLOGUE, 0x8b, 0x81, 0x94, 0x0b, 0x04, 0x00),  // ...; mov eax, [ecx+0x40b94]
     UI_HOOK(0x41a4c0, basewin_exit, 0x53, 0x56, 0x8b, 0xf1, 0x57),  // push ebx; push esi; mov esi, ecx; push edi
     UI_HOOK(0x415f70, basewin_gov_on, PROLOGUE, 0xa1, 0x70, 0x93, 0x68, 0x00),  // ...; mov eax, [0x689370]
@@ -4363,7 +5170,7 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x41de60, basewin_iface_left_down, PROLOGUE, 0x83, 0xec, 0x08),
     // UI_HOOK(0x41dd10, basewin_iface_left_up, PROLOGUE, 0x83, 0xec, 0x10),
     UI_HOOK(0x41df50, basewin_iface_mouse_move, PROLOGUE, 0x83, 0xec, 0x10),
-    // UI_HOOK_CALL(0x41e3e0, basewin_iface_mouse_leave, 0x56, 0x8b, 0xf1, 0xe8, 0x18, 0xa1, 0x1d, 0x00),  // push esi; mov esi, ecx; call Win_clear_bubble_text
+    UI_HOOK_CALL(0x41e3e0, basewin_iface_mouse_leave, 0x56, 0x8b, 0xf1, 0xe8, 0x18, 0xa1, 0x1d, 0x00),  // push esi; mov esi, ecx; call Win_clear_bubble_text
     UI_HOOK(0x41d500, basewin_on_button_clicked, PROLOGUE, 0x53, 0x56, 0x8b, 0xf1),  // ...; push ebx; push esi; mov esi, ecx
     // UI_HOOK(0x416540, basewin_bubble_me_elmo2, PROLOGUE, 0x83, 0xec, 0x10),
     // UI_HOOK(0x416580, basewin_bubble_me_elmo2_2, PROLOGUE, 0x83, 0xec, 0x10),

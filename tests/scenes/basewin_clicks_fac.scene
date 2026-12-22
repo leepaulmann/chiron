@@ -1,0 +1,61 @@
+# BaseWin's facilities_click (0x40c070): a click on a line of the BASE FACILITIES list brings up the facility's menu. The scene
+# gives the base Headquarters, the Children's Creche and the Recycling Tanks (and puts secret project 0 there), then walks the
+# menu: Never mind, the Datalinks (the Creche's page, closed with EXIT), scrapping Headquarters (refused), scrapping the Creche
+# (asked, cancelled, then done: the credits go to the reserves and the list loses the line), a second scrap the same turn
+# (refused: one a turn), scrapping the project (refused), and OK closing the screen. basewin_clicks_fac_all.scene has the
+# "Scrap ALL" path.
+mask 130 625 310 715
+mask 702 624 760 680
+25 load
+48 click 362 734
+55 key b
+59 poke 0x97d0cc 0x0000000e or
+61 poke 0x9a6514 0
+64 key Return
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+70 snap open
+72 click 760 145
+76 snap menu
+78 click 510 511
+82 snap never-mind
+84 click 760 145
+87 click 510 430
+88 click 510 511
+92 snap datalink
+94 click 636 511
+98 snap datalink-exit
+100 click 760 130
+103 click 510 452
+104 click 510 511
+108 snap hq-refused
+110 click 510 463
+114 snap hq-ok
+116 click 760 145
+119 click 510 452
+120 click 510 511
+124 snap recycle-ask
+126 click 510 489
+130 snap recycle-cancel
+132 click 760 145
+135 click 510 452
+136 click 510 511
+139 click 510 458
+140 click 510 489
+144 snap recycled
+146 click 760 145
+149 click 510 452
+150 click 510 511
+154 snap one-recycle
+156 click 510 463
+160 snap one-recycle-ok
+162 click 760 160
+165 click 510 452
+166 click 510 511
+170 snap not-project
+172 click 510 463
+176 snap not-project-ok
+178 poke 0x7ad34c 1
+179 click 650 523
+185 snap closed
+187 close

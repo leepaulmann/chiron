@@ -1,0 +1,36 @@
+# BaseWin's facilities_click (0x40c070), "Scrap ALL" path: with a second base of the faction (made by the host step), the
+# Recycling Tanks line's menu offers to scrap every base's tanks; the question is asked (with the count and credits), cancelled,
+# then answered; a second "Scrap ALL" the same turn is refused (one a turn), and OK closes the screen.
+mask 130 625 310 715
+mask 702 624 760 680
+25 load
+48 click 362 734
+55 key b
+58 poke 0x97d0cc 0x0000000e or
+59 host status_base 3 1 1 1
+64 key Return
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+70 snap open
+72 click 760 160
+75 click 510 474
+76 click 510 511
+80 snap all-ask
+82 click 510 489
+86 snap all-cancel
+88 click 760 160
+91 click 510 474
+92 click 510 511
+95 click 510 458
+96 click 510 489
+100 snap all-recycled
+102 click 760 145
+105 click 510 474
+106 click 510 511
+110 snap all-again
+112 click 510 463
+116 snap all-again-ok
+118 poke 0x7ad34c 1
+119 click 650 523
+125 snap closed
+127 close
