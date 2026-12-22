@@ -920,6 +920,32 @@ static int plan_opti_(int dx1, int dy1, int dx2, int dy2, int force) {
 }
 static int plan_opti(int a, int b, int c, int d) { return plan_opti_(a, b, c, d, 0); }
 static int plan_optif(int a, int b, int c, int d) { return plan_opti_(a, b, c, d, 1); }
+// `worldwin WHICH a b c`: a call of the world map's (WorldWin, 0x8e9f60) methods by the game's addresses, each with its own
+// arguments: 0 open (the world map shown in the panel), 1 close (the spare map window shown instead), 2 show_all, 3 hide_all,
+// 4 redraw_update and 5 follow (drawn again and put on screen), 6 click at the window's pixel (a, b) with `shift` c (as a
+// Shift-click), 7 pixel_to_square of (a, b) (the answer and the square are printed).
+static int host_worldwin(int which, int a, int b, int c) {
+    typedef void(__attribute__((thiscall)) * m0)(void *);
+    typedef void(__attribute__((thiscall)) * m2)(void *, int, int);
+    typedef void(__attribute__((thiscall)) * m4)(void *, int, int, int, int);
+    typedef int(__attribute__((thiscall)) * p2s)(void *, int, int, int32_t *, int32_t *);
+    static const uint32_t addr[] = {0x4c3990, 0x4c3950, 0x4c39d0, 0x4c3a40, 0x4c45f0, 0x4c3ea0, 0x4c3d40, 0x4c43f0};
+    if (which < 0 || which > 7) return -1;
+    void *ww = game_at(0x8e9f60), *f = game_at(addr[which]);
+    if (which <= 3) ((m0)f)(ww);
+    else if (which <= 5) ((m2)f)(ww, a, b);
+    else if (which == 6) ((m4)f)(ww, a, b, 0, c);
+    else {
+        int32_t x = -1, y = -1;
+        int r = ((p2s)f)(ww, a, b, &x, &y);
+        int32_t *w = ww;  // the window's size, the planet picture's size and its place, the map's size
+        fprintf(stderr, "chiron: script: worldwin pixel (%d, %d): %d, square (%d, %d); window %d x %d, planet %d x %d at (%d, %d), map %d x %d\n",
+                a, b, r, x, y, w[0x4c4 / 4], -w[0x4c8 / 4], w[0xa14 / 4], w[0xa18 / 4], w[0x239c4 / 4], w[0x239c8 / 4],
+                *(int32_t *)game_at(0x949870), *(int32_t *)game_at(0x949874));
+        return r;
+    }
+    return 0;
+}
 // `set_word ADDR VALUE`: a word of the game's memory set to any value (a poke takes no negative number), as the base screen's
 // expenses scene needs for a base's loss of nutrients, minerals or energy.
 static int set_word(int addr, int value, int c, int d) {
@@ -931,7 +957,7 @@ static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
 } host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
-    {"make_veh", make_veh}, {"veh_init", host_veh_init},
+    {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain},
     // MessageWin
     {"mw_message", mw_message},

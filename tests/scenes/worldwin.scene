@@ -1,0 +1,79 @@
+# The world map (WorldWin, see src/ui/worldwin.c): the whole planet in the main screen's bottom panel, at the right. Loaded
+# from the game's autosave with the whole map shown (0x9a64c0 = 0x80) and the world map drawn again from nothing (draw flag 4
+# poked into 0x90d91c, then redraw_update by the host's `worldwin 4`). Then: left clicks on it (the main map centred there,
+# the world map following with its view box; near the east and west edges the box crosses the map's edge and is drawn as
+# two ends; the clicks are in this order so that the main map's smooth scroll ends before the snap), a double click, the mouse wheel over it (console.c's proc_zoom_key, which asks it for the square), its
+# right-click menu with each line (centre the main map here; draw again; switch to the spare map window, then back with
+# the panel's globe button; help), a Shift-click (host `worldwin 6`, at a pixel of the window itself: the spare map window
+# shown again), close and open, hide_all and show_all with either map chosen, and the draw flags (1 and 2 the bases, 8 the
+# size worked out again). The panel's window is smaller than the planet, so the picture is always stretched.
+# The world map's fields, its MapWin's drawing words and the main map's are state. The tutorial's notes are switched off.
+# The info panel's text (the box left of the world map) types itself out on a clock that a busy machine slows: masked.
+mask 265 580 760 680
+25 load
+42 click 362 734         # the tutorial note's Close
+43 open tut_off
+44 state ww_size 0x8ea974 8          # the planet picture's size (0xa14)
+44 state ww_state 0x90d91c 0x18      # draw flags, the picture's place, which of the two maps the panel shows (0x239bc..)
+44 state ww_mw 0x9091fc 0x80         # its MapWin's flags, zoom, centre and view (0x152c + 0x1dd70)
+44 state mainmap 0x933420 0x80       # the main map's
+44 poke 0x9a64c0 0x80
+45 poke 0x90d91c 4
+46 host worldwin 4 0 0 0
+46.5 host worldwin 7 10 10 0
+49 snap revealed
+51 click 1010 610        # near the east edge: the main map centred there, the box in two ends
+51.5 move 900 660        # (the mouse at the screen's edge would scroll the main map)
+57 snap click-east
+59 click 840 640         # the main map centred there (a long scroll)
+66 snap click
+68 click 783 700         # near the west edge
+73 snap click-west
+76 dblclick 860 690      # a double click: the first click centres the main map, the second does nothing
+81 snap dblclick
+83 move 900 650
+84 wheel 1               # the zoom key over the world map (console.c's proc_zoom_key): the main map there
+88 snap wheel
+90 wheel -1
+94 rclick 900 660
+98 snap menu
+100 click 800 594        # Recenter map window here
+104 snap menu-goto
+106 rclick 850 690
+110 snap menu-2
+112 click 750 645        # Recenter this window here (drawn again)
+116 snap menu-redraw
+118 rclick 900 660
+121 click 800 556        # Switch to Detail Map
+125 snap menu-map
+128 click 930 740        # the globe button: the world map back
+132 snap globe
+135 host worldwin 6 120 60 1
+139 snap shift-click
+141 host worldwin 0 0 0 0
+145 snap open
+147 host worldwin 1 0 0 0
+151 snap close
+153 host worldwin 3 0 0 0
+157 snap hide-all
+159 host worldwin 2 0 0 0
+163 snap show-all-map
+165 host worldwin 0 0 0 0
+167 host worldwin 3 0 0 0
+169 host worldwin 2 0 0 0
+173 snap show-all-world
+175 poke 0x90d91c 1
+176 host worldwin 4 0 0 0
+180 snap flag-1
+182 poke 0x90d91c 2
+183 host worldwin 5 0 0 0
+187 snap flag-2
+189 poke 0x90d91c 8
+190 host worldwin 4 0 0 0
+194 snap flag-8
+196 rclick 900 660
+199 click 800 651        # Help
+204 snap help
+207 key Escape
+211 snap help-closed
+213 close
