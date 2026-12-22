@@ -51,9 +51,11 @@
 // The bare `ret` padding between the thunks (0x44c8a0...0x44cb20) is referenced by nothing and is not hooked; a
 // three-byte function (0x44c970) cannot take the five-byte jump anyway.
 //
-// Proven by a planted wrong value that changed snaps: open_help opened at another category than the first Concept
-// (tests/scenes/help_open.scene). The two text builders below are written out but wait in the unproven table until
-// tests/scenes/newtechwin.scene has shown a plant of each in its panes.
+// Proven by planted wrong values that changed snaps: open_help opened at another category than the first Concept
+// (tests/scenes/help_open.scene), help_tech_info's plant put a comma where the line mark belongs (every pane of the
+// New Tech window changed, tests/scenes/newtechwin.scene), and help_tech_lines' plant handed every line of the section
+// over whatever its condition (pane 3 flooded). The clean runs of both scenes match, newtechwin_special's (another
+// technology, whose panes hold the parts and the buildings) with them.
 //
 // Differences from the original that can't be seen: the numbers are written with snprintf, not _itoa. Differences from
 // OpenSMACX/Thinker: they have none of these bodies; the field and table names are our own.
@@ -237,7 +239,7 @@ static void help_tech_info(help_line_fn cb, int tech, int faction, int mode) {
         if (mode < 0 && any) cb(b);
         any = 0, b[0] = 0;
 
-        for (int i = 0; i < 90; i++) {  // the weapons, with their value in brackets
+        for (int i = 0; i < 26; i++) {  // the weapons, with their value in brackets
             uint32_t rec = 0x94ae60 + 0x10 * i;
             if (*(int16_t *)game_at(rec + 0xc) != tech) continue;
             item_start(mode, any, LBL_WEAPON);
@@ -456,14 +458,14 @@ static void help_tech_lines(help_line_fn cb, int tech) {
 
 static const struct hook help_hooks[] = {
     UI_HOOK(0x44cb30, help_open, 0x6a, 0x00, 0x6a, 0x00, 0xb9, 0xa0, 0x3e, 0x70, 0x00),  // push 0; push 0; mov ecx
+    UI_HOOK(0x44b9e0, help_tech_info, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x98, 0x00, 0x00, 0x00),  // push; mov; sub
+    UI_HOOK(0x44b380, help_tech_lines, 0x55, 0x8b, 0xec, 0x51, 0x56),                    // push; mov; push; push
 };
 
 // Nothing in the executable reaches these (see the file's header): the kind table at 0x945a60 that holds nine of them
 // is filled at start-up and read only by the dead menu-item class, and the others have no caller at all. A plant in any
-// of them can change no snap, so they stay off. The two text builders wait here until their scenes prove them.
+// of them can change no snap, so they stay off.
 static const struct hook help_unproven[] __attribute__((unused)) = {
-    UI_HOOK(0x44b9e0, help_tech_info, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x98, 0x00, 0x00, 0x00),  // push; mov; sub
-    UI_HOOK(0x44b380, help_tech_lines, 0x55, 0x8b, 0xec, 0x51, 0x56),                    // push; mov; push; push
     UI_HOOK(0x44c860, help_flag_set, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),                       // push; mov; mov
     UI_HOOK(0x44c870, help_flag_toggle, 0x83, 0x35, 0xc4, 0x91, 0x75, 0x00, 0x01),              // xor [word], 1
     UI_HOOK(0x44c880, help_open_tech, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0xb9, 0xa0, 0x3e, 0x70, 0x00),
