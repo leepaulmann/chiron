@@ -1013,10 +1013,17 @@ static int set_word(int addr, int value, int c, int d) {
     *(int32_t *)game_at((uint32_t)addr) = value;
     return 0;
 }
+// `menu ID`: a menu command given as the menu bar gives it, through the main menu's callback (Console menu_daemon,
+// 0x51d720, which passes it to menu_proc), for the commands whose menu lines a scene cannot easily reach.
+static int host_menu(int id, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    ((void (*)(int))game_at(0x51d720))(id);
+    return 0;
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"menu", host_menu}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain},
