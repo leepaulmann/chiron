@@ -1,0 +1,62 @@
+# The comm window (DiploPop, see src/ui/diplopop.c), opened as diplomacy opens it when a faction talks to the player: start(2) on
+# the window (diplo_pop_2). It is not modal: it stays up, with the main loop running, until stop takes it down. The window: the
+# black talk screen over the map, and in the interface's panels the title and emblem, the leader's flic, the two factions side by
+# side, the headquarters panel and the three buttons (Datalinks, Profile, and HQ info, which is down while the panel shows). The
+# mouse over each button; the main panel's world and map buttons (the group call: the world window back, the map button up, the
+# headquarters panel cleared) and HQ info again (the panel back); start again for the same faction while it is up; stop. Then the
+# window opened again after the player's treaty with faction 2 has been made a pact with an infiltration (the treaty line, the
+# energy line for the faction spied on) and faction 2's integrity and rank changed, and once more for faction 3 while it is up
+# (the window keeps showing faction 2: only the interface's mode is set again). Then the pair panel drawn by hand after a vendetta
+# with faction 3 (draw_pair, as diplomacy_caption calls it): it draws into the interface's Buffer only, so the screen does not change
+# until something puts that part of the Buffer on it (the timers put only their flics' rectangles there).
+# The state regions are the window's working words (from the sprites on: the frame counter at 0x20b0 counts timer ticks and is left
+# out), its faction, its interface part, the map button's state, the talks flag, the interface's mode slot and stack, and the
+# Win's flag words.
+# The leader's flic (in the info box) changes every two seconds, sometimes between a snap's bursts of the two runs: it is masked.
+# Leave time after each step; the snaps take 2 s each.
+mask 135 590 240 705
+25 load
+40 state dp_work 0x735a44 0xa4
+40 state dp_fac 0x734424 4
+40 state dp_iface 0x7343a4 8
+40 state dp_btn2 0x737b98 4
+40 state dp_talks 0x737cd0 4
+40 state dp_flags 0x733a28 8
+40 state iface_slot 0x7ae800 4
+40 state iface_top 0x7d392c 4
+42 click 362 734
+44 open tut_off
+48 open diplo_pop_2
+55 snap open
+58 move 390 728
+62 snap hover-datalinks
+65 move 634 728
+69 snap hover-profile
+72 move 842 741
+76 snap hover-hq
+79 move 600 300
+81 click 932 741
+85 snap world
+88 click 842 741
+92 snap hq-again
+95 click 982 741
+99 snap map
+102 click 842 741
+106 snap hq-third
+109 open diplo_pop_2
+113 snap same-faction
+116 open diplo_pop_stop
+120 snap closed
+123 poke 0x96eacc 0x1001
+124 poke 0x970c9c 3
+125 poke 0x970b7c 6
+127 open diplo_pop_2
+133 snap pact
+136 open diplo_pop_3
+142 snap faction-3
+145 poke 0x96ead0 0x10
+147 open diplo_pop_pair
+153 snap pair-hidden
+156 open diplo_pop_stop
+160 snap closed-again
+163 close

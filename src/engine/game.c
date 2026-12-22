@@ -905,6 +905,8 @@ void(GAME_THIS *game_buffer_draw_multi)(void *b, void *to, int color, int x, int
 void(GAME_THIS *game_flic_ctor)(void *f), (GAME_THIS *game_flic_dtor)(void *f), (GAME_THIS *game_palette_dtor)(void *p);
 int(GAME_THIS *game_flic_load)(void *f, void *buffer, char *file, int a, int b, int c);
 int(GAME_THIS *game_flic_frame)(void *f, int a, int b);
+int(GAME_THIS *game_flic_rewind)(void *f);
+void(GAME_THIS *game_win_set_modal)(void *win, int flags, int aux, void *over);
 void(GAME_THIS *game_wave_init)(void *wave, char *file, int unk);
 void(GAME_THIS *game_map_win_tile_to_pixel)(void *win, int x, int y, int *px, int *py);
 void(GAME_THIS *game_graphic_win_update_2)(void *win, int *rect, int unk);
@@ -1691,6 +1693,8 @@ void game_bind(struct pe_image *exe) {
     game_palette_dtor = (void *)code_at(exe, 0x5fe2e0);
     game_flic_load = (void *)code_at(exe, 0x629e50);
     game_flic_frame = (void *)code_at(exe, 0x62a070);
+    game_flic_rewind = (void *)code_at(exe, 0x62a280);
+    game_win_set_modal = (void *)code_at(exe, 0x5ee190);
     game_wave_init = (void *)code_at(exe, 0x4c69b0);
     game_map_win_tile_to_pixel = (void *)code_at(exe, 0x462f00);
     game_graphic_win_update_2 = (void *)code_at(exe, 0x5d5630);
