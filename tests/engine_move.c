@@ -19,7 +19,7 @@ static struct game_path path = {path_map, queue_x, queue_y};
 // the square and then the same 8, and the rest lies off this map.
 static int32_t near_x[8] = {1, 2, 1, 0, -1, -2, -1, 0}, near_y[8] = {-1, 0, 1, 2, 1, 0, -1, -2};
 static int32_t radius_x[RADIUS_SQUARES], radius_y[RADIUS_SQUARES], radius_count[9] = {1, 9, 9, 9, 9, 9, 9, 9, 9};
-static struct unit_proto protos[4];
+static struct unit_proto protos[PROTO_COUNT];
 static struct rules_chassis chassis[3];
 static struct rules_weapon weapons[2];
 static struct rules_basic rules;
@@ -310,9 +310,12 @@ static void atrocity_(int faction, int other, int type, int unk) {
     (void)faction, (void)other, (void)unk;
     atrocities++, last_atrocity_type = type;
 }
+static int popp_answer;
+static char *last_popp;
 static int popp_(char *file, char *label, int flags, char *picture, int unk) {
-    (void)file, (void)label, (void)flags, (void)picture, (void)unk;
-    return popps++, 0;
+    (void)file, (void)flags, (void)picture, (void)unk;
+    last_popp = label;
+    return popps++, popp_answer;
 }
 
 static void test_terraform_cost(void) {
@@ -708,7 +711,171 @@ static void test_supply(void) {
 #undef RUN
 }
 
+// A missile against defenses: rolls taken from a list (a roll of 50 or
+// more brings a pod's shot home, under 50 a flechette system's).
+static int rolls[8], roll_n, roll_i;
+static int rand_(void) { return roll_i < roll_n ? rolls[roll_i++] : 0; }
+static void roll(int n, int a, int b) { roll_n = n, roll_i = 0, rolls[0] = a, rolls[1] = b; }
+static void test_shoot_it(void) {
+    land();
+    put_base(0, 5, 3, 2);
+    current_faction = 7, humans = 0, net = 0;
+    struct faction_data *D = &factions[2];
+    D->satellites[3] = 0, D->odp_deployed = 0;
+    roll(0, 0, 0);
+    EXPECT(shoot_it(1, 2, 5, 3, 0), 0);  // no defenses: no roll
+    EXPECT(roll_i, 0);
+    // Two pods: the first misses, the second hits; both used this turn.
+    D->satellites[3] = 2, current_faction = 2;
+    roll(2, 10, 70);
+    EXPECT(shoot_it(1, 2, 5, 3, 0), 1);
+    EXPECT(last_popp == (char *)game_at(0x6881e4), 1);  // the defender told, of a tectonic missile
+    current_faction = 7;
+    EXPECT(D->odp_deployed, 2);
+    EXPECT(D->satellites[3], 2);
+    // Both used: none tries, and an AI gives one up to destroy the missile.
+    roll(0, 0, 0);
+    EXPECT(shoot_it(1, 2, 5, 3, 1), 1);
+    EXPECT(D->satellites[3], 1);
+    EXPECT(D->odp_deployed, 1);
+    // A pod tried and missed, then given up: none left, none used.
+    D->satellites[3] = 1, D->odp_deployed = 0;
+    roll(1, 10, 0);
+    EXPECT(shoot_it(1, 2, 5, 3, 0), 1);
+    EXPECT(D->satellites[3], 0);
+    EXPECT(D->odp_deployed, 0);
+    // A flechette system at a third faction's base two squares off.
+    put_base(1, 7, 3, 3);
+    bases[1].facilities_built[39 / 8] |= 1 << (39 % 8);
+    roll(1, 10, 0);
+    current_faction = 1;
+    EXPECT(shoot_it(1, 2, 5, 3, 1), 1);
+    EXPECT(last_popp == (char *)game_at(0x68807c), 1);  // the attacker told, of a fungal missile
+    roll(1, 60, 0);
+    current_faction = 2;
+    int n = popps;
+    EXPECT(shoot_it(1, 2, 5, 3, 0), 0);
+    EXPECT(popps, n + 1);  // the player told that it got through
+    // The attacker's own doesn't count.
+    bases[1].faction = 1;
+    roll(1, 10, 0);
+    EXPECT(shoot_it(1, 2, 5, 3, 0), 0);
+    EXPECT(roll_i, 0);
+    // The player as defender is asked before a pod is given up.
+    humans = 1 << 2, D->satellites[3] = 1, D->odp_deployed = 1;
+    popp_answer = 1;
+    EXPECT(shoot_it(1, 2, 5, 3, 0), 0);
+    EXPECT(D->satellites[3], 1);
+    popp_answer = 0;
+    EXPECT(shoot_it(1, 2, 5, 3, 0), 1);
+    EXPECT(D->satellites[3], 0);
+    humans = 0, current_faction = 7;
+}
+
+// An orbital strike: a hit (a roll under 50) takes the target's satellite
+// and uses one of the attacker's pods for the turn; a miss costs a pod.
+static void test_sat_attack(void) {
+    land();
+    put_base(0, 5, 3, 2);
+    current_faction = 7;
+    factions[1].diplo_status[2] = TREATY_VENDETTA;  // no treaty to break
+    factions[1].satellites[3] = 3, factions[1].odp_deployed = 0, factions[2].satellites[1] = 2;
+    roll(1, 10, 0);
+    action_sat_attack(1, 2, 1, 0);
+    EXPECT(factions[2].satellites[1], 1);
+    EXPECT(factions[1].odp_deployed, 1);
+    EXPECT(factions[1].satellites[3], 3);
+    roll(1, 70, 0);
+    action_sat_attack(1, 2, 1, 0);
+    EXPECT(factions[2].satellites[1], 1);
+    EXPECT(factions[1].satellites[3], 2);
+    // Kind 4: the base's survey pod.
+    bases[0].facilities_built[FAC_GEOSYNC_SURVEY_POD / 8] |= 1 << (FAC_GEOSYNC_SURVEY_POD % 8);
+    roll(1, 0, 0);
+    action_sat_attack(1, 2, 4, 0);
+    EXPECT(bases[0].facilities_built[FAC_GEOSYNC_SURVEY_POD / 8] >> (FAC_GEOSYNC_SURVEY_POD % 8) & 1, 0);
+    EXPECT(factions[1].odp_deployed, 2);
+    factions[1].diplo_status[2] = 0;
+}
+
+// A unit given away with the passenger sentried aboard it; another unit
+// in the stack stays. A unit of the giver's own design takes the
+// receiver's that matches it.
+static void test_give(void) {
+    land();
+    put_unit(0, 3, 3, 1, 1);
+    put_unit(1, 3, 3, 1, 64 + 5);
+    put_unit(2, 3, 3, 1, 0);
+    vehs[0].next_in_stack = 1, vehs[1].prev_in_stack = 0, vehs[1].next_in_stack = 2, vehs[2].prev_in_stack = 1;
+    vehs[1].order = 1, vehs[1].waypoint_x[0] = 0, vehs[0].order = 3, vehs[0].state = 0x3004201;
+    protos[64 + 5] = (struct unit_proto){.chassis = 1, .weapon = 1, .armor = 0, .reactor = 1, .flags = 1};
+    protos[128 + 7] = protos[64 + 5];
+    protos[128 + 6] = protos[64 + 5], protos[128 + 6].reactor = 2;
+    put_base(0, 7, 3, 2);
+    current_faction = 7, humans = 0;
+    action_give(1, 2);  // the passenger alone
+    EXPECT(vehs[1].faction, 2);
+    EXPECT(vehs[1].proto, 128 + 7);
+    EXPECT(vehs[1].home_base, 0);
+    EXPECT(vehs[0].faction, 1);
+    vehs[1].faction = 1, vehs[1].proto = 64 + 5, vehs[1].order = 1;
+    current_faction = 1;
+    int n = pops;
+    action_give(0, 2);
+    EXPECT(vehs[0].faction, 2);
+    EXPECT(vehs[0].proto, 1);
+    EXPECT(vehs[0].order, 0);
+    EXPECT(vehs[0].state, 1);
+    EXPECT(vehs[1].faction, 2);
+    EXPECT(vehs[2].faction, 1);
+    EXPECT(at(3, 3)->owner_site & 0xf, 2);
+    EXPECT(pops, n + 1);  // the giver told
+    current_faction = 7;
+}
+
+// An air drop: refusals (out of range, at sea, onto another faction's
+// units), the question alone, and the drop: it lands on the target, hurt
+// by twice its reactor.
+static void __attribute__((thiscall)) update_data_(void *console, int unk) { (void)console, (void)unk; }
+static void add_goal_(int faction, int type, int priority, int x, int y, int base) {
+    (void)faction, (void)type, (void)priority, (void)x, (void)y, (void)base;
+}
+static void encounter_(int faction, int other, int x, int y, int tower, int native) {
+    (void)faction, (void)other, (void)x, (void)y, (void)tower, (void)native;
+}
+static void test_airdrop(void) {
+    land();
+    sea(2);
+    put_unit(0, 3, 3, 1, 2);  // an aircraft
+    rules.max_airdrop_range = 1;
+    current_faction = 1, humans = 0, net = 0;
+    int n = pops;
+    EXPECT(action_airdrop(0, 7, 3, 1), 0);  // two squares off
+    EXPECT(pops, n + 1);
+    rules.max_airdrop_range = 8;
+    EXPECT(action_airdrop(0, 0, 4, 1), 0);  // at sea
+    EXPECT(pops, n + 2);
+    put_unit(1, 7, 3, 2, 0);
+    EXPECT(action_airdrop(0, 7, 3, 0), 0);  // another faction's unit
+    EXPECT(pops, n + 2);
+    factions[1].diplo_status[2] = TREATY_PACT;
+    EXPECT(action_airdrop(0, 7, 3, 0), 1);  // a pact partner's: allowed
+    factions[1].diplo_status[2] = 0;
+    EXPECT(action_airdrop(0, 7, 5, 0), 1);  // the question only: nothing moves
+    EXPECT(vehs[0].x, 3);
+    roll(0, 0, 0);
+    current_faction = 7;
+    EXPECT(action_airdrop(0, 7, 5, 2), 1);
+    EXPECT(vehs[0].x, 7);
+    EXPECT(vehs[0].y, 5);
+    EXPECT(vehs[0].damage, 2);
+    EXPECT(vehs[0].state & 0x20, 0x20);
+    current_faction = 7;
+}
+
 int main(void) {
+    static uint8_t image[0x600000];  // the game's strings and globals, all empty
+    game_test_image = image;
     game_map = &tiles_ptr, game_map_width = &width, game_map_height = &height, game_map_half_width = &half_width;
     game_map_area = &area, game_map_flat = &flat, game_state = &state;
     game_radius_near_x = near_x, game_radius_near_y = near_y, game_radius_x = radius_x, game_radius_y = radius_y;
@@ -778,6 +945,12 @@ int main(void) {
     for (int i = 0; i < 32; i++) abilities[i].name = ability_name;
     test_step();
     test_supply();
+    game_rand = rand_;
+    test_shoot_it();
+    test_sat_attack();
+    test_give();
+    game_console_update_data = update_data_, game_add_goal = add_goal_, game_encounter = encounter_;
+    test_airdrop();
     if (failures) return 1;
     printf("engine_move: ok\n");
     return 0;
