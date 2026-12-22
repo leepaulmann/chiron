@@ -3320,3 +3320,5 @@ extern void (*game_scroll_look_basewin)(void), (*game_scroll_look_default)(void)
 extern int(__attribute__((thiscall)) * game_scroll_init_rect)(void *scroll, const int32_t *rect, void *parent, int id, int flags);
 // The production picker's category of a facility (0x493b70, thiscall on the picker; its colour is game_mandate_color's).
 extern int(__attribute__((thiscall)) * game_basewin_picker_fac_kind)(void *picker, int fac);
+// monument(zoom) opens the Monuments window for the player (monuwin.c); the monument to a tech discovered (0x476c90).
+extern void (*game_monument)(int zoom), (*game_mon_tech_discovered)(int faction, int tech);

@@ -642,6 +642,7 @@ int(__attribute__((thiscall)) * game_wave_is_playing)(void *wave);
 int(__attribute__((thiscall)) * game_sound_fade_all)(void *sound);
 void (*game_say_stats)(char *text, int proto, int mode);
 void(__attribute__((thiscall)) * game_worldwin_show_all)(void *world);
+void (*game_monument)(int zoom), (*game_mon_tech_discovered)(int faction, int tech);
 void(__attribute__((thiscall)) * game_basewin_click)(void *bw, int x, int y, int right, int twice);
 void(__attribute__((thiscall)) * game_basewin_iface_click)(void *bw, int x, int y, int right, int twice);
 void(__attribute__((thiscall)) * game_basewin_draw_expenses)(void *bw, int flag);
@@ -2079,4 +2080,6 @@ void game_bind(struct pe_image *exe) {
     game_numdlg_dtor = (void *)code_at(exe, 0x456110);
     game_say_stats = (void *)code_at(exe, 0x57daa0);
     game_worldwin_show_all = (void *)code_at(exe, 0x4c39d0);
+    game_monument = (void *)code_at(exe, 0x476a50);
+    game_mon_tech_discovered = (void *)code_at(exe, 0x476c90);
 }
