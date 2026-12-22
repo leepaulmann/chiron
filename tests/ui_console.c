@@ -13,6 +13,11 @@ static void check_(int line, const char *what, long got, long want) {
 }
 #define EXPECT(expr, want) check_(__LINE__, #expr, (long)(expr), (long)(want))
 
+static const char *test_name(int id) {
+    static const char *names[] = {"fox", "Zeta", "alpha", "GAMMA"};
+    return names[id];
+}
+
 int main(void) {
     // The ring of 32 cursor places: one on, wrapping after 31 (and -1, the compiler's remainder, to 0); one back, 31 after 0.
     EXPECT(console_ring_next(0), 1);
@@ -52,6 +57,45 @@ int main(void) {
     const int32_t a[4] = {1, 0, 5, 0}, b[4] = {0, 0, 0, -1};
     EXPECT(console_ai_bits(a), 5);
     EXPECT(console_ai_bits(b), 8);
+
+    // destroy's list: the item's bit on the square, but never items 10 and 11, item 5 under bit 8, item 0 under bit 0x80000.
+    EXPECT(console_destroy_lists(1, 0x8004, 0x4), 1);
+    EXPECT(console_destroy_lists(1, 0x8000, 0x4), 0);
+    EXPECT(console_destroy_lists(1, 0x8004, 0), 0);
+    EXPECT(console_destroy_lists(10, 0xffffffff, 0x4), 0);
+    EXPECT(console_destroy_lists(11, 0xffffffff, 0x4), 0);
+    EXPECT(console_destroy_lists(5, 0x10, 0x10), 1);
+    EXPECT(console_destroy_lists(5, 0x18, 0x10), 0);
+    EXPECT(console_destroy_lists(0, 0x8000, 0x8000), 1);
+    EXPECT(console_destroy_lists(0, 0x88000, 0x8000), 0);
+
+    // A tectonic payload's reach: one up to altitude 2 (number 3), the table's entry for 4 to 6, entry 6 above.
+    const int32_t reach[8] = {100, 101, 102, 103, 104, 105, 106, 107};
+    EXPECT(console_tectonic_count(0x40, reach), 1);   // altitude 2: number 3
+    EXPECT(console_tectonic_count(0x60, reach), 104); // altitude 3: number 4
+    EXPECT(console_tectonic_count(0xbf, reach), 106); // altitude 5: number 6
+    EXPECT(console_tectonic_count(0xe0, reach), 106); // altitude 7: number 8, held at 6
+
+    // The sorts: keys from the largest down carrying their items; names from A to Z without regard to case.
+    int32_t items[5] = {10, 11, 12, 13, 14}, keys[5] = {3, 9, 3, 1, 7};
+    console_sort_by_key(items, keys, 5);
+    EXPECT(keys[0], 9);
+    EXPECT(items[0], 11);
+    EXPECT(items[1], 14);
+    EXPECT(items[2], 10);  // the two 3s keep their order
+    EXPECT(items[3], 12);
+    EXPECT(items[4], 13);
+    int32_t ids[4] = {0, 1, 2, 3};
+    console_sort_by_name(ids, 4, test_name);
+    EXPECT(ids[0], 2);
+    EXPECT(ids[1], 0);
+    EXPECT(ids[2], 3);
+    EXPECT(ids[3], 1);
+    int32_t few[3] = {1, 0, 2};
+    console_sort_by_name(few, 2, test_name);  // only the first two are sorted
+    EXPECT(few[0], 0);
+    EXPECT(few[1], 1);
+    EXPECT(few[2], 2);
 
     if (failures) return 1;
     printf("ui_console: all passed\n");

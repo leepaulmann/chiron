@@ -1,0 +1,84 @@
+# The Console's big unit orders, loaded from the game's autosave: the Scout Patrol in the base's unit bar made the
+# active unit, then d (destroy: not in a base, the message) and i (use_ability: the scout has no drop pods, the
+# message). A Colony Pod made on the base's square by the scene's host step joins the base (b: new_base adds one to its
+# population and the pod is gone). A second pod made by the game's own veh_init two squares east, reached with w
+# (the scout waits, the pod is the next ready unit), founds a base there (b: the name is asked, a name typed and OK
+# clicked; two founding pictures, each closed by its button, the founding message and its OK, the new base's
+# screen and its OK). A scout made on the square
+# between, whose square is given a farm and a road (the host's status_tile), is reached with w and picks the road
+# off the popup of destroy (Down and Return). Formers made two squares west, reached with w, are given a road (r:
+# terraform sets their order); a second Formers on a square further west given a road are refused the magtube the
+# road order turns into (its tech names the message). Last, the Formers design given the drop pod ability by a poke
+# of its prototype, i begins the drop's pick of a square (cursor kind 4 and the drop range); nothing ends the pick but a
+# click on the map or Escape, whose character opens the quit question, so it ends the scene. The Console's
+# selection and pick words and the main map's cursor words are state (the units, bases and map are always).
+# The leaders' portraits in the base screen animate on their own slow clock.
+mask 266 625 310 678
+mask 702 624 760 680
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state con_sel 0x939278 0x1c       # 0x23bc8..0x23be3: the screen size, the player, unit mode, the unit, the ready unit
+44 state con_pick 0x9393c0 0x18      # the pick: its kind and range, 0x23d18 .. 0x23d24
+44 state map_cursor 0x9345fc 8       # the main map's cursor picture and shape
+46 key Left
+50 key Right
+54 click 240 728         # the Scout Patrol in the base's unit bar: unit mode
+58 key d
+58.2 type d              # destroy: in a base, the message
+59.5 snap destroy-base
+64 key i
+64.2 type i              # use_ability: no drop pods, the message
+65.5 snap no-drop
+70 host make_veh 0 1     # a Colony Pod on the base's square, on top of the stack
+72 click 240 728         # it in the unit bar
+76 key b
+76.2 type b              # new_base: the pod joins the base
+80 snap join
+82 host veh_init 0 1 4 0 # a Colony Pod two squares east
+84 key w
+84.2 type w              # the scout waits: the pod is the next unit
+88 snap pod
+90 key b
+90.2 type b              # new_base: the name is asked
+94 snap name
+96 type Fox
+98 click 390 342         # OK
+102 snap founded
+106 click 920 758        # the picture's BACK
+110 snap interlude
+112 click 920 758        # the second picture's CLOSE
+116 snap librarian
+118 click 510 432        # the founding message's OK
+122 snap base-screen
+126 click 648 523        # the base screen's OK
+130 snap map
+132 host veh_init 2 1 2 0     # a Scout Patrol on the square between
+133 host status_tile 2 0 0x108 32772  # its square given a farm and a road
+136 key w
+136.2 type w             # it is the next unit
+140 snap scout2
+142 key d
+142.2 type d             # destroy: the popup lists the farm and the road
+146 snap destroy-pop
+148 key Down
+149 key Return           # the road
+154 snap destroyed
+156 host veh_init 1 1 -2 0    # Formers to the west
+158 key w
+158.2 type w             # they are the next unit
+162 key r
+162.2 type r             # terraform: a road (the former's order)
+166 snap road
+168 host status_tile -4 0 0x108 4  # a road further west
+169 host veh_init 1 1 -4 0    # and Formers on it
+171 key w
+171.2 type w
+175 key r
+175.2 type r             # terraform: a road where there is one is a magtube, refused for want of its tech
+176.5 snap magtube
+184 poke 0x9ab8bc 16 or  # the Formers design (prototype 1) given drop pods
+189 key i
+189.2 type i             # use_ability: the drop's pick begins
+193 snap drop
+197 close
