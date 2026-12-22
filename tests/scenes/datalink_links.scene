@@ -1,0 +1,38 @@
+# The Datalinks' links and closing paths: a link in a page's text (its number built by construct_id, which the
+# report window puts into every Tech page it draws) opens the entry it names; Back walks the history back one
+# entry at a time and, with one entry left, closes the window; the window reopens at the entry it had; Escape
+# and Return close it; and the new-technology window's pane link hands its number over through parse_id (the
+# word 0x686960) as it closes for the Datalinks. The link word is hashed into every snap's state. The console's
+# caret (bottom strip) blinks slower than a snap's burst, so its line is masked.
+25 load
+26 state link 0x686960 8
+mask 0 610 1024 630
+42 key F1
+47 snap open
+50 click 200 246           # an item of the Tech Advances list (Biogenetics)
+54 snap tech
+57 click 797 173           # a button of the page: another tech
+61 snap tech-2
+64 click 650 257           # a link in the page: the facility it names
+68 snap link-facility
+71 click 386 512           # Back: the tech the button chose
+75 snap back-1
+78 click 386 512           # Back: the first tech again
+82 snap back-2
+85 click 386 512           # Back with one entry left: closes the window
+89 snap back-close
+92 key F1                  # reopened at the entry it had
+96 snap reopened
+99 key Escape
+104 snap esc-closed
+107 key F1
+112 snap reopened-2
+115 key Return
+120 snap ret-closed
+123 open newtech_open       # the new-technology window (modal)
+131 snap newtech
+134 click 300 379          # a link in its pane: closes it for the Datalinks
+138 snap from-newtech
+141 key Escape
+146 snap closed-final
+150 close
