@@ -972,10 +972,36 @@ static int set_word(int addr, int value, int c, int d) {
     *(int32_t *)game_at((uint32_t)addr) = value;
     return 0;
 }
+// `flips 1`: from now on, each copy to the window while a transition runs (the busy word 0x9b7ad8 set) adds what it
+// wrote (the rectangle's pixels, row by row) to a hash, written at every snap as the region flips (the hash and the
+// number of rows). The window transitions (src/ui/transitions.c) draw their frames in a busy wait that no scene step can
+// fall inside; the hash compares every frame of them all the same.
+extern void (*gdi_window_drawn)(const uint8_t *row, int bytes);
+static struct {
+    uint32_t hash, rows;
+} flips = {2166136261u, 0};
+static void flip_drawn(const uint8_t *row, int bytes) {
+    if (!*(int32_t *)game_at(0x9b7ad8)) return;
+    flips.hash = fnv(row, (size_t)bytes, flips.hash);
+    flips.rows++;
+}
+static int host_flips(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    gdi_window_drawn = flip_drawn;
+    scene_live_state("flips", &flips, sizeof(flips));
+    return 0;
+}
+// `iface_unregister ADDR`: the interface's panel removal (0x45d2e0, a thiscall method of no arguments, which only the
+// diplomacy window's exit calls) made on the object at ADDR, which takes it out of the per-mode panel table (0x7ae7f0).
+static int host_iface_unregister(int addr, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    ((void(__attribute__((thiscall)) *)(void *))game_at(0x45d2e0))(game_at((uint32_t)addr));
+    return 0;
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"flips", host_flips}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain},
     // MessageWin

@@ -640,6 +640,9 @@ static uint32_t apply_rop(DWORD rop, uint32_t src, uint32_t dst, uint32_t pat, u
     }
 }
 
+// The scene host's flip watcher (scene.c's `flips` step): told each row of what a copy to a window wrote.
+void (*gdi_window_drawn)(const uint8_t *row, int bytes);
+
 static void blit(struct dc *ddc, int dx, int dy, int dw, int dh, struct dc *sdc, int sx, int sy, int sw, int sh,
                  DWORD rop) {
     struct target dt, st;
@@ -713,6 +716,14 @@ static void blit(struct dc *ddc, int dx, int dy, int dw, int dh, struct dc *sdc,
             }
             gdi_set_raw(d, tx, ty, v);
         }
+    }
+    if (ddc->is_window && gdi_window_drawn) {
+        int x0 = dx + dt.ox, x1 = dx + dw + dt.ox, y0 = dy + dt.oy, y1 = dy + dh + dt.oy;
+        if (x0 < dt.clip.left) x0 = dt.clip.left;
+        if (x1 > dt.clip.right) x1 = dt.clip.right;
+        if (y0 < dt.clip.top) y0 = dt.clip.top;
+        if (y1 > dt.clip.bottom) y1 = dt.clip.bottom;
+        for (int y = y0; y < y1 && x0 < x1; y++) gdi_window_drawn(surface_row(d, y) + x0 * (d->bpp / 8), (x1 - x0) * (d->bpp / 8));
     }
     gdi_target_done(ddc);
 }
