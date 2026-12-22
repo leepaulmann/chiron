@@ -1,0 +1,37 @@
+# Keys outside unit mode that on_key_click hands to Console methods Chiron has hooked, loaded from the game's autosave:
+# t four times (survey: the survey modes one on each, back to none), Backspace twice (the cursor ring back, the game's own
+# prev_cursor) and Shift+Backspace twice (next_cursor: on again), each a key's press and, for t, its character a moment
+# later. The Console's survey mode and cursor ring and the main map's words are state.
+mask 266 625 310 678
+mask 702 624 760 680
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state con_sel 0x939278 0x1c       # the screen size, the player, unit mode, the unit, the ready unit
+44 state con_survey 0x9392b0 4       # 0x23c00
+44 state con_ring 0x9392b8 0x108     # the cursor ring
+44 state mainmap 0x933420 0x40       # the main map's words
+46 key Left
+50 key Right
+54 key Down
+58 key t                 # survey: mode 1
+58.2 type t
+59.5 snap survey1
+62.5 key t
+62.7 type t
+64 snap survey2
+67 key t
+67.2 type t
+68.5 snap survey3
+71.5 key t
+71.7 type t
+73 snap survey0
+76 key Backspace         # the cursor ring back
+77.5 snap back1
+80.5 key Backspace
+82 snap back2
+85 key Shift+Backspace   # and on (next_cursor)
+86.5 snap next1
+89.5 key Shift+Backspace
+91 snap next2
+95 close
