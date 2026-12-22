@@ -183,7 +183,6 @@ enum {
 
 static void *at(uint32_t addr) { return game_at(addr); }
 
-
 static const int32_t *rect_at(const struct game_datalink *d, int off) { return (const int32_t *)((const uint8_t *)d + off); }
 static int32_t word(uint32_t addr) { return *(int32_t *)game_at(addr); }
 // The tile a look of the window is drawn with: a Buffer the game's global points to.
