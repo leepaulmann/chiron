@@ -1,0 +1,41 @@
+# open_help (help.c): the Datalinks opened through every path that reaches it. The status panel's three right menus
+# (the square's Datalinks, a unit's Help, a base's Help; a base and a stack of three units are on the first unit's
+# square as in statuswin_menu.scene), the research picker's F1 key, and the info strip's right menu (its Help item;
+# the panel is put in the state infowin.scene made, with its clock stopped, so its text stands still) — the info
+# path comes last, for its pokes (the game's flags word above all) change what the other menus hold. Each opens the
+# same page, the first Concept; the window's EXIT button closes it again (Escape, from a menu-opened window, is the
+# game's quit question instead). The category-picker popup the survey expected (0x44ca90) has no caller in the game
+# (see help.c), so no item of it can be walked.
+25 load
+45 click 362 734         # the note's Close
+# the status panel's square menu: Datalinks
+47 host status_base 0 0 1 3
+47.5 host status_stack 3 0 1 0
+48 host status_look 0 0
+49 poke 0x8c6b24 6
+50 open status_redraw
+52 rclick 190 620
+54 click 256 670
+58 snap square-menu
+60 click 636 512         # the window's EXIT
+64 snap square-closed
+# the status panel's unit menu: Help
+66 rclick 70 620
+68 click 96 689
+72 snap unit-menu
+74 click 636 512
+78 snap unit-closed
+# the status panel's base menu: Help
+80 rclick 160 735
+82 click 185 726
+86 snap base-menu
+88 click 636 512
+92 snap base-closed
+# the research picker: F1
+94 open tech_pick
+96 click 511 423         # the tutorial note's OK
+97 click 511 444         # the research priorities' OK
+100 key F1
+104 snap picktech-f1
+106 key Escape           # closes the Datalinks; the picker stays for the close
+110 close
