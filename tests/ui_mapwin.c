@@ -175,6 +175,35 @@ int main(void) {
     mapwin_name_place(4, 10, 9, 0, 0, &nx, &ny);
     EXPECT(nx, 10);
     EXPECT(ny, 23);
+    // dest_line's straight-line distance (0x467430): on a map 80 wide (half 40) that wraps, 75 and 4 are 9 columns apart.
+    EXPECT(mapwin_square_span(75, 10, 4, 12, 80, 40, 0), 11);
+    EXPECT(mapwin_square_span(75, 10, 4, 12, 80, 40, 1), 73);   // flat: the long way
+    EXPECT(mapwin_square_span(40, 10, 0, 10, 80, 40, 0), 40);   // exactly half: not turned round
+    EXPECT(mapwin_square_span(3, 5, 3, 5, 80, 40, 0), 0);
+    // direct_dest_line's colours and shadows (0x4672c0).
+    int sx, sy;
+    EXPECT(mapwin_line_color(0, 7, 0, &sx, &sy), 0xfa);
+    EXPECT(sx, 0);
+    EXPECT(sy, 0);
+    EXPECT(mapwin_line_color(1, 7, 0, &sx, &sy), 0xfe);
+    EXPECT(sx, 1);
+    EXPECT(sy, 1);
+    EXPECT(mapwin_line_color(1, 7, 1, &sx, &sy), 0xfe);  // on the box: no shadow
+    EXPECT(sx, 0);
+    EXPECT(mapwin_line_color(2, 7, 0, &sx, &sy), 0xf9);
+    EXPECT(sy, -1);
+    EXPECT(sx, 0);
+    EXPECT(mapwin_line_color(3, 7, 0, &sx, &sy), 7);     // another kind: the first square's row
+    // on_nc_left_down's buttons (0x46f700): the strip from 933 (a window 1024 wide).
+    EXPECT(mapwin_frame_button(933, 14, 933), 3);
+    EXPECT(mapwin_frame_button(949, 30, 933), 3);
+    EXPECT(mapwin_frame_button(950, 20, 933), -1);  // the gap between buttons
+    EXPECT(mapwin_frame_button(954, 20, 933), 2);
+    EXPECT(mapwin_frame_button(980, 20, 933), 1);
+    EXPECT(mapwin_frame_button(1012, 20, 933), 0);
+    EXPECT(mapwin_frame_button(1013, 20, 933), -1);
+    EXPECT(mapwin_frame_button(980, 31, 933), -1);   // below the strip
+    EXPECT(mapwin_frame_button(980, 13, 933), -1);
     if (failures) printf("%d failures\n", failures);
     else printf("ui_mapwin: all passed\n");
     return failures != 0;
