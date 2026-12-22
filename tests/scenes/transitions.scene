@@ -7,9 +7,9 @@
 # The scroll bar's first slide (its corner piece down the column, 0x9a6494's 0x80000) and the sliding windows (0x9a6490's
 # 0x8000000) are both on in a fresh user folder. The second half reopens the base screen from the map and runs the picker
 # again (scroll_hide's slide back up uses the step scroll_show left); at the end the base screen's panel is taken out of
-# the interface's per-mode table (0x45d2e0). The flip hash sees what the window shows under the sliding window (the map,
-# the base screen's own map), which can now and then differ between runs (a terrain look, a cursor's blink); snapcheck's
-# rerun covers it, and a real difference shows both times.
+# the interface's per-mode table (0x45d2e0). The frames also show what lies under the sliding window: the unit cursor's
+# blink on the map is left out of the flip hash (flips_mask); the base screen's own map, whose terrain has two looks,
+# can't be (it moves with the window), so a rare difference there is left to snapcheck's rerun.
 # The leaders' portraits in the base screen animate on their own slow clock.
 mask 266 625 310 678
 mask 702 624 760 680
@@ -17,6 +17,7 @@ mask 318 98 708 295      # the map of the base screen, whose terrain can come ou
 mask 270 585 500 655      # the info panel's text after the base screen closes, drawn on the panel's own clock (in either run or neither)
 25 load
 44 host flips 1
+44.5 host flips_mask 480 283 574 336   # the unit cursor on the map, which blinks under the sliding windows
 45 state prefs 0x9a6490 8
 45 state modes 0x7ae778 0xa8
 45 state depth 0x7d392c 8

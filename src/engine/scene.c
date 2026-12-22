@@ -975,14 +975,25 @@ static int set_word(int addr, int value, int c, int d) {
 // `flips 1`: from now on, each copy to the window while a transition runs (the busy word 0x9b7ad8 set) adds what it
 // wrote (the rectangle's pixels, row by row) to a hash, written at every snap as the region flips (the hash and the
 // number of rows). The window transitions (src/ui/transitions.c) draw their frames in a busy wait that no scene step can
-// fall inside; the hash compares every frame of them all the same.
-extern void (*gdi_window_drawn)(const uint8_t *row, int bytes);
+// fall inside; the hash compares every frame of them all the same. A frame also shows what lies under the sliding
+// window, the map with its blinking unit cursor: `flips_mask X0 Y0 X1 Y1` leaves a rectangle of the screen (corners
+// included, as a scene's mask line) out of the hash.
+extern void (*gdi_window_drawn)(int x, int y, const uint8_t *row, int pixels, int size);
 static struct {
     uint32_t hash, rows;
 } flips = {2166136261u, 0};
-static void flip_drawn(const uint8_t *row, int bytes) {
+static struct {
+    int x0, y0, x1, y1;
+} flip_masks[8];
+static int nflip_masks;
+static void flip_drawn(int x, int y, const uint8_t *row, int pixels, int size) {
     if (!*(int32_t *)game_at(0x9b7ad8)) return;
-    flips.hash = fnv(row, (size_t)bytes, flips.hash);
+    for (int i = 0; i < pixels; i++) {
+        int masked = 0;
+        for (int m = 0; m < nflip_masks && !masked; m++)
+            masked = x + i >= flip_masks[m].x0 && x + i <= flip_masks[m].x1 && y >= flip_masks[m].y0 && y <= flip_masks[m].y1;
+        if (!masked) flips.hash = fnv(row + i * size, (size_t)size, flips.hash);
+    }
     flips.rows++;
 }
 static int host_flips(int a, int b, int c, int d) {
@@ -990,6 +1001,11 @@ static int host_flips(int a, int b, int c, int d) {
     gdi_window_drawn = flip_drawn;
     scene_live_state("flips", &flips, sizeof(flips));
     return 0;
+}
+static int host_flips_mask(int x0, int y0, int x1, int y1) {
+    if (nflip_masks == 8) return -1;
+    flip_masks[nflip_masks].x0 = x0, flip_masks[nflip_masks].y0 = y0, flip_masks[nflip_masks].x1 = x1, flip_masks[nflip_masks].y1 = y1;
+    return ++nflip_masks;
 }
 // `iface_unregister ADDR`: the interface's panel removal (0x45d2e0, a thiscall method of no arguments, which only the
 // diplomacy window's exit calls) made on the object at ADDR, which takes it out of the per-mode panel table (0x7ae7f0).
@@ -1001,7 +1017,7 @@ static int host_iface_unregister(int addr, int b, int c, int d) {
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"flips", host_flips}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain},
     // MessageWin
