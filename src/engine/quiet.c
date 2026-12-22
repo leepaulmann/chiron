@@ -541,6 +541,8 @@ QUIET_THIS(void, battle_win_clear, (void)0, (void *win), (win))
 HELD_THIS(set_iface_mode, (void *self), (self), (void)0, orig_set_iface_mode(SELF))
 HELD_THIS(battle_win_pulse_timer, (void *self), (self), (void)0, orig_battle_win_pulse_timer(SELF))
 HELD(void, prefs_save, (void)0, (int unk), (unk), (c_.arg[0] = unk), orig_prefs_save(a_[0]))
+// The Monuments window, opened for the player by the monuments' writers (monuments.c), whose checks run them protected.
+HELD(void, monument, (void)0, (int zoom), (zoom), (c_.arg[0] = zoom), orig_monument(a_[0]))
 HELD(void, mon_enemy_destroyed, (void)0, (int faction, int other), (faction, other),
      (c_.arg[0] = faction, c_.arg[1] = other), orig_mon_enemy_destroyed(a_[0], a_[1]))
 // A new game writes two settings to the preferences file and deletes the
@@ -695,6 +697,7 @@ static const struct hook quiet_hooks[] = {
     QUIET_HOOK(0x55a150, veh_scoot, SEH_PROLOGUE),
     QUIET_HOOK(0x446a00, fx_play, PUSH_EBP_MOV_EBP_ESP, 0xa1, 0x90, 0x64, 0x9a, 0x00),  // mov eax, [0x9a6490]
     QUIET_HOOK(0x476b70, mon_colony_founded, MON_PROLOGUE),
+    QUIET_HOOK(0x476a50, monument, PUSH_EBP_MOV_EBP_ESP, 0xa1, 0x84, 0x92, 0x93, 0x00, 0x56),  // mov eax, [0x939284]; push esi
     QUIET_HOOK(0x446b40, ambience, PUSH_EBP_MOV_EBP_ESP, 0xa1, 0x90, 0x64, 0x9a, 0x00),     // mov eax, [0x9a6490]
     QUIET_HOOK(0x446960, fx_play_loc, PUSH_EBP_MOV_EBP_ESP, 0xa1, 0x90, 0x64, 0x9a, 0x00),  // mov eax, [0x9a6490]
     QUIET_HOOK(0x41a8b0, base_win_check_veh, PUSH_EBP_MOV_EBP_ESP, 0x56, 0x57, 0x8b, 0xf1),  // push esi; push edi; mov esi, ecx
