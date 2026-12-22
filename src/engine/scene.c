@@ -329,6 +329,13 @@ static int mw_nc_hit(int where, int unused, int unused2, int unused3) {
     return ((int(__attribute__((thiscall)) *)(void *, int, int))game_at(0x46f660))(game_at(MW_CONSOLE_WIN_PART), x, y);
 }
 // end of MapWin's mouse handlers
+// The trade window (src/ui/diplowin.c, the object at 0x73acd8) drawn again by its vtable's redraw (slot 0xf8), as its handlers do.
+static int diplo_redraw(int unused, int unused2, int unused3, int unused4) {
+    (void)unused, (void)unused2, (void)unused3, (void)unused4;
+    void *w = game_at(0x73acd8);
+    ((void(__attribute__((thiscall)) *)(void *))((*(void ***)w)[0xf8 / 4]))(w);
+    return 0;
+}
 static const struct open_entry open_table[] = {
     {"mw_zoom_in", 0, {1}, 0, 0, 0, 0, mw_button},
     {"mw_zoom_out", 0, {2}, 0, 0, 0, 0, mw_button},
@@ -695,6 +702,11 @@ static const struct open_entry open_table[] = {
     {"report_if_redraw", 0x4a3fc0, {0}, 0x885f38, .discard = 1},
     // ReportIf's report(0, 1, 2): the intelligence report (which no click or key opens) on faction 2, for faction 1.
     {"report_intel", 0x4a3950, {0, 1, 2}, 0x885f38, .discard = 1},
+    // The trade window (src/ui/diplowin.c): diplo_win_open(us, them), the cdecl entry the comm code calls. Modal; outside a network
+    // game it opens with a few offers made up with rand().
+    {"diplo_open", 0x444d90, {1, 2}, .discard = 1},
+    {"diplo_open_3", 0x444d90, {1, 3}, .discard = 1},
+    {"diplo_redraw", 0, {0}, .host = diplo_redraw},
 };
 
 // ---- Steps for the status panel (src/ui/statuswin.c) ----

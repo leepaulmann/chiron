@@ -3320,3 +3320,17 @@ extern void (*game_scroll_look_basewin)(void), (*game_scroll_look_default)(void)
 extern int(__attribute__((thiscall)) * game_scroll_init_rect)(void *scroll, const int32_t *rect, void *parent, int id, int flags);
 // The production picker's category of a facility (0x493b70, thiscall on the picker; its colour is game_mandate_color's).
 extern int(__attribute__((thiscall)) * game_basewin_picker_fac_kind)(void *picker, int fac);
+// The trade window's (src/ui/diplowin.c): an EditBox set up (0x614fe0: place, size, parent, flag), a line added to a StringBox
+// (0x629710: text, the faction whose colour it takes, flag), a chat line sent to the other players (0x593190), the chat records of
+// two factions cleared (0x441100, not rebuilt), two words swapped (0x628a50) and a sub interface's entry in the interface's table of
+// modes cleared (0x45d2e0).
+extern int(__attribute__((thiscall)) * game_edit_init)(void *edit, int x, int y, int w, int h, void *parent, int flag);
+extern int(__attribute__((thiscall)) * game_stringbox_add)(void *box, const char *text, int id, int flag);
+extern void (*game_message_chat)(int type, int faction, const char *text);
+extern void (*game_diplo_clear_line)(int a, int b);
+extern void (*game_swap_ints)(int32_t *a, int32_t *b);
+extern void(__attribute__((thiscall)) * game_iface_clear_slot)(void *iface);
+// What the trade window's buttons call (not rebuilt): a network game's talks from the console (0x515770, thiscall on the console)
+// and the end of a pact between two factions (0x539660).
+extern void(__attribute__((thiscall)) * game_console_talks_net)(void *console, int unk);
+extern void (*game_pact_end)(int faction, int other, int unk);
