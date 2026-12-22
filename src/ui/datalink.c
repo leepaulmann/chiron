@@ -17,8 +17,8 @@
 //  - the empty handlers (on_left_click, on_mouse_move, on_group_clicked, the SubInterface's stubs and the bare `ret` entries):
 //    a function that does nothing can have no plant that changes a snap.
 //
-// Proven by a planted wrong value that changed a snap (scenes datalink_cats, datalink_debug, datalink_nav, datalink_pages, datalink_pages2, datalink_faction, datalink_keys): every other hook and every rebuilt page (the faction page's quote section draws nothing in either run, so a wrong label there changes no snap).
-// Left off (datalink_unproven): make/parse/construct id, close, hide, remember and back.
+// Proven by a planted wrong value that changed a snap (scenes datalink_cats, datalink_debug, datalink_nav, datalink_pages, datalink_pages2, datalink_faction, datalink_keys, datalink_links): every other hook and every rebuilt page (the faction page's quote section draws nothing in either run, so a wrong label there changes no snap; parse_id's only caller is the original NewTechWin_exec, so its plant was compared with that one module skipped — the rebuilt window hands the link over its own way).
+// Left off (datalink_unproven): make_id, parse_text_id, close, hide, remember and back.
 // Differences from the original that can't be seen: the exception frames are not reproduced; the concept pages do not build (and take apart again) the large scratch object the original makes and never uses; the identification numbers are
 // written with snprintf, not _itoa; the project list's "The " is cut with a local copy, not by the original's two strcpy calls; the reader is closed by one call sequence in every page (the original's pages close its two string lists
 // inline or by the virtual call, in slightly different orders, with the same effect).
@@ -182,6 +182,7 @@ enum {
 };
 
 static void *at(uint32_t addr) { return game_at(addr); }
+
 
 static const int32_t *rect_at(const struct game_datalink *d, int off) { return (const int32_t *)((const uint8_t *)d + off); }
 static int32_t word(uint32_t addr) { return *(int32_t *)game_at(addr); }
@@ -1169,6 +1170,8 @@ static const struct hook datalink_hooks[] = {
     UI_HOOK(0x42bab0, datalink_fill_terraform, 0x55, 0x8b, 0xec, 0x81, 0xec, 0xb8, 0x00, 0x00, 0x00),  // push; mov; sub
     UI_HOOK(0x42bcc0, datalink_set_index, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1),  // push; mov; push; mov
     UI_HOOK_CALL(0x42bd40, datalink_show, 0x56, 0x8b, 0xf1, 0xe8, 0x48, 0xc1, 0x1c, 0x00),  // push; mov; call
+    UI_HOOK(0x42a040, datalink_parse_id, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x08),  // push; mov; mov
+    UI_HOOK(0x42a080, datalink_construct_id, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push; mov; mov
     UI_HOOK(0x431dc0, datalink_on_link_clicked, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),  // push; mov; mov
     UI_HOOK(0x431e70, datalink_on_redraw, 0x56, 0x8b, 0xf1, 0x68, 0x94, 0xec, 0x7a, 0x00),  // push; mov; push
     UI_HOOK(0x431ec0, datalink_on_button_clicked, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1),  // push; mov; push; mov
@@ -1181,12 +1184,15 @@ static const struct hook datalink_hooks[] = {
     UI_HOOK(0x431fc0, datalink_on_key_click, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),  // push; mov; mov
 };
 
-// Checked by the unit tests and the scenes, but no planted wrong value changed a snap for these (the scenes reach them with the
-// same result either way, or not at all), so they stay with the original's code.
+// Nothing in the original's image calls make_id, parse_text_id, close, remember or back (no call site, no data
+// word holds their address: the caller's bodies inline the same logic — the history push in draw_entry, the
+// going back in on_button_clicked, the closing in the window's own paths, and the id arithmetic at each use), so
+// no scene can reach them. hide sits in the window's vtable, but every path that hides the window calls the base
+// Win::hide directly and never dispatches the override — a plant that skips its body changes no snap in any
+// close, reopen or other-window flow — so it stays off too. They are kept here as the written-out copies of what
+// those places do.
 static const struct hook datalink_unproven[] __attribute__((unused)) = {
     UI_HOOK(0x42a020, datalink_make_id_fn, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push; mov; mov
-    UI_HOOK(0x42a040, datalink_parse_id, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x08),  // push; mov; mov
-    UI_HOOK(0x42a080, datalink_construct_id, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push; mov; mov
     UI_HOOK(0x42a0b0, datalink_parse_text_id, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push; mov; mov
     UI_HOOK(0x42bd20, datalink_close, 0x33, 0xc0, 0x89, 0x81, 0xe0, 0x29, 0x00, 0x00),  // xor; mov
     UI_HOOK_CALL(0x42bd60, datalink_hide, 0x56, 0x8b, 0xf1, 0xe8, 0x28, 0xc1, 0x1c, 0x00),  // push; mov; call
