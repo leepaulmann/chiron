@@ -1,0 +1,51 @@
+# The base screen's part of the main screen's panel (iface_click, on_iface_left_down, on_iface_left_up, on_iface_mouse_move,
+# on_iface_mouse_leave): the mouse over the garrison's unit shows it over production, right clicks on the panel's frames bring
+# up their help bubbles, the queue's line opens the picker, and while it is open the mouse over the queue marks a line (the
+# panel's mouse leave, called by hand, takes the mark away); then a click on a citizen (its job popup cancelled) and a drag of a
+# citizen to the resource map.
+mask 130 625 310 715     # the leader's portrait (and the first citizen's face)
+mask 702 624 760 680
+25 load
+48 click 362 734         # the note's Close
+55 key b                 # found a base where the colony pod stands
+64 key Return            # its base screen
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+70 snap open
+72 move 265 722          # the garrison's unit, shown over production
+75 snap unit-hover
+77 move 600 740          # off it
+80 snap unit-off
+82 rclick 500 660        # the citizens' frame outside a citizen
+87 snap bubble-pop
+88 rclick 900 700        # the units supported
+93 snap bubble-support
+94 rclick 600 740        # the garrison's strip outside its unit
+99 snap bubble-garrison
+100 rclick 70 600        # production's frame
+105 snap bubble-production
+107 click 190 605        # the queue's first line: the picker
+111 snap queue-open
+113 move 190 631         # the queue's third line: marked
+116 snap queue-hover
+118 move 190 700         # off the queue
+121 snap queue-off
+123 move 190 631         # the third line again, then the panel's mouse leave (called by hand: the host sends no such event)
+125 open basewin_iface_leave
+128 snap leave
+130 click 664 515        # the picker's CANCEL (this picker has four buttons)
+134 snap queue-cancel
+136 click 285 650        # a click on a citizen: its job popup
+140 snap citizen-click
+143 click 660 438        # its CANCEL (Escape would close the base screen as well)
+146 snap citizen-cancel
+148 down 285 650         # the citizen dragged ...
+149 move 300 600
+150 move 400 150         # ... onto a square of the map
+152 snap drag-citizen
+155 up 400 150
+158 snap dropped-citizen
+160 poke 0x7ad34c 1      # the info panel's clock held still
+161 key Escape
+169 snap closed          # (the info panel types its lines out after the screen closes)
+172 close

@@ -200,6 +200,45 @@ int main(void) {
     EXPECT(basewin_farm_half(3, 4), 18);           // 37 + 1 = 38: 9 * 2
     EXPECT(basewin_farm_half(0, 1), 24);
 
+    // A drag (on_mouse_move, 0x41b1f0): over another kind of spot, 2; over a square or citizen, 1 on the one pressed, 2 elsewhere;
+    // a square pressed outside the map's squares leaves the hover word as it was.
+    EXPECT(basewin_drag_hover(0, 0, 1, 1, 1), 2);
+    EXPECT(basewin_drag_hover(0, 1, 0, 1, 1), 2);
+    EXPECT(basewin_drag_hover(0, 0, 0, 1, 1), 1);
+    EXPECT(basewin_drag_hover(0, 0, 0, 0, 1), 2);
+    EXPECT(basewin_drag_hover(0, 0, 0, 0, 0), 0);
+    EXPECT(basewin_drag_hover(2, 0, 0, 1, 0), 2);
+    EXPECT(basewin_drag_hover(0, 1, 1, 1, 0), 1);  // a citizen: `known` doesn't matter
+    EXPECT(basewin_drag_hover(1, 1, 1, 0, 1), 2);
+    // Its cursors: the window's square, an alien specialist's (type 2: 4 + 2), the panel's.
+    EXPECT(basewin_drag_cursor(1, 0, 0), 0x7764d0 + 0x2c);
+    EXPECT(basewin_drag_cursor(6, 1, 0), 0x75b710 + 2 * 0x2c);
+    EXPECT(basewin_drag_cursor(4, 0, 1), 0x7765c0);
+    EXPECT(basewin_drag_cursor(1, 1, 1), 0x7ad1b0 + 0x2c);
+
+    // The resource map's grid (farm_get, 0x409100), for a frame 400 wide from x 100 at y 30: the grid's left edge at
+    // 100 + 200 - 0xc0 = 108.
+    {
+        const struct ui_rect map = {100, 30, 500, 300};
+        int dx, dy, px, py;
+        EXPECT(basewin_farm_cell(107, 40, &map, &dx, &dy, &px, &py), 0);
+        EXPECT(basewin_farm_cell(108 + 0x180, 40, &map, &dx, &dy, &px, &py), 0);
+        EXPECT(basewin_farm_cell(200, 29, &map, &dx, &dy, &px, &py), 0);
+        EXPECT(basewin_farm_cell(200, 30 + 0xc0, &map, &dx, &dy, &px, &py), 0);
+        EXPECT(basewin_farm_cell(108, 30, &map, &dx, &dy, &px, &py), 1);
+        EXPECT(dx, -3);
+        EXPECT(dy, -3);
+        EXPECT(px + py, 0);
+        EXPECT(basewin_farm_cell(108 + 200, 30 + 100, &map, &dx, &dy, &px, &py), 1);  // cell (2, 2): 200 = 2 * 96 + 8, 100 = 2 * 48 + 4
+        EXPECT(dx, 1);
+        EXPECT(dy, 1);
+        EXPECT(px, 8);
+        EXPECT(py, 4);
+        const struct ui_rect odd = {0, 0, 401, 100};  // an odd width: half of it truncated (200)
+        EXPECT(basewin_farm_cell(8, 0, &odd, &dx, &dy, &px, &py), 1);
+        EXPECT(px, 0);
+    }
+
     if (failures) printf("%d failures\n", failures);
     else printf("ui_basewin: all passed\n");
     return failures != 0;

@@ -1,0 +1,68 @@
+# The base screen's own input (click, on_left_down, on_left_up, on_mouse_move, farm_get, on_button_clicked, prev, next, zoom,
+# gov_on, exit): a drag of the worker from its square of the resource map to another, one let go off the screen (cancelled),
+# right clicks on the panels' frames bringing up their help bubbles (snapped five seconds after, once the bubble is up), the tab
+# buttons, the QUEUE button, the arrows to a second base the scene makes and back, the governor's buttons, and OK closing the
+# screen. The state of the screen's own numbers (the drag's words, the hover word, the tab) and of the base is compared at each
+# snap.
+mask 130 625 310 715     # the leader's portrait (and the first citizen's face)
+mask 702 624 760 680
+mask 314 99 350 140      # the PSYCH tab's face, chosen at random (as in basewin_psych.scene)
+25 load
+48 click 362 734         # the note's Close
+55 key b                 # found a base where the colony pod stands
+64 key Return            # its base screen
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+70 snap open
+72 down 470 222          # a drag from the worked square ...
+73 move 450 200
+74 move 400 150          # ... over another (the drag's cursor)
+76 snap drag
+77 up 400 150            # dropped there: the worker moves
+80 snap dropped
+82 down 400 150          # pressed and let go off the window and the panel: the drag cancelled
+83 move 450 150
+84 move 1000 40
+85 up 1000 40
+88 snap drag-cancel
+89 rclick 340 280        # the resource map's frame (its bubble by the tab)
+94 snap bubble-res
+95 rclick 243 110        # the nutrients' heading
+100 snap bubble-nutrients
+101 rclick 780 112       # the facilities' heading
+106 snap bubble-facilities
+107 rclick 380 358       # the minerals' row label
+112 snap bubble-minerals
+113 rclick 380 471       # the labs' row of the allocation
+118 snap bubble-labs
+119 move 600 200         # the mouse over the map: the bubble taken away
+121 snap unbubble
+122 click 640 308        # the PSYCH tab
+125 snap tab-psych
+126 rclick 340 280       # the panel's bubble for that tab
+131 snap bubble-psych
+132 click 512 308        # the SUPPORT tab
+135 snap tab-support
+136 click 380 308        # back to RESOURCE
+139 snap tab-resource
+140 click 190 583        # QUEUE: the picker for the queue's next line
+145 snap queue-button
+146 click 766 515        # its CANCEL
+150 snap queue-cancel
+151 host status_base 3 1 1 1   # a second base of the faction ("Testbase")
+152 click 745 600        # the arrow after the name: the next base by name
+157 snap next
+158 click 280 600        # the arrow before it: back
+162 snap prev
+163 click 232 82         # EXPLORE (the governor's first priority): the governor on
+167 snap gov-explore
+168 click 674 82         # BUILD instead
+172 snap gov-build
+173 click 510 82         # GOVERNOR off
+177 snap governor-off
+178 click 510 82         # and on again
+182 snap governor-on
+183 poke 0x7ad34c 1      # the info panel's clock held still
+184 click 650 523        # OK
+190 snap closed
+192 close

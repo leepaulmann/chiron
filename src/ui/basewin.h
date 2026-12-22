@@ -174,3 +174,15 @@ int basewin_retool_kept(int rows, int exemption, int penalty);
 // The map of the base's squares (draw_farm, 0x40f0f0): half a square's height in pixels at the icon scale num / den (50 when num
 // is not above 0), as twice a quarter of one more than it.
 int basewin_farm_half(int num, int den);
+// A drag on the base screen (on_mouse_move, 0x41b1f0, and on_iface_mouse_move, 0x41df50): the hover word after a move over a
+// spot of kind `kind`, the drag having been pressed on one of `press_kind` (0 a square of the resource map, 1 a citizen). 2 over
+// another kind or another spot, 1 over the one pressed (`same`); for a square pressed off the map's squares (`known` 0) it stays
+// `hover`.
+int basewin_drag_hover(int hover, int press_kind, int kind, int same, int known);
+// The cursor a drag shows (a sprite's address in the game): `type` 1 for a square, 4 + the specialist's type for a citizen; the
+// alien factions' look or the human ones'; over the window or (`panel`) the larger ones over the main screen's panel.
+uint32_t basewin_drag_cursor(int type, int alien, int panel);
+// The resource map's diamond grid (farm_get, 0x409100): the cell under the point (x, y) of the map's frame `map` (the grid,
+// 0x180 by 0xc0, centred in the frame's width at its top), as the offset (dx, dy) of the cell's middle square from the base, and
+// the point within the cell (px, py: 96 by 48). Returns 0 off the grid.
+int basewin_farm_cell(int x, int y, const struct ui_rect *map, int *dx, int *dy, int *px, int *py);

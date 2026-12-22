@@ -92,6 +92,35 @@
 // every snap of a run, in --modes original,original_b and on,on_b alike; the original against Chiron matched in full in two
 // runs out of three. Reached by no scene: another faction's territory shaded, a square another base works, a
 // hostile unit on a square, the icons of a yield a terraforming would lose.
+// Round 6, the input (tests/scenes/basewin_input.scene, basewin_input_panel.scene and basewin_input_buttons.scene; the scenes'
+// new "down X Y" and "up X Y" steps press and let go of the left button apart, for a drag). Hooked, each with the plant that
+// changed a snap: click (0x4165d0; a left click on a square not passed on to farm_click: the base's record at the drag's
+// snap), on_left_down (the press a pixel to the right: the drag's words), on_left_up (a drag let go outside
+// both windows not cancelled: the hover word), on_mouse_move (the hover word kept 0, so no drag starts), farm_get (the
+// neighbouring square's step left out: the worker dropped on another square), on_button_clicked (PSYCH giving tab 1),
+// zoom (the facilities' list opened at its second line), next and prev (the wrap-round base taken instead of the next one by name:
+// the screen stays on its base), exit (the main screen's panel not given back), rename (the new name not stored), governor (the
+// settings' boxes shown one place off; the boxes chosen stored as the next flag), gov_on (a priority's button toggling the next
+// priority), on_iface_mouse_move (the garrison's unit not drawn over production), on_iface_left_down (the press looked for
+// 1000 pixels to the right: the drag's words after a click on a citizen), nerve_staple (the alien factions' messages), iface_click
+// (a click on production not passed on: the picker stays shut) and soft_zoom (the screen opened as if it were shown, from the
+// main map's base menu).
+// Plants in click's right-click bubbles (every bubble's text replaced, or moved 20 pixels) changed no snap: the bubbles the
+// scenes' right clicks bring up come by another path, so that half of click is written from the disassembly but unseen.
+// Written but not hooked: gov_activate (0x415f00; only other screens call it, at 0x4970d8, 0x4a65b0 and
+// 0x4a66ad, and no scene opens them), bubble_me_elmo2 and _2 (nothing in the executable calls them), on_iface_mouse_leave (called
+// by hand from a scene, its one visible effect is taking away the queue's mark, and with the queue empty there are no lines to
+// mark: the plant, the mark kept, changed nothing), on_iface_left_up (a citizen dragged onto the resource map and let go: the plant,
+// the drop not passed to the window, changed nothing a snap shows). Not written: the panels' click handlers, whose work is in
+// popups (pop_click, farm_click, garrison_click, facilities_click, queue_click; reached through game_at), UNK3 (0x415e60, no
+// caller in the executable), and the base editor.
+// Plants that changed nothing, in hooked functions also proven another way: on_left_up's mouse not let go, on_mouse_move's
+// bubble not cleared, the queue's hover line one more (no mark is drawn on an empty queue), the governor's defaults without
+// production (that flag was set already), iface_click's bubble for the citizens' frame (the scene's right click there lands on a
+// citizen) and a click on a queue line not passed on (the click on the queue's first line is production's).
+// iface_click differs from the original in one way that can't be seen: a click on the citizens' frame outside every citizen
+// takes its id from an unset stack slot in the original (pop_click then treats it as a citizen's index); here it is -1.
+// exit inlines MapWin's in-view test (0x4216f0) as the original does; here it is a call of that function.
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): CHIRON_SKIP=basewin gives the functions
 // rebuilt so far back. The object keeps the original's layout (basewin.h), the toolkit is called directly, and what is not
@@ -118,8 +147,10 @@
 #include "../engine/bufimg.h"
 #include "../engine/bufobj.h"
 #include "../engine/button.h"
+#include "../engine/faction.h"
 #include "../engine/font.h"
 #include "../engine/game.h"
+#include "../engine/map.h"
 #include "../engine/menu.h"
 #include "../engine/move.h"
 #include "../engine/score.h"
@@ -194,6 +225,30 @@ void basewin_energy_split(int psych, int labs, int energy, int split[3]) {
 }
 
 int basewin_retool_kept(int rows, int exemption, int penalty) { return (rows - exemption) * (100 - penalty) / 100 + exemption; }
+
+int basewin_drag_hover(int hover, int press_kind, int kind, int same, int known) {
+    if (press_kind != kind) return 2;
+    if ((press_kind == 0 && known) || press_kind == 1) return same ? 1 : 2;
+    return hover;
+}
+
+uint32_t basewin_drag_cursor(int type, int alien, int panel) {
+    // The sprites (0x2c bytes each): [panel][alien] the plain ones (indexed by type) and the specialists' (by type - 4).
+    static const uint32_t plain[2][2] = {{0x7764d0, 0x75b180}, {0x78cb80, 0x7ad1b0}};
+    static const uint32_t spec[2][2] = {{0x779b78, 0x75b710}, {0x7765c0, 0x798cd0}};
+    panel = panel != 0, alien = alien != 0;
+    return type >= 4 ? spec[panel][alien] + (uint32_t)(type - 4) * 0x2c : plain[panel][alien] + (uint32_t)type * 0x2c;
+}
+
+int basewin_farm_cell(int x, int y, const struct ui_rect *map, int *dx, int *dy, int *px, int *py) {
+    int mx = x + 0xc0 - (map->right - map->left) / 2 - map->left, my = y - map->top;
+    if (mx < 0 || mx >= 0x180 || my < 0 || my >= 0xc0) return 0;
+    *dx = mx / 96 * 2 - 3;
+    *dy = my / 48 * 2 - 3;
+    *px = mx % 96;
+    *py = my % 48;
+    return 1;
+}
 
 int basewin_farm_half(int num, int den) {
     int t = num > 0 ? num * 50 / den : 0x32;
@@ -3388,6 +3443,790 @@ static void UI_THIS basewin_draw_flash(struct game_basewin *bw, int flag) {
     sprite_close(&blank);
 }
 
+// ---- The input: clicks, drags and buttons --------------------------------------------------------------------------------------
+
+// The game's functions the input reaches that are not rebuilt yet, at their addresses (so they reach whichever code is there).
+enum {
+    FN_FARM_CLICK = 0x40a1d0, FN_POP_CLICK = 0x40a880, FN_GARRISON_CLICK = 0x40b140, FN_FACILITIES_CLICK = 0x40c070,
+    FN_QUEUE_CLICK = 0x409200, 
+    FN_BASE_EDITOR = 0x41c7a0,
+    FN_SET_CURSOR = 0x5ec7c0, FN_SET_CURSOR_SPRITE = 0x5ec740, FN_BUTTON_SOUND = 0x445650, FN_IN_VIEW = 0x4216f0,
+    FN_CENTER = 0x515400,
+};
+enum {
+    TUTWIN = 0x8c6e68,       // the tutorial's note, taken down by every click
+    NET_PAUSED = 0x93e8c8,   // in a network game, while set the screen takes no input
+    CONSOLE_OBJ = 0x9156b0,  // the console (the main map), centred on its unit when the screen closes
+    IDC_ARROW = 0x7f00,
+    BUTTON_17 = 17, BUTTON_DOWN = 0xa18,  // the 800-pixel screen's expenses / allocation switch, and a button's state
+    L_EXPENSES_ON = 0xa4c, L_EXPENSES_OFF = 0xa50,
+};
+// What the drag's words hold (words_40b18): the point pressed, and the kind and id of the spot it was pressed on.
+enum { W_CLOSING = 4, W_QUEUE_ADD = 5, W_QUEUE_HOVER = 6, W_PRESS_X = 11, W_PRESS_Y = 12, W_PRESS_KIND = 13, W_PRESS_ID = 14 };
+// The spots' kinds: a square of the resource map, a citizen, a facility, production, a unit of the garrison or supported, a queue line.
+enum { KIND_SQUARE = 0, KIND_CITIZEN = 1, KIND_FACILITY = 2, KIND_PRODUCTION = 5, KIND_GARRISON = 6, KIND_SUPPORTED = 7, KIND_QUEUE = 8 };
+// The buttons' ids (on_button_clicked).
+enum {
+    ID_CLOSE_KEY = -2, ID_OK = 0, ID_RENAME = 1, ID_PREV = 2, ID_NEXT = 3, ID_GOV_FIRST = 4, ID_GOV_LAST = 7, ID_GOVERNOR = 8,
+    ID_TAB_2 = 9, ID_TAB_0 = 10, ID_TAB_1 = 11, ID_CHANGE = 12, ID_HURRY = 13, ID_NERVE_STAPLE = 16, ID_EXPENSES = 17,
+    ID_GOV_SET_A = 18, ID_GOV_SET_B = 19, ID_QUEUE = 20, ID_EDITOR = 21, ID_PROMOTE = 0x3f1, ID_DEMOTE = 0x3f2,
+};
+
+typedef void(UI_THIS *click_fn)(struct game_basewin *bw, int x, int y, int right);
+typedef void(UI_THIS *spot_click_fn)(struct game_basewin *bw, int id, int x, int y, int right);
+typedef void(UI_THIS *bw_fn)(struct game_basewin *bw);
+typedef void(UI_THIS *bw_int_fn)(struct game_basewin *bw, int a);
+typedef void(UI_THIS *win_int_fn)(void *w, int a);
+typedef void(UI_THIS *win_cursor_fn)(void *w, void *sprite, int hot_x, int hot_y);
+typedef int(UI_THIS *in_view_fn)(void *c, int x, int y, int margin);
+
+static int32_t *drag(struct game_basewin *bw) { return bw->words_40b18; }
+static void set_cursor(void *w, int id) { ((win_int_fn)game_at(FN_SET_CURSOR))(w, id); }
+static void cursor_sprite(void *w, uint32_t sprite, int hx, int hy) { ((win_cursor_fn)game_at(FN_SET_CURSOR_SPRITE))(w, game_at(sprite), hx, hy); }
+static void arrows(struct game_basewin *bw) {
+    set_cursor(bw, IDC_ARROW);
+    set_cursor(main_win(), IDC_ARROW);
+}
+enum { FARM_DX = 0x66ef24, FARM_DY = 0x66ef38 };  // the steps to a neighbouring square, by the mask's colour band (1 to 4)
+// The square of the base's radius under a point of the resource map (its offset from the base as radius_move_offset numbers it),
+// or -1 off the map's squares: the point's cell of the diamond grid, then the cell's mask (the Buffer at 0x40ecc) for which
+// corner of the cell, if any, holds a neighbouring square.
+static int UI_THIS basewin_farm_get(struct game_basewin *bw, int x, int y) {
+    int dx, dy, px, py;
+    if (!basewin_farm_cell(x, y, &bw->rects[BW_RECT_RES_WINDOW], &dx, &dy, &px, &py)) return -1;
+    int band = (buffer_get_pixel(&bw->buffer_b, px, py) - 10) / 16;
+    if (band) {
+        dx += ((int32_t *)game_at(FARM_DX))[band];
+        dy += ((int32_t *)game_at(FARM_DY))[band];
+    }
+    return radius_move_offset(dx, dy, 0x15);
+}
+static int farm_get(struct game_basewin *bw, int x, int y) { return basewin_farm_get(bw, x, y); }
+
+// The window let go of the mouse, if it had it, and no longer the one under it.
+static void release_capture(struct game_basewin *bw) {
+    if (*game_win_capture == &bw->win) {
+        *game_win_capture = NULL;
+        UI_VCALL(void(UI_THIS *)(void *), bw, 0x10);
+    }
+    if (*game_win_hover == &bw->win) *game_win_hover = NULL;
+}
+
+// A help bubble from the labels at a point of window `w` (in its own coordinates).
+static void bubble_at(void *w, const char *s, int x, int y) {
+    int32_t px = x, py = y;
+    win_client_to_screen_2(w, &px, &py);
+    int32_t r[4] = {px, py, px, py};
+    game_win_set_bubble_text(w, s, r);
+}
+static void UI_THIS basewin_bubble_me_elmo2(struct game_basewin *bw, const char *s, int x, int y) { bubble_at(bw, s, x, y); }
+static void UI_THIS basewin_bubble_me_elmo2_2(struct game_basewin *bw, const char *s, int x, int y) {
+    (void)bw;
+    bubble_at(main_win(), s, x, y);
+}
+
+// Whether the player may change the base: their own, every base while the game shows all, one of a pact partner's, or (`kind`
+// 6) for any base a garrison unit.
+static int may_touch(int kind) {
+    int faction = (*game_current_base)->faction, me = *game_current_faction;
+    return faction == me || (*game_state & STATE_SEE_ALL) || (game_factions[me].diplo_status[faction] & 1) || kind == KIND_GARRISON;
+}
+static int may_order(void) { return (*game_current_base)->faction == *game_current_faction || (*game_state & STATE_SEE_ALL); }
+// The screen takes no input while hidden, or in a network game while paused.
+static int deaf(struct game_basewin *bw) { return !win_is_visible(&bw->win) || (*game_net_multiplayer && word(NET_PAUSED)); }
+// The start of every click: the tutorial's note down, a drag's cursors put back, the drag over, the mouse let go.
+static void click_start(struct game_basewin *bw) {
+    game_tutwin_reset(game_at(TUTWIN));
+    if (bw->hover > 0) arrows(bw);
+    bw->hover = -1;
+    release_capture(bw);
+}
+
+// A click on the window (`right` for the right button, `twice` for the second click of a double one). A right click on a panel's
+// frame shows its help bubble (the resource panel's by its tab, the governor's for alien and human factions apart, the panels of
+// the allocation's and the expenses' as the screen shows them: all on a 1024-pixel one); otherwise a click on a square of the resource map or on a
+// facility goes to its handler, once the base's numbers are worked out again, if the player may touch the base.
+static void UI_THIS basewin_click(struct game_basewin *bw, int x, int y, int right, int twice) {
+    click_start(bw);
+    if (deaf(bw)) return;
+    if (right) {
+        struct ui_rect *r = bw->rects;
+        int full = word(SCREEN_W) == 0x400, alloc = *(int32_t *)((uint8_t *)bw + EXP_ALLOC_SHOWN) != 0;
+        int bubble = -1;
+        if (in_box_2(x, y, &r[BW_RECT_RES_WINDOW].left)) {
+            if (bw->res_tab == 0) bubble = 0xc98;
+            else if (bw->res_tab == 2) bubble = 0xc20;
+            else if (bw->res_tab == 1) bubble = 0xc24;
+            else return;
+        } else if (in_box_2(x, y, &r[BW_RECT_GOVERNOR].left)) {
+            bubble = game_faction_defs[game_bases[bw->base_id].faction].rule_flags & RULE_ALIEN ? 0x1190 : 0xc74;
+        } else if (in_box_2(x, y, &r[BW_RECT_FACILITY_3].left)) bubble = 0xc78;
+        else if (in_box_2(x, y, &r[BW_RECT_NUTRIENT_3].left)) bubble = 0xc7c;
+        else if (in_box_2(x, y, &r[BW_RECT_INEFFIC].left) && (full || !alloc)) bubble = 0xc80;
+        else if (in_box_2(x, y, &bw->rect_tut_support.left) && (full || !alloc)) bubble = 0xc84;
+        else if (in_box_2(x, y, bw->words_40ccc) && (full || !alloc)) bubble = 0xc88;
+        else if (in_box_2(x, y, &bw->words_40cec[0]) && (full || alloc)) bubble = 0xc8c;
+        else if (in_box_2(x, y, &bw->words_40cec[4]) && (full || alloc)) bubble = 0xc90;
+        else if (in_box_2(x, y, &bw->words_40cec[8]) && (full || alloc)) bubble = 0xc94;
+        if (bubble >= 0) {
+            bubble_at(bw, lab(bubble), x, y);
+            return;
+        }
+    }
+    int id, kind;
+    if (spot_check(&bw->spot_b, x, y, &id, &kind) < 0) return;
+    recompute(bw);
+    if (!may_touch(kind) || twice) return;
+    if (kind == KIND_SQUARE) ((click_fn)game_at(FN_FARM_CLICK))(bw, x, y, right);
+    else if (kind == KIND_FACILITY) ((spot_click_fn)game_at(FN_FACILITIES_CLICK))(bw, id, x, y, right);
+}
+
+// A click on the base screen's part of the main screen's panel (the citizens, the units supported, the garrison, production, the
+// queue; x and y in the panel's coordinates). Right clicks on the citizens', units', garrison's and production's frames show
+// their help bubbles (production's then goes on as a click). A click on the citizens' frame outside a citizen counts as one on
+// a citizen; while the production picker is open only the queue takes clicks.
+static void UI_THIS basewin_iface_click(struct game_basewin *bw, int x, int y, int right, int twice) {
+    click_start(bw);
+    if (deaf(bw)) return;
+    struct ui_rect *r = bw->rects;
+    // The original reads the id of a click outside every spot from its stack, unset; here it is -1 (see the header).
+    int id = -1, kind;
+    if (spot_check(&bw->spot_a, x, y, &id, &kind) < 0) {
+        if (right) {
+            if (in_box_2(x, y, &r[BW_RECT_POP].left)) return bubble_at(main_win(), lab(0xca4), x, y);
+            if (in_box_2(x, y, &r[BW_RECT_SUPPORT_TAB].left)) return bubble_at(main_win(), lab(0xc9c), x, y);
+            if (in_box_2(x, y, &r[BW_RECT_GARRISON].left)) return bubble_at(main_win(), lab(0xca0), x, y);
+            if (in_box_2(x, y, &r[BW_RECT_PRODUCTION].left)) bubble_at(main_win(), lab(0xcd0), x, y);
+        }
+        if (!in_box_2(x, y, &r[BW_RECT_POP].left)) return;
+        kind = KIND_CITIZEN;
+    }
+    if (win_is_visible((struct game_win *)bw->prodpicker) && kind != KIND_QUEUE) return;
+    recompute(bw);
+    if (!may_touch(kind) || twice) return;
+    if (drag(bw)[W_PRESS_KIND] == KIND_SQUARE && kind == KIND_CITIZEN) id = -1;
+    switch (kind) {
+    case KIND_CITIZEN: ((spot_click_fn)game_at(FN_POP_CLICK))(bw, id, x, y, right); break;
+    case KIND_PRODUCTION: basewin_production(bw, 0, 0); break;
+    case KIND_GARRISON:
+    case KIND_SUPPORTED: ((spot_click_fn)game_at(FN_GARRISON_CLICK))(bw, id, x, y, right); break;
+    case KIND_QUEUE: ((spot_click_fn)game_at(FN_QUEUE_CLICK))(bw, id, x, y, right); break;
+    }
+}
+
+// The press of a drag: the point kept, and if it is on a spot (a square or a citizen can be dragged), the spot's kind and id,
+// with hover 0 (pressed, not moved yet). The window takes the mouse if no window has it.
+static void press(struct game_basewin *bw, struct game_spot *spots, int x, int y) {
+    if (bw->hover > 0) arrows(bw);
+    int32_t *d = drag(bw);
+    bw->hover = d[W_PRESS_KIND] = d[W_PRESS_ID] = -1;
+    d[W_PRESS_X] = x;
+    d[W_PRESS_Y] = y;
+    if (deaf(bw)) return;
+    if (!*game_win_capture) {
+        *game_win_capture = &bw->win;
+        *game_win_hover = NULL;
+    }
+    int id, kind;
+    if (spot_check(spots, x, y, &id, &kind) >= 0) {
+        d[W_PRESS_KIND] = kind;
+        d[W_PRESS_ID] = id;
+        bw->hover = 0;
+    }
+}
+static void UI_THIS basewin_on_left_down(struct game_basewin *bw, int x, int y) { press(bw, &bw->spot_b, x, y); }
+static void UI_THIS basewin_iface_left_down(void *iface, int x, int y) {
+    struct game_basewin *bw = from_iface(iface);
+    press(bw, &bw->spot_a, x, y);
+}
+
+// The client rectangle of a window (the Win's at 0x474).
+static int32_t *client_rect(void *w) { return (int32_t *)((uint8_t *)w + 0x474); }
+static void drag_cancel(struct game_basewin *bw) {
+    arrows(bw);
+    int32_t *d = drag(bw);
+    bw->hover = d[W_PRESS_KIND] = d[W_PRESS_ID] = -1;
+}
+
+// The release: a drag (hover above 0) dropped inside the window is a click there, dropped on the main screen's panel a click
+// on the panel, elsewhere nothing (the drag cancelled). The mouse is let go.
+static void UI_THIS basewin_on_left_up(struct game_basewin *bw, int x, int y) {
+    int32_t r[4];
+    memcpy(r, client_rect(bw), sizeof r);
+    if (bw->hover > 0) {
+        if (in_box_2(x, y, r)) {
+            UI_VCALL(void(UI_THIS *)(void *, int, int), bw, 0x4c, x, y);
+        } else {
+            int32_t px = x, py = y;
+            win_client_to_screen_2(&bw->win, &px, &py);
+            win_screen_to_client_2(main_win(), &px, &py);
+            memcpy(r, client_rect(main_win()), sizeof r);
+            if (in_box_2(px, py, r)) UI_VCALL(void(UI_THIS *)(void *, int, int), &bw->iface_vtable, 0xc, px, py);
+            else drag_cancel(bw);
+        }
+    }
+    release_capture(bw);
+}
+
+// The same for a press on the main screen's panel. The first test is against the window's client rectangle, with the point in
+// the panel's coordinates, as the original does.
+static void UI_THIS basewin_iface_left_up(void *iface, int x, int y) {
+    struct game_basewin *bw = from_iface(iface);
+    int32_t r[4];
+    memcpy(r, client_rect(bw), sizeof r);
+    if (bw->hover > 0) {
+        if (in_box_2(x, y, r)) {
+            UI_VCALL(void(UI_THIS *)(void *, int, int), iface, 0xc, x, y);
+        } else {
+            int32_t px = x, py = y;
+            win_client_to_screen_2(main_win(), &px, &py);
+            win_screen_to_client_2(&bw->win, &px, &py);
+            memcpy(r, client_rect(bw), sizeof r);
+            if (in_box_2(px, py, r)) UI_VCALL(void(UI_THIS *)(void *, int, int), bw, 0x4c, px, py);
+            else drag_cancel(bw);
+        }
+    }
+    release_capture(bw);
+}
+
+// The unit under the mouse no longer shown over the production panel.
+static void unflash(struct game_basewin *bw) {
+    bw->hover_tile_id = -1;
+    bw->hover_tile_state = 0;
+    recompute(bw);
+    basewin_draw_production(bw, 1);
+}
+
+// A drag's move over a spot: hover 2 once it is over another spot than the one pressed (another kind, another square of the
+// resource map by farm_get, another citizen), 1 while still over the same. Returns whether the drag just started (hover was 0).
+static int drag_move(struct game_basewin *bw, int x, int y, int id, int kind) {
+    int32_t *d = drag(bw);
+    int was = bw->hover, same = 0, known = 1;
+    if (d[W_PRESS_KIND] == kind && kind == KIND_SQUARE) {
+        known = farm_get(bw, d[W_PRESS_X], d[W_PRESS_Y]) >= 0;
+        if (known) {
+            int now = farm_get(bw, x, y);
+            same = farm_get(bw, d[W_PRESS_X], d[W_PRESS_Y]) == now;
+        }
+    } else same = id == d[W_PRESS_ID];
+    bw->hover = basewin_drag_hover(was, d[W_PRESS_KIND], kind, same, known);
+    return bw->hover > 0 && was == 0;
+}
+
+// The type of the specialist pressed (the base's for one of its first 16, the best one for the others).
+static int pressed_specialist(struct game_basewin *bw) {
+    int id = drag(bw)[W_PRESS_ID];
+    if (id >= 16) return game_best_specialist();
+    return (int)(((*game_current_base)->specialist_types[id >> 3] >> ((id & 7) * 4)) & 0xf);
+}
+static int alien_look(void) { return *game_expansion && (game_faction_defs[(*game_current_base)->faction].rule_flags & RULE_ALIEN); }
+
+// The mouse moved over the window: the bubble taken away, the unit shown over the production panel taken away, and during a drag
+// of a square or a citizen, once it leaves the spot pressed, the drag's cursor.
+static void UI_THIS basewin_on_mouse_move(struct game_basewin *bw, int x, int y) {
+    if (deaf(bw)) return;
+    game_win_clear_bubble();
+    game_win_clear_bubble();
+    if (bw->hover_tile_id >= 0) unflash(bw);
+    int32_t *d = drag(bw);
+    if (d[W_PRESS_KIND] != KIND_SQUARE && d[W_PRESS_KIND] != KIND_CITIZEN) return;
+    if (bw->hover < 0) return;
+    int id, kind;
+    if (spot_check(&bw->spot_b, x, y, &id, &kind) < 0) return;
+    if (!drag_move(bw, x, y, id, kind)) return;
+    int type = 1;
+    if (d[W_PRESS_KIND] == KIND_CITIZEN && d[W_PRESS_ID] >= 0) type = pressed_specialist(bw) + 4;
+    uint32_t s = basewin_drag_cursor(type, alien_look(), 0);
+    cursor_sprite(bw, s, 7, 9);
+    cursor_sprite(main_win(), s, 7, 9);
+}
+
+// The mouse moved over the main screen's panel: the bubble taken away; the queue's line under it marked; the unit of the
+// garrison or supported under it shown over the production panel (or taken away off them); and a drag as over the window, with
+// the panel's larger cursors. While the production picker is open only the queue's mark follows the mouse.
+static void UI_THIS basewin_iface_mouse_move(void *iface, int x, int y) {
+    struct game_basewin *bw = from_iface(iface);
+    if (deaf(bw)) return;
+    game_win_clear_bubble();
+    game_win_clear_bubble();
+    int32_t *d = drag(bw);
+    int id, kind;
+    int hit = spot_check(&bw->spot_a, x, y, &id, &kind);
+    if (hit != -1 && kind == KIND_QUEUE) {
+        d[W_QUEUE_HOVER] = id - 2;
+        basewin_draw_queue(bw, 1);
+    } else if (d[W_QUEUE_HOVER]) {
+        d[W_QUEUE_HOVER] = 0;
+        basewin_draw_queue(bw, 1);
+    }
+    if (win_is_visible((struct game_win *)bw->prodpicker)) return;
+    if (hit == -1) {
+        if (bw->hover_tile_id >= 0) unflash(bw);
+        return;
+    }
+    if (bw->hover < 0) {
+        if (kind != KIND_GARRISON && kind != KIND_SUPPORTED) {
+            if (bw->hover_tile_id >= 0) unflash(bw);
+            return;
+        }
+        if (bw->hover_tile_id == id) return;
+        bw->hover_tile_id = id;
+        bw->hover_tile_state = kind == KIND_SUPPORTED;
+        recompute(bw);
+        basewin_draw_flash(bw, 1);
+        return;
+    }
+    if (d[W_PRESS_KIND] != KIND_SQUARE && d[W_PRESS_KIND] != KIND_CITIZEN) return;
+    if (!drag_move(bw, x, y, id, kind)) return;
+    int type = 1;
+    if (d[W_PRESS_KIND] == KIND_CITIZEN && d[W_PRESS_ID] >= 0) {
+        type = pressed_specialist(bw) + 4;
+        if (type < 4) type = 1;
+    }
+    uint32_t s = basewin_drag_cursor(type, alien_look(), 1);
+    cursor_sprite(bw, s, 0x13, 0x18);
+    cursor_sprite(main_win(), s, 0x13, 0x18);
+}
+
+// The mouse left the main screen's panel: the bubble, the queue's mark and the unit shown over production taken away.
+static void UI_THIS basewin_iface_mouse_leave(void *iface, int x, int y) {
+    (void)x, (void)y;
+    struct game_basewin *bw = from_iface(iface);
+    game_win_clear_bubble();
+    game_win_clear_bubble();
+    if (drag(bw)[W_QUEUE_HOVER]) {
+        drag(bw)[W_QUEUE_HOVER] = 0;
+        basewin_draw_queue(bw, 0);
+    }
+    if (bw->hover_tile_id < 0) return;
+    unflash(bw);
+}
+
+enum {
+    GOV_ON = 0x80000000u, GOV_NEW = 0x40000000u, GOV_KEEP_FLAGS = 0x200000, GOV_PRIORITIES = 0xf000000, GOV_DEFAULTS = 0x41,
+    GOV_PRODUCTION = 0x1, GOV_CITIZENS = 0x40,
+};
+// A base whose governor is on: if it manages production, the base's production taken as new and its queue emptied, and the
+// governor's choice made; if it manages the citizens, all of them taken off their squares and set out again. The current base
+// is read again after each call, as the original does.
+static void gov_apply(void) {
+    if (!((*game_current_base)->governor & GOV_ON)) return;
+    if ((*game_current_base)->governor & GOV_PRODUCTION) {
+        (*game_current_base)->state &= 0x7fffffff;
+        (*game_current_base)->queue_size = 0;
+        base_reset(*game_current_base_id, 1);
+    }
+    if ((*game_current_base)->governor & GOV_CITIZENS) {
+        (*game_current_base)->worked_tiles = 0;
+        (*game_current_base)->specialist_total = 0;
+        (*game_current_base)->specialist_adjust = 0;
+        base_compute(1);
+        base_doctors();
+    }
+}
+static void UI_CDECL basewin_gov_activate(void) { gov_apply(); }
+
+// A governor's button: `flag` one of its priorities (0x1000000 << k), or 0 for the governor itself. Unless the base is locked
+// in a network game: a priority is toggled (with the base's own flags kept, 0x200000) or made the only one, and the governor is
+// on with its defaults while any priority is set, off when none is; 0 turns it on. Only a human faction's base keeps it on.
+// The base is let go, the screen and the main screen drawn again, and with the governor off the base's squares on the map.
+static void UI_THIS basewin_gov_on(struct game_basewin *bw, uint32_t flag) {
+    if (game_net_lock_base(game_net_daemon, *game_current_base_id, 0, -1, -1)) return;
+    if (flag) {
+        if ((*game_current_base)->governor & GOV_KEEP_FLAGS) (*game_current_base)->governor ^= flag;
+        else {
+            (*game_current_base)->governor &= ~GOV_PRIORITIES;
+            (*game_current_base)->governor |= flag;
+        }
+        if ((*game_current_base)->governor & GOV_PRIORITIES) (*game_current_base)->governor |= GOV_ON | GOV_DEFAULTS;
+        else (*game_current_base)->governor &= ~GOV_ON;
+    } else (*game_current_base)->governor |= GOV_ON;
+    if (!(*game_human_factions & (uint8_t)(1u << (*game_current_base)->faction))) (*game_current_base)->governor &= ~GOV_ON;
+    (*game_current_base)->governor &= ~GOV_NEW;
+    gov_apply();
+    game_net_unlock_base(game_net_daemon, *game_current_base_id);
+    vredraw(bw);
+    game_graphic_win_redraw(main_win());
+    if (!((*game_current_base)->governor & GOV_ON)) game_draw_radius((*game_current_base)->x, (*game_current_base)->y, 2, 2);
+}
+
+enum { POP_CHECKS = 0x9bc06c, FN_POP_CHECKS = 0x5bf3f0, STR_GOVERNOR = 0x682c4c, GOV_POP_FLAGS = 0x41, BASES_WIN = 0x7ae820 };
+// The governor's flags in the order of the settings popup's boxes.
+static const uint32_t gov_boxes[19] = {
+    0x80000000, 0x200000, 0x80, 0x40, 0x1, 0x400000, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x80000, 0x800000, 0x100000,
+    0x8000, 0x20000, 0x10000, 0x40000, 0x20,
+};
+// The governor's settings (the arrows beside GOVERNOR): for a base the player may order (else 1), the governor's flags shown as
+// the popup's boxes; once the base is locked, the boxes chosen (cancelled: 1) become its flags, its priorities kept, and the
+// faction's flags for new bases. Unless `quiet`, a governor that is on applies them at once (gov_apply), and the base's squares
+// are drawn again on the map unless it manages production. The base let go, the screen and the bases' list drawn again; 0.
+static int UI_THIS basewin_governor(struct game_basewin *bw, int quiet) {
+    recompute(bw);
+    if (game_bases[bw->base_id].faction != *game_current_faction && !(*game_state & STATE_SEE_ALL)) return 1;
+    int faction = (*game_current_base)->faction;
+    uint32_t boxes = 0, gov = (*game_current_base)->governor;
+    for (int k = 0; k < 19; k++)
+        if (gov & gov_boxes[k]) boxes |= 1u << k;
+    *(uint32_t *)game_at(POP_CHECKS) = boxes;
+    game_parse_says(0, (*game_current_base)->name, -1, -1);
+    if (game_net_lock_base(game_net_daemon, *game_current_base_id, 0, -1, -1)) return 1;
+    if (((int (*)(char *, int, int))game_at(FN_POP_CHECKS))(text(STR_GOVERNOR), GOV_POP_FLAGS, 0) < 0) {
+        game_net_unlock_base(game_net_daemon, *game_current_base_id);
+        return 1;
+    }
+    (*game_current_base)->governor &= GOV_PRIORITIES;
+    boxes = *(uint32_t *)game_at(POP_CHECKS);
+    for (int k = 0; k < 19; k++)
+        if (boxes & (1u << k)) (*game_current_base)->governor |= gov_boxes[k];
+    game_factions[faction].base_governor_adv = (*game_current_base)->governor;
+    if (!quiet) {
+        gov_apply();
+        gov = (*game_current_base)->governor;
+        if (!(gov & GOV_ON) || !(gov & GOV_PRODUCTION))
+            game_draw_radius((*game_current_base)->x, (*game_current_base)->y, 2, 2);
+    }
+    game_net_unlock_base(game_net_daemon, *game_current_base_id);
+    vredraw(bw);
+    game_graphic_win_redraw(game_at(BASES_WIN));
+    return 0;
+}
+
+// The tutorial's notes the screen can bring up, and what they need (TutWin's functions, at their addresses).
+enum {
+    FN_TUT_CHECK = 0x4ba5f0, FN_TUT_CHECK2 = 0x4ba650, FN_TUT_RECT = 0x4bc5f0, FN_TUT_WIN = 0x4bdfe0, FN_TUT_NOTE = 0x4ba870,
+    FN_PUMP = 0x51f2c0, FX = 0x749cf8, FX_OPEN = 0xf, AMBIENCE_BASE = 0x1e, TUT_TOUR = 0x8cc228, BASE_STATE_SEEN = 0x10,
+    FACTION_TUTORIAL_BASE = 0x105c, MAP_WINS = 0x7d3c3c, QUITTING = 0x9b2068,
+    STR_TUT_FIRST = 0x682c78, STR_TUT_RIOT = 0x682c84, STR_TUT_STARVING = 0x682c90, STR_TUT_MINERALS = 0x682c9c,
+    STR_TUT_FORMER_SEA = 0x682ca4, STR_TUT_FORMER_LAND = 0x682cb4, STR_TUT_INEFFIC = 0x682cc0, STR_TUT_INEFFIC_HQ = 0x682cd0,
+    TUT_FIRST = 2, TUT_RIOT = 0x10, TUT_STARVING = 0x20, TUT_MINERALS = 0x200, TUT_FORMER = 0x40, TUT_INEFFIC = 0x400,
+    TUT_INEFFIC_HQ = 0x80, FAC_HQ = 1,
+};
+typedef int(UI_CDECL *tut_check_fn)(int bit);
+typedef void(UI_THIS *tut_rect_fn)(void *tw, const int32_t *rect, int32_t *x, int32_t *y);
+typedef int(UI_THIS *tut_win_fn)(void *tw, void *win, const char *label, int x, int y, void *sprite, int mode, int rx, int ry);
+typedef int(UI_THIS *tut_note_fn)(void *tw, const int32_t *rect, const char *label, int mode);
+
+static int tut_check(uint32_t fn, int bit) { return ((tut_check_fn)game_at(fn))(bit); }
+static void tut_name(void) { game_parse_says(0, (*game_current_base)->name, -1, -1); }
+static void tut_note(const struct ui_rect *r, uint32_t label) { ((tut_note_fn)game_at(FN_TUT_NOTE))(game_at(TUTWIN), &r->left, text(label), 0); }
+// A note pointing at the governor's button in the first map window.
+static void tut_win(struct game_basewin *bw, uint32_t label) {
+    int32_t x, y;
+    ((tut_rect_fn)game_at(FN_TUT_RECT))(game_at(TUTWIN), &bw->button_rect[BW_BUTTON_GOVERNOR].left, &x, &y);
+    uint8_t *w = *(uint8_t **)game_at(MAP_WINS);
+    void *parent = w ? w + ((int32_t *)*(void **)w)[1] : NULL;
+    ((tut_win_fn)game_at(FN_TUT_WIN))(game_at(TUTWIN), parent, text(label), x, y, NULL, 0x100, -1, -1);
+}
+
+// The tutorial's note for the base just opened, the first due of: the first base, a drone riot, starving with specialists,
+// too few minerals for the units, too few formers, and inefficiency (with or without a headquarters).
+static void zoom_notes(struct game_basewin *bw) {
+    int me = *game_current_faction;
+    if ((*game_current_base)->faction == me && ((int32_t *)&game_factions[me])[FACTION_TUTORIAL_BASE / 4] == 1) {
+        if (tut_check(FN_TUT_CHECK, TUT_FIRST)) {
+            *(int32_t *)game_at(TUT_TOUR) = 1;
+            tut_name();
+            tut_win(bw, STR_TUT_FIRST);
+            return;
+        }
+    }
+    struct base *b = *game_current_base;
+    if ((b->state & BASE_STATE_DRONE_RIOT) && tut_check(FN_TUT_CHECK2, TUT_RIOT) &&
+        ((*game_current_base)->governor & 0x80000040u) != 0x80000040u) {
+        *(int32_t *)game_at(TUT_TOUR) = 6;
+        tut_name();
+        tut_win(bw, STR_TUT_RIOT);
+        return;
+    }
+    if ((*game_current_base)->surplus[0] < 0 && tut_check(FN_TUT_CHECK2, TUT_STARVING) && (*game_current_base)->specialist_total &&
+        ((*game_current_base)->governor & 0x80000040u) != 0x80000040u) {
+        tut_name();
+        tut_note(&bw->rects[BW_RECT_RES_WINDOW], STR_TUT_STARVING);
+        return;
+    }
+    b = *game_current_base;
+    int pop = b->pop_size, minerals = b->surplus[1];
+    if (minerals < (pop + 1) / 2 && *game_base_forces_upkeep >= 1 && (pop >= 4 || minerals <= 0)) {
+        if (tut_check(FN_TUT_CHECK2, TUT_MINERALS)) {
+            tut_name();
+            tut_note(&bw->rect_tut_support, STR_TUT_MINERALS);
+            return;
+        }
+    }
+    b = *game_current_base;
+    if (b->surplus[1] <= 1 && *game_base_forces_upkeep < b->pop_size / 2 && b->pop_size >= 3) {
+        if (tut_check(FN_TUT_CHECK2, TUT_FORMER)) {
+            tut_name();
+            b = *game_current_base;
+            int land = ((*game_map)[b->y * *game_map_half_width + b->x / 2].climate & 0xe0) >= 0x60;
+            tut_note(&bw->rect_tut_support, land ? STR_TUT_FORMER_LAND : STR_TUT_FORMER_SEA);
+            return;
+        }
+    }
+    b = *game_current_base;
+    if (b->inefficiency[2] <= b->surplus[2] || (b->governor & GOV_ON)) return;
+    int hq = 0;
+    for (int i = 0; i < *game_base_count; i++) {
+        if (game_bases[i].faction != (*game_current_base)->faction) continue;
+        int offset;
+        uint32_t mask;
+        bitmask(FAC_HQ, &offset, &mask);
+        if (game_bases[i].facilities_built[offset] & (uint8_t)mask) {
+            hq = 1;
+            break;
+        }
+    }
+    if (!hq && tut_check(FN_TUT_CHECK2, TUT_INEFFIC)) {
+        tut_name();
+        basewin_draw_expenses(bw, 2);
+        tut_note(&bw->rects[BW_RECT_INEFFIC], STR_TUT_INEFFIC);
+        return;
+    }
+    if (tut_check(FN_TUT_CHECK2, TUT_INEFFIC_HQ)) {
+        tut_name();
+        basewin_draw_expenses(bw, 2);
+        tut_note(&bw->rects[BW_RECT_INEFFIC], STR_TUT_INEFFIC_HQ);
+    }
+}
+
+// The screen opened on base `id` (or shown again for it): the base's numbers worked out, its "seen" flag cleared, the lists at
+// their tops, what it builds kept, the opening sound and the base's ambience, the window shown (or drawn again) and the main
+// screen drawn, a tutorial's note if one is due; with `modal`, the game's messages pumped until the screen closes.
+static void UI_THIS basewin_zoom(struct game_basewin *bw, int id, int modal) {
+    bw->hover_tile_id = -1;
+    game_tutwin_reset(game_at(TUTWIN));
+    bw->base_id = id;
+    *(int32_t *)game_at(0x689374) = -1;
+    recompute(bw);
+    (*game_current_base)->state &= ~BASE_STATE_SEEN;
+    int32_t *d = drag(bw);
+    d[W_CLOSING] = 1;
+    bw->facility_scroll = 0;
+    bw->support_scroll = 0;
+    d[0] = 1;
+    d[7] = (*game_current_base)->queue[0];
+    game_fx_play(game_at(FX), FX_OPEN);
+    game_ambience(AMBIENCE_BASE);
+    if (!win_is_visible(&bw->win)) vshow(bw, 0);
+    else vredraw(bw);
+    game_graphic_win_redraw(main_win());
+    bw->f1e670 = 0;
+    zoom_notes(bw);
+    if (!modal || !d[W_CLOSING]) return;
+    while (win_is_visible(&bw->win) && !word(QUITTING)) {
+        ((void (*)(void))game_at(FN_PUMP))();
+        if (!d[W_CLOSING]) break;
+    }
+}
+
+// The screen pointed at base `id` without being opened (the main screen's base keys and menus, before production, hurry or the
+// governor): while it is shown, as zoom; otherwise only the base made current, its numbers worked out and what it builds kept.
+static void UI_THIS basewin_soft_zoom(struct game_basewin *bw, int id) {
+    if (win_is_visible(&bw->win)) {
+        basewin_zoom(bw, id, 0);
+        return;
+    }
+    bw->base_id = id;
+    *(int32_t *)game_at(0x689374) = -1;
+    recompute(bw);
+    drag(bw)[7] = game_bases[id].queue[0];
+}
+
+enum {
+    MSG_STAPLE = 0x2414,
+    STR_STAPLE_POLICE_ALIEN = 0x682cec, PIC_STAPLE_POLICE_ALIEN = 0x682ce0, STR_STAPLE_POLICE = 0x682d10, PIC_STAPLE_POLICE = 0x682d00,
+    STR_STAPLE_AGAIN_ALIEN = 0x682d34, PIC_STAPLE_AGAIN_ALIEN = 0x682d24, STR_STAPLE_AGAIN = 0x682d54, PIC_STAPLE_AGAIN = 0x682d44,
+    STR_STAPLE_ASK_ALIEN = 0x682d74, PIC_STAPLE_ASK_ALIEN = 0x682d64, STR_STAPLE_ASK = 0x682d90, PIC_STAPLE_ASK = 0x682d80,
+};
+static int staple_pop(int alien, uint32_t label_alien, uint32_t pic_alien, uint32_t label, uint32_t pic) {
+    return game_popp(*game_script_file, text(alien ? label_alien : label), 0, text(alien ? pic_alien : pic), 0);
+}
+// The nerve stapling button: for a base the player may order, refused (a message) when the faction's police rating (2 more with
+// a Brood Pit) is below 0 or the base is stapled already; otherwise, once the base is locked, asked, and if the player
+// agrees the base stapled (in a network game, the order sent instead). The alien factions have messages of their own.
+static void UI_THIS basewin_nerve_staple(struct game_basewin *bw) {
+    recompute(bw);
+    if (game_bases[bw->base_id].faction != *game_current_faction && !(*game_state & STATE_SEE_ALL)) return;
+    int faction = (*game_current_base)->faction;
+    game_parse_says(0, (*game_current_base)->name, -1, -1);
+    int alien = (game_faction_defs[faction].rule_flags & RULE_ALIEN) != 0;
+    if (game_factions[faction].se[SE_POLICE] + has_fac(FAC_BROOD_PIT, *game_current_base_id, 0) * 2 < 0) {
+        staple_pop(alien, STR_STAPLE_POLICE_ALIEN, PIC_STAPLE_POLICE_ALIEN, STR_STAPLE_POLICE, PIC_STAPLE_POLICE);
+        return;
+    }
+    if ((*game_current_base)->nerve_staple_turns) {
+        staple_pop(alien, STR_STAPLE_AGAIN_ALIEN, PIC_STAPLE_AGAIN_ALIEN, STR_STAPLE_AGAIN, PIC_STAPLE_AGAIN);
+        return;
+    }
+    if (game_net_lock_base(game_net_daemon, *game_current_base_id, 0, -1, -1)) return;
+    if (staple_pop(alien, STR_STAPLE_ASK_ALIEN, PIC_STAPLE_ASK_ALIEN, STR_STAPLE_ASK, PIC_STAPLE_ASK)) {
+        if (*game_net_multiplayer) {
+            game_message_data(MSG_STAPLE, 0, *game_current_base_id, 0, 0, 0);
+            game_net_await_exec(game_net_daemon, 1);
+        } else action_staple(*game_current_base_id);
+    }
+    game_net_unlock_base(game_net_daemon, *game_current_base_id);
+}
+
+enum { STR_RENAME = 0x682c70, NAME_LEN = 0x18, TREATY_ANY = 0x7 };
+// RENAME: for a base the player may order and can lock, its new name asked; a base the player took from another faction (not
+// human, in a game not played over the network) renamed angers that faction, and if it is in a treaty or pact with the player and
+// wants revenge, one time in two it resolves to betray the player. The base let go, its name drawn again and its squares
+// on the map.
+static void UI_THIS basewin_rename(struct game_basewin *bw) {
+    recompute(bw);
+    if (!may_order()) return;
+    int locked = game_net_lock_base(game_net_daemon, *game_current_base_id, 0, -1, -1);
+    if (locked) return;
+    game_parse_says(locked, (*game_current_base)->name, -1, -1);
+    if (game_x_pop_ask(text(STR_RENAME), NAME_LEN, (*game_current_base)->name, 0, 0)) {
+        game_net_unlock_base(game_net_daemon, *game_current_base_id);
+        return;
+    }
+    strcpy((*game_current_base)->name, game_parse_text);
+    struct base *b = *game_current_base;
+    int me = *game_current_faction, former = b->faction_former;
+    if (b->faction == me && former != me && !(*game_human_factions & (uint8_t)(1u << former)) && !*game_net_multiplayer) {
+        cause_friction(former, me, 3);
+        former = (*game_current_base)->faction_former;
+        uint32_t st = game_factions[former].diplo_status[*game_current_faction];
+        if ((st & TREATY_ANY) && (st & TREATY_WANT_REVENGE) && !game_random(0, 2))
+            game_set_treaty((*game_current_base)->faction_former, *game_current_faction, TREATY_SHALL_BETRAY, 1);
+    }
+    game_net_unlock_base(game_net_daemon, *game_current_base_id);
+    basewin_draw_info(bw, 1);
+    game_draw_radius((*game_current_base)->x, (*game_current_base)->y, 3, 2);
+}
+
+enum { STR_NO_PREV = 0x682c58, STR_NO_NEXT = 0x682c64 };
+// The arrows at the ends of the base's name: the faction's base before (`dir` -1) or after (1) this one by name (compared
+// without case, as the game does), wrapping round to the last or the first; the screen then shown for it. Only for a base the
+// player may order, and not while a network game's turn is being run (a message instead).
+static void step_base(struct game_basewin *bw, int dir) {
+    set_base(bw->base_id);
+    if (!may_order()) return;
+    if (*game_control_turn) {
+        game_x_pop(text(dir < 0 ? STR_NO_PREV : STR_NO_NEXT), 0);
+        return;
+    }
+    int best = -1, wrap = bw->base_id;
+    const char *best_name = NULL, *wrap_name = game_bases[bw->base_id].name;
+    for (int i = 0; i < *game_base_count; i++) {
+        if (i == bw->base_id || game_bases[i].faction != game_bases[bw->base_id].faction) continue;
+        const char *name = game_bases[i].name, *here = game_bases[bw->base_id].name;
+        if (game_stricmp(name, here) * dir > 0 && (best < 0 || game_stricmp(name, best_name) * dir < 0)) best = i, best_name = name;
+        if (game_stricmp(name, wrap_name) * dir < 0) wrap = i, wrap_name = name;
+    }
+    int id = best >= 0 ? best : wrap;
+    bw->base_id = id;
+    basewin_zoom(bw, id, 0);
+}
+static void UI_THIS basewin_prev(struct game_basewin *bw) { step_base(bw, -1); }
+static void UI_THIS basewin_next(struct game_basewin *bw) { step_base(bw, 1); }
+
+// The screen closed (OK, or the console's keys): its timer stopped, the main screen's panel given back, everything drawn; and if
+// the screen was up while the console moves a unit, the main map centred on the unit unless it is 2 squares or more inside the
+// view. (The original inlines the view's test, MapWin's 0x4216f0, here and calls it from on_button_clicked's copy.)
+static void UI_THIS basewin_exit(struct game_basewin *bw) {
+    int shown = win_is_visible((struct game_win *)game_at(BASEWIN_BASE));
+    drag(bw)[W_CLOSING] = 0;
+    time_stop(&bw->timer);
+    if (win_is_visible((struct game_win *)game_at(BASEWIN_BASE))) game_release_iface_mode(game_at(BASEWIN_BASE + 0xa14));
+    game_do_all_draws();
+    if (!shown || !*game_console_veh_mode) return;
+    int v = *game_veh_ref_map_1;
+    if (v < 0) return;
+    if (!((in_view_fn)game_at(FN_IN_VIEW))(game_at(CONSOLE_OBJ), game_vehs[v].x, game_vehs[v].y, 2))
+        ((bw_fn)game_at(FN_CENTER))(game_at(CONSOLE_OBJ));
+}
+
+// A button of the screen (or of the panel): the base's numbers worked out again and the tutorial's note taken down; then, while
+// the base screen is the screen shown, the click's sound and the button's action. The governor's buttons, nerve stapling and
+// the base editor are only for a base the player may order.
+static void UI_THIS basewin_on_button_clicked(struct game_basewin *bw, int id) {
+    recompute(bw);
+    game_tutwin_reset(game_at(TUTWIN));
+    if (((int32_t *)game_at(MODE_TABLE))[word(MODE_INDEX)] != MODE_BASE) return;
+    ((void (*)(void))game_at(FN_BUTTON_SOUND))();
+    struct base *b = *game_current_base;
+    switch (id) {
+    case ID_PROMOTE: {
+        int v = veh_at(b->x, b->y);
+        if (v < 0) return;
+        while (game_vehs[v].next_in_stack >= 0) v = game_vehs[v].next_in_stack;
+        veh_promote(v);
+        vredraw(bw);
+        return;
+    }
+    case ID_DEMOTE: {
+        int v = veh_at(b->x, b->y);
+        if (v < 0) return;
+        veh_demote(v);
+        vredraw(bw);
+        return;
+    }
+    case ID_CLOSE_KEY:
+    case ID_OK: basewin_exit(bw); return;
+    case ID_RENAME: basewin_rename(bw); return;
+    case ID_PREV: basewin_prev(bw); return;
+    case ID_NEXT: basewin_next(bw); return;
+    case ID_GOV_FIRST:
+    case ID_GOV_FIRST + 1:
+    case ID_GOV_FIRST + 2:
+    case ID_GOV_LAST:
+        if (may_order()) basewin_gov_on(bw, 0x1000000u << (id - ID_GOV_FIRST));
+        return;
+    case ID_GOVERNOR:
+        if (!may_order()) return;
+        if (b->governor & 0x80000000u) {
+            b->governor &= 0x7fffffffu;
+            vredraw(bw);
+            game_graphic_win_redraw(main_win());
+        } else basewin_gov_on(bw, 0);
+        return;
+    case ID_TAB_2:
+    case ID_TAB_0:
+    case ID_TAB_1: {
+        int tab = id == ID_TAB_2 ? 2 : id == ID_TAB_0 ? 0 : 1;
+        if (bw->res_tab == tab) return;
+        bw->res_tab = tab;
+        vredraw(bw);
+        return;
+    }
+    case ID_CHANGE: basewin_production(bw, 0, 0); return;
+    case ID_HURRY: basewin_hurry(bw); return;
+    case ID_NERVE_STAPLE:
+        if (may_order()) basewin_nerve_staple(bw);
+        return;
+    case ID_EXPENSES: {
+        struct game_flat_button *sw = &bw->button[BUTTON_17];
+        int on = *(int32_t *)((uint8_t *)bw + EXP_ALLOC_SHOWN) != 0;
+        game_str_buffer[0] = 0;
+        strcat(game_str_buffer, lab(on ? L_EXPENSES_ON : L_EXPENSES_OFF));
+        (*game_char_upper)(game_str_buffer);
+        base_button_set_name(&sw->base, game_str_buffer);
+        button_set(&sw->base, !on);
+        basewin_draw_expenses(bw, 1);
+        return;
+    }
+    case ID_GOV_SET_A:
+    case ID_GOV_SET_B:
+        if (may_order()) basewin_governor(bw, 0);
+        return;
+    case ID_QUEUE: {
+        int32_t *d = drag(bw);
+        d[W_QUEUE_ADD] = b->queue_size + 1;
+        if (d[W_QUEUE_ADD] >= 10) d[W_QUEUE_ADD] = 9;
+        basewin_draw_queue(bw, 1);
+        if (!win_is_visible((struct game_win *)bw->prodpicker)) basewin_production(bw, d[W_QUEUE_ADD], 0);
+        return;
+    }
+    case ID_EDITOR:
+        if (may_order()) ((bw_fn)game_at(FN_BASE_EDITOR))(bw);
+        return;
+    }
+}
+
 // ---- The window's input ------------------------------------------------------------------------------------------------------
 
 // The screen's keys are the console's.
@@ -3396,9 +4235,9 @@ static int UI_THIS basewin_on_key_click(struct game_basewin *bw, int key, int au
     return ((int(UI_THIS *)(void *, int, int))game_console_on_key_click)(game_at(CONSOLE), key, aux);
 }
 
-static void UI_THIS basewin_on_left_click(struct game_basewin *bw, int x, int y) { game_basewin_click(bw, x, y, 0, 0); }
-static void UI_THIS basewin_on_right_click(struct game_basewin *bw, int x, int y) { game_basewin_click(bw, x, y, 1, 0); }
-static void UI_THIS basewin_on_left_double_click(struct game_basewin *bw, int x, int y) { game_basewin_click(bw, x, y, 0, 1); }
+static void UI_THIS basewin_on_left_click(struct game_basewin *bw, int x, int y) { basewin_click(bw, x, y, 0, 0); }
+static void UI_THIS basewin_on_right_click(struct game_basewin *bw, int x, int y) { basewin_click(bw, x, y, 1, 0); }
+static void UI_THIS basewin_on_left_double_click(struct game_basewin *bw, int x, int y) { basewin_click(bw, x, y, 0, 1); }
 
 // The mouse left the window: the help bubble taken away (twice, as the original does).
 static void UI_THIS basewin_on_mouse_leave(struct game_basewin *bw, int x, int y) {
@@ -3433,10 +4272,10 @@ static void UI_THIS basewin_iface_scrolled(void *iface, int id, int pos) {
 // Passed to the sub interface's own scrolled (its slot 4).
 static void UI_THIS basewin_iface_scrolling(void *iface, int id, int pos) { UI_VCALL(void(UI_THIS *)(void *, int, int), iface, 0x4, id, pos); }
 
-static void UI_THIS basewin_iface_left_click(void *iface, int x, int y) { game_basewin_iface_click(from_iface(iface), x, y, 0, 0); }
-static void UI_THIS basewin_iface_right_click(void *iface, int x, int y) { game_basewin_iface_click(from_iface(iface), x, y, 1, 0); }
-static void UI_THIS basewin_iface_left_double_click(void *iface, int x, int y) { game_basewin_iface_click(from_iface(iface), x, y, 0, 1); }
-static void UI_THIS basewin_iface_right_double_click(void *iface, int x, int y) { game_basewin_iface_click(from_iface(iface), x, y, 1, 1); }
+static void UI_THIS basewin_iface_left_click(void *iface, int x, int y) { basewin_iface_click(from_iface(iface), x, y, 0, 0); }
+static void UI_THIS basewin_iface_right_click(void *iface, int x, int y) { basewin_iface_click(from_iface(iface), x, y, 1, 0); }
+static void UI_THIS basewin_iface_left_double_click(void *iface, int x, int y) { basewin_iface_click(from_iface(iface), x, y, 0, 1); }
+static void UI_THIS basewin_iface_right_double_click(void *iface, int x, int y) { basewin_iface_click(from_iface(iface), x, y, 1, 1); }
 static void UI_THIS basewin_iface_nothing_2(void *iface, int a, int b) { (void)iface, (void)a, (void)b; }
 
 // A button on the main screen's panel was clicked or toggled: the window's own handlers take it.
@@ -3464,6 +4303,11 @@ static void UI_THIS basewin_iface_button_toggled(void *iface, int a, int b) {
 // the top), kept referenced so that they compile.
 static void *const basewin_unhooked[] __attribute__((unused)) = {
     (void *)basewin_delete_queue,
+    (void *)basewin_bubble_me_elmo2,
+    (void *)basewin_bubble_me_elmo2_2,
+    (void *)basewin_gov_activate,
+    (void *)basewin_iface_mouse_leave,
+    (void *)basewin_iface_left_up,
     (void *)basewin_close,
     (void *)basewin_unk5,
     (void *)basewin_timer_callback,
@@ -3500,6 +4344,29 @@ static const struct hook basewin_hooks[] = {
     // UI_HOOK(0x41b4a0, basewin_on_scrolled, PROLOGUE, 0x8b, 0x45, 0x08, 0x48, 0x75, 0x10),
     // UI_HOOK(0x41b4c0, basewin_on_scrolling, PROLOGUE, 0x8b, 0x55, 0x0c, 0x8b, 0x01),
     // UI_HOOK(0x41b4e0, basewin_on_button_toggled, RET8),
+    UI_HOOK(0x409100, basewin_farm_get, PROLOGUE, 0x8b, 0x81, 0x94, 0x0b, 0x04, 0x00),  // ...; mov eax, [ecx+0x40b94]
+    UI_HOOK(0x41a4c0, basewin_exit, 0x53, 0x56, 0x8b, 0xf1, 0x57),  // push ebx; push esi; mov esi, ecx; push edi
+    UI_HOOK(0x415f70, basewin_gov_on, PROLOGUE, 0xa1, 0x70, 0x93, 0x68, 0x00),  // ...; mov eax, [0x689370]
+    // UI_HOOK(0x415f00, basewin_gov_activate, 0xa1, 0x30, 0xea, 0x90, 0x00),    // mov eax, [0x90ea30]
+    UI_HOOK(0x41a920, basewin_zoom, PROLOGUE, 0x83, 0xec, 0x10),
+    UI_HOOK(0x41a010, basewin_prev, PROLOGUE, 0x83, 0xec, 0x14),
+    UI_HOOK(0x41a160, basewin_next, PROLOGUE, 0x83, 0xec, 0x14),
+    UI_HOOK(0x41a2b0, basewin_rename, 0x56, 0x57, 0x8b, 0xf9, 0x8b, 0x87, 0x0c, 0x0b, 0x04, 0x00),  // push esi; push edi; mov edi, ecx; mov eax, [edi+0x40b0c]
+    UI_HOOK(0x41b4f0, basewin_nerve_staple, 0x53, 0x56, 0x8b, 0xf1, 0x57),  // push ebx; push esi; mov esi, ecx; push edi
+    UI_HOOK(0x419a90, basewin_governor, PROLOGUE, 0x83, 0xec, 0x08),
+    UI_HOOK(0x41ae40, basewin_soft_zoom, PROLOGUE, 0x56, 0x8b, 0xf1),
+    UI_HOOK(0x4165d0, basewin_click, PROLOGUE, 0x83, 0xec, 0x18),  // ...; sub esp, 0x18
+    UI_HOOK(0x4160f0, basewin_iface_click, PROLOGUE, 0x83, 0xec, 0x1c),
+    UI_HOOK(0x41b110, basewin_on_left_down, PROLOGUE, 0x83, 0xec, 0x08),
+    UI_HOOK(0x41afd0, basewin_on_left_up, PROLOGUE, 0x83, 0xec, 0x10),
+    UI_HOOK(0x41b1f0, basewin_on_mouse_move, PROLOGUE, 0x83, 0xec, 0x08),
+    UI_HOOK(0x41de60, basewin_iface_left_down, PROLOGUE, 0x83, 0xec, 0x08),
+    // UI_HOOK(0x41dd10, basewin_iface_left_up, PROLOGUE, 0x83, 0xec, 0x10),
+    UI_HOOK(0x41df50, basewin_iface_mouse_move, PROLOGUE, 0x83, 0xec, 0x10),
+    // UI_HOOK_CALL(0x41e3e0, basewin_iface_mouse_leave, 0x56, 0x8b, 0xf1, 0xe8, 0x18, 0xa1, 0x1d, 0x00),  // push esi; mov esi, ecx; call Win_clear_bubble_text
+    UI_HOOK(0x41d500, basewin_on_button_clicked, PROLOGUE, 0x53, 0x56, 0x8b, 0xf1),  // ...; push ebx; push esi; mov esi, ecx
+    // UI_HOOK(0x416540, basewin_bubble_me_elmo2, PROLOGUE, 0x83, 0xec, 0x10),
+    // UI_HOOK(0x416580, basewin_bubble_me_elmo2_2, PROLOGUE, 0x83, 0xec, 0x10),
     UI_HOOK(0x41dad0, basewin_on_status, PROLOGUE, 0x8b, 0x45, 0x08, 0x56, 0x57),
     // UI_HOOK(0x41dc80, basewin_iface_scrolled, PROLOGUE, 0x8b, 0x45, 0x08, 0x83, 0xe8, 0x02),
     // UI_HOOK(0x41dcb0, basewin_iface_scrolling, PROLOGUE, 0x8b, 0x55, 0x0c, 0x8b, 0x01),
