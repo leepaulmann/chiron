@@ -433,7 +433,8 @@ void user32_present_if_due(void) {
 // CHIRON_SCRIPT drives the game for unattended testing. It is a list of
 // "<seconds> <action>" steps separated by ';', where an action is
 // "click X Y" (left click in screen coordinates), "dblclick X Y",
-// "move X Y", "key NAME" (an SDL key name such as Return or Escape,
+// "move X Y", "down X Y" and "up X Y" (the left button pressed and let go
+// apart, for a drag), "key NAME" (an SDL key name such as Return or Escape,
 // optionally "Ctrl+NAME" or "Ctrl+Shift+NAME"), "type TEXT" (typed characters, up to the next
 // ';'), "snap FILE" (save the frame on screen as a BMP, and the game's state
 // beside it as FILE.state), "state NAME ADDR SIZE" (add a region to the
@@ -509,6 +510,16 @@ static void run_action(const char *step) {
     } else if (sscanf(step, " move %d %d", &x, &y) == 2) {
         SDL_Event e = {.type = SDL_MOUSEMOTION};
         e.motion.x = x, e.motion.y = y;
+        SDL_PushEvent(&e);
+    } else if (sscanf(step, " down %d %d", &x, &y) == 2 || sscanf(step, " up %d %d", &x, &y) == 2) {
+        // The left button pressed or let go on its own (a drag: "down", "move", "up"), after a move to the point.
+        int down = !strncmp(step + strspn(step, " "), "down", 4);
+        SDL_Event e = {.type = SDL_MOUSEMOTION};
+        e.motion.x = x, e.motion.y = y;
+        SDL_PushEvent(&e);
+        e = (SDL_Event){.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP};
+        e.button.button = SDL_BUTTON_LEFT, e.button.state = down ? SDL_PRESSED : SDL_RELEASED, e.button.clicks = 1;
+        e.button.x = x, e.button.y = y;
         SDL_PushEvent(&e);
     } else if (sscanf(step, " dblclick %d %d", &x, &y) == 2) {
         push_click(x, y, 1);

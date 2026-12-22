@@ -588,6 +588,7 @@ static const struct open_entry open_table[] = {
     {"social_iface_left", 0x4b2210, {0, 0}, 0x8a6c84},
     {"social_iface_move", 0x4b2420, {0, 0}, 0x8a6c84},
     {"social_iface_leave", 0x4b2430, {0, 0}, 0x8a6c84},
+    {"basewin_iface_leave", 0x41e3e0, {0, 0}, 0x6a803c, .discard = 1},  // BaseWin's sub interface: the mouse left the main screen (the host sends no such event)
     {"social_left_click", 0x4b1b20, {0, 0}, 0x8a6270},
     {"social_leave", 0x4b1fc0, {0, 0}, 0x8a6270},  // the mouse left the window (the host sends no such event when it goes out of the window)
     {"social_bubble_win", 0, {0, 300, 300, 0}, .host = social_bubble},  // the bubble helpers: a bubble at a point

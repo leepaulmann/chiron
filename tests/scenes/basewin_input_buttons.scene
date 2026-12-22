@@ -1,0 +1,34 @@
+# The base screen's RENAME, governor's settings and nerve stapling buttons (rename, governor, nerve_staple): the new name asked
+# and typed, the governor's settings shown and kept, and the stapling button (the face at the right of the base's name) asked
+# and refused; then, the screen closed, the base's menu on the main map and its "Set to EXPLORE" (soft_zoom, gov_on). The base's
+# record is part of the state compared.
+mask 130 625 310 715     # the leader's portrait (and the first citizen's face)
+mask 702 624 760 680
+25 load
+48 click 362 734         # the note's Close
+55 key b                 # found a base where the colony pod stands
+64 key Return            # its base screen
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+70 snap open
+73 click 398 523         # RENAME: the name asked
+76 snap rename-ask
+79 type Q
+80 key Return
+83 snap renamed
+86 click 417 82          # the arrow beside GOVERNOR: its settings
+89 snap gov-settings
+92 click 346 616         # OK: kept as they are (Return would close the base screen as well)
+95 snap gov-set
+98 click 730 650         # the nerve stapling button
+101 snap staple-ask
+104 click 510 488       # OK on the first answer: no
+107 snap staple-no
+110 poke 0x7ad34c 1      # the info panel's clock held still
+111 click 650 523        # OK
+115 snap closed
+118 rclick 522 292       # the base on the main map: its menu
+121 snap map-menu
+124 click 589 417        # "Set to EXPLORE": the screen pointed at the base (soft_zoom), then the governor's priority
+128 snap map-explore
+131 close
