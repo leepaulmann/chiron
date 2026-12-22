@@ -1,0 +1,94 @@
+# The Console's go_to and upgrade, loaded from the game's autosave with the Scout Patrol in the base's unit bar made the
+# active unit, and a second base made by the host's status_base. g opens the go-to list (go_to, order 0x18) with both
+# bases; Down moves to the second, and the list's callback (goto_routine) draws the plan window's line to it; Cancel
+# closes it. g again lists both; the three sort buttons rebuild the list (by size, by distance: the plan window stays
+# shut after the first list, as the original's does) and OK on the unit's own base gives the order. I (the gate) first
+# refuses (no Psi Gate), then, with the gate bit poked into both bases, lists the gate destinations. The open entries
+# console_goto_base (go_to's mode -1: the base's autoforward triad list) and console_goto_map (mode -2: the list of
+# bases to find, with Zoom) are opened and closed. Then Ctrl+U (upgrade): no better design (the message); a design made
+# by the host's make_proto (not yet built) with 500 credits poked: the prototype question, declined, then asked again
+# and accepted (the unit becomes the new design, the cost paid; a unit made first by make_veh keeps the turn from
+# ending, whose messages would cover the rest). A unit made by make_veh with its moved byte set is refused (the
+# message). A second, built design gives a two-line list, the built one picked: the question, declined; with no credits
+# the too-expensive message. Last the AI's path: faction 2 given a built design, ai_upgrade makes it a unit of the old
+# design and calls upgrade for it (the state shows the unit, its design and the credits paid).
+mask 266 625 310 678
+mask 702 624 760 680
+25 load
+42 click 362 734
+43 open tut_off
+44 state con_sel 0x939278 0x1c
+44 state con_pick 0x9393c0 0x18
+44 state map_cursor 0x9345fc 8
+46 key Left
+50 key Right
+54 click 240 728
+56 host status_base 3 1 1 3
+58 key g
+58.2 type g
+62 snap list1
+64 key Down
+66 snap down
+67 click 800 348
+70 snap cancel
+72 key g
+72.2 type g
+76 snap list2
+78 click 366 348
+82 snap bysize
+84 click 512 348
+88 snap bydist
+92 click 656 352
+96 snap picked
+98 type I
+100 snap nogate
+102 poke 0x97d0d0 2 or
+103 poke 0x97d204 2 or
+106 type I
+110 snap gates
+112 click 800 334
+116 open console_goto_base
+120 snap triads
+122 click 662 402
+124 open console_goto_map
+128 snap maplist
+130 click 812 352
+134 snap mapclosed
+140 key Ctrl+u
+141.5 snap none
+144 host make_proto 2 1 2 0
+145 host set_word 0x96eccc 500
+148 key Ctrl+u
+152 snap ask
+154 click 510 482
+158 snap declined
+159 host make_veh 2 1
+160 key Ctrl+u
+164 click 510 451
+165 click 510 482
+169 snap upgraded
+172 host make_veh 2 1
+174 click 240 728
+177 host veh_byte 40 1
+179 key Ctrl+u
+180.5 snap moved
+184 host make_proto 2 1 3 1
+186 host make_veh 2 1
+188 click 240 728
+191 key Ctrl+u
+195 snap list
+197 key Down
+198 key Return
+202 snap ask-built
+204 key Return
+208 host set_word 0x96eccc 0
+210 key Ctrl+u
+214 key Down
+215 key Return
+219 snap short
+221 key Return
+225 snap closed
+227 host make_proto 2 2 3 1
+229 host ai_upgrade 2 2 5000
+232 snap ai
+236 close

@@ -48,3 +48,23 @@ int console_tectonic_count(uint8_t climate, const int32_t *table);
 // of them, from A to Z. Both pass over the list until a pass swaps nothing.
 void console_sort_by_key(int32_t *items, int32_t *keys, int n);
 void console_sort_by_name(int32_t *ids, int count, const char *(*name)(int id));
+
+// A design as upgrade (0x4d06c0) compares two: whether it is active (flag 1), built (flag 4) and obsolete for the faction, its
+// group, chassis, plan, weapon and that weapon's offense (signed: negative for psi), its armor's defense, and whether it has the
+// ability that sets designs apart for upgrades (0x8000).
+struct console_design {
+    int active, built, obsolete, group, chassis, plan, weapon, offense, defense, sets;
+};
+
+// Whether upgrade offers design `n` for a unit of design `o` (the two not the same design): active, built unless the faction is
+// human, not obsolete, of the same group unless human, of the same chassis and the same 0x8000 ability; of the same plan, unless
+// human and both plans are 3 or below; for an armed old design an offense no weaker, else the same weapon; and an armor no weaker,
+// unless human, the new armor's defense is not 1, and the old design is unarmed or the new weapon strictly stronger.
+int console_upgrade_fits(const struct console_design *o, const struct console_design *n, int human);
+
+// What the AI pays to upgrade a unit in upgrade (0x4d06c0), or -1 when it does not: the cost less a discount (the difficulty times
+// the cost, a tenth of that, over 8 less the top faction's ranking), the discount halved at 1000 credits and gone at 2000 when the
+// faction has more than the second-ranked faction; refused when the price is not below the credits over 1 + (the design not
+// defensive) + wealth - power + bases (its AI weights and base count).
+int console_upgrade_ai_price(int cost, int difficulty, int top_ranking, int credits, int rival_credits, int defensive, int wealth,
+                             int power, int bases);

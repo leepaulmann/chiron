@@ -402,6 +402,10 @@ static const struct open_entry open_table[] = {
     // calls it where no later step needs the mouse.
     {"console_convoy", 0x4d8fa0, {0}, 0x9156b0, 0, 0, 1},
     {"console_oblit", 0x4d5d30, {0}, 0x9156b0, 0, 0, 1},
+    // Console_go_to(veh, mode, now) for the modes no key reaches from a scene: a base's go-to (mode -1, base 0, from the
+    // base screen in play) and the map's (mode -2, no unit).
+    {"console_goto_base", 0x4d61a0, {0, -1, 0}, 0x9156b0, 0, 0, 1},
+    {"console_goto_map", 0x4d61a0, {-1, -2, 0}, 0x9156b0, 0, 0, 1},
     // Console_disband_2(x, y): the same, at a square the scene names (out of unit mode the D key reaches it, but a
     // scene that has just answered another popup with a key finds the turn rolled and the key lost).
     {"console_disband_2", 0x4d2de0, {63, 29}, 0x9156b0, 0, 0, 1},
@@ -763,6 +767,43 @@ static int host_veh_init(int proto, int faction, int dx, int dy) {
     ((redraw_call)game_at(0x4b9ea0))(game_at(0x8c5568));
     return id;
 }
+// `make_proto src faction weapon built`: a design of `faction`'s own (the first free of its 64) copied from design `src`
+// with weapon `weapon`, active and, when `built` is set, built; obsolete for no one, named "Test" and its id. It answers the
+// design's id (upgrade's offers need a better design of the faction's own).
+static int make_proto(int src, int faction, int weapon, int built) {
+    for (int i = 0; i < 64; i++) {
+        int id = faction * 64 + i;
+        struct unit_proto *p = &game_protos[id];
+        if (p->flags & PROTO_FLAG_ACTIVE) continue;
+        *p = game_protos[src];
+        p->weapon = (uint8_t)weapon;
+        p->flags = (uint16_t)(PROTO_FLAG_ACTIVE | (built ? PROTO_FLAG_BUILT : 0));
+        p->obsolete_factions = 0;
+        snprintf(p->name, sizeof p->name, "Test %d", id);
+        return id;
+    }
+    return -1;
+}
+// `veh_byte offset value`: a byte of the Console's selected unit (the word at 0x93928c) set, as upgrade's refusal of a
+// unit that has moved needs (moves spent, 0x28).
+static int veh_byte(int off, int value, int c, int d) {
+    (void)c, (void)d;
+    int veh = *(int32_t *)game_at(0x93928c);
+    if (veh < 0 || off < 0 || off >= (int)sizeof(struct veh)) return -1;
+    ((uint8_t *)&game_vehs[veh])[off] = (uint8_t)value;
+    return 0;
+}
+// `ai_upgrade proto faction credits`: a unit of design `proto` for (AI) `faction` made on the first unit's square
+// (make_veh), the faction given `credits` energy, and upgrade (0x4d06c0) called for it: the AI's path, which only
+// strategy reaches in play. It answers upgrade's answer.
+static int make_veh(int proto, int faction, int u1, int u2);
+static int ai_upgrade(int proto, int faction, int credits, int d) {
+    (void)d;
+    int v = make_veh(proto, faction, 0, 0);
+    if (v < 0) return -1;
+    game_factions[faction].energy_credits = credits;
+    return game_console_upgrade(game_console, v);
+}
 // ---- Steps for the battle window (src/ui/battlewin.c) ----
 // The window's methods called by hand, each with the arguments its own number of stack bytes wants (an open entry passes three):
 // `bw_status open`, `bw_button id`, `bw_group group a b`, `bw_down x y`, `bw_noop which a b` (which: 0 left_click, 1 right_click, 2
@@ -932,6 +973,7 @@ static const struct {
     int (*fn)(int, int, int, int);
 } host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init},
+    {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain},
     // MessageWin
     {"mw_message", mw_message},

@@ -33,6 +33,17 @@
 // - destroy (0x4d52a0, d; the popup's title by triad swapped, air for land: the destroy-pop frame only),
 // - use_ability (0x4d7f60, i; the drop range one more: the drop snap's pick state),
 // - terraform (0x4d3470, r; the former's order one past the road's: the units state from the road snap on).
+// Proven by console_orders4.scene (go_to and upgrade; designs, units and a second base made by the scene's host steps):
+// - upgrade (0x4d06c0, Ctrl+U, and the AI's call for an obsolete unit: the player's cost ten more, the ask snap's text
+//   and the faction's credits from the upgraded snap on; a list line's cost one more, the list snap; the AI's price one
+//   more, the ai snap's factions state),
+// - go_to (0x4d61a0, g, I and the base and map lists: the go-to list's title for order 0x18 swapped for the go-now one,
+//   the list1 to bydist snaps; a distance one more, every list's frame; the picked waypoint two squares east, the scout
+//   walks off and every snap from picked on differs),
+// - goto_routine (0x4d6070, the list's callback, which go_to stores at the popup's 0x220c and calls for the first line;
+//   the line's end four squares east: the plan window in the list1, list2 and gates snaps). 0x4d7040, once listed as
+//   the list's callback, is not a function: it is an address inside go_to (its bytes are the middle of an
+//   instruction), near go_to's inline copies of the two sorts (0x4d7058-0x4d7126).
 // See the notes in each order for what the original does that OpenSMACX does not say.
 // Written but NOT hooked (kept compiled in console_unhooked):
 // - the MAP menu's toggles, survey, base labels, cursor ring and centre (toggle_flatten, toggle_grid, toggle_base_grid,
@@ -48,11 +59,9 @@
 //   set_cursor (0x5147e0), cursor_to (0x510c90), skip (0x4d0450; space cannot be sent as a character from a scene), explore
 //   (0x4d8f40; reached by /, but the scout then wanders off and nothing after it in the scene can use it, so it is left out):
 //   the others' plants changed nothing in console_orders.scene.
-// - the go_to list's sorts (0x4d5f70 by key, 0x4d5ff0 by base name): the game's code has no caller of either (go_to's
-//   list callback, 0x4d7040, inlines its own copies), so nothing can reach them; console_sort_by_key and
-//   console_sort_by_name are their tested pure parts.
-// - go_to (0x4d61a0, g and G), goto_routine (0x4d6070) and the list callback (0x4d7040): not written; go_to alone is a
-//   0x648c-byte frame with a popup of its own, two switch tables and many paths, more than this round could prove.
+// - the go_to list's sorts (0x4d5f70 by key, 0x4d5ff0 by base name): the game's code has no caller of either (go_to
+//   inlines its own copies at 0x4d7058), so nothing can reach them; console_sort_by_key and console_sort_by_name are
+//   their tested pure parts, which Chiron's go_to calls.
 // - on_sys_close (slot 0x38): a scene's `close` ends the process in DefWindowProc, so nothing can see it.
 // - set_*preferences, set_ai, survey2, menu_detail/simple, base_me, menu_update, 0x51d760, 0x515430, clear_group: not reached by
 //   any scene yet (several have no static caller).
@@ -170,6 +179,31 @@ void console_sort_by_name(int32_t *ids, int count, const char *(*name)(int id)) 
             swap_words(&ids[i], &ids[i + 1]);
         }
     } while (swapped);
+}
+
+int console_upgrade_fits(const struct console_design *o, const struct console_design *n, int human) {
+    if (!n->active || (!n->built && !human) || n->obsolete) return 0;
+    if (!human && n->group != o->group) return 0;
+    if (n->chassis != o->chassis || n->sets != o->sets) return 0;
+    if (!(human && (unsigned)o->plan <= 3 && (unsigned)n->plan <= 3) && n->plan != o->plan) return 0;
+    if (o->offense ? o->offense > n->offense : n->weapon != o->weapon) return 0;
+    if (o->defense > n->defense) {
+        if (!human || n->defense == 1) return 0;
+        if (o->offense && n->offense <= o->offense) return 0;
+    }
+    return 1;
+}
+
+int console_upgrade_ai_price(int cost, int difficulty, int top_ranking, int credits, int rival_credits, int defensive, int wealth,
+                             int power, int bases) {
+    int discount = difficulty * cost / 10 / (8 - top_ranking);
+    if (credits > rival_credits) {
+        if (credits >= 1000) discount /= 2;
+        if (credits >= 2000) discount = 0;
+    }
+    int price = cost - discount;
+    if (price >= credits / (!defensive - power + wealth + bases + 1)) return -1;
+    return price;
 }
 
 // ---- The object -------------------------------------------------------------------------------------------------
@@ -2536,6 +2570,614 @@ static void UI_THIS console_unload(struct game_console *c, int veh) {
     console_set_move(c, 1);
 }
 
+
+// ---- upgrade -----------------------------------------------------------------------------------------------------
+
+enum { ABILITY_COUNT_UPGRADE = 29, PBEM_GAME = 0x9bc054, DESIGN_SETS = 0x8000, ABL_HIGH_MORALE_BIT = 0x4000 };
+
+// A design's line as upgrade writes it into the game's text buffer: its name, the stats (say_stats_2) and, when it has any
+// abilities, their abbreviations.
+static void upgrade_describe(char *t, int proto) {
+    t[0] = 0;
+    strcat(t, game_protos[proto].name);
+    cat_text(t, 0x682820);
+    cat_text(t, 0x682e9c);
+    game_say_stats_2(t, proto);
+    if (game_protos[proto].abilities) {
+        cat_text(t, 0x682820);
+        for (int a = 0; a < ABILITY_COUNT_UPGRADE; a++)
+            if (has_abil(proto, 1u << a)) strcat(t, game_strings_get(game_at(GAME_STRINGS), game_abilities[a].abbreviation));
+    }
+    cat_text(t, 0x682e98);
+}
+
+// One design as upgrade's comparisons read it (console_upgrade_fits).
+static struct console_design upgrade_design(int proto, int faction) {
+    const struct unit_proto *p = &game_protos[proto];
+    struct console_design d = {
+        .active = p->flags & 1, .built = (p->flags & 4) != 0, .obsolete = (p->obsolete_factions >> faction) & 1,
+        .group = p->group, .chassis = p->chassis, .plan = p->plan, .weapon = p->weapon,
+        .offense = game_weapons[p->weapon].offense, .defense = game_armor[p->armor].defense,
+        .sets = has_abil(proto, DESIGN_SETS),
+    };
+    return d;
+}
+
+// A picture by the design's triad: air, sea, else land.
+static char *by_triad(int proto, uint32_t air, uint32_t sea, uint32_t land) {
+    int t = game_chassis[game_protos[proto].chassis].triad;
+    return (char *)game_at(t == 2 ? air : t == 1 ? sea : land);
+}
+
+// upgrade (0x4d06c0, Ctrl+U, the Orders menu; also the AI's, from strategy for each obsolete unit; its `this` is not used):
+// the unit given a better design of its faction's own (the 64 designs from faction * 64), answering 1 when it was (or the
+// player declined the offer), else 0. A human's unit must not have moved (asked before and after it is locked); the popup's
+// first line is the unit's design and its picture the faction's (alien or not) for the unit's triad. A basic design that
+// is psi or the design 15 has no upgrade. The faction's designs that fit (console_upgrade_fits) are listed with their cost
+// (ten times upgrade_cost) and, for a prototype, a note; the AI takes the first that fits if it will pay the price
+// (console_upgrade_ai_price): its credits less the price, the design counts moved, the unit's design changed and, but for
+// an air unit, the unit skipped. The player is told when none fits, picks when more than one does (Escape ends it), and is
+// asked to pay (or told it is too much) in a popup by alien faction, the new design's triad, and whether it is built yet.
+// Paid, the unit takes the design, is skipped, its square drawn and its state sent on, and a prototype becomes built.
+// The original's morale step after the change asks whether the new design has high morale training (0x4000) and the
+// unit's design (already the new one) has not, and the reverse, so it never changes the morale: written so here.
+static int UI_THIS console_upgrade(struct game_console *c, int veh) {
+    (void)c;
+    uint8_t pop[POPUP_SIZE] __attribute__((aligned(16)));
+    game_popup_ctor(pop);
+    if (veh < 0) {
+        popup_end(pop);
+        return 0;
+    }
+    char *t = game_battle_text;
+    int faction = game_vehs[veh].faction;
+    uint8_t bit = (uint8_t)(1u << faction);
+    int human = (*game_human_factions & bit) != 0;
+    if (game_vehs[veh].moves_spent && human) {
+        netmsg(*word_at(PBEM_GAME) ? 0x68858c : 0x688580);
+        popup_end(pop);
+        return 0;
+    }
+    int count = 0, pick = 0;
+    if (human) {
+        if (lock_veh(&veh)) {
+            popup_end(pop);
+            return 0;
+        }
+        if (game_vehs[veh].moves_spent) {
+            netmsg(*word_at(PBEM_GAME) ? 0x6885a4 : 0x688598);
+            unlock_veh();
+            popup_end(pop);
+            return 0;
+        }
+        upgrade_describe(t, game_vehs[veh].proto);
+        game_parse_says(0, t, -1, -1);
+        game_popup_start(pop, (char *)game_at(0x9b8aa8), (char *)game_at(0x6885b0), -1, 0, 0x40, 0);
+        int alien = alien_faction(faction), old = game_vehs[veh].proto, w, h;
+        char *dims = alien ? by_triad(old, 0x6885c0, 0x6885d0, 0x6885e0) : by_triad(old, 0x688620, 0x68862c, 0x68863c);
+        if (!game_pcx_dimensions(dims, &w, &h)) {
+            char *pic = alien ? by_triad(old, 0x6885f0, 0x688600, 0x688610) : by_triad(old, 0x688648, 0x688654, 0x688664);
+            if (!game_sprite_init(pop + 0x2118, pic, w, h)) *(void **)(pop + 0x2144) = pop + 0x2118;
+        }
+    }
+    int old = game_vehs[veh].proto;
+    if (!(old < 64 && (game_weapons[game_protos[old].weapon].offense < 0 || old == 15))) {
+        struct console_design o = upgrade_design(old, faction);
+        for (int i = 0; i < 64; i++) {
+            int p = faction * 64 + i;
+            uint16_t flags = game_protos[p].flags;
+            if (!(flags & 1) || (!(flags & 4) && !human) || (game_protos[p].obsolete_factions & bit) || p == old) continue;
+            struct console_design n = upgrade_design(p, faction);
+            if (!console_upgrade_fits(&o, &n, human)) continue;
+            int cost = upgrade_cost(faction, p, old) * 10;
+            if (!human) {
+                struct faction_data *f = &game_factions[faction];
+                int price = console_upgrade_ai_price(cost, *game_difficulty, game_factions[game_ranked_faction[0]].ranking,
+                                                     f->energy_credits, game_factions[game_ranked_faction[1]].energy_credits,
+                                                     game_protos[p].plan == PLAN_DEFENSIVE, f->ai_wealth, f->ai_power,
+                                                     f->base_count);
+                if (price < 0) {
+                    popup_end(pop);
+                    return 0;
+                }
+                f->energy_credits -= price;
+                f->units_active[game_vehs[veh].proto]--;
+                game_vehs[veh].proto = (int16_t)p;
+                f->units_active[p]++;
+                if (game_chassis[game_protos[p].chassis].triad != 2) veh_skip(veh);
+                popup_end(pop);
+                return 1;
+            }
+            upgrade_describe(t, p);
+            cat_text(t, 0x688670);
+            strcat(t, game_label(88));
+            cat_text(t, 0x682e94);
+            char num[16];
+            snprintf(num, sizeof num, "%d", cost);
+            strcat(t, num);
+            if (!(game_protos[p].flags & 4)) cat_text(t, 0x688674);
+            count++;
+            game_dialogs_item(pop + POPUP_DIALOGS, t, p);
+            pick = p;
+        }
+    }
+    if (!human) {
+        popup_end(pop);
+        return 0;
+    }
+    if (!count) {
+        netmsg(0x688678);
+        unlock_veh();
+        popup_end(pop);
+        return 0;
+    }
+    if (count > 1) {
+        pick = game_base_pop_exec_3(pop, 0, 0);
+        if (pick < 0) {
+            unlock_veh();
+            popup_end(pop);
+            return 0;
+        }
+    }
+    upgrade_describe(t, game_vehs[veh].proto);
+    game_parse_says(0, t, -1, -1);
+    upgrade_describe(t, pick);
+    game_parse_says(1, t, -1, -1);
+    struct faction_data *f = &game_factions[faction];
+    int cost = upgrade_cost(faction, pick, game_vehs[veh].proto) * 10;
+    game_parse_num(0, cost);
+    game_parse_num(1, f->energy_credits);
+    int alien = alien_faction(faction), built = (game_protos[pick].flags & 4) != 0;
+    if (cost > f->energy_credits) {
+        unlock_veh();
+        char *pic = alien ? by_triad(pick, 0x688714, 0x688724, 0x688734) : by_triad(pick, 0x688768, 0x688774, 0x688784);
+        uint32_t label = alien ? (built ? 0x688744 : 0x688754) : (built ? 0x688790 : 0x6887a0);
+        game_popp(*game_script_file, (char *)game_at(label), 0, pic, (int)game_va(0x5398e0));
+        popup_end(pop);
+        return 0;
+    }
+    char *pic = alien ? by_triad(pick, 0x688684, 0x688694, 0x6886a4) : by_triad(pick, 0x6886d0, 0x6886dc, 0x6886ec);
+    uint32_t label = alien ? (built ? 0x6886b4 : 0x6886c0) : (built ? 0x6886f8 : 0x688704);
+    if (game_popp(*game_script_file, (char *)game_at(label), 0, pic, 0)) {
+        f->energy_credits -= cost;
+        game_synch_energy(faction);
+        struct veh *v = &game_vehs[veh];
+        f->units_active[v->proto]--;
+        v->proto = (int16_t)pick;
+        f->units_active[pick]++;
+        if (has_abil(pick, ABL_HIGH_MORALE_BIT) && !has_abil(v->proto, ABL_HIGH_MORALE_BIT)) {
+            int m = v->morale + 1;
+            v->morale = (uint8_t)(m < 0 ? 0 : m > 6 ? 6 : m);
+        }
+        if (!has_abil(pick, ABL_HIGH_MORALE_BIT) && has_abil(v->proto, ABL_HIGH_MORALE_BIT)) {
+            int m = v->morale - 1;
+            v->morale = (uint8_t)(m < 0 ? 0 : m > 6 ? 6 : m);
+        }
+        veh_skip(veh);
+        game_draw_tile(v->x, v->y, 1);
+        game_synch_veh(veh);
+        game_net_await_synch(game_at(NET_DAEMON));
+        if (!(game_protos[pick].flags & 4)) {
+            game_protos[pick].flags |= 4;
+            game_synch_proto(pick);
+            game_net_await_synch(game_at(NET_DAEMON));
+        }
+    }
+    unlock_veh();
+    popup_end(pop);
+    return 1;
+}
+
+// ---- go_to -------------------------------------------------------------------------------------------------------
+
+enum {
+    PLANWIN = 0x834d70, PLANWIN_WIN = 0x856dc0,  // the plan window (planwin.c) and its GraphicWin
+    PLAN_X = 0x915680, PLAN_Y = 0x915650,        // where the plan window's lines start, and copies of them
+    PLAN_X2 = 0x852b0c, PLAN_Y2 = 0x852b10,
+    GOTO_FROM_UNIT = 0x688348,                   // 1 while the list measures from a unit or base, 0 from the map cursor
+    GOTO_LAST = 0x68834c,                        // the base picked last, or -1
+    FACTION_COLORS_GOTO = 0x68f9f0,              // a line colour per faction
+    GOTO_HOME_BASE = 0x9a6564, GOTO_HOME_LABEL = 0x9a5c48,  // a base the transport note names, and its label
+    GOTO_KEY = 0x688d50, GOTO_SORT = 0x688ddc,   // the preference the list's order is kept under (read, written)
+    POP_PICKED = 0xa44, POP_LIST_CALLBACK = 0x220c, POP_BUTTON = 0x3100,
+};
+
+typedef void(UI_THIS *plan_line_fn)(void *w, int x1, int y1, int x2, int y2, int color);
+typedef void(UI_THIS *plan_opti_fn)(void *w, int x1, int y1, int x2, int y2, int force);
+typedef int(UI_THIS *pop_text_fn)(void *pop, char *text);
+typedef void(UI_THIS *pop_loc_fn)(void *pop, int x, int y);
+typedef int(UI_THIS *dialog_sel_fn)(void *dialogs);
+typedef void(UI_THIS *console_veh_fn)(void *c, int veh);
+
+static int goto_color(void) { return ((int32_t *)game_at(FACTION_COLORS_GOTO))[console()->player]; }
+
+// goto_routine (0x4d6070, cdecl): the go-to list's callback for the base under the highlight: the plan window's lines
+// cleared and, for a base, a line drawn to it, from the unit or base the list measures from (the window centred on both)
+// or, from the map cursor, a point on the base (the window centred on it); the plan window drawn. Off the list, its
+// background drawn again.
+static void UI_CDECL console_goto_routine(int base) {
+    void *pw = game_at(PLANWIN);
+    game_plan_win_clear_lines(pw);
+    if (base < 0 || base >= *game_base_count) {
+        game_plan_win_back_redraw(pw);
+        game_plan_win_on_redraw(game_at(PLANWIN_WIN));
+        return;
+    }
+    struct base *b = &game_bases[base];
+    if (*word_at(GOTO_FROM_UNIT)) {
+        ((plan_opti_fn)game_at(0x48b630))(pw, *word_at(PLAN_X), *word_at(PLAN_Y), b->x, b->y, 0);
+        if (base >= *game_base_count) {
+            game_plan_win_on_redraw(game_at(PLANWIN_WIN));
+            return;
+        }
+        ((plan_line_fn)game_at(0x48ae40))(pw, *word_at(PLAN_X), *word_at(PLAN_Y), b->x, b->y, goto_color());
+    } else {
+        game_plan_win_monocenter(pw, b->x, b->y, 0);
+        ((plan_line_fn)game_at(0x48ae40))(pw, b->x, b->y, b->x, b->y, goto_color());
+    }
+    game_plan_win_on_redraw(game_at(PLANWIN_WIN));
+}
+
+int base_on_sea(int base, int sea);     // map.c (its header's on_map clashes with this file's)
+int port_to_port(int base, int other);
+
+static struct console_map goto_map(void) {
+    struct console_map m = {*game_map_width, *game_map_height, *word_at(0x68faf0), *(uint8_t *)game_at(0x94988c) & 1};
+    return m;
+}
+// The distance go_to measures: half the sum of the column difference (the short way round) and the row difference.
+static int goto_distance(int x0, int y0, int x1, int y1) {
+    struct console_map m = goto_map();
+    return console_distance(x0 - x1, y0 - y1, &m);
+}
+static const char *goto_base_name(int id) { return game_bases[id].name; }
+static int base_has_fac(int base, int fac) {
+    int off;
+    uint32_t mask;
+    bitmask(fac, &off, &mask);
+    return (game_bases[base].facilities_built[off] & (uint8_t)mask) != 0;
+}
+
+// What the go-to list asks of a base (b) the unit (veh, of `triad` from square x, y in `region`, at sea when `sea`) could go
+// to, after the faction tests: by triad, sea units only to a base on the same sea (from land, one port_to_port reaches), land
+// units only to one on the same continent, and air units with mode 0x80 only within `range` of (ax, ay); with a real order,
+// only within the fuel left (the chassis' range less the turns aloft, less one, at the unit's speed, plus the moves left,
+// over the movement rate); with no range, any.
+static int goto_reaches(int veh, int mode, int b, int triad, int x, int y, int region, int sea, int ax, int ay, int range) {
+    struct base *B = &game_bases[b];
+    int bregion = square_at(B->x, B->y)->region;
+    if (triad == 1) {
+        if (sea) return base_on_sea(b, region) != 0;
+        int here = base_at(x, y);
+        if (b < 0) return 1;
+        return port_to_port(here, b) != 0;
+    }
+    if (triad == 0) return bregion == region;
+    if (triad != 2) return 1;
+    if (mode == 0x80) return goto_distance(ax, ay, B->x, B->y) <= range;
+    if (mode < 0) return 1;
+    struct veh *v = &game_vehs[veh];
+    const struct rules_chassis *ch = &game_chassis[game_protos[v->proto].chassis];
+    if (!ch->range) return 1;
+    int left = veh_speed(veh, 0) - v->moves_spent;
+    left = left < 0 ? 0 : left > 999 ? 999 : left;
+    int d = goto_distance(x, y, B->x, B->y);
+    int fuel = (veh_speed(veh, 0) * (ch->range - v->movement_turns - 1) + left) / game_rules_basic->move_rate_roads;
+    return d <= fuel;
+}
+
+// go_to (0x4d61a0, g with mode 0x18, the menus with 0x18 and `now` set, the gate with -3, a base's go-to with -1, the map
+// with -2; also 27, 28 and 0x80, the orders that end at a base): a list of bases to pick, and what the pick does by mode.
+// Mode -1 (`veh` a base, locked; the main map drawn with flag 0x40000 and without 0x40 meanwhile): a popup of the three
+// triads with the base's go-to base for each; the triad picked lists bases for it, with a first line for none (9999), and
+// the pick becomes the base's go-to base for that triad (the map drawn). Mode -2: bases measured from the map cursor; the
+// pick centres the map and the cursor on it, and the list's fourth button opens the base screen of an own base. Else the
+// unit (or, with none, a made-up unit at the cursor) is locked; a transport (plan 12, or a unit carrying one) has its
+// bases' notes. Mode -3: the unit must stand in a base with a psi gate not used this turn (else a message); the list
+// shows gate bases, the pick (not this base) is reached through the gate (action_gate, or the network message). Mode 0x80
+// (air units): the range from the base the unit stands in, else from its home (action_home; with no move to it, the order
+// ends); the list shows bases of pact factions in range; the pick becomes the unit's second waypoint with order type 10.
+// Other modes: the pick becomes the unit's order and first waypoint (mode 0x18 also clears state bit 0x10000 and, with
+// `now`, moves the unit at once, 0x4d92d0). The list (the plan window open over the main map, drawing a line to the
+// highlighted base, goto_routine) holds the faction's own bases and, but for modes below 0, those of factions with a
+// treaty (mode 0x80: a pact only), each seen by the faction unless everything is shown, which the unit's triad reaches;
+// each line gives the base's name, its faction if not the unit's, transport notes, the gate's state (mode -3) or the
+// distance (and with the list by size, the size). The three buttons order the list by name, size or distance (kept in the
+// preferences; the list is made again, the quirk being that the plan window stays closed after the first). The pick is
+// kept for the next time (GOTO_LAST), which, or the unit's home base, is highlighted first.
+static void UI_THIS console_go_to(struct game_console *c, int veh, int mode, int now) {
+    uint8_t pop[POPUP_SIZE] __attribute__((aligned(16)));
+    int32_t ids[512], keys[512] = {0};
+    int transport = 0;
+    game_popup_ctor(pop);
+    int32_t saved_flags = *mw_word(console_map(), MAPWIN_FLAGS);
+    int sort = game_prefs_get_2((char *)game_at(GOTO_KEY), 0, 0);
+    *word_at(GOTO_FROM_UNIT) = 1;
+    int faction, x, y, triad = 0, base = -1, ax = 0, ay = 0, range = 0;
+    if (mode == -1) {
+        base = veh;
+        struct base *B = &game_bases[base];
+        faction = B->faction, x = B->x, y = B->y;
+        set_base(base);
+        if (game_net_lock_base(game_at(NET_DAEMON), base, 0, -1, -1)) {
+            popup_end(pop);
+            return;
+        }
+        if (!(saved_flags & 0x40000)) {
+            *mw_word(console_map(), MAPWIN_FLAGS) &= ~0x40;
+            *mw_word(console_map(), MAPWIN_FLAGS) |= 0x40000;
+            draw_map_all();
+        }
+        game_parse_says(0, B->name, -1, -1);
+        game_popup_start(pop, (char *)game_at(0x9b8aa8), (char *)game_at(0x688d5c), -1, 0, 0x40, 0);
+        char **triads = (char **)game_at(0x94f1a8);
+        for (int i = 0; i < 3; i++) {
+            char *t = game_battle_text;
+            t[0] = 0;
+            strcat(t, game_strings_get(game_at(GAME_STRINGS), triads[i]));
+            cat_text(t, 0x682820);
+            cat_text(t, 0x682e9c);
+            say_base(t, B->autoforward[i]);
+            cat_text(t, 0x682e98);
+            game_dialogs_item(pop + POPUP_DIALOGS, t, i);
+        }
+        triad = game_base_pop_exec_3(pop, 0, 0);
+        if (triad < 0) goto unlock_base;
+        game_parse_say(0, (int)(intptr_t)triads[triad], -1, -1);
+        game_parse_says(1, B->name, -1, -1);
+    } else if (mode == -2) {
+        faction = c->player;
+        triad = -1;
+        x = cursor_x(c), y = cursor_y(c);
+        *word_at(GOTO_FROM_UNIT) = 0;
+    } else {
+        if (veh < 0) {
+            if (mode == -3) {
+                popup_end(pop);
+                return;
+            }
+            veh = veh_fake(0, c->player);
+            struct veh *f = &game_vehs[veh];
+            f->x = (int16_t)c->ring_x[c->ring_index];
+            f->y = (int16_t)c->ring_y[c->ring_index];
+            f->state = 0;
+        }
+        if (game_net_lock_veh(game_at(NET_DAEMON), &veh, 0, -1, -1, 0)) {
+            popup_end(pop);
+            return;
+        }
+        struct veh *v = &game_vehs[veh];
+        faction = v->faction, x = v->x, y = v->y;
+        triad = game_chassis[game_protos[v->proto].chassis].triad;
+        game_parse_says(0, game_protos[v->proto].name, -1, -1);
+        if (game_protos[v->proto].plan == 12) transport = 1;
+        if (game_veh_cargo(veh) && game_stack_check(veh, 2, 12, -1, -1)) transport = 1;
+        if (mode == -3) {
+            int here = base_at(x, y);
+            uint32_t msg;
+            if (here < 0) msg = 0x688d68;
+            else if (!base_has_fac(here, 0x21)) msg = 0x688d74;
+            else if (!(game_bases[here].state & 0x20000000)) msg = 0;
+            else {
+                game_parse_says(0, game_bases[here].name, -1, -1);
+                msg = 0x688d80;
+            }
+            if (msg) {
+                netmsg(msg);
+                goto unlock_veh;
+            }
+        } else if (mode == 0x80) {
+            const struct rules_chassis *ch = &game_chassis[game_protos[v->proto].chassis];
+            range = ch->range == 1 ? veh_speed(veh, 0) / 2 : veh_speed(veh, 0);
+            struct map_tile *sq = square_at(x, y);
+            int owner = sq->owner_site & 0xf;
+            if ((sq->bits & MAP_BASE) && owner < 8) {
+                ax = x, ay = y;
+            } else {
+                action_home(veh, 0);
+                if (v->order != 0x18) {
+                    unlock_veh();
+                    popup_end(pop);
+                    return;
+                }
+                ax = v->waypoint_x[0], ay = v->waypoint_y[0];
+                v->order = 0;
+            }
+        }
+    }
+    {
+        struct map_tile *start = square_at(x, y);
+        int region = start->region, sea = (start->climate & 0xe0) < 0x60;
+        game_plan_win_init(game_at(PLANWIN), (int)(intptr_t)game_label(538));
+        *word_at(PLAN_X) = x, *word_at(PLAN_X2) = x;
+        *word_at(PLAN_Y) = y, *word_at(PLAN_Y2) = y;
+        uint8_t *pw = game_at(PLANWIN);
+        game_win_show(pw + ((int32_t *)*(uint32_t **)pw)[1], 0);
+        for (;;) {
+            char *t = game_battle_text;
+            t[0] = 0;
+            switch (mode) {
+            case 0x18: cat_text(t, now ? 0x688d8c : 0x688d94); break;
+            case 27: cat_text(t, 0x688d9c); break;
+            case 28: cat_text(t, 0x688da4); break;
+            case 0x80: cat_text(t, 0x688dac); break;
+            case -1: cat_text(t, 0x688db4); break;
+            case -2: cat_text(t, 0x688dbc); break;
+            case -3: cat_text(t, 0x688dc4); break;
+            }
+            game_popup_start(pop, (char *)game_at(0x9b8aa8), t, -1, 0, 0x42, 0);
+            for (int i = 0x1c3; i <= 0x1c5; i++) ((pop_text_fn)game_at(0x6019f0))(pop, game_label(i));
+            ((pop_loc_fn)game_at(0x601b80))(pop, -10, -10);
+            if (mode == -2) ((pop_text_fn)game_at(0x6019f0))(pop, game_label(0x1c6));
+            int count = 0;
+            if (mode == -1) {
+                t[0] = 0;
+                cat_text(t, 0x682e9c);
+                strcat(t, game_label(251));
+                cat_text(t, 0x682e98);
+                game_dialogs_item(pop + POPUP_DIALOGS, t, 9999);
+                count = 1;
+            }
+            int n = *game_base_count;
+            for (int i = 0; i < n; i++) {
+                ids[i] = i;
+                if (sort == 1) keys[i] = game_bases[i].pop_size;
+                else if (sort == 2) keys[i] = -goto_distance(x, y, game_bases[i].x, game_bases[i].y);
+            }
+            if (sort) console_sort_by_key(ids, keys, n);
+            else console_sort_by_name(ids, n, goto_base_name);
+            for (int k = 0; k < *game_base_count; k++) {
+                int b = ids[k];
+                struct base *B = &game_bases[b];
+                if (B->faction != faction) {
+                    if (mode == 0x80) {
+                        if (!(game_factions[faction].diplo_status[B->faction] & 0x10)) continue;
+                        if (!goto_reaches(veh, mode, b, triad, x, y, region, sea, ax, ay, range)) continue;
+                    } else {
+                        if (mode < 0 || !(game_factions[faction].diplo_status[B->faction] & 1)) continue;
+                        if (!goto_reaches(veh, mode, b, triad, x, y, region, sea, ax, ay, range)) continue;
+                    }
+                } else {
+                    if (mode == 0x80) continue;
+                    if (mode == -3) {
+                        if (!base_has_fac(b, 0x21)) continue;
+                    } else if (!goto_reaches(veh, mode, b, triad, x, y, region, sea, ax, ay, range)) continue;
+                }
+                if (B->faction != faction && !((B->visibility >> faction) & 1) && !(*word_at(VIEW_FLAGS) & 0x80)) continue;
+                t[0] = 0;
+                strcat(t, B->name);
+                cat_text(t, 0x688dcc);
+                if (B->faction != faction) {
+                    struct faction_def *d = &game_faction_defs[B->faction];
+                    cat_text(t, 0x682820);
+                    cat_text(t, 0x682e9c);
+                    *word_at(0x9bbfec) = d->noun_gender;
+                    *word_at(0x9bbff0) = d->noun_plural;
+                    strcat(t, d->noun);
+                    cat_text(t, 0x682e98);
+                }
+                if (transport && B->faction == faction) {
+                    char *note = NULL;
+                    if (b == *word_at(GOTO_HOME_BASE)) note = game_strings_get(game_at(GAME_STRINGS), *(char **)game_at(GOTO_HOME_LABEL));
+                    else if (base_has_fac(b, 8) && !(B->state & 0x400)) note = game_label(305);
+                    if (note) {
+                        cat_text(t, 0x682820);
+                        cat_text(t, 0x682e9c);
+                        strcat(t, note);
+                        cat_text(t, 0x682e98);
+                    }
+                }
+                cat_text(t, 0x682820);
+                if (mode == -3) {
+                    strcat(t, game_label(B->state & 0x20000000 ? 530 : 529));
+                } else {
+                    strcat(t, game_label(250));
+                    cat_text(t, 0x682e94);
+                    char num[16];
+                    snprintf(num, sizeof num, "%d", goto_distance(x, y, B->x, B->y));
+                    strcat(t, num);
+                    if (sort == 1) {
+                        cat_text(t, 0x682e90);
+                        strcat(t, game_label(579));
+                        cat_text(t, 0x682e94);
+                        snprintf(num, sizeof num, "%d", B->pop_size);
+                        strcat(t, num);
+                    }
+                }
+                game_dialogs_item(pop + POPUP_DIALOGS, t, b);
+                count++;
+                int32_t *picked = (int32_t *)(pop + POP_PICKED);
+                if (mode == -2) {
+                    if (b == *word_at(GOTO_LAST)) *picked = b;
+                } else if (mode == -1) {
+                    if (b == game_bases[base].autoforward[triad]) *picked = b;
+                } else if (*word_at(GOTO_LAST) < 0) {
+                    if (b == game_vehs[veh].home_base) *picked = b;
+                } else if (b == *word_at(GOTO_LAST)) {
+                    *picked = b;
+                }
+            }
+            if (!count) {
+                if (mode == -3) netmsg(0x688dd0);
+                game_plan_win_close(game_at(PLANWIN));
+                goto tail;
+            }
+            *(uint32_t *)(pop + POP_LIST_CALLBACK) = game_va(0x4d6070);
+            uint8_t *dlg = pop + POPUP_DIALOGS;
+            console_goto_routine(((dialog_sel_fn)game_at(0x609a50))(dlg + ((int32_t *)*(uint32_t **)dlg)[2]));
+            int pick = game_base_pop_exec_3(pop, 0, 0);
+            game_plan_win_close(game_at(PLANWIN));
+            if (pick < 0) goto tail;
+            *word_at(GOTO_LAST) = pick;
+            int button = *(int32_t *)(pop + POP_BUTTON);
+            if (button > 0 && button <= 3) {
+                sort = button - 1;
+                game_prefs_put_2((char *)game_at(GOTO_SORT), sort, 0);
+                continue;
+            }
+            struct base *P = &game_bases[pick];
+            if (mode == -2) {
+                console_cursor_next(console(), P->x, P->y);
+                game_map_win_set_center(console_map(), P->x, P->y, 1);
+                if (button == 4 && P->faction == c->player) game_base_win_zoom(game_at(BASEWIN), pick, 0);
+                goto restore;
+            }
+            if (mode == -1) {
+                if (pick == 9999) pick = -1;
+                game_bases[base].autoforward[triad] = (int16_t)pick;
+                draw_map_all();
+                goto unlock_base;
+            }
+            if (mode == -3) {
+                struct veh *v = &game_vehs[veh];
+                if (P->x == v->x && P->y == v->y) goto unlock_veh;
+                game_log_say((char *)game_at(0x688de8), veh, pick, 0);
+                if (game_net_add_lock(game_at(NET_DAEMON), 0, P->x, P->y)) goto unlock_veh;
+                if (*word_at(NET_GAME)) {
+                    game_message_veh(0x2410, veh, pick, 0);
+                    game_net_await_exec(game_at(NET_DAEMON), 1);
+                } else {
+                    action_gate(veh, pick);
+                }
+                goto unlock_veh;
+            }
+            game_log_say((char *)game_at(0x688dfc), veh, mode, 0);
+            struct veh *v = &game_vehs[veh];
+            if (mode == 0x80) {
+                v->state = (v->state & ~0x3000000u) | 0x200;
+                v->order_auto_type = 10;
+                v->waypoint_x[1] = P->x;
+                v->waypoint_y[1] = P->y;
+            } else {
+                v->order = (uint8_t)mode;
+                v->waypoint_x[0] = P->x;
+                v->waypoint_y[0] = P->y;
+                if (mode == 0x18) {
+                    v->state &= ~0x10000u;
+                    if (now) ((console_veh_fn)game_at(0x4d92d0))(c, veh);
+                }
+            }
+            game_synch_veh(veh);
+            game_net_await_synch(game_at(NET_DAEMON));
+            goto tail;
+        }
+    }
+tail:
+    if (mode == -2) goto restore;
+    if (mode != -1) goto unlock_veh;
+unlock_base:
+    game_net_unlock_base(game_at(NET_DAEMON), *game_current_base_id);
+    goto restore;
+unlock_veh:
+    unlock_veh();
+restore:
+    if (*mw_word(console_map(), MAPWIN_FLAGS) != saved_flags) {
+        *mw_word(console_map(), MAPWIN_FLAGS) = saved_flags;
+        draw_map_all();
+    }
+    popup_end(pop);
+}
+
 // The go-to list's two sorts as the game would call them (0x4d5f70, 0x4d5ff0; NOT HOOKED: nothing calls them, see the
 // header): items by their keys, and base ids by the bases' names, as many as there are bases.
 static const char *base_name(int id) { return game_bases[id].name; }
@@ -2573,6 +3215,9 @@ static const struct hook console_hooks[] = {
     UI_HOOK(0x4d2de0, console_disband_2, 0x55, 0x8b, 0xec, 0x53, 0x56, 0x8b, 0x75, 0x0c),     // ...; mov esi,[ebp+12]
     UI_HOOK(0x4d5d30, console_oblit, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x33, 0xd2),         // ...; xor edx,edx
     UI_HOOK(0x4d26a0, console_give_veh, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x56, 0x57, 0x6a, 0x00),  // ...; push 0
+    UI_HOOK(0x4d06c0, console_upgrade, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00, 0x6a, 0xff),  // ...; mov eax, fs:0; push -1
+    UI_HOOK(0x4d61a0, console_go_to, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00, 0x6a, 0xff),  // ...; mov eax, fs:0; push -1
+    UI_HOOK(0x4d6070, console_goto_routine, 0x55, 0x8b, 0xec, 0x56, 0x57, 0xb9, 0x70, 0x4d, 0x83, 0x00),  // ...; push esi; push edi; mov ecx, PlanWin
     UI_HOOK(0x4cf7c0, console_new_base, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x7c, 0x01, 0x00, 0x00),  // ...; sub esp, 0x17c
     UI_HOOK(0x4d52a0, console_destroy, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
     UI_HOOK(0x4d3470, console_terraform, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
