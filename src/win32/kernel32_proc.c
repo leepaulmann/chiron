@@ -134,17 +134,34 @@ BOOL WINAPI HeapDestroy(HANDLE h) {
 // In test runs (CHIRON_FIXED_TIME set) a block of 8 KB or more starts 64 KB-aligned (before its header), so that its low 16
 // address bits are the same in every run: the map's terrain drawing (gen_terrain_poly) seeds a random choice of texture with
 // a square's address, and the map's place on the heap otherwise depends on the run's timing and the address space's layout.
+// Such a block also has 64 KB of zeroes before it that belong to it: the game reads before the start of the map (say_loc's
+// debug ending reads the region byte of the square (-1, -1), 0x2c * (half width + 1) - 3 bytes before the map), and what lay
+// there was whatever the host's malloc had left, different in every run. The header's second word keeps the start of the
+// allocation, and its third word marks the block as one of these.
+#define PAD 0x10000
+#define PADDED 0x50414444u
+
 static int heap_aligned(void) {
     static int on = -1;
     if (on < 0) on = getenv("CHIRON_FIXED_TIME") != NULL;
     return on;
 }
 
+static void *heap_raw(uint8_t *mem) {
+    uint8_t *p = mem - HDR;
+    return ((DWORD *)p)[2] == PADDED ? *(void **)(p + 4) : p;
+}
+
 void *WINAPI HeapAlloc(HANDLE h, DWORD flags, DWORD size) {
     uint8_t *p = NULL;
     if (size >= 0x2000 && heap_aligned()) {
-        if (!posix_memalign((void **)&p, 0x10000, size + HDR)) memset(p, 0, size + HDR);
-        else p = NULL;
+        uint8_t *raw;
+        if (!posix_memalign((void **)&raw, 0x10000, PAD + size + HDR)) {
+            memset(raw, 0, PAD + size + HDR);
+            p = raw + PAD;
+            *(void **)(p + 4) = raw;
+            ((DWORD *)p)[2] = PADDED;
+        }
     } else
         p = calloc(1, size + HDR);
     if (!p) {
@@ -157,7 +174,7 @@ void *WINAPI HeapAlloc(HANDLE h, DWORD flags, DWORD size) {
 }
 
 BOOL WINAPI HeapFree(HANDLE h, DWORD flags, void *mem) {
-    if (mem) free((uint8_t *)mem - HDR);
+    if (mem) free(heap_raw(mem));
     return TRUE;
 }
 
@@ -174,6 +191,14 @@ void *WINAPI HeapReAlloc(HANDLE h, DWORD flags, void *mem, DWORD size) {
         }
         *(DWORD *)((uint8_t *)mem - HDR) = size;
         return mem;
+    }
+    if (heap_raw(mem) != (uint8_t *)mem - HDR) {
+        // A padded block (test runs) is moved by hand: realloc would keep the padding and lose the alignment.
+        uint8_t *n = HeapAlloc(h, flags & HEAP_ZERO_MEMORY, size);
+        if (!n) return NULL;
+        memcpy(n, mem, old < size ? old : size);
+        HeapFree(h, 0, mem);
+        return n;
     }
     uint8_t *p = realloc((uint8_t *)mem - HDR, size + HDR);
     if (!p) {

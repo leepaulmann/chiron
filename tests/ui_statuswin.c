@@ -2,6 +2,9 @@
 // from the original's code (StatusWin_draw_status, StatusWin_draw_active and the font set-up).
 #include <stdio.h>
 
+#include <string.h>
+
+#include "../src/engine/game.h"
 #include "../src/ui/statuswin.h"
 
 static int failures;
@@ -14,6 +17,10 @@ static void check_(int line, const char *what, long got, long want) {
 #define EXPECT(expr, want) check_(__LINE__, #expr, (long)(expr), (long)(want))
 
 int main(void) {
+    // An ability on the stats line is named by its abbreviation, not its name: Air Superiority is "SAM".
+    struct rules_ability air = {"Air Superiority", "desc", "SAM", 0, 0, 0, 0, 0};
+    EXPECT(strcmp(statuswin_ability_word(&air), "SAM"), 0);
+
     // The fonts: 10 on an 800-wide screen, 12 on any other.
     EXPECT(statuswin_font_size(0x320), 10);
     EXPECT(statuswin_font_size(1024), 12);

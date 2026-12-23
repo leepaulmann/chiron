@@ -1,0 +1,96 @@
+# The reports opened from the map (ReportIf's openers, which the console's F-keys and menu call, and report_intel), and
+# the clicks on the reports that the other scenes leave. Every faction is known from the start (the game's flag bit
+# 0x80, which also turns blind research off, so the labs report's research box is a hot spot). F2 to F8 each open their
+# report and Close closes it: the labs report's research box clicked first (the research priorities, answered with
+# Return); the secret projects report's box of a project (its base blinks on the world map; the projects poked as in
+# reportwin_projects.scene). The intelligence report on faction 2 (report_intel, as the Commlink opens it); another
+# faction's tab in the score report's panel; the orbital report's attack (satellites and killer satellites poked:
+# faction 2 picked in the panel, then its satellites, then the attack button, the dialog's animation and the attack,
+# whose message is answered); and the orbital report in the scenario editor's mode (flags 0x40 and 0x80): a count right
+# clicked (one more) and Shift-right clicked (one less).
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
+mask 505 333 552 356      # the line under Alpha Prime's name on the map (garbage for the poked projects)
+25 load
+40 state rw_work 0x876e8c 0x24
+40 state rw_hover 0x87be24 0x8
+40 state if_head 0x885f38 0x10
+40 state if_tail 0x8a4158 0x34
+40 state sat_pick 0x8996a0 4
+40 state sat_kind 0x89e648 4
+40 state sats1 0x96f2b4 0x10
+40 state sats2 0x971380 0x10
+40 state sat_tail 0x885d90 0x20
+40 state sat_hit 0x884788 0x10
+42 click 362 734         # the tutorial note's Close
+44 poke 0x97d090 0xffffffb5
+45 poke 0x97d1c4 0xffffffb2
+46 poke 0x9a6520 0
+47 poke 0x9a6530 1
+48 poke 0x9a64c0 0x80 or   # every faction known (which also turns blind research off, so the labs box is a spot)
+49 poke 0x96ee78 5        # the player researching tech 5 (the research box makes it the selected tech)
+50 key F2                # the labs report
+54 snap labs
+57 click 300 62         # its research box: the research priorities open
+61 snap research-choice
+64 key Return
+68 snap research
+71 click 636 520        # Close (if the labs report is still up)
+75 key F3
+79 snap energy
+82 click 636 520        # Close
+84 key F4
+88 snap ops
+91 click 636 520
+93 key F5
+97 snap projects
+100 click 350 110         # a project's box: its base blinks
+104 snap project-box
+107 click 636 520
+109 key F7
+113 snap military
+116 click 636 520
+118 key F8
+122 snap score
+125 click 636 520
+127 open intel_open
+131 snap intel
+134 click 636 520
+137 snap map
+141 key F8
+145 snap all-known
+148 click 400 660        # another faction's tab
+152 snap faction
+155 click 636 520
+157 open give_techs_all
+157.5 open give_techs_2
+158 poke 0x96f2b4 2
+158.5 poke 0x96f2b8 1
+159 poke 0x96f2bc 3
+159.5 poke 0x96f2c0 1
+160 poke 0x971380 1
+160.5 poke 0x971384 2
+162 key F6
+166 snap sat
+169 click 671 41         # the orbit view
+173 snap orbit
+176 click 125 600        # the first faction in the panel
+180 snap target
+183 click 900 600        # its first kind of satellite
+187 snap kind
+190 click 512 486        # ATTACK!
+195 snap attack
+197 click 510 464        # the attack's message: OK
+201 snap attacked
+203 click 636 520
+205 poke 0x9a64c0 0x40 or
+206 key F6
+210 snap sat-editor
+213 rclick 369 132       # the first faction's count of the first kind
+217 snap sat-more
+220 hold Left Shift
+220.5 rclick 369 132
+221 release Left Shift
+225 snap sat-less
+228 click 636 520
+232 snap closed
+235 close

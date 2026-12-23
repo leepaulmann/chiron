@@ -71,6 +71,8 @@ int statuswin_strip_capacity(int width, int icon) { return width / (icon + 5); }
 
 int statuswin_strip_icon(int width, int capacity) { return width / capacity - 5; }
 
+const char *statuswin_ability_word(const struct rules_ability *ability) { return ability->abbreviation; }
+
 int statuswin_moves_left(int speed, int spent) {
     int left = speed - spent;
     if (left < 0) return 0;
@@ -810,16 +812,16 @@ static void active_unit(struct game_statuswin *sw, int veh, int reg, int32_t *r,
     color_at(TEXT_PLAIN);
     if (v->faction != 0 && v->faction != mine) ypos = owner_line(v->faction, left, width, ypos);
 
-    // The stats, with the unit's abilities after them.
+    // The stats, with the abbreviations of the unit's abilities after them (SAM, not Air Superiority).
     clear();
     cat(text(S_OPEN));
     game_say_stats_3(game_battle_text, v->proto);
     if (v->state & 0x80) cat(text(0x6874d8));
     for (int i = 0; i < 29; i++) {
         if (!has_abil(v->proto, 1u << i)) continue;
-        if (strlen(string(game_abilities[i].name)) == 0) continue;
+        if (strlen(string(statuswin_ability_word(&game_abilities[i]))) == 0) continue;
         cat(text(S_COMMA));
-        cat(string(game_abilities[i].name));
+        cat(string(statuswin_ability_word(&game_abilities[i])));
     }
     cat(text(S_CLOSE));
     ypos = buffer_wrap_cent_4(buf, game_battle_text, left, ypos, width);

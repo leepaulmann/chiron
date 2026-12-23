@@ -1,0 +1,116 @@
+# The base operations report's clicks and buttons (ReportWin's left and right clicks and its menu, ReportIf's buttons,
+# groups and list, merge_sort and bl_anim; see reportwin.c and reportif.c). The report's list is made to hold fourteen
+# rows as in reportwin_ops.scene (the base count and the faction's poked to 14, the sorted list pointed at base 0, the base
+# given 2 specialists). F2 opens the labs report (the console's opener), the base operations tab its report (a panel
+# button). Then: the panel's best bases and four of its sorts (the bases computed and sorted: base 0 against thirteen empty
+# slots), a click off every spot (the sort dropped), the governor's buttons; a base's row clicked (marked alone, and its
+# square blinks on the world map), with Ctrl and with Shift; the panel's select all, a governor kind, the governor off,
+# the governor's line of a row (the next kind) and its advanced settings (OK); the row's menu (right click) and its Set
+# to DISCOVER; the panel's map and world buttons; the citizens and a worker clicked, right clicked and Shift-clicked; the
+# garrison and a unit of it (the base window's unit menu, left open). The marks, the sort, the pairs, the blink's step and
+# place, and base 0 are part of the state compared.
+mask 505 333 552 356      # the line under Alpha Prime's name on the map (garbage for the poked production)
+mask 130 625 310 715      # the base screen's leader portrait, as the base-screen scenes do
+mask 798 60 830 480       # the citizens' faces: each redraw picks their looks from timeGetTime (base0's state holds the citizens)
+25 load
+40 state rw_work 0x876e8c 0x24
+40 state rw_marks 0x87be24 0x60
+40 state rw_scroll 0x882570 0x14
+40 state if_work 0x885f44 0x14
+40 state if_blink 0x8a4180 0xc
+40 state if_pairs 0x8a418c 0x100
+40 state base0 0x97d040 0x134
+42 click 362 734         # the tutorial note's Close
+44 poke 0x9a64cc 14
+44.5 poke 0x8a419c 0
+45 poke 0x8a41ac 0
+45.5 poke 0x8a41bc 0
+46 poke 0x8a41cc 0
+46.5 poke 0x8a41dc 0
+47 poke 0x8a41ec 0
+47.5 poke 0x8a41fc 0
+48 poke 0x8a420c 0
+48.5 poke 0x8a421c 0
+49 poke 0x8a422c 0
+49.5 poke 0x8a423c 0
+50 poke 0x8a424c 0
+50.5 poke 0x8a425c 0
+52 poke 0x96fb08 14
+53.5 poke 0x97d0bc 2
+54 poke 0x97d0c4 0x21
+58 key F2                # the labs report, from the map
+62 snap labs
+63 click 360 731         # the base operations tab
+67 snap ops
+69 click 180 585         # the panel's best bases
+73 snap best
+75 click 60 612          # sort by minerals
+79 snap sort1
+81 click 60 702          # by population
+85 snap sort6
+87 click 60 720          # by garrison
+91 snap sort7
+93 click 60 738          # by facilities
+97 snap sort8
+99 click 520 400         # off every spot: the sort dropped
+103 snap unsorted
+105 poke 0x8a419c 0       # the list back to fourteen rows of base 0
+105.5 poke 0x8a41ac 0
+106 poke 0x8a41bc 0
+106.5 poke 0x8a41cc 0
+107 poke 0x8a41dc 0
+107.5 poke 0x8a41ec 0
+108 poke 0x8a41fc 0
+108.5 poke 0x8a420c 0
+109 poke 0x8a421c 0
+109.5 poke 0x8a422c 0
+110 poke 0x8a423c 0
+110.5 poke 0x8a424c 0
+111 poke 0x8a425c 0
+112 click 67 585         # the governor's buttons
+116 snap governor
+118 click 270 69         # a base's row: marked, and it blinks
+123 snap mark
+125 hold Left Ctrl
+125.5 click 270 111      # with Ctrl: flipped
+126 release Left Ctrl
+130 snap ctrl
+132 hold Left Shift
+132.5 click 270 153      # with Shift: the rows from the last one
+133 release Left Shift
+137 snap shift
+139 click 124 611        # select all
+143 snap all
+145 click 124 633        # set to explore
+149 snap explore
+151 click 124 743        # the governor off
+155 snap off
+157 click 212 78         # a row's picture: the governor's next kind
+161 snap gov
+163 click 124 721        # advanced settings
+168 snap advanced
+170 click 346 616        # its OK
+174 snap advanced-ok
+176 rclick 270 111       # a row's menu
+181 snap menu
+183 click 345 256        # its Set to DISCOVER
+187 snap menu-discover
+189 click 985 740        # the panel's map button
+193 snap map-button
+195 click 930 740        # and its world button
+199 snap world-button
+201 click 510 41         # the citizens
+205 snap citizens
+207 click 812 78         # a worker
+211 snap worker
+213 rclick 812 78
+217 snap worker-r
+219 hold Left Shift
+219.5 click 812 78
+220 release Left Shift
+224 snap worker-s
+226 click 724 41         # the garrison
+230 snap garrison
+232 click 812 78         # a unit of the garrison
+237 snap unit
+240 close
