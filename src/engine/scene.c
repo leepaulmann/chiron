@@ -1040,6 +1040,18 @@ static int set_word(int addr, int value, int c, int d) {
     *(int32_t *)game_at((uint32_t)addr) = value;
     return 0;
 }
+// `netmsg WHICH KIND DELAY PIC`: a notice ("ELIMINATED", the comms window's own) put up by netmsg_pop in the main NetMsg (WHICH 0,
+// 0x805338) or the other one (1, 0x7fff80), of KIND (0 waits for the player in a single player game; 1 does not) and DELAY (ms), with
+// a picture (an event's) when PIC is set. `netmsg_close WHICH` takes the notice down with netmsg_close.
+static int host_netmsg(int which, int kind, int delay, int pic) {
+    game_netmsg_pop(game_at(which ? 0x7fff80 : 0x805338), game_at(0x686770), delay, kind, pic ? game_at(0x68eb64) : NULL);
+    return which;
+}
+static int host_netmsg_close(int which, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    game_netmsg_close(game_at(which ? 0x7fff80 : 0x805338));
+    return which;
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
@@ -1060,7 +1072,9 @@ static const struct {
     {"plan_line", plan_line}, {"plan_draw", plan_draw}, {"plan_mono", plan_mono}, {"plan_drawn", plan_drawn}, {"plan_view", plan_view},
     {"plan_opti", plan_opti}, {"plan_optif", plan_optif},
     // BaseWin's expenses
-    {"set_word", set_word}};
+    {"set_word", set_word},
+    // NetMsg
+    {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {
