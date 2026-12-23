@@ -1358,6 +1358,13 @@ static int host_netmsg_close(int which, int b, int c, int d) {
     game_netmsg_close(game_at(which ? 0x7fff80 : 0x805338));
     return which;
 }
+// `art_hash`: hashes of everything the art loader fills, through the pixel pointers, as regions art_* of every later
+// snap (src/engine/artstate.c). Answers the number of objects hashed.
+int artstate_hash(void);
+static int host_art_hash(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    return artstate_hash();
+}
 // The popup front ends (src/ui/popups.c), called at their game addresses with the game's own labels and pictures (addresses of
 // its strings). `pf_popp label picture flags alien`: a message from the game's script; `alien` 1 makes the player an alien
 // faction in an Alien Crossfire game for the call (its own script file), 2 the rival in the talks (faction 2). `pf_popb label
@@ -1406,7 +1413,7 @@ static int pf_unit(int label, int b, int c, int d) {
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"menu", host_menu}, {"menu_state", host_menu_state}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"art_hash", host_art_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},

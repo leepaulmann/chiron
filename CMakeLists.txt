@@ -63,6 +63,7 @@ add_executable(chiron
   src/engine/upkeep.c
   src/engine/soak.c
   src/engine/scene.c
+  src/engine/artstate.c
   src/engine/social.c
   src/engine/faction.c
   src/engine/diplomacy.c
@@ -105,6 +106,7 @@ add_executable(chiron
   src/engine/save.c
   src/engine/rules.c
   src/ui/pickwin.c
+  src/ui/artload.c
   src/ui/alphamenu.c
   src/ui/picktech.c
   src/ui/selpart.c
