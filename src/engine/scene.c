@@ -169,6 +169,21 @@ static int social_bubble(int which, int x, int y, int unused) {
     ((bubble_call)game_at(which ? 0x4b1b70 : 0x4b1b30))(game_at(0x8a6270), game_at(0x6874bc), x, y);
     return which;
 }
+// MainInterface (src/ui/maininterface.c): a scene's own steps. iface_ticker puts one of the game's own texts (the tutorial note's
+// label) in the message ticker, as `kind` (0x45c0b0), or for five seconds (`kind` -1, 0x45c0f0); iface_clock runs one of the two
+// clocks' callback (0x45c200: `which` 0 the four-second one, 1 the alert's blink) on the window.
+static int iface_ticker(int kind, int unused, int unused2, int unused3) {
+    (void)unused, (void)unused2, (void)unused3;
+    if (kind < 0)
+        ((void(__attribute__((thiscall)) *)(void *, const char *, int, int, int, int))game_at(0x45c0f0))(game_at(0x7ae820), game_at(0x6874bc), 0, 0, 0, 0);
+    else ((void(__attribute__((thiscall)) *)(void *, const char *, int))game_at(0x45c0b0))(game_at(0x7ae820), game_at(0x6874bc), kind);
+    return kind;
+}
+static int iface_clock(int which, int unused, int unused2, int unused3) {
+    (void)unused, (void)unused2, (void)unused3;
+    ((void (*)(int, void *))game_at(0x45c200))(which, game_at(0x7ae820));
+    return which;
+}
 // DesignWin control (group B): a scene's own step for the workshop's two help-bubble helpers (src/ui/designwin.c), which take a text and a
 // point of the screen: `which` 0 the window's own (bubble_me_elmo2), 1 the main screen's (bubble_me_elmo2_2). The text is one of the
 // game's own (the label of the name question).
@@ -612,6 +627,29 @@ static const struct open_entry open_table[] = {
     {"social_immune_a", 0x4b0fa0, {3, 1, 0}, 0x8a6270},  // SocialWin_immune(category, model, effect)
     {"social_immune_b", 0x4b0fa0, {2, 1, 0}, 0x8a6270},
     {"social_immune_c", 0x4b0fa0, {3, 3, 0}, 0x8a6270},
+    // MainInterface (maininterface.c): its methods on the window (0x7ae820) or on the main screen's sub interface (0x7af234)
+    {"iface_redraw", 0x45bc50, {0}, 0x7ae820, 0, 0, 1},           // the window's redraw (the panel by its mode)
+    {"iface_editor_draw", 0x45b550, {0}, 0x7ae820, 0, 0, 1},      // the scenario editor's box
+    {"iface_redraw_complete", 0x45c3a0, {0}, 0x7ae820, 0, 0, 1},  // the end-turn button
+    {"iface_set_date", 0x45be80, {0}, 0x7ae820, 0, 0, 1},         // the date box
+    {"iface_restore_back", 0x45c290, {1}, 0x7ae820, 0, 0, 1},     // the panel's background
+    {"iface_btn_1003", 0x45d170, {1003}, 0x7af234, 0, 0, 1},      // the panel's button handler: the menu bar's popup
+    {"iface_btn_1004", 0x45d170, {1004}, 0x7af234, 0, 0, 1},      // the multiplayer window
+    {"iface_btn_1008", 0x45d170, {1008}, 0x7af234, 0, 0, 1},      // the status strip's unit down its stack
+    {"iface_btn_1010", 0x45d170, {1010}, 0x7af234, 0, 0, 1},      // the stack's last unit to the top
+    {"iface_group_size", 0x45ccb0, {3, 0, 1038, 0}, 0x7af234, 0, 0, 1},   // the group handler: the editor's brush size 2
+    {"iface_group_brush", 0x45ccb0, {2, 0, 1013, 0}, 0x7af234, 0, 0, 1},  // an editor brush below 0x11
+    {"iface_group_brush2", 0x45ccb0, {2, 0, 1020, 0}, 0x7af234, 0, 0, 1}, // and one counted over the editor's entries
+    {"iface_group_world_on", 0x45ccb0, {1, 0, 1006, 0}, 0x7af234, 0, 0, 1},  // the world windows shown
+    {"iface_group_world_off", 0x45ccb0, {1, 0, 1005, 0}, 0x7af234, 0, 0, 1}, // and hidden
+    {"iface_leave", 0x45c9c0, {0, 0}, 0x7ae820, 0, 0, 1},         // the window's mouse-leave handler (the host sends no such event)
+    {"iface_off", 0x45ca40, {0}, 0x7af234, 0, 0, 1},              // the main screen's sub interface goes behind
+    {"iface_on", 0x45ca40, {1}, 0x7af234, 0, 0, 1},               // and comes back
+    {"iface_ticker", 0, {0, 0, 0, 0}, .host = iface_ticker},      // a line in the ticker
+    {"iface_ticker_1", 0, {1, 0, 0, 0}, .host = iface_ticker},
+    {"iface_ticker_short", 0, {-1, 0, 0, 0}, .host = iface_ticker},
+    {"iface_clock_0", 0, {0, 0, 0, 0}, .host = iface_clock},      // the clocks' callback
+    {"iface_clock_1", 0, {1, 0, 0, 0}, .host = iface_clock},
     {"give_techs", 0, {1, 40}, .host = give_techs},  // the techs 0 to 39 for faction 1: more than a screenful to build
     {"give_techs_2", 0, {2, 20}, .host = give_techs},  // the techs 0 to 19 for faction 2 (an AI that then has techs to offer the player), and for faction 3
     {"give_techs_3", 0, {3, 20}, .host = give_techs},

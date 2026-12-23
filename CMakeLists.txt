@@ -134,6 +134,7 @@ add_executable(chiron
   src/engine/monuments.c
   src/engine/turn.c
   src/ui/diplowin.c
+  src/ui/maininterface.c
   src/loader/pe.c
   src/loader/teb.c
   src/loader/thunks.c
