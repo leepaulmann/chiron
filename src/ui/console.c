@@ -69,7 +69,7 @@
 //   0x31c, 0x321, 0x322 and 0x9f1..0x9f6 (found a base, obliterate, artillery, convoy, destroy, disband, activate, go_home,
 //   go_to, assemble, explore, unload, upgrade, give, designate, skip, patrol, 0x9f0 and 0x9f7..0x9f9), the help pages, the
 //   lessons past 0x720, the movies, chat, custom faction, time controls and the end of the turn (0x750..0x808). 0x103 (the
-//   design workshop) is walked but its unit picture animates, so its snap is only a rough check.
+//   design workshop) is walked, its window snapped only once closed (its unit picture turns).
 // See the notes in each order for what the original does that OpenSMACX does not say.
 // Written but NOT hooked (kept compiled in console_unhooked):
 // - the MAP menu's toggles, base labels, prev_cursor and centre (toggle_flatten, toggle_grid, toggle_base_grid, toggle_dest,
