@@ -101,12 +101,33 @@
 //   the map not centred on the pod first (it already shows it), the note-up guard dropped (no call with a note up would have
 //   shown one), and the search's filters (the window's bounds, the continent, rockiness) each left out: every candidate the
 //   pod's revealed corner of the map offers passes them; the unit test covers them.
+// Proven by console_keyclick.scene (the keys on the map, the base screen's keys, the popups the keys open, and the scenario
+// editor turned on by a poke; each plant changed its own snap's state or frame first):
+// - on_key_click (0x5178c0, the GraphicWin's slot 0x64): Ctrl+Shift+P's byte 'q' (the pirate snap's state); the debug
+//   view's flag 0x3000 for 0x1000 (debug-on's view word); Shift's scroll a third plus one (scroll-up's main map); F11's
+//   simple and detailed menus swapped (f11's preferences); the NetMsg close leaving the main notice up (netmsg-closed's
+//   frame); z zooming as Z (zoom-z's main map); the cursor's step two columns over (left2's cursor ring); Ctrl+N's second
+//   state 0x3000 (n1's preferences); Ctrl+G toggling the base grid (grid-on's preferences); u opening the workshop on slot 0
+//   (workshop's designs); v not entering unit mode (unit-mode's selection); the base screen's digit refused (basewin-keys'
+//   frame, no production list); the editor's view flag 0x180 for 0x80 (editor-view's view word); Ctrl+Shift+F2's techs
+//   stopping at 80 (editor-techs' techs); a Ctrl+arrow move order 0x1a for 0x19 (scout-order's units).
+//   The base screen's digit passed one more changed nothing (the production list opens alike), nor did the editor's 1 as
+//   paint mode 1 (no snap shows the mode), and Ctrl+Shift+Left and Right change nothing with no unit in the status panel.
+// - load_proc (0x51bba0, Ctrl+L and menu_proc's 0x5a and 0x61a): the load dialog asked as the editor's (the load snap's
+//   frame). Its exit and reload paths are not walked (the scene cancels the dialog).
+// Not walked by a scene: a network game's locked turn, its ^, T, P and chat keys and Ctrl+Space (each returns at once in a
+// single game); auto play (Ctrl+Shift+F11); the tutorial note's Return and Escape; Scroll Lock; Return on a go-to in the
+// editor's view; pick_key's j, g and Space (they need a patrol pick in a map window with the go-to window open, 0x68a5cc,
+// which only a press on a map sets); the report pane's Return and Escape; Ctrl+Return (ends the turn), Escape, Ctrl+Q,
+// Shift+Q and Ctrl+Shift+Q (quit or retire), Ctrl+S (save), Ctrl+F4 and Ctrl+Shift+F4 (movies), Pause, the credits; the
+// editor's F-keys other than Ctrl+Shift+F2, its ;, & and ! (the sync dump) and @ (odds_test, which never returns); 1 to 6 (diplomacy), * (the upkeep base), e, t, A, j, D, comma, + and R, Backspace and Shift+Backspace, Ctrl+B,
+// Ctrl+Shift+N and the preference pages (Ctrl+A, I, M, O, P, W).
 // See the notes in each order for what the original does that OpenSMACX does not say.
 // Written but NOT hooked (kept compiled in console_unhooked):
 // - the MAP menu's toggles, base labels, prev_cursor and centre (toggle_flatten, toggle_grid, toggle_base_grid, toggle_dest,
-//   toggle_patrol, base_names, prev_cursor, center): Chiron's menu_proc and veh_key call them (console_keys1 and 2), but the
-//   game's own code has no caller of their addresses (its menu_proc and veh_key inline them), so a hook would change nothing
-//   until on_key_click is rebuilt (it calls none of them either).
+//   toggle_patrol, base_names, prev_cursor, center): Chiron's menu_proc, veh_key and on_key_click call them (console_keys1
+//   and 2, console_keyclick), but the game's own code has no caller of their addresses (its menu_proc, veh_key and
+//   on_key_click inline them), so a hook would change nothing.
 // - cursor_on (0x510400; no caller in the game's code), cursor_off (0x510520; a second p does not reach it, the pick stays),
 //   move_cursor (0x5148b0; reached only through a table, not by the arrow keys outside unit mode), set_view (0x511480),
 //   set_cursor (0x5147e0), cursor_to (0x510c90): their plants changed nothing in console_orders.scene.
@@ -119,8 +140,8 @@
 //   scene yet (several have no static caller).
 // Not written yet: chat (0x515770), time_controls (0x515900) and use_time_bonus (0x517060) act only in a network game
 // (in a single game they return at once, so no scene can see them); governor_directives (0x516da0) has no caller and
-// needs the network turn's words; the rest of the timers and turn flow (C5); show_movies; quit_game, new_game, retire_game, load_proc and end_my_turn (not run unattended); on_key_click
-// and the scenario editor (C8).
+// needs the network turn's words; the rest of the timers and turn flow (C5); show_movies; quit_game, new_game, retire_game
+// and end_my_turn (not run unattended); the scenario editor's commands (C8; on_key_click calls them at their addresses).
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the field names are Thinker's where it has one (cOwner,
 // InVehMode, VehID, the cursor ring), our own elsewhere.
