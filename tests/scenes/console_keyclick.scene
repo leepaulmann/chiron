@@ -1,0 +1,161 @@
+# The Console's on_key_click (0x5178c0), loaded from the game's autosave: the keys it handles itself rather than handing them
+# to veh_key or cursor_key. Ctrl+Shift and the letters of "pirate" (one byte each); the debug view (: then ~ twice: on, off);
+# the cursor's steps by the arrows and the keypad keys outside unit mode, the centre (c), Shift's scrolling of the main map in
+# its four directions, Ctrl+Shift+Left and Right (the status window's pages); zoom (z, x, Z, X, Ctrl+Z, Ctrl+X); the toggles
+# (Ctrl+G, Ctrl+Shift+G, Ctrl+Shift+X, Ctrl+Shift+A, Ctrl+Shift+W, each twice, and Ctrl+N three times round); F11 (the detailed
+# and simple menus' messages, each closed by its OK); the objectives (=, closed by OK); Return on a square with no base; unit
+# mode by v and out again by v; in unit mode an arrow (the scout's move through the network daemon) and Ctrl+arrow (a one-step
+# move order); w (wait). The Console's selection, view words, survey mode, cursor ring and pick, the main map's words, the
+# preference and view words, the debug count and the "pirate" bytes are state.
+mask 266 625 310 678
+mask 702 624 760 680
+mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
+25 load
+48 click 362 734         # the note's Close
+49 state con_sel 0x939278 0x1c       # 0x23bc8..0x23be3: the screen size, the player, unit mode, the unit, the ready unit
+49 state con_turn 0x939294 8         # 0x23be4, 0x23be8: the turn's words
+49 state con_move 0x9392a0 8         # 0x23bf0, 0x23bf4 (set_move)
+49 state con_survey 0x9392b0 4       # 0x23c00
+49 state con_ring 0x9392b8 0x108     # the cursor ring
+49 state con_pick 0x9393c0 0x18      # the pick: its kind and range
+49 state prefs 0x9a6490 8            # the preference words
+49 state view 0x9a64c0 4             # the view flags
+49 state debug 0x68a5c8 8            # the debug count, the go-to window
+49 state pirate 0x939fe0 8
+49 state mainmap 0x933420 0x40       # the main map's words
+55 key b                 # found a base where the colony pod stands
+64 key Return            # its base screen
+67 snap basewin
+68.5 key Right
+69.5 key 1
+69.7 type 1
+71.5 snap basewin-keys
+73.5 click 662 514         # the production list's CANCEL
+75 snap basewin-list-closed
+77 click 650 523         # the base screen's OK
+78 open tut_off
+79 snap basewin-closed
+82 key Ctrl+Shift+P
+82.3 key Ctrl+Shift+I
+82.6 key Ctrl+Shift+R
+82.9 key Ctrl+Shift+E
+84 snap pirate
+86.5 key Shift+;
+86.7 type :
+87.5 key Shift+`
+87.7 type ~
+89 snap debug-on
+91.5 key Shift+`
+91.7 type ~
+93 snap debug-off
+95.5 key Left
+96.5 key Left
+98 snap left2
+100.5 key Keypad 9
+102 snap kp9
+104.5 key c
+104.7 type c
+107 snap centre
+109.5 key Shift+Up
+111 snap scroll-up
+113.5 key Shift+Right
+115 snap scroll-right
+117.5 key Shift+Down
+119 snap scroll-down
+121.5 key Shift+Left
+123 snap scroll-left
+125 key Ctrl+Shift+Right
+127 snap status-right
+128 key Ctrl+Shift+Left
+130 snap status-left
+131 key z
+131.2 type z
+133 snap zoom-z
+134 key x
+134.2 type x
+136 snap zoom-x
+137 key Shift+Z
+137.2 type Z
+139 snap zoom-bigz
+140 key Shift+X
+140.2 type X
+142 snap zoom-bigx
+143 key Ctrl+Z
+145 snap zoom-ctrlz
+146 key Ctrl+X
+148 snap zoom-ctrlx
+149 key Ctrl+Z
+150 key Ctrl+G
+152 snap grid-on
+153 key Ctrl+G
+154 key Ctrl+Shift+G
+156 snap basegrid-on
+157 key Ctrl+Shift+G
+158 key Ctrl+Shift+X
+160 snap flat-on
+161 key Ctrl+Shift+X
+162 key Ctrl+Shift+A
+164 snap dest-on
+165 key Ctrl+Shift+A
+166 key Ctrl+Shift+W
+168 snap w-on
+169 key Ctrl+Shift+W
+170 key Ctrl+N
+172 snap n1
+173 key Ctrl+N
+175 snap n2
+176 key Ctrl+N
+178 snap n3
+179 key F11
+182 snap f11
+183 click 510 330         # its OK
+185 key F11
+188 snap f11-again
+189 click 510 330         # its OK
+191 key =
+191.2 type =
+194 snap objectives
+195 click 511 483         # OK
+197 host netmsg 0 0 0 0
+198.5 snap netmsg
+199 key Return
+200.5 snap netmsg-closed
+202 key Ctrl+L
+205 snap load
+206 click 586 512        # CANCEL
+208 snap load-closed
+210 key u
+210.2 type u
+213 snap workshop
+214 click 726 524         # Cancel
+216 key Shift+N
+218.5 snap landmark
+220 key Shift+J
+220.2 type J
+222.5 snap assemble
+224 click 780 498         # its CANCEL
+226 snap assemble-closed
+229 key v
+229.2 type v
+231.5 snap unit-mode
+233.5 key v
+233.7 type v
+235.5 snap unit-mode-off
+237.5 key v
+237.7 type v
+239.5 snap unit-mode-again
+241.5 key Ctrl+Left
+243.5 snap scout-order
+246 poke 0x9a64c0 0x40 or  # the scenario editor
+246.5 state techs 0x9a6670 0x5c
+247 key y
+247.2 type y
+249.5 snap editor-view
+252 key 1
+252.2 type 1
+254.5 snap editor-1
+257 key Ctrl+Shift+F2
+260 snap editor-techs
+263 key Ctrl+K
+265.5 snap editor-off
+269 close
