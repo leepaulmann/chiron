@@ -1,0 +1,37 @@
+# The base screen's small calls from the rest of the game (basewin.c): in the scenario editor (0x9a64c0 bit 0x40, poked) the
+# base screen's + and - keys change the base's size through focus (0x415dd0) and recompute (0x416d90); a unit of the garrison
+# put on hold by its menu calls check_veh (0x41a8b0); and the unit disbanded (its menu's last line, then Confirmed. and the
+# popup's OK) calls check_loc (0x41a7e0) and check_base (0x41a7a0). The screen's fields, the base and the first units are compared at each snap.
+mask 130 625 310 715     # the leader portraits animate on their own slow clock
+mask 702 624 760 680
+mask 310 640 620 680     # the citizens' faces past the first, which differ between runs as the screen opens
+mask 275 588 595 651     # the main screen's ticker strip
+25 load
+48 click 362 734
+55 key b
+64 key Return
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+66 state vehs 0x952828 0x68
+68 poke 0x9a64c0 0x40 or
+70 snap open
+72 key =
+72.2 type =
+76 snap plus
+78 key =
+78.2 type =
+82 snap plus-2
+84 key -
+84.2 type -
+88 snap minus
+90 rclick 265 722
+93 click 330 693
+97 snap hold
+100 rclick 265 722
+103 snap menu
+104 click 330 712        # Disband
+108 snap disband-ask
+110 click 507 457        # Confirmed.
+111 click 511 488        # OK
+115 snap disbanded
+118 close

@@ -107,6 +107,7 @@ add_executable(chiron
   src/engine/save.c
   src/engine/rules.c
   src/ui/pickwin.c
+  src/ui/filebox.c
   src/ui/artload.c
   src/ui/alphamenu.c
   src/ui/picktech.c
