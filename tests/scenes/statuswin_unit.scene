@@ -5,6 +5,7 @@
 # 0x952828, 0x34 a unit, so unit 6 is at 0x952960 (+4 the state, +0xc the faction in the high half, +0x10 damage and order, +0x24 the
 # turns flown in the second byte, +0x28 the moves spent, +0x2c the home base in the high half). The prototype's words are at
 # 0x9ab868 + 0x34 * id (proto 0 here: +0x20 the abilities, +0x24 chassis, weapon, armor and reactor, +0x28 carry, cost, plan, group).
+mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock, and which box shows what by a snap differs between runs
 25 load
 45 click 362 734
 46 state sw_math 0x8c6a68 0x30
