@@ -8,7 +8,6 @@
 # group), a click on the map in the group move (the map's click calls group) and Cancel Group Orders. A popup over the map
 # is answered with clicks: Return there also reaches the map and opens the base screen.
 mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
-mask 20 650 130 666    # the status panel's ability line: Chiron's status panel names the chopper's ability "Air Superiority" where the original says "SAM" (not the Console's)
 25 load
 42 click 362 734         # the note's Close
 43 open tut_off
