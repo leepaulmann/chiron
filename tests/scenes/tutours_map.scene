@@ -1,0 +1,45 @@
+# The tutorial's first tour (TutWin's tour, tour word 0; see tutwin.c), started the way a new game offers it: the TOUR button of the
+# note the turn-one autosave opens with. The tour is a chain of modal notes, each ended here by the note's Continue (the button
+# handler called with id 0, as the button calls it: a key would reach the console too). Its notes: the first unit's (TOUR1 and the
+# unit's name), the eight directions (TOUR2, with the map's direction numbers on and the number of the chosen one in the text), the
+# ocean and fungus squares the scan round the cursor found, the main menu (TOURMENU, the menu shown), the commlink (the multiplayer
+# window put up), and the main screen's eight panel parts. Before the last one is ended the console's unit-mode word is set, so that
+# the first turn's TOUROVER note (mode 0, at the best place for a base) follows it. The state regions are the note's fields, the
+# map window's flags and view, and the tour's string buffer.
+25 load
+26 state tw_fields 0x8cc1e4 0x5c
+26 state tw_flags 0x8cc244 8
+26 state strbuf 0x9b86a0 64
+30 poke 0x7ad34c 1       # the info panel's clock held still
+42 click 135 735         # the opening note's TOUR
+48 snap tour1
+51 open tut_click_0
+54 snap tour2
+57 open tut_click_0
+60 snap ocean
+63 open tut_click_0
+66 snap fungus
+69 open tut_click_0
+72 snap menu
+75 open tut_click_0
+78 snap commlink
+81 open tut_click_0
+84 snap panel1
+87 open tut_click_0
+90 snap panel2
+93 open tut_click_0
+96 snap panel3
+99 open tut_click_0
+102 snap panel4
+105 open tut_click_0
+108 snap panel5
+111 open tut_click_0
+114 snap panel6
+117 open tut_click_0
+120 snap panel7
+123 open tut_click_0
+126 snap panel8
+128 poke 0x939288 1      # the console's unit mode on: the TOUROVER note follows
+130 open tut_click_0
+136 snap over
+140 close

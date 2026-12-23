@@ -18,12 +18,18 @@
 // (mode 1), calls the tour or hands a key that closed it to the console. The buttons and keys come back as on_button_clicked and
 // on_key_click, which take the window down.
 //
-// Boundary: the five tours (the functions the original calls TutWin_tour, tour1, tour5, tour6 and tour7, 12 KB between them, each
-// a script of notes over the game's screens) are not rebuilt here: this file's tut_win calls the original's tour through
-// game_tutwin_tour, and the tours call these functions as the game's own code. The tour's own tests of what the player has done
-// and which flags it sets stay the original's.
+// The tours (round 9): the five functions the original calls TutWin_tour, tour1, tour5, tour6 and tour7 (12 KB between them) are
+// rebuilt at the end of this file. Each is a script of notes: TutWin_tour (tutwin_tour) picks one of the four others by the tour word
+// (0x8cc228: 1 the base screen, 5 social engineering, 6 drones, 7 the design workshop) or runs the map's own: the first unit's notes
+// (tour 0, the first turn's, offered by the note a new game opens with), the terraformer's (tour 3), then notes on squares round the
+// cursor that a scan of the radius table picks (ocean, fungus, rainfall, altitude, rockiness, a place for a base) and, on tour 0, the
+// main screen's parts. The other four open their screen if it is not up (the base tours zoom on the player's first base, the design
+// workshop is opened without its modal loop) and point at its parts one by one, switching the base screen's panels as they go. Every
+// note answers the tour's answer word (set to 1 as the tour starts); End Tour or Escape clears it and the script stops there. The
+// labels and the rectangles are read by address. Not reproduced: the call TutWin_tour makes as it ends of a function that is a lone
+// `ret` (0x58ee50).
 //
-// Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): all its functions but the tours are here and
+// Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): all its functions are here and
 // CHIRON_SKIP=tutwin gives them all back. The object keeps the original's layout, the toolkit is called directly, and what it
 // draws, in what order, and what it writes are the original's. Static initializers run after hooks_apply, so the constructor and
 // destructor are ours too. tut_map was a function the shadow mode held while a check protects the game's state (quiet.c: the
@@ -43,9 +49,13 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
+#include "../engine/base.h"
 #include "../engine/dialog.h"
 #include "../engine/game.h"
+#include "../engine/map.h"
 #include "../engine/screen.h"
 #include "../engine/sprite.h"
 #include "../engine/win.h"
@@ -307,6 +317,7 @@ static void UI_THIS tutwin_soc_rect(void *unused, const int32_t *rect, int32_t *
 static void UI_THIS tutwin_des_rect(void *unused, const int32_t *rect, int32_t *x, int32_t *y) { (void)unused, rect_on(game_at(WIN_DES), rect, x, y); }
 
 static int UI_THIS tutwin_tut_win(struct game_tutwin *tw, void *win, char *label, int x, int y, void *sprite, int mode, int rx, int ry);
+static void UI_THIS tutwin_tour(struct game_tutwin *tw);
 
 // A note about a rectangle of one of the game's screens: the arrow points to the rectangle's centre.
 static int note_on(struct game_tutwin *tw, const void *screen, const int32_t *rect, char *label, int mode) {
@@ -495,7 +506,7 @@ static int UI_THIS tutwin_tut_win(struct game_tutwin *tw, void *win, char *label
     tw->shown = 1;
     if (mode == 1) {
         int tour = tw->button, pending = tw->key_pending, key = tw->key, key_b = tw->key_b;
-        if (tour) game_tutwin_tour(tw);
+        if (tour) tutwin_tour(tw);
         if (pending) game_console_on_key_click(game_at(CONSOLE), key, key_b);
     }
     int answer = tw->answer;
@@ -561,6 +572,528 @@ static int UI_THIS shadow_tut_map(struct game_tutwin *tw, char *label, int x, in
     return 0;
 }
 
+// ---- The tours ------------------------------------------------------------------------------------------------
+
+// A tour is a script of notes over one of the game's screens, each a tut_win with no picture and mode 2 (OK and End Tour; the
+// window's place by the point). A note answers the tour's "answer" word, which the tour sets to 1 as it starts and which End Tour
+// (or Escape) clears: the script stops at the first note that answers 0. The text of every note is a label of the popup's file,
+// read by address.
+
+static char *tour_label(uint32_t addr) { return game_at(addr); }
+
+// A note at the centre of a rectangle (rect: left, top, right, bottom) of a screen, which the tour reads by address.
+static int tour_note(struct game_tutwin *tw, uint32_t screen, uint32_t rect, uint32_t label) {
+    return note_on(tw, game_at(screen), game_at(rect), tour_label(label), 2);
+}
+
+// The drone tour's quirk: the arrow points 5 pixels inside the rectangle's left edge as the screen's own coordinate (the x the
+// conversion gives is not used), at the height of the rectangle's centre on the screen.
+static int tour_note_left(struct game_tutwin *tw, uint32_t screen, uint32_t rect_addr, uint32_t label) {
+    const int32_t *rect = game_at(rect_addr);
+    int x = tutwin_middle(rect[0], rect[2]), y = tutwin_middle(rect[1], rect[3]);
+    win_client_to_screen_2(game_at(screen), &x, &y);
+    return tutwin_tut_win(tw, map_win_part(), tour_label(label), rect[0] + 5, y, NULL, 2, -1, -1);
+}
+
+static int tour_map(struct game_tutwin *tw, char *label, int x, int y, int a, int mode, int x2, int y2) {
+    return tutwin_tut_map(tw, label, x, y, a, NULL, mode, x2, y2);
+}
+
+enum {
+    WIN_SOC_SUB = 0x8a6c84,  // a part of the social screen the tour releases from the interface's mode as it closes it
+    WIN_BASE_SUB = 0x6c0df4, // a part of the base screen whose being shown picks one of two notes
+    WORLD_WIN = 0x8e9f60,    // the panel's world map
+    WORLD_WIN_SWAPPED = 0x945830,
+    WINDOW_9380DC = 0x9380dc,
+    BASE_NUTRIENT_COST = 0x94973c,  // the number the base screen's nutrient note names (the rules' nutrients for growth)
+    PROTO_FIRST = 0x9ab868,         // the prototypes, 0x34 bytes each, the name first
+};
+
+static void basewin_call(uint32_t addr, int flag) { ((void(UI_THIS *)(void *, int))game_at(addr))(game_at(WIN_BASE), flag); }
+static void draw_farm(int flag) { basewin_call(0x40f0f0, flag); }
+static void draw_expenses(int flag) { basewin_call(0x412aa0, flag); }
+static void draw_energy_alloc(int flag) { basewin_call(0x411980, flag); }
+
+// The base screen, opened on the player's first base if it is not up (the base tours have nothing to show without one); answers
+// whether it is up.
+static int tour_base_open(void) {
+    void *bw = game_at(WIN_BASE);
+    if (win_is_visible(bw)) return 1;
+    for (int i = 0; i < *game_base_count; i++) {
+        if (game_bases[i].faction == (uint8_t)*game_current_faction) {
+            game_base_win_zoom(bw, i, 0);
+            break;
+        }
+    }
+    return win_is_visible(bw);
+}
+
+// The base's name for the notes' text, and the screen given the focus.
+static void tour_base_start(void) {
+    game_base_win_focus(game_at(WIN_BASE));
+    game_parse_says(0, (*game_current_base)->name, -1, -1);
+}
+
+// The drone tour (the original's tour6): the base screen's notes on drones and the psych allocation.
+static void UI_THIS tutwin_tour_drone(struct game_tutwin *tw) {
+    if (!tour_base_open()) return;
+    tour_base_start();
+    if (!tour_note_left(tw, WIN_IFACE, 0x6e8284, 0x687510)) return;
+    if (!tour_note(tw, WIN_IFACE, 0x6e8254, 0x68751c)) return;
+    if (!tour_note(tw, WIN_IFACE, 0x6e8454, 0x687528)) return;
+    if (!tour_note(tw, WIN_IFACE, 0x6e8414, 0x687534)) return;
+    if (!tour_note_left(tw, WIN_IFACE, 0x6e8284, 0x687540)) return;
+    draw_energy_alloc(2);
+    if (!win_is_visible(game_at(WIN_BASE_SUB))) {
+        if (!tour_note(tw, WIN_BASE, 0x6e8334, 0x68754c)) return;
+    } else {
+        if (!tour_note(tw, WIN_BASE, 0x6e8464, 0x687558)) return;
+    }
+    draw_expenses(1);
+    draw_farm(2);
+    if (!tour_note(tw, WIN_BASE, 0x6e8404, 0x687564)) return;
+    draw_farm(1);
+}
+
+// The design workshop tour (tour7): the design screen opened without its modal loop if it is not up, and closed again after.
+static void UI_THIS tutwin_tour_design(struct game_tutwin *tw) {
+    void *dw = game_at(WIN_DES);
+    int was_up = win_is_visible(dw);
+    if (!was_up) ((int(UI_THIS *)(void *, int, int))game_at(0x43e9a0))(dw, *game_current_faction, -2);
+    static const uint32_t notes[][3] = {
+        {WIN_DES, 0x71fd5c, 0x687578}, {WIN_DES, 0x71fd6c, 0x687584}, {WIN_DES, 0x71fd7c, 0x687590}, {WIN_DES, 0x71fd8c, 0x68759c},
+        {WIN_DES, 0x71fd9c, 0x6875ac}, {WIN_DES, 0x71fddc, 0x6875bc}, {WIN_DES, 0x71fdec, 0x6875c8}, {WIN_IFACE, 0x71fdbc, 0x6875d8},
+        {WIN_IFACE, 0x71ff6c, 0x6875e4}, {WIN_IFACE, 0x71fd1c, 0x6875f4}, {WIN_DES, 0x71fe3c, 0x687604}, {WIN_DES, 0x71fe0c, 0x687610},
+        {WIN_DES, 0x71fe4c, 0x687620}, {WIN_DES, 0x71fe5c, 0x687630}, {WIN_DES, 0x71fe6c, 0x68763c}, {WIN_DES, 0x71fdfc, 0x68764c},
+        {WIN_DES, 0x71fe7c, 0x68765c},
+    };
+    for (size_t i = 0; i < sizeof notes / sizeof notes[0]; i++)
+        if (!tour_note(tw, notes[i][0], notes[i][1], notes[i][2])) break;
+    if (!was_up) game_design_win_shutdown(dw);
+}
+
+// The social engineering tour (tour5): the screen made and shown for the player if it is not up, and taken down after. Its ten
+// notes on the social models are labels made of a stem and the model's number.
+static void UI_THIS tutwin_tour_social(struct game_tutwin *tw) {
+    void *sw = game_at(WIN_SOC);
+    int was_up = win_is_visible(sw);
+    if (!was_up) {
+        game_social_win_init(sw, -*game_current_faction);
+        ((void(UI_THIS *)(void *, int))game_at(0x4b2690))(sw, 0);
+    }
+    static const uint32_t first[][3] = {
+        {WIN_SOC, 0x8c5390, 0x68766c}, {WIN_SOC, 0x8c5510, 0x687678}, {WIN_IFACE, 0x8c54c0, 0x687688}, {WIN_SOC, 0x8c52d0, 0x687698},
+    };
+    static const uint32_t last[][3] = {
+        {WIN_IFACE, 0x8c54d0, 0x6876b0}, {WIN_IFACE, 0x8c54f0, 0x6876bc}, {WIN_IFACE, 0x8c54e0, 0x6876cc},
+        {WIN_IFACE, 0x8c5550, 0x6876d8}, {WIN_SOC, 0x8c5520, 0x6876e4},   {WIN_SOC, 0x8c5530, 0x6876f4},
+        {WIN_SOC, 0x8c5540, 0x687704},
+    };
+    for (size_t i = 0; i < sizeof first / sizeof first[0]; i++)
+        if (!tour_note(tw, first[i][0], first[i][1], first[i][2])) goto done;
+    for (int i = 0; i < 10; i++) {
+        char num[16];
+        game_str_buffer[0] = 0;
+        strcat(game_str_buffer, tour_label(0x6876a8));
+        snprintf(num, sizeof num, "%d", i);
+        strcat(game_str_buffer, num);
+        if (!note_on(tw, game_at(WIN_SOC), game_at(0x8c52e0 + 0x10 * i), game_str_buffer, 2)) goto done;
+    }
+    for (size_t i = 0; i < sizeof last / sizeof last[0]; i++)
+        if (!tour_note(tw, last[i][0], last[i][1], last[i][2])) break;
+done:
+    if (!was_up) {
+        ((void(UI_THIS *)(void *))game_at(0x4b26b0))(sw);
+        game_release_iface_mode(game_at(WIN_SOC_SUB));
+        game_social_win_close(sw);
+    }
+}
+
+// The base screen tour (tour1): the screen's parts one by one, with its panels switched between their views as the notes go.
+static void UI_THIS tutwin_tour_base(struct game_tutwin *tw) {
+    if (!tour_base_open()) return;
+    tour_base_start();
+    draw_farm(4);
+    static const uint32_t a[][3] = {
+        {WIN_BASE, 0x6e83d4, 0x687710},  {WIN_BASE, 0x6e8394, 0x687720},  {WIN_BASE, 0x6e83a4, 0x687730},
+        {WIN_BASE, 0x6e83b4, 0x687740},  {WIN_BASE, 0x6e83c4, 0x68774c},  {WIN_BASE, 0x6e83d4, 0x68775c},
+        {WIN_BASE, 0x6e8474, 0x68776c},  {WIN_IFACE, 0x6e82d4, 0x68777c}, {WIN_BASE, 0x6e8344, 0x68778c},
+        {WIN_IFACE, 0x6e8284, 0x687798}, {WIN_IFACE, 0x6e8284, 0x6877a4}, {WIN_IFACE, 0x6e8454, 0x6877b0},
+        {WIN_IFACE, 0x6e8294, 0x6877bc}, {WIN_IFACE, 0x6e82b4, 0x6877cc}, {WIN_IFACE, 0x6e8414, 0x6877d8},
+        {WIN_IFACE, 0x6e8424, 0x6877e4}, {WIN_IFACE, 0x6e8254, 0x6877f0}, {WIN_IFACE, 0x6e8194, 0x687800},
+        {WIN_BASE, 0x6e81d4, 0x687810},  {WIN_BASE, 0x6e8204, 0x687820},  {WIN_BASE, 0x6e8224, 0x687830},
+        {WIN_BASE, 0x6e81b4, 0x687840},
+    };
+    for (size_t i = 0; i < sizeof a / sizeof a[0]; i++)
+        if (!tour_note(tw, a[i][0], a[i][1], a[i][2])) return;
+    draw_expenses(2);
+    game_parse_num(0, *word_at(BASE_NUTRIENT_COST));
+    if (!tour_note(tw, WIN_BASE, 0x6e82f4, 0x68784c)) return;
+    if (!tour_note(tw, WIN_BASE, 0x6e8304, 0x687858)) return;
+    if (!tour_note(tw, WIN_BASE, 0x6e82e4, 0x687864)) return;
+    draw_energy_alloc(2);
+    if (!win_is_visible(game_at(WIN_BASE_SUB))) {
+        if (!tour_note(tw, WIN_BASE, 0x6e8334, 0x687870)) return;
+    } else {
+        if (!tour_note(tw, WIN_BASE, 0x6e8464, 0x68787c)) return;
+    }
+    if (!tour_note(tw, WIN_BASE, 0x6e8334, 0x687888)) return;
+    if (!tour_note(tw, WIN_BASE, 0x6e8314, 0x687894)) return;
+    if (!tour_note(tw, WIN_BASE, 0x6e8324, 0x6878a0)) return;
+    draw_expenses(1);
+    draw_farm(3);
+    if (!tour_note(tw, WIN_BASE, 0x6e83e4, 0x6878ac)) return;
+    draw_farm(2);
+    if (!tour_note(tw, WIN_BASE, 0x6e8404, 0x6878c0)) return;
+    draw_farm(4);
+    if (!tour_note(tw, WIN_BASE, 0x6e83f4, 0x6878d4)) return;
+    if (!tour_note(tw, WIN_IFACE, 0x6e8374, 0x6878e8)) return;
+    if (!tour_note(tw, WIN_IFACE, 0x6e8384, 0x6878f4)) return;
+    if (!tour_note(tw, WIN_BASE, 0x6e8364, 0x687900)) return;
+    if (!tour_note(tw, WIN_BASE, 0x6e8354, 0x68790c)) return;
+    draw_farm(1);
+}
+
+// ---- The main tour ---------------------------------------------------------------------------------------------
+
+static struct map_tile *tour_tile(int x, int y) { return *game_map + (*game_map_half_width * y + (x >> 1)); }
+
+// A column wrapped round the map when it is round.
+static int tour_wrap(int x, int flat) {
+    if (!flat) {
+        if (x < 0) x += *game_map_width;
+        else if (x >= *game_map_width) x -= *game_map_width;
+    }
+    return x;
+}
+
+static int tour_on_map(int x, int y) { return y >= 0 && y < *game_map_height && x >= 0 && x < *game_map_width; }
+
+// Whether a square is well inside the map window's view (two squares in from each edge; a land square drawn higher by its altitude
+// must have its raised top in too), with a round map's columns taken at either edge.
+static int tour_in_view(void *mw, int x, int y, const struct map_tile *sq) {
+    int view_y = map_field(mw, MAP_VIEW_Y);
+    if ((sq->climate & 0xe0) > 0x60 && y - (sq->climate >> 5) + 3 < view_y + 2) return 0;
+    if (y < view_y + 2) return 0;
+    if (y >= map_field(mw, MAP_SIZE_YB) + map_field(mw, MAP_SIZE_YA) + view_y - 2) return 0;
+    int view_x = map_field(mw, MAP_VIEW_X), right = map_field(mw, MAP_SIZE_XB) + map_field(mw, MAP_SIZE_XA) + view_x - 2, ex = x;
+    if (!(*game_map_flat & 1)) {
+        if (ex < view_x + 2) ex += *game_map_width;
+        if (ex >= right) ex -= *game_map_width;
+    }
+    return ex >= view_x + 2 && ex < right;
+}
+
+enum { MAP_FLAG_TOUR_ARROWS = 0x20000, MAP_FLAGS = 0x1dd70 };
+enum { CURSOR_X = 0x9392c0, CURSOR_Y = 0x939340, PLAYER = 0x9392b8, SEL_VEH = 0x93928c, LEGEND_NUMBER = 0x66ef98 };
+
+static int cursor_x(void) { return word_at(CURSOR_X)[*word_at(PLAYER)]; }
+static int cursor_y(void) { return word_at(CURSOR_Y)[*word_at(PLAYER)]; }
+
+static void map_tour_flag(void *mw, int on) {
+    int32_t *flags = (int32_t *)((uint8_t *)mw + MAP_FLAGS);
+    *flags = on ? *flags | MAP_FLAG_TOUR_ARROWS : *flags & ~MAP_FLAG_TOUR_ARROWS;
+    game_map_win_draw_map(map_win_object(), 1);
+}
+
+// What the scan of the squares round the cursor found for the map tour's notes: a square of each kind (-1 for none) and the scores
+// that chose them. The original keeps the temperature's best by the temperature itself where the score belongs (so a later square
+// beats it when its score is above the temperature number); the arrays are wider than the original's three, which a temperature
+// or rainfall above 2 (never made by the game) would overrun into its neighbouring locals.
+struct tour_scan {
+    int ocean_x, ocean_y, ocean_v;
+    int fungus_x, fungus_y;
+    int flat_x, flat_y, flat_score;
+    int one_x, one_y, one_score;
+    int two_x, two_y, two_score;
+    int low_x, low_y, low_score;
+    int high_level, high_x, high_y;
+    int rain_score[4], rain_x[4], rain_y[4], rain_found[4];
+    int temp_score[8], temp_x[8], temp_y[8], temp_found[8];
+    int wet_level, wet_x, wet_y;
+    int dry_level, dry_x;
+    int temp_hi, temp_lo;
+    int crop1_score, crop2_score;
+    int site_score, site_x, site_y;
+};
+
+static void tour_scan_square(struct tour_scan *s, int pass, int k, int x, int y) {
+    struct map_tile *sq = tour_tile(x, y);
+    int alt = sq->climate & 0xe0;
+    int faction = *game_current_faction;
+    if (!tour_in_view(map_win_object(), x, y, sq)) return;
+    if (!(game_factions[faction].flags & 0x200) && !(sq->visibility & (1u << faction)) && !(*game_state & GAME_STATE_OMNISCIENT)) return;
+    if (alt < 0x60) {
+        int v = (sq->bits & 0x20) && alt >= 0x40 ? 1 : 2;
+        if (v > s->ocean_v) {
+            s->ocean_v = v;
+            s->ocean_x = x;
+            s->ocean_y = y;
+        }
+        return;
+    }
+    if ((sq->bits & 0x20) && alt >= 0x40) {
+        // a fungus square, unless one is found and this one is rocky
+        if (!(tour_on_map(s->fungus_x, s->fungus_y) && (sq->rocky_lock & 0xc0) >= 0x80)) {
+            s->fungus_x = x;
+            s->fungus_y = y;
+        }
+        return;
+    }
+    int special = goody_at(x, y) || bonus_at(x, y, 0) || (tour_tile(x, y)->bits & 0x2000) ? 1 : 0;
+    int crop = crop_yield(faction, -1, x, y, 0);
+    sq = tour_tile(x, y);
+    uint32_t bits = sq->bits;
+    int river = bits & 0x80;
+    int fungus = (bits & 0x20) && (sq->climate & 0xe0) >= 0x40;
+    // whether a land neighbour is higher (a) or lower (b) in the two kinds of direction the original tells apart
+    int a = 0, b = 0, flat = *game_map_flat & 1;
+    for (int n = 0; n < 8; n++) {
+        int nx = tour_wrap(game_radius_near_x[n] + x, flat), ny = game_radius_near_y[n] + y;
+        if (!tour_on_map(nx, ny)) continue;
+        int nalt = tour_tile(nx, ny)->climate & 0xe0, malt = sq->climate & 0xe0;
+        if (nalt < 0x60) continue;
+        if (nalt > malt) {
+            if (n == 0 || n >= 6) a = 1;
+            if (k >= 2 && k <= 4) b = 1;
+        }
+        if (nalt < malt) {
+            if (n == 0 || n >= 6) b = 1;
+            if (k >= 2 && k <= 4) a = 1;
+        }
+    }
+    int slope = a && !b ? 1 : 0, lumps = fungus + special, open = (8 - b) * 2;
+    int score = slope - 3 * lumps - river + open;
+    if (!special) {
+        int rocky = sq->rocky_lock & 0xc0;
+        if (rocky == 0) {
+            if (score > s->flat_score) {
+                s->flat_score = score;
+                s->flat_y = y;
+                s->flat_x = x;
+            }
+        } else if (rocky == 0x40) {
+            int v = crop + score * 8;
+            if (v > s->one_score && (pass == 0 || s->one_x < 0)) {
+                s->one_score = v;
+                s->one_y = y;
+                s->one_x = x;
+            }
+        } else if (rocky == 0x80) {
+            if (score > s->two_score) {
+                s->two_score = score;
+                s->two_y = y;
+                s->two_x = x;
+            }
+        }
+    }
+    int climate = sq->climate, level = climate >> 5;
+    if (level == 3) {
+        int v = crop + 8 * ((((4 - b) * 2 - fungus - special) * 2) - a - river);
+        if ((sq->rocky_lock & 0xc0) > 0x40) v = 0;
+        if (v > s->low_score) {
+            s->low_score = v;
+            s->low_y = y;
+            s->low_x = x;
+        }
+    }
+    if (level > s->high_level) {
+        s->high_level = level;
+        s->high_x = x;
+        s->high_y = y;
+    }
+    int temp = climate & 7, rain = (climate >> 3) & 3;
+    int v = open + slope - 3 * lumps - (sq->rocky_lock >> 6) - river;
+    if (v > s->temp_score[temp]) {
+        s->temp_x[temp] = x;
+        s->temp_y[temp] = y;
+        s->temp_found[temp] = temp;
+        s->temp_score[temp] = temp;  // (the original's slip: the temperature, not the score)
+    }
+    if (v > s->rain_score[rain]) {
+        s->rain_x[rain] = x;
+        s->rain_y[rain] = y;
+        s->rain_found[rain] = rain;
+        s->rain_score[rain] = v;
+    }
+    if (rain > s->wet_level || (rain == s->wet_level && v >= s->rain_score[rain])) {
+        s->wet_level = rain;
+        s->wet_x = x;
+        s->wet_y = y;
+    }
+    if (rain < s->dry_level || (rain == s->dry_level && v >= s->rain_score[rain])) {
+        s->dry_level = rain;
+        s->dry_x = x;
+    }
+    if (temp > s->temp_hi || (temp == s->temp_hi && v >= s->temp_score[temp])) s->temp_hi = temp;
+    if (temp < s->temp_lo || (temp == s->temp_lo && v >= s->temp_score[temp])) s->temp_lo = temp;
+    if (!special && !(bits & 0xa000)) {
+        if (crop == 1) {
+            if (v > s->crop1_score) s->crop1_score = v;
+        } else if (crop == 2) {
+            if (v > s->crop2_score) s->crop2_score = v;
+        }
+        int site = world_site(x, y, 0);
+        if (site > s->site_score) {
+            s->site_score = site;
+            s->site_x = x;
+            s->site_y = y;
+        }
+    }
+}
+
+// The squares round the cursor (the radius table's 1 to 20), looked at twice (the second time only fills a one-rock square the
+// first found none of).
+static void tour_scan(struct tour_scan *s) {
+    for (int i = 0; i < 4; i++) s->rain_score[i] = s->rain_found[i] = -1;
+    for (int i = 0; i < 8; i++) s->temp_score[i] = -1;
+    s->ocean_x = s->ocean_y = s->ocean_v = -1;
+    s->fungus_x = s->fungus_y = -1;
+    s->flat_x = s->flat_y = s->flat_score = -1;
+    s->one_x = s->one_y = s->one_score = -1;
+    s->two_x = s->two_y = s->two_score = -1;
+    s->low_x = s->low_y = s->low_score = -1;
+    s->high_level = 3, s->high_x = s->high_y = -1;
+    s->wet_level = s->wet_x = s->wet_y = -1;
+    s->dry_level = 3, s->dry_x = -1;
+    s->temp_hi = -1, s->temp_lo = 3;
+    s->crop1_score = s->crop2_score = -1;
+    s->site_score = s->site_x = s->site_y = -1;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int k = 1; k < 21; k++) {
+            int flat = *game_map_flat & 1;
+            int x = tour_wrap(game_radius_x[k] + cursor_x(), flat), y = game_radius_y[k] + cursor_y();
+            if (tour_on_map(x, y)) tour_scan_square(s, pass, k, x, y);
+        }
+    }
+}
+
+// The direction from the cursor, of the eight starting at a random one, to a land square well in the view: one without fungus
+// before one with, a straight one before a diagonal, the last of equals.
+static int tour_direction(void) {
+    int best = 0, dir = 0, r = game_random(0, 8), cx = cursor_x(), cy = cursor_y(), flat = *game_map_flat & 1;
+    void *mw = map_win_object();
+    for (int i = 0; i < 8; i++) {
+        int d = (i + r) & 7;
+        int x = tour_wrap(game_radius_near_x[d] + cx, flat), y = game_radius_near_y[d] + cy;
+        if (!tour_on_map(x, y)) continue;
+        struct map_tile *sq = tour_tile(x, y);
+        int alt = sq->climate & 0xe0;
+        if (!tour_in_view(mw, x, y, sq) || alt < 0x60) continue;
+        int score = (sq->bits & 0x20) && alt >= 0x40 ? 4 : 8;
+        if (game_radius_near_x[d] == 0 || game_radius_near_y[d] == 0) score++;
+        if (score >= best) {
+            best = score;
+            dir = d;
+        }
+    }
+    return dir;
+}
+
+// The main tour, TutWin's tour (the original's TutWin_tour): the four other tours by the tour word, else the map's: the first
+// unit's notes (tour 0) or the terraformer's (tour 3), then notes on squares of each kind round the cursor, and (tour 0) the main
+// screen's parts. Whatever note ends it, the window is taken down and forgotten after; the first turn's "tour over" note is the one
+// that is left up.
+static void UI_THIS tutwin_tour(struct game_tutwin *tw) {
+    if (tw->answer) return;
+    tw->answer = 1;
+    switch (tw->tour) {
+    case 1: tutwin_tour_base(tw); goto end;
+    case 5: tutwin_tour_social(tw); goto end;
+    case 6: tutwin_tour_drone(tw); goto end;
+    case 7: tutwin_tour_design(tw); goto end;
+    }
+    game_win_hide(game_at(WORLD_WIN));
+    ((void(UI_THIS *)(void *, int, int, int))game_at(0x46b1f0))(map_win_object(), cursor_x(), cursor_y(), 1);
+    int dir = tour_direction();
+    int cx = cursor_x(), cy = cursor_y();
+    if (tw->tour == 0) {
+        game_str_buffer[0] = 0;
+        strcat(game_str_buffer, tour_label(0x687914));
+        int sel = *word_at(SEL_VEH);
+        if (*game_console_veh_mode && sel >= 0) {
+            int proto = game_vehs[sel].proto;
+            if (proto == 2) {
+                game_parse_says(0, game_at(PROTO_FIRST + 2 * 0x34), -1, -1);
+            } else {
+                game_parse_says(0, game_at(PROTO_FIRST + proto * 0x34), -1, -1);
+                strcat(game_str_buffer, tour_label(0x687920));
+            }
+        } else {
+            strcat(game_str_buffer, tour_label(0x68791c));
+        }
+        if (!tour_map(tw, game_str_buffer, cursor_x(), cursor_y(), *word_at(SEL_VEH), 2, -1, -1)) goto end;
+        map_tour_flag(map_win_object(), 1);
+        game_parse_num(0, word_at(LEGEND_NUMBER)[dir]);
+        if (!game_text_open(*(char **)game_at(POPUP_FILE), tour_label(0x687924))) {
+            for (int i = dir; i >= 0; i--) game_text_get();
+            game_text_close();
+            game_parse_says(0, *game_text_line, -1, -1);
+        }
+        if (!tour_map(tw, tour_label(0x687930), cursor_x(), cursor_y(), *word_at(SEL_VEH), 2, -1, -1)) {
+            map_tour_flag(map_win_object(), 0);
+            goto end;
+        }
+    } else if (tw->tour == 3 && *word_at(SEL_VEH) >= 0 && game_vehs[*word_at(SEL_VEH)].proto == 1) {
+        if (!tour_map(tw, tour_label(0x687938), cx, cy, *word_at(SEL_VEH), 2, -1, -1)) goto end;
+    }
+    map_tour_flag(map_win_object(), 0);
+
+    struct tour_scan s;
+    tour_scan(&s);
+    if (tw->tour == 0) {
+        if (s.ocean_x >= 0 && !tour_map(tw, tour_label(0x687944), s.ocean_x, s.ocean_y, -1, 2, -1, -1)) goto end;
+        if (s.fungus_x >= 0 && !tour_map(tw, tour_label(0x687950), s.fungus_x, s.fungus_y, -1, 2, -1, -1)) goto end;
+        if (*word_at(WORLD_WIN_SWAPPED)) game_worldwin_show_all(game_at(WORLD_WIN));
+        game_do_all_draws();
+        if (!win_is_visible(game_at(WINDOW_9380DC))) game_window_closing(game_at(WINDOW_9380DC));
+        if (!tour_note(tw, WIN_IFACE, 0x7af27c, 0x6879f4)) goto end;
+        game_window_opening(game_at(WINDOW_9380DC));
+        if (!*game_multi_win_visible) game_overlay_close(game_multi_win);
+        if (!tour_note(tw, WIN_IFACE, 0x7af28c, 0x687a00)) goto end;
+        game_overlay_open(game_multi_win);
+        static const uint32_t panel[][2] = {
+            {0x7af4fc, 0x687a10}, {0x7af4ec, 0x687a20}, {0x7af50c, 0x687a30}, {0x7af53c, 0x687a40},
+            {0x7af24c, 0x687a50}, {0x7af25c, 0x687a64}, {0x7af51c, 0x687a74}, {0x7af52c, 0x687a84},
+        };
+        for (size_t i = 0; i < sizeof panel / sizeof panel[0]; i++)
+            if (!tour_note(tw, WIN_IFACE, panel[i][0], panel[i][1])) goto end;
+        if (!*game_console_veh_mode || *game_turn > 1) goto end;
+        tutwin_reset(tw);
+        tw->answer = 0;
+        int x = cursor_x(), y = cursor_y();
+        if (s.site_x > 0) x = s.site_x, y = s.site_y;
+        tour_map(tw, tour_label(0x687a94), x, y, *word_at(SEL_VEH), 0, -1, -1);
+        return;
+    }
+    if (!tour_map(tw, tour_label(0x68795c), cursor_x(), cursor_y(), -1, 2, -1, -1)) goto end;
+    if (s.wet_x >= 0 && s.dry_x >= 0) {
+        if (!tour_map(tw, tour_label(0x687964), s.wet_x, s.wet_y, -1, 2, -1, -1)) goto end;
+        for (int i = 2; i >= 0; i--) {
+            if (s.rain_found[i] < 0) continue;
+            game_str_buffer[0] = 0;
+            strcat(game_str_buffer, tour_label(0x687970));
+            if (i == 0) strcat(game_str_buffer, tour_label(s.wet_level ? 0x68797c : 0x687980));
+            else strcat(game_str_buffer, tour_label(i == 1 ? 0x687988 : 0x68798c));
+            if (!tour_map(tw, game_str_buffer, s.rain_x[i], s.rain_y[i], -1, 2, -1, -1)) goto end;
+        }
+    }
+    if (s.low_x >= 0 && s.high_x >= 0 && !tour_map(tw, tour_label(0x687990), s.low_x, s.low_y, -1, 2, s.high_x, s.high_y)) goto end;
+    if (s.two_x >= 0 && !tour_map(tw, tour_label(0x687998), s.two_x, s.two_y, -1, 2, -1, -1)) goto end;
+    if (s.one_x >= 0 && !tour_map(tw, tour_label(0x6879a4), s.one_x, s.one_y, -1, 2, -1, -1)) goto end;
+    if (s.flat_x >= 0 && !tour_map(tw, tour_label(0x6879b0), s.flat_x, s.flat_y, -1, 2, -1, -1)) goto end;
+    if (s.site_x <= 0) s.site_x = cursor_x(), s.site_y = cursor_y();
+    if (!tour_map(tw, tour_label(0x6879bc), s.site_x, s.site_y, -1, 2, -1, -1)) goto end;
+    if (!tour_map(tw, tour_label(0x6879c8), s.site_x, s.site_y, -1, 2, -1, -1)) goto end;
+    if (!tour_map(tw, tour_label(0x6879d4), s.site_x, s.site_y, -1, 2, -1, -1)) goto end;
+    tutwin_reset(tw);
+    tw->answer = 0;
+    tour_map(tw, tour_label(0x6879e4), s.site_x, s.site_y, -1, 2, -1, -1);
+end:
+    tw->answer = 0;
+    tutwin_reset(tw);
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 static const struct hook tutwin_hooks[] = {
@@ -575,10 +1108,15 @@ static const struct hook tutwin_hooks[] = {
     UI_HOOK(0x4ba8f0, tutwin_do_iface, 0x55, 0x8b, 0xec, 0x51, 0x56, 0x57, 0x8b, 0xf9),
     UI_HOOK(0x4ba970, tutwin_do_soc, 0x55, 0x8b, 0xec, 0x51, 0x56, 0x57, 0x8b, 0xf9),
     UI_HOOK(0x4ba9f0, tutwin_do_des, 0x55, 0x8b, 0xec, 0x51, 0x56, 0x57, 0x8b, 0xf9),
+    UI_HOOK(0x4baa70, tutwin_tour_drone, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10, 0x53, 0x8b, 0xd9),  // ...; sub esp, 16; push ebx; mov ebx, ecx
+    UI_HOOK(0x4baf20, tutwin_tour_design, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08, 0x56, 0x8b, 0xf1),
+    UI_HOOK(0x4bb380, tutwin_tour_social, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x5c, 0x53, 0x56, 0x8b, 0xf1),
+    UI_HOOK(0x4bb7a0, tutwin_tour_base, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10, 0x56, 0x8b, 0xf1),
     UI_HOOK(0x4bc5a0, tutwin_iface_rect, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x08, 0x56, 0x57),
     UI_HOOK(0x4bc5f0, tutwin_base_rect, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x08, 0x56, 0x57),
     UI_HOOK(0x4bc640, tutwin_soc_rect, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x08, 0x56, 0x57),
     UI_HOOK(0x4bc690, tutwin_des_rect, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x08, 0x56, 0x57),
+    UI_HOOK(0x4bc6e0, tutwin_tour, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x18, 0x01, 0x00, 0x00),  // ...; sub esp, 0x118
     UI_HOOK(0x4bdcc0, tutwin_on_button_clicked, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x1d, 0x44, 0xc2, 0x8c, 0x00),
     UI_HOOK(0x4bddb0, tutwin_on_move, 0x8b, 0x89, 0xd4, 0x53, 0x00, 0x00, 0x85, 0xc9),  // mov ecx, [ecx+0x53d4]; test ecx, ecx
     UI_HOOK(0x4bddd0, tutwin_set_win, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),

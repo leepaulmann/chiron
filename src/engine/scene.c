@@ -272,6 +272,15 @@ static int tut_set_win(int on, int unused, int unused2, int unused3) {
     ((set_call)game_at(0x4bddd0))(game_tut_win, on ? (uint8_t *)map + ((int32_t *)*(void **)map)[1] : NULL);  // (its Win part)
     return on;
 }
+// The tutorial's tours (src/ui/tutwin.c), as a note that offers one starts them: the tour word (0x8cc228) set to `tour` and TutWin's
+// tour called (0 the first turn's map tour, 1 the base screen's, 2 to 4 the map tour's squares, 3 with the terraformer's note when the
+// selected unit is one, 5 social engineering, 6 drones, 7 the design workshop). Each note is modal; the call returns when the tour ends.
+static int tut_tour(int tour, int unused, int unused2, int unused3) {
+    (void)unused, (void)unused2, (void)unused3;
+    *(int32_t *)game_at(0x8cc228) = tour;
+    game_tutwin_tour(game_tut_win);
+    return 0;
+}
 // A scene's own step: the votes the factions have in the Council (src/ui/councwin.c). The pop size of the first base of faction n
 // (1 to 7) is the n-th digit of `digits` counted from the left, so that who may stand for governor (fewer than two others have more
 // votes) and how many votes each leader shows can be chosen. (Both modes do the same; the bases are part of the state compared.)
@@ -637,6 +646,13 @@ static const struct open_entry open_table[] = {
     {"mon_win_5", 0, {0xf8001, 0, 0, 19}, .host = give_monuments},
     {"mon_win_6", 0, {0x1f8001, 0, 0, 20}, .host = give_monuments},
     {"mon_win_gap", 0, {0x28001, 0, 0, 17}, .host = give_monuments},  // wins 15 and 17 with 16 unused
+    {"tut_tour0", 0, {0}, .host = tut_tour},  // the tutorial's tours by the tour word (see tut_tour)
+    {"tut_tour1", 0, {1}, .host = tut_tour},
+    {"tut_tour2", 0, {2}, .host = tut_tour},
+    {"tut_tour3", 0, {3}, .host = tut_tour},
+    {"tut_tour5", 0, {5}, .host = tut_tour},
+    {"tut_tour6", 0, {6}, .host = tut_tour},
+    {"tut_tour7", 0, {7}, .host = tut_tour},
     {"tut_terrain", 0, {0, 0}, .host = tut_note},   // the tutorial's note on the first unit's square, mode 0
     {"tut_terrain_m2", 0, {0, 2}, .host = tut_note},  // the modes that place it to one side or the other and high or low, and ask for a Cancel button
     {"tut_terrain_m3", 0, {0, 3}, .host = tut_note},
