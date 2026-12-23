@@ -1410,6 +1410,20 @@ static int pf_unit(int label, int b, int c, int d) {
     (void)b, (void)c, (void)d;
     return ((int (*)(char *, char *, int, int))game_at(0x48c360))(*game_script_file, game_at(label), 0, 0);
 }
+// The Popup's two one-line messages (src/ui/popup.c): `pf_pop2 label picture target warn` (the ticker, and with `warn` 1 the
+// warnings word's bit 0x20000 set for the call, the popup with its picture) and `pf_pop3 label` (the ticker only).
+static int pf_pop2(int label, int picture, int target, int warn) {
+    int32_t saved = *game_warnings;
+    if (warn) *game_warnings |= 0x20000;
+    else *game_warnings &= ~0x20000;
+    int r = game_pop2(game_at(label), picture ? game_at(picture) : NULL, target);
+    *game_warnings = saved;
+    return r;
+}
+static int pf_pop3(int label, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    return game_pop3(game_at(label), NULL, 0, 0, 0);
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
@@ -1419,6 +1433,7 @@ static const struct {
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},
     // The popup front ends (popups.c)
     {"pf_popp", pf_popp}, {"pf_popb", pf_popb}, {"pf_popt", pf_popt}, {"pf_parse_it", pf_parse_it}, {"pf_pick", pf_pick}, {"pf_unit", pf_unit},
+    {"pf_pop2", pf_pop2}, {"pf_pop3", pf_pop3},
     // MessageWin
     {"mw_message", mw_message},
     {"mw_many", mw_many},

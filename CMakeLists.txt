@@ -143,6 +143,7 @@ add_executable(chiron
   src/ui/diplowin.c
   src/ui/maininterface.c
   src/ui/netmsg.c
+  src/ui/popup.c
   src/ui/popups.c
   src/ui/numdlg.c
   src/ui/multiwin.c

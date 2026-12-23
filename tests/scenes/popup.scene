@@ -1,0 +1,43 @@
+# The Popup window (src/ui/popup.c), opened through the script host's pf_ steps: a message from the game's script with its
+# picture and title (the main screen's look, sliding in over the map), closed by its button (sliding out); pop2's line in
+# the ticker with the warnings word's bit 0x20000 set, so that it also shows as a popup with the picture, then another
+# without it (the ticker only); pop3's line (the ticker only); the joined text and the message list's line count are
+# state; the tutorial's style; the unit list over a stack (the plain look), with the mouse over a unit and its OK; and
+# popb's riot message about the first base with its three choices (a list with item backs), the second clicked and OK.
+mask 266 625 310 678
+mask 702 624 760 680
+25 load
+26 state strbuf 0x9b86a0 0x100
+26 state lastbutton 0x9bc070 4
+26 state mw_count 0x9393d0 4    # the lines the message list has had: pop2 and pop3 add theirs
+48 click 362 734           # the note's Close
+50 host pf_popp 0x691544 0x691538 0 0
+55 snap popp
+57 click 510 432
+59 snap popp-closed
+61 host pf_pop2 0x691544 0x691538 -1 1
+66 snap pop2
+68 click 510 432
+70 snap pop2-closed
+72 host pf_pop2 0x688a20 0 -1 0   # NOTATSEA
+75 snap pop2-ticker
+78 host pf_pop3 0x688ab0          # NOTINROCKY
+81 snap pop3
+84 host pf_popt 0x686a3c
+89 snap popt
+91 click 510 423
+93 host make_veh 0 1
+94 host pf_pick 1
+99 snap pick
+101 move 232 400
+104 snap pick-hover
+107 click 360 449          # OK
+110 snap pick-ok
+112 poke 0x97d044 0x00030000 or
+113 host pf_popb 0x6894c8 8 14 0x6894b8
+118 snap popb-riot
+120 click 510 452          # Continue
+123 snap popb-chosen
+125 click 676 504          # OK
+129 snap popb-closed
+132 close
