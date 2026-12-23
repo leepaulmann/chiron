@@ -1,0 +1,55 @@
+# The Start Game settings (setupdlg.c's map_menu and config_game): the Planet maps, the difficulty list, the rules list and the
+# custom rules dialog. Steps: the map of Planet (its file read, then the difficulty) and Escape (back to the map menu); the huge
+# map of Planet the same way; a random map's difficulty and Escape (back to the map menu); the difficulty again with Down, the
+# rules list and Escape (back to the difficulty); the custom rules line (its dialog of check boxes) and Escape (back to the rules
+# list); the dialog again, a box clicked and OK (the rules written; on to the faction picker), and the picker's Cancel (back to
+# the difficulty); the rules list again (its line as last chosen), the dialog (the boxes as now set) and its standard rules
+# button.
+0 state setup 0x94a2a0 0x20
+0 state prefs 0x94b350 0x140
+0 state mapsize 0x949870 0x10
+0 state flags 0x945818 0x8
+0 state boxes 0x9bc06c 0x8
+0 state rules 0x9a649c 0x4
+28 click 835 287
+35 click 835 587
+42 snap planetmap
+45 key Escape
+51 snap planetmap-escape
+54 click 835 662
+61 snap hugemap
+64 key Escape
+70 snap hugemap-escape
+73 click 835 437
+80 key Return
+87 snap difficulty
+90 key Escape
+96 snap difficulty-escape
+99 key Return
+106 key Return
+113 key Down
+117 snap difficulty-down
+120 key Return
+127 snap userules
+130 key Escape
+136 snap userules-escape
+139 key Return
+146 click 835 737
+153 snap rules
+156 key Escape
+162 snap rules-escape
+165 click 835 737
+172 snap rules2
+175 click 360 482
+179 snap rules-box
+182 click 676 738
+189 snap pickwin
+192 click 687 287
+199 snap pickwin-cancel
+202 key Return
+209 snap userules2
+212 click 835 737
+219 snap rules3
+222 click 456 738
+228 snap rules-standard
+231 close

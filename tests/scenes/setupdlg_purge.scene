@@ -1,0 +1,16 @@
+# purge_rivals (setupdlg.c), the step an Alien Crossfire game's set-up takes after the world is built: when the player's
+# faction is not one of the aliens, the AI's alien factions are taken out of the game (their bases and units killed). No
+# Start Game run is sure to pick an alien faction for the AI, so the step is called with the script host's "open" on the loaded
+# first turn, with the turn counter poked back to 0 and factions 2 and 3 marked as aliens (their rules' flag 0x80). The snaps
+# compare the factions, bases and units and the map drawn again.
+25 load
+40 state alive 0x9a64e8 0x8
+40 snap before
+43 poke 0x9a64d4 0
+44 poke 0x947a90 0x80 or
+45 poke 0x94802c 0x80 or
+47 open purge_rivals
+50 snap purged
+53 open map_redraw
+57 snap redrawn
+60 close
