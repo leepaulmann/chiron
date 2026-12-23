@@ -44,13 +44,38 @@
 //   the line's end four squares east: the plan window in the list1, list2 and gates snaps). 0x4d7040, once listed as
 //   the list's callback, is not a function: it is an address inside go_to (its bytes are the middle of an
 //   instruction), near go_to's inline copies of the two sorts (0x4d7058-0x4d7126).
+// Proven by console_keys1.scene (unit-mode keys on the scout and on Formers made by veh_init) and console_orders.scene:
+// - veh_key (0x5171d0, from on_key_click in unit mode; its three switches each planted: q's item 13 for 15, the q snap's
+//   message; ]'s item 17 for 16, the rb snap's message and the pick state after; Ctrl+Shift+R's automation 2 for 1, every
+//   snap from csr on; Shift+P not showing the patrol orders, the patrol snaps' main map state; h giving sentry in place of
+//   hold, console_orders.scene's hold snap). Through it Chiron's own toggle_patrol (P), unload (U), skip (Space) and
+//   explore (/) run where the original inlines the toggle or calls the others at their addresses. Not walked by a scene:
+//   a (activate), b's air and armed paths (oblit; a pod's b is console_orders3's), g/G/I (console_orders4 and _orders
+//   walk g, Shift+G, I), the convoy of o for a supply unit, Ctrl+D (console_orders2), Ctrl+R (console_orders), Ctrl+U
+//   (console_orders4) and Ctrl+Shift+U (the game takes it for the quit question), and the network game's guard.
+// Proven by console_keys2.scene (menu commands sent by the host's `menu ID` step, as the menus and on_key_click send them):
+// - menu_proc (0x51bc70, from menu_daemon and on_key_click; plants in each region of its switch: 0x51 calling the simple
+//   menus' work, the detail snap's message; 0x20a toggling the base grid in place of the grid, grid_on; 0x216 moving the
+//   ring on in place of back, prev's ring state; 0x9f3 automation 2 for 1, every snap from auto1 on; 0x321 sentry for one
+//   turn, the units state from the sentry snap on; 0x720 the next lesson, the lesson0 snap; the terraform ids' item one
+//   more, from tf_mine on). The preamble's inlined cursor_off (the pick's kind set to 1 in place of 0) changed nothing: the
+//   pick is cleared again before any snap. Through it Chiron's toggles, survey, base names, centre, patrol orders and cursor
+//   ring run in place of the original's inlined copies.
+// - survey (0x515450, also on_key_click's T; the mode 3 after 1, the survey2 to patrol_on snaps) and next_cursor (0x510b70,
+//   also Shift+Backspace; the ring left where it is, every snap from next on).
+//   Not walked by a scene: the network game's filter and log, the scenario editor's lock and its commands (0x600..0x61b,
+//   0xa00..0xa54), the preference pages (0x53..0x58), save, load, retire and quit (0x59..0x5d), 0x105..0x115 (the reports,
+//   help, datalinks, the hall of fame), the landmarks (0x211, 0x212), 0x213, the ACTION ids other than 0x30a, 0x314, 0x315,
+//   0x31c, 0x321, 0x322 and 0x9f1..0x9f6 (found a base, obliterate, artillery, convoy, destroy, disband, activate, go_home,
+//   go_to, assemble, explore, unload, upgrade, give, designate, skip, patrol, 0x9f0 and 0x9f7..0x9f9), the help pages, the
+//   lessons past 0x720, the movies, chat, custom faction, time controls and the end of the turn (0x750..0x808). 0x103 (the
+//   design workshop) is walked, its window snapped only once closed (its unit picture turns).
 // See the notes in each order for what the original does that OpenSMACX does not say.
 // Written but NOT hooked (kept compiled in console_unhooked):
-// - the MAP menu's toggles, survey, base labels, cursor ring and centre (toggle_flatten, toggle_grid, toggle_base_grid,
-//   toggle_dest, toggle_patrol, survey, base_names, prev_cursor, next_cursor, center): console_map_menu.scene and
-//   console_cursor.scene pick every one of these lines and the original's frames show each take effect, but no plant in these
-//   functions changed anything: the menu's commands do the same work inline in menu_proc (the toggles have no caller at all;
-//   veh_key's Shift+P also inlines the patrol toggle). They need a path that reaches them (keys through on_key_click) first.
+// - the MAP menu's toggles, base labels, prev_cursor and centre (toggle_flatten, toggle_grid, toggle_base_grid, toggle_dest,
+//   toggle_patrol, base_names, prev_cursor, center): Chiron's menu_proc and veh_key call them (console_keys1 and 2), but the
+//   game's own code has no caller of their addresses (its menu_proc and veh_key inline them), so a hook would change nothing
+//   until on_key_click is rebuilt (it calls none of them either).
 // - unload (0x4d04e0; the scout has no cargo and no carrier ability, so the early return runs and nothing a snap
 //   could see happens — a transport made by a scene's host step would carry units, but the order's own path needs the
 //   carrier selected and its cargo woken, more machine than the order is worth),
@@ -63,8 +88,9 @@
 //   inlines its own copies at 0x4d7058), so nothing can reach them; console_sort_by_key and console_sort_by_name are
 //   their tested pure parts, which Chiron's go_to calls.
 // - on_sys_close (slot 0x38): a scene's `close` ends the process in DefWindowProc, so nothing can see it.
-// - set_*preferences, set_ai, survey2, menu_detail/simple, base_me, menu_update, 0x51d760, 0x515430, clear_group: not reached by
-//   any scene yet (several have no static caller).
+// - set_*preferences (on_key_click's and menu_proc's 0x53..0x58), set_ai, survey2, menu_detail/simple (menu_proc's 0x51
+//   and 0x52, which inline them in the game's code), base_me, menu_update, 0x51d760, 0x515430, clear_group: not reached by any
+//   scene yet (several have no static caller).
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the field names are Thinker's where it has one (cOwner,
 // InVehMode, VehID, the cursor ring), our own elsewhere.
@@ -3184,6 +3210,450 @@ static const char *base_name(int id) { return game_bases[id].name; }
 static void UI_CDECL console_sort_by_key_entry(int32_t *items, int32_t *keys, int n) { console_sort_by_key(items, keys, n); }
 static void UI_CDECL console_sort_bases(int32_t *ids) { console_sort_by_name(ids, *game_base_count, base_name); }
 
+// ---- Key dispatch -------------------------------------------------------------------------------------------------
+
+typedef void(UI_THIS *activate_fn)(struct game_console *c, int x, int y, int flag);
+// activate (0x4d2f00) is not rebuilt.
+static void call_activate(struct game_console *c, int x, int y, int flag) { ((activate_fn)game_at(0x4d2f00))(c, x, y, flag); }
+
+static const struct rules_weapon *veh_weapon(int veh) { return &game_weapons[game_protos[game_vehs[veh].proto].weapon]; }
+static int veh_plan(int veh) { return game_protos[game_vehs[veh].proto].plan; }
+
+// veh_key (0x5171d0, from on_key_click in unit mode): a key's orders for the selected unit. `ch` is the character (letters
+// by case), `lower` the character in lower case and `key` the key code with the modifier bits (0x10000 Shift, 0x20000 Ctrl).
+// In a network game nothing is ordered while another player moves (0x93a938, 0x93e944, the faction's bit of 0x93e8ec), but
+// for a: activate. The original then goes through three switches in turn, one on each argument, so one press can give an
+// order by its character, another by its lower-case character and a third by its key code (each reads the selected unit
+// afresh: an order can change it). Not covered by OpenSMACX/Thinker. The terraform orders are by their item number in the
+// terraforming table:
+// - by the character: a activate (the network's busy word read before the switch: set, nothing), b by the unit (an air
+//   unit with a weapon but no colony plan automates a bombing run, 10; any other unit with a weapon obliterates; a former
+//   builds a bunker, 14; else a base is founded or joined), q 15, B 14, E 13, f artillery for a unit that can (can_arty at
+//   sea) else a farm (0), F 4, g go_to a base (0x18), G go_home, h hold, H hold ten turns, i use_ability, I go_to (-3),
+//   n 12, o a convoy for a supply unit else 9, L automate (11), l sentry, p set_patrol, P the patrol orders shown or hidden
+//   on every map (the original inlines toggle_patrol), U unload, r 5;
+// - by the lower-case character: m 2, s 3, / explore, space skip, ] 16, [ 17, _ 18, d destroy, k 7, . 8;
+// - by the key code, each returning at once: Ctrl+D designate, Ctrl+F 11, Ctrl+H go_home, Ctrl+R and Ctrl+T road_to (0x1b
+//   and 0x1c), Ctrl+U upgrade, and with Ctrl+Shift the automations: A (an air unit with a weapon 12, else 3), F 6, M 5,
+//   O 7, R 1, S 4, T 2, and U give_veh.
+static void UI_THIS console_veh_key(struct game_console *c, int ch, int lower, int key) {
+    int32_t busy = *word_at(0x93e944);
+    if (*word_at(NET_GAME) && lower != 'a') {
+        if (*word_at(FOCUS_ANYWAY) || busy || (*word_at(0x93e8ec) & (1 << c->player))) return;
+    }
+    int veh = c->veh;
+    switch (ch) {
+    case 'a':
+        if (busy) break;
+        call_activate(c, game_vehs[veh].x, game_vehs[veh].y, 1);
+        break;
+    case 'b': {
+        int triad = veh_triad(veh), plan = veh_plan(veh);
+        int armed = veh_weapon(veh)->offense != 0;
+        if (triad == 2 && plan != 8 && armed) console_automate(c, veh, 10);
+        else if (armed && triad != 2) console_oblit(c, veh);
+        else if (plan == 9) console_terraform(c, veh, 0xe);
+        else console_new_base(c, veh);
+        break;
+    }
+    case 'q': console_terraform(c, veh, 0xf); break;
+    case 'B': console_terraform(c, veh, 0xe); break;
+    case 'E': console_terraform(c, veh, 0xd); break;
+    case 'f':
+        if (can_arty(game_vehs[veh].proto, 1)) console_arty(c, c->veh);
+        else console_terraform(c, c->veh, 0);
+        break;
+    case 'F': console_terraform(c, veh, 4); break;
+    case 'g': console_go_to(c, veh, 0x18, 0); break;
+    case 'G': console_go_home(c, veh); break;
+    case 'h': console_hold(c, veh, 0); break;
+    case 'H': console_hold(c, veh, 10); break;
+    case 'i': console_use_ability(c, veh); break;
+    case 'I': console_go_to(c, veh, -3, 0); break;
+    case 'n': console_terraform(c, veh, 0xc); break;
+    case 'o':
+        if (veh_plan(veh) == 10) console_convoy(c, veh);
+        else console_terraform(c, veh, 9);
+        break;
+    case 'L': console_automate(c, veh, 0xb); break;
+    case 'l': console_sentry(c, veh, 0); break;
+    case 'p': console_set_patrol(c, veh); break;
+    case 'P': console_toggle_patrol(); break;
+    case 'U': console_unload(c, veh); break;
+    case 'r': console_terraform(c, veh, 5); break;
+    default: break;
+    }
+    veh = c->veh;
+    switch (lower) {
+    case 'm': console_terraform(c, veh, 2); break;
+    case 's': console_terraform(c, veh, 3); break;
+    case '/': console_explore(c, veh); break;
+    case ' ': console_skip(c, veh); break;
+    case ']': console_terraform(c, veh, 0x10); break;
+    case '[': console_terraform(c, veh, 0x11); break;
+    case '_': console_terraform(c, veh, 0x12); break;
+    case 'd': console_destroy(c, veh); break;
+    case 'k': console_terraform(c, veh, 7); break;
+    case '.': console_terraform(c, veh, 8); break;
+    default: break;
+    }
+    veh = c->veh;
+    switch (key) {
+    case 0x20044: console_designate(c, veh); break;
+    case 0x20046: console_terraform(c, veh, 0xb); break;
+    case 0x20048: console_go_home(c, veh); break;
+    case 0x20052: console_road_to(c, veh, 0x1b); break;
+    case 0x20054: console_road_to(c, veh, 0x1c); break;
+    case 0x20055: console_upgrade(c, veh); break;
+    case 0x30041:
+        console_automate(c, veh, veh_triad(veh) == 2 && veh_weapon(veh)->offense ? 0xc : 3);
+        break;
+    case 0x30046: console_automate(c, veh, 6); break;
+    case 0x3004d: console_automate(c, veh, 5); break;
+    case 0x3004f: console_automate(c, veh, 7); break;
+    case 0x30052: console_automate(c, veh, 1); break;
+    case 0x30053: console_automate(c, veh, 4); break;
+    case 0x30054: console_automate(c, veh, 2); break;
+    case 0x30055: console_give_veh(c, veh); break;
+    default: break;
+    }
+}
+
+// ---- The menu commands --------------------------------------------------------------------------------------------
+
+typedef void(UI_THIS *this2_fn)(void *self, int a, int b);
+typedef void(UI_CDECL *int2_fn)(int a, int b);
+typedef void(UI_THIS *mw_xyf_fn)(uint8_t *mw, int x, int y, int flag);
+
+// The game functions menu_proc calls that Chiron has not rebuilt, at their addresses: with `this` (and up to two words),
+// and cdecl with none to two words.
+static void call_this(uint32_t addr, void *self) { ((this_fn)game_at(addr))(self); }
+static void call_this1(uint32_t addr, void *self, int a) { ((win_int_fn)game_at(addr))(self, a); }
+static void call_this2(uint32_t addr, void *self, int a, int b) { ((this2_fn)game_at(addr))(self, a, b); }
+static void call_cdecl(uint32_t addr) { ((void_fn)game_at(addr))(); }
+static void call_cdecl1(uint32_t addr, int a) { ((int_fn)game_at(addr))(a); }
+static void call_cdecl2(uint32_t addr, int a, int b) { ((int2_fn)game_at(addr))(a, b); }
+
+enum { GAME_FLAGS = 0x9a649c, HOTSEAT = 0x93a95c, HUMANS = 0x9a64e8, NET_QUIT = 0x93a948 };
+
+// The two ways out (0x5c Quit, 0x5d its other entry): the question (when humans share the machine and more than one is left,
+// the one that says the others play on), and on a yes the player's bit taken out of the humans' and the game saved for them
+// (0x5a9eb0), the scenario's score kept (0x5abd20) when the game flags ask and no one else plays, a network game closed down,
+// and the game told to quit (0x6262f0, the debug log's line). 0x5c asks the long question only in a hotseat game, 0x5d also
+// in a network game (`net_counts`). Answers whether the player said yes.
+static int quit_question(int net_counts) {
+    uint32_t label = 0x68a7e4;
+    if ((net_counts && *word_at(NET_GAME)) || *word_at(HOTSEAT)) {
+        if (((int_ret_fn)game_at(0x50ba30))(*(uint8_t *)game_at(HUMANS)) > 1) label = 0x68a7d4;
+    }
+    if (!game_x_pop((char *)game_at(label), 0)) return 0;
+    if (*word_at(HOTSEAT)) {
+        *(uint8_t *)game_at(HUMANS) &= (uint8_t)~(1u << console()->player);
+        call_cdecl1(0x5a9eb0, 0);
+    }
+    if ((*word_at(GAME_FLAGS) & 0x400) && !*word_at(HOTSEAT)) call_cdecl(0x5abd20);
+    if (*word_at(NET_GAME)) {
+        call_this(0x52e050, game_at(NET_DAEMON));
+        call_this(0x51dd00, game_at(NET_DAEMON));
+        *word_at(NET_GAME) = 0;
+    }
+    *word_at(QUITTING) = 1;
+    ((void (*)(const char *, int, int, int))game_at(0x6262f0))((const char *)game_at(0x68a7f0), 0, 0, 0);
+    return 1;
+}
+
+// Governor directives (0x106, when the game flags have 0x200): the faction's four directive words (0x3e0..0x3ec of its
+// faction record) shown as the list popup's checked lines (the bits of 0x9bc06c), and on an answer set from them and the
+// faction's bases told (0x593310).
+static void governor_directives(int faction) {
+    int32_t *w = word_at(FACTION_FLAGS + FACTION_SIZE * (uint32_t)faction + 0x3e0);
+    uint32_t bits = 0;
+    for (int i = 0; i < 4; i++)
+        if (w[i]) bits |= 1u << i;
+    *word_at(0x9bc06c) = (int32_t)bits;
+    if (((int (*)(char *, int, int))game_at(0x5bf3f0))((char *)game_at(0x68a8c8), 1, 0) < 0) return;
+    int8_t b = *(int8_t *)game_at(0x9bc06c);
+    for (int i = 0; i < 4; i++) w[i] = (b & (1 << i)) >> i;
+    call_cdecl1(0x593310, faction);
+}
+
+// menu_proc (0x51bc70, from menu_daemon and on_key_click): a menu command by its id. Until the game is set up (0x93a940) the
+// command only marks that one came (0x93a944); while the game quits, nothing. Any command first ends a go-to's arming
+// (go_reset, after the tutorial's check 0x4bdde0) and a pick (cursor_off, inlined: the pick's kind cleared and the map windows'
+// cursors back to the arrow). In a network game, while another player moves only the commands of the menus 0, 7 and 8
+// (the id's high byte) go on, each written to the debug log. In unit mode the scenario editor's lock (edit_lock) takes the
+// Console out of unit mode (set_view's work, inlined) and ends the command; with no unit selected only 0x5d goes on.
+// The ids 0x900..0x912 are terraform orders by their item (id - 0x900). Then by the id (the original's inlined work done by
+// calling the matching Console function here, where it is the same code; see the header for what this means for those):
+// - GAME: 0x51 detailed and 0x52 simple menus, 0x53..0x58 the preference pages (0, 2, 1, 3, 4, 5), 0x59 save, 0x5a load,
+//   0x5b retire, 0x5c and 0x5d quit, 0x103 the design workshop (0x583cb0), 0x105 0x5b5620, 0x106 governor directives,
+//   0x107 the research picker (set_tech) unless the game flags have 0x200, 0x108 and 0x701 help (0x44cb60 page 2), 0x109..0x10f
+//   the reports (0x4ac9a0.. 0x4acb80), 0x110 0x476a50, 0x111 the hall of fame, 0x113 the datalinks (0x479c00 open or
+//   0x479970), 0x114 corner the market, 0x115 the scenario's objectives, 0x200 unit mode (set_move) unless edit_lock (then
+//   the message 0x68ad70);
+// - MAP: 0x201 out of unit mode, 0x203..0x208 zoom (pfncProcZoomKey), 0x209..0x20c the toggles, 0x20d the desktop again,
+//   0x20f survey, 0x210 base names, 0x211 and 0x212 name and erase a landmark, 0x213 go_to with no unit (-1, -2), 0x214
+//   centre, 0x215 the patrol orders, 0x216 and 0x217 the cursor ring;
+// - ACTION: 0x300 and 0x301 found a base, 0x302 obliterate, 0x304 automate (12 for an air unit with a weapon, else 3), 0x305
+//   artillery, 0x306 a bombing run (10), 0x307 11, 0x308 convoy, 0x309 and 0x30a use_ability, 0x310 go_to (-3), 0x311
+//   destroy, 0x312 disband (out of unit mode disband_2 at the cursor), 0x313 activate at the cursor unless edit_lock (the
+//   message 0x68ad7c), 0x314 automate 0, 0x315 hold, 0x316 and 0x317 go_home, 0x318 and 0x319 go_to a base (0x18; 0 and 1),
+//   0x31a assemble, 0x31b explore, 0x31c wait, 0x31d unload, 0x31e upgrade, 0x31f give_veh, 0x320 designate, 0x321 sentry,
+//   0x322 sentry ten turns, 0x323 skip, 0x324 set_patrol, 0x9f0 and 0x9f1 road_to (0x1b, 0x1c), 0x9f2..0x9f9 the
+//   automations 0, 1, 2, 7, 6, 3, 4, 5;
+// - HELP and the rest: 0x600 the scenario editor on, 0x702..0x70e help pages, 0x720..0x725 the tutorial's lessons (the
+//   lesson word 0x8cc228, then 0x4bc6e0), 0x750 0x428df0, 0x751 the credits' movie (0x48c0a0), 0x800 chat, 0x801 a message
+//   with a callback, 0x802 0x477f00, 0x803 custom faction, 0x804 time controls, 0x805 the upkeep base, 0x806 the time bonus,
+//   0x807 and 0x808 end the turn.
+// In the scenario editor (0x9a64c0 & 0x40) the editor's own commands follow: 0x601 (the view's 0x80 switched and the
+// editor's pane shown or hidden, everything drawn again), 0x602..0x61b and 0xa00..0xa54 the editor's functions.
+static void UI_THIS console_menu_proc(struct game_console *c, int id) {
+    if (!*word_at(0x93a940)) {
+        *word_at(0x93a944) = 1;
+        return;
+    }
+    if (*word_at(QUITTING)) return;
+    call_this(0x4bdde0, game_at(TUTWIN));
+    call_cdecl(0x50ef50);
+    c->cursor_type = 0;
+    clear_map_cursors();
+    if (*word_at(NET_GAME)) {
+        if (*word_at(FOCUS_ANYWAY) || *word_at(0x93e944) || *word_at(0x93e8c8)) {
+            int menu = (id >> 8) & 0xff;
+            if (menu && menu != 7 && menu != 8) return;
+        }
+        ((void (*)(const char *, int, int, int))game_at(0x6263f0))((const char *)game_at(0x68ad54), id, 0, 0);
+    }
+    if (c->veh_mode) {
+        if (((this_fn)game_at(0x4e1f40))(c)) {
+            console_set_view(c, 1);
+            return;
+        }
+        if (c->veh_mode && c->veh < 0 && id != 0x5d) return;
+    }
+    if (id >= 0x900 && id < 0x913) console_terraform(c, c->veh, id - 0x900);
+
+    switch (id) {
+    case 0x51: console_menu_detail(c); break;
+    case 0x52: console_menu_simple(c); break;
+    case 0x53: console_set_preferences(); break;
+    case 0x54: console_set_base_preferences(); break;
+    case 0x55: console_set_adv_preferences(); break;
+    case 0x56: console_set_auto_preferences(); break;
+    case 0x57: console_set_av_preferences(); break;
+    case 0x58: console_set_map_preferences(); break;
+    case 0x59: call_cdecl1(0x5a9eb0, 0); break;
+    case 0x5a: call_this2(0x51bba0, c, 0, 0); break;
+    case 0x5b: call_this(0x514b30, c); break;
+    case 0x5c:
+        if (*word_at(NET_GAME)) break;
+        quit_question(0);
+        if (*word_at(QUITTING)) *word_at(NET_QUIT) = 1;
+        break;
+    case 0x5d: quit_question(1); break;
+    case 0x103: call_cdecl2(0x583cb0, c->player, -1); break;
+    case 0x105: call_cdecl1(0x5b5620, c->player); break;
+    case 0x106:
+        if (*word_at(GAME_FLAGS) & 0x200) governor_directives(c->player);
+        break;
+    case 0x107:
+        if (!(*word_at(GAME_FLAGS) & 0x200)) call_this1(0x515010, c, c->player);
+        break;
+    case 0x108: case 0x701: call_cdecl2(0x44cb60, 2, 0); break;
+    case 0x109: call_cdecl(0x4ac9a0); break;
+    case 0x10a: call_cdecl(0x4ac9f0); break;
+    case 0x10b: call_cdecl(0x4aca40); break;
+    case 0x10c: call_cdecl(0x4aca90); break;
+    case 0x10d: call_cdecl(0x4acae0); break;
+    case 0x10e: call_cdecl(0x4acb30); break;
+    case 0x10f: call_cdecl1(0x4acb80, 0); break;
+    case 0x110: call_cdecl1(0x476a50, 0); break;
+    case 0x111: call_cdecl1(0x44ae50, 0); break;
+    case 0x113:
+        if (*word_at(0x7fe06c)) call_this(0x479c00, game_at(0x7fd648));
+        else call_this(0x479970, game_at(0x7fd648));
+        break;
+    case 0x114: call_this(0x4e2000, c); break;
+    case 0x115: call_this(0x516c50, c); break;
+    case 0x200:
+        if (((this_fn)game_at(0x4e1f40))(c)) netmsg(0x68ad70);
+        else console_set_move(c, 0);
+        break;
+    case 0x201: console_set_view(c, 0); break;
+    case 0x203: case 0x204: case 0x205: case 0x206: case 0x207: case 0x208: console_proc_zoom_key(c, id, 0); break;
+    case 0x209: console_toggle_flatten(c); break;
+    case 0x20a: console_toggle_grid(c); break;
+    case 0x20b: console_toggle_base_grid(c); break;
+    case 0x20c: console_toggle_dest(); break;
+    case 0x20d: console_desktop_again(); break;
+    case 0x20f: console_survey(c); break;
+    case 0x210: console_base_names(); break;
+    case 0x211: call_this2(0x5162a0, c, -1, -1); break;
+    case 0x212: call_this2(0x516490, c, -1, -1); break;
+    case 0x213: console_go_to(c, -1, -2, 0); break;
+    case 0x214: console_center(); break;
+    case 0x215: console_toggle_patrol(); break;
+    case 0x216: console_prev_cursor(c); break;
+    case 0x217: console_next_cursor(c); break;
+    case 0x300: case 0x301: console_new_base(c, c->veh); break;
+    case 0x302: console_oblit(c, c->veh); break;
+    case 0x304: {
+        int veh = c->veh;
+        console_automate(c, veh, veh_triad(veh) == 2 && veh_weapon(veh)->offense ? 0xc : 3);
+        break;
+    }
+    case 0x305: console_arty(c, c->veh); break;
+    case 0x306: console_automate(c, c->veh, 10); break;
+    case 0x307: console_automate(c, c->veh, 0xb); break;
+    case 0x308: console_convoy(c, c->veh); break;
+    case 0x309: case 0x30a: console_use_ability(c, c->veh); break;
+    case 0x310: console_go_to(c, c->veh, -3, 0); break;
+    case 0x311: console_destroy(c, c->veh); break;
+    case 0x312:
+        if (!c->veh_mode) console_disband_2(c, cursor_x(c), cursor_y(c));
+        else console_disband(c, c->veh);
+        break;
+    case 0x313:
+        if (((this_fn)game_at(0x4e1f40))(c)) netmsg(0x68ad7c);
+        else call_activate(c, cursor_x(c), cursor_y(c), 1);
+        break;
+    case 0x314: console_automate(c, c->veh, 0); break;
+    case 0x315: console_hold(c, c->veh, 0); break;
+    case 0x316: case 0x317: console_go_home(c, c->veh); break;
+    case 0x318: console_go_to(c, c->veh, 0x18, 0); break;
+    case 0x319: console_go_to(c, c->veh, 0x18, 1); break;
+    case 0x31a: call_this(0x4d95f0, c); break;
+    case 0x31b: console_explore(c, c->veh); break;
+    case 0x31c: console_wait(c, c->veh); break;
+    case 0x31d: console_unload(c, c->veh); break;
+    case 0x31e: console_upgrade(c, c->veh); break;
+    case 0x31f: console_give_veh(c, c->veh); break;
+    case 0x320: console_designate(c, c->veh); break;
+    case 0x321: console_sentry(c, c->veh, 0); break;
+    case 0x322: console_sentry(c, c->veh, 10); break;
+    case 0x323: console_skip(c, c->veh); break;
+    case 0x324: console_set_patrol(c, c->veh); break;
+    case 0x600: call_this(0x4d9970, c); break;
+    case 0x702: call_cdecl2(0x44cb60, 0, 0); break;
+    case 0x703: call_cdecl2(0x44cb60, 1, 0); break;
+    case 0x704: call_cdecl2(0x44cb60, 0xe, 0); break;
+    case 0x705: call_cdecl2(0x44cb60, 4, 0); break;
+    case 0x706: call_cdecl2(0x44cb60, 6, 0); break;
+    case 0x707: call_cdecl2(0x44cb60, 7, 0); break;
+    case 0x708: call_cdecl2(0x44cb60, 5, 0); break;
+    case 0x709: call_cdecl2(0x44cb60, 8, 0); break;
+    case 0x70a: call_cdecl2(0x44cb60, 3, 0); break;
+    case 0x70b: call_cdecl2(0x44cb60, 0xa, 0); break;
+    case 0x70c: call_cdecl2(0x44cb60, 0xb, 0); break;
+    case 0x70d: call_cdecl2(0x44cb60, 0xc, 0); break;
+    case 0x70e: call_cdecl2(0x44cb60, 0xf, 0); break;
+    case 0x720: case 0x721: case 0x722: case 0x723: case 0x724: case 0x725: {
+        static const int8_t lesson[6] = {0, 3, 1, 5, 7, 6};
+        *word_at(0x8cc228) = lesson[id - 0x720];
+        call_this(0x4bc6e0, game_at(TUTWIN));
+        break;
+    }
+    case 0x750: call_cdecl(0x428df0); break;
+    case 0x751: {
+        typedef void(UI_CDECL * str_fn)(int slot, int s, int a, int b);
+        ((str_fn)game_at(0x625ec0))(0, *word_at(0x691870), -1, -1);
+        ((str_fn)game_at(0x625ec0))(1, *word_at(0x691874), -1, -1);
+        ((void(UI_CDECL *)(int, const char *, int, const char *, int))game_at(0x48c0a0))(
+            *word_at(0x691b0c), (const char *)game_at(0x68aa8c), 0, (const char *)game_at(0x68aa7c), 0);
+        break;
+    }
+    case 0x800: call_this1(0x515770, c, 0); break;
+    case 0x801: game_x_pop((char *)game_at(0x68ad60), (int)game_va(0x5398e0)); break;
+    case 0x802: call_this1(0x477f00, game_at(0x7fd648), 2); break;
+    case 0x803: call_this(0x4dd1b0, c); break;
+    case 0x804: call_this(0x515900, c); break;
+    case 0x805: call_this(0x5165b0, c); break;
+    case 0x806: call_this(0x517060, c); break;
+    case 0x807: case 0x808: call_this(0x5169f0, c); break;
+    case 0x9f0: console_road_to(c, c->veh, 0x1b); break;
+    case 0x9f1: console_road_to(c, c->veh, 0x1c); break;
+    case 0x9f2: console_automate(c, c->veh, 0); break;
+    case 0x9f3: console_automate(c, c->veh, 1); break;
+    case 0x9f4: console_automate(c, c->veh, 2); break;
+    case 0x9f5: console_automate(c, c->veh, 7); break;
+    case 0x9f6: console_automate(c, c->veh, 6); break;
+    case 0x9f7: console_automate(c, c->veh, 3); break;
+    case 0x9f8: console_automate(c, c->veh, 4); break;
+    case 0x9f9: console_automate(c, c->veh, 5); break;
+    default: break;
+    }
+
+    if (!(*word_at(VIEW_FLAGS) & 0x40)) return;
+    switch (id) {
+    case 0x601: {
+        int32_t v = *word_at(VIEW_FLAGS) ^ 0x80;
+        *word_at(VIEW_FLAGS) = v;
+        void *pane = game_at(0x7b0cb8);
+        if ((v & 0x80) && (v & 0x40)) UI_VCALL(void(UI_THIS *)(void *, int), pane, 4, 0);
+        else UI_VCALL(void(UI_THIS *)(void *), pane, 8);
+        draw_map_all();
+        ((win_fn)game_at(0x5d5a70))(game_at(WORLD_WIN));
+        call_cdecl(0x58ee50);
+        info_change(0);
+        status_redraw();
+        main_caption();
+        break;
+    }
+    case 0x602: call_this(0x4ded00, c); break;
+    case 0x603: call_this1(0x4dda50, c, -1); break;
+    case 0x604: call_cdecl1(0x5be530, c->player); break;
+    case 0x605: call_this(0x4dfad0, c); break;
+    case 0x606: call_this(0x4df4f0, c); break;
+    case 0x607: call_this(0x4dd6f0, c); break;
+    case 0x608: call_this(0x4e0120, c); break;
+    case 0x609: call_this(0x4e0210, c); break;
+    case 0x60a: call_this(0x4e05e0, c); break;
+    case 0x60b: call_this(0x4e0290, c); break;
+    case 0x60c: call_this(0x4e09b0, c); break;
+    case 0x60d: call_cdecl(0x5adbf0); break;
+    case 0x60e: call_this(0x515f70, c); break;
+    case 0x60f: call_this(0x4dbc40, c); break;
+    case 0x610: call_this(0x4dbb40, c); break;
+    case 0x611: call_this(0x4db870, c); break;
+    case 0x612: call_this(0x4dbd20, c); break;
+    case 0x613: call_this(0x4dbfb0, c); break;
+    case 0x614: call_this(0x4dc230, c); break;
+    case 0x615: call_this(0x4dc520, c); break;
+    case 0x616: call_this(0x4dccc0, c); break;
+    case 0x617: call_this(0x4dc860, c); break;
+    case 0x618: call_this(0x4e1f20, c); break;
+    case 0x619: call_this(0x4e1f30, c); break;
+    case 0x61a: call_this2(0x51bba0, c, 1, 0); break;
+    case 0x61b: call_cdecl1(0x5a9eb0, 1); break;
+    case 0xa00: call_this(0x4e09e0, c); break;
+    case 0xa01: call_this(0x4e0a00, c); break;
+    case 0xa10: case 0xa11: case 0xa12: case 0xa13: case 0xa14: call_this1(0x4e0a50, c, id - 0xa10); break;
+    case 0xa15: call_this(0x4e0b00, c); break;
+    case 0xa16: call_this1(0x4e0a50, c, 5); break;
+    case 0xa17: call_this1(0x4e14d0, c, 1); break;
+    case 0xa18: call_this1(0x4e14d0, c, 0); break;
+    case 0xa19: call_this(0x4e0ad0, c); break;
+    case 0xa20: case 0xa21:
+        ((mw_xyf_fn)game_at(0x46b510))(console_map(), cursor_x(console()), cursor_y(console()), id - 0xa20);
+        break;
+    case 0xa24: call_this(0x4e0ea0, c); break;
+    case 0xa30: call_this(0x4e0fa0, c); break;
+    case 0xa31: call_this(0x4e0fd0, c); break;
+    case 0xa32: call_this(0x4e10c0, c); break;
+    case 0xa36: call_this(0x4e13e0, c); break;
+    case 0xa37: call_this(0x4e14a0, c); break;
+    case 0xa40: call_this(0x4e1190, c); break;
+    case 0xa41: call_this(0x4e1200, c); break;
+    case 0xa48: call_this(0x4e0f30, c); break;
+    case 0xa50: call_this(0x4e1290, c); break;
+    case 0xa51: call_this(0x4e0f80, c); break;
+    case 0xa52: call_this(0x4e1300, c); break;
+    case 0xa53: call_this(0x4e1380, c); break;
+    case 0xa54: call_this(0x4e1f70, c); break;
+    default: break;
+    }
+}
+
 // ---- Hooks ----------------------------------------------------------------------------------------------------
 
 static const struct hook console_hooks[] = {
@@ -3222,9 +3692,12 @@ static const struct hook console_hooks[] = {
     UI_HOOK(0x4d52a0, console_destroy, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
     UI_HOOK(0x4d3470, console_terraform, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
     UI_HOOK(0x4d7f60, console_use_ability, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
+    UI_HOOK(0x51bc70, console_menu_proc, 0x55, 0x8b, 0xec, 0xa1, 0x40, 0xa9, 0x93, 0x00),  // ...; mov eax, [0x93a940]
+    UI_HOOK(0x5171d0, console_veh_key, 0x55, 0x8b, 0xec, 0xa1, 0x60, 0xf6, 0x93, 0x00),  // ...; mov eax, [0x93f660]
+    UI_HOOK(0x515450, console_survey, 0x8b, 0x81, 0x00, 0x3c, 0x02, 0x00, 0x56),  // mov eax, [ecx+0x23c00]; push esi (T)
+    UI_HOOK(0x510b70, console_next_cursor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),  // push esi; mov esi, ecx; ... (Shift+Backspace)
     // NOT HOOKED (written; no plant showed in a scene, see the header):
     // UI_HOOK(0x515400, console_center, 0xa1, 0xb8, 0x92, 0x93, 0x00, 0x6a, 0x01),    // mov eax, [0x9392b8]; push 1
-    // UI_HOOK(0x515450, console_survey, 0x8b, 0x81, 0x00, 0x3c, 0x02, 0x00, 0x56),    // mov eax, [ecx+0x23c00]; push esi
     // UI_HOOK(0x515600, console_base_names, 0xa1, 0x94, 0x64, 0x9a, 0x00, 0xf6, 0xc4, 0x10),  // mov eax, [0x9a6494]; test ah, 0x10
     // UI_HOOK(0x515640, console_toggle_flatten, 0xa1, 0x94, 0x64, 0x9a, 0x00, 0x68, 0x09, 0x02),  // mov eax, [0x9a6494]; push 0x209
     // UI_HOOK(0x5156a0, console_toggle_grid, 0xa1, 0x90, 0x64, 0x9a, 0x00, 0x68, 0x0a, 0x02),     // mov eax, [0x9a6490]; push 0x20a
@@ -3232,7 +3705,6 @@ static const struct hook console_hooks[] = {
     // UI_HOOK(0x515740, console_toggle_dest, 0xa1, 0x3c, 0x3c, 0x7d, 0x00, 0x6a, 0x01),  // mov eax, [0x7d3c3c]; push 1
     // UI_HOOK(0x515ef0, console_toggle_patrol, 0xa1, 0x3c, 0x3c, 0x7d, 0x00, 0x56, 0x57),  // mov eax, [0x7d3c3c]; push esi; push edi
     // UI_HOOK(0x510a60, console_prev_cursor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),          // push esi; mov esi, ecx; push edi; xor edi, edi
-    // UI_HOOK(0x510b70, console_next_cursor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),
     // UI_HOOK(0x510400, console_cursor_on, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x8b, 0x5d, 0x08),         // ...; push ecx; push ebx; mov ebx, [ebp+8]
     // UI_HOOK(0x510520, console_cursor_off, 0x56, 0x57, 0xc7, 0x81, 0x10, 0x3d, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00),  // push esi; push edi; mov [ecx+0x23d10], 0
     // UI_HOOK(0x5148b0, console_move_cursor, 0x55, 0x8b, 0xec, 0x8b, 0x15, 0xb8, 0x92, 0x93, 0x00),  // ...; mov edx, [0x9392b8]
@@ -3249,9 +3721,9 @@ void *console_unhooked[] = {(void *)console_menu_update, (void *)console_reset_r
                             (void *)console_set_base_preferences, (void *)console_set_av_preferences, (void *)console_set_map_preferences,
                             (void *)console_desktop_again, (void *)console_survey2, (void *)console_menu_detail,
                             (void *)console_menu_simple, (void *)console_base_me, (void *)console_on_sys_close,
-                            (void *)console_center, (void *)console_survey, (void *)console_base_names, (void *)console_toggle_flatten,
+                            (void *)console_center, (void *)console_base_names, (void *)console_toggle_flatten,
                             (void *)console_toggle_grid, (void *)console_toggle_base_grid, (void *)console_toggle_dest,
-                            (void *)console_toggle_patrol, (void *)console_prev_cursor, (void *)console_next_cursor,
+                            (void *)console_toggle_patrol, (void *)console_prev_cursor,
                             (void *)console_cursor_to, (void *)console_set_view, (void *)console_set_cursor, (void *)console_skip,
                             (void *)console_cursor_on, (void *)console_cursor_off, (void *)console_move_cursor,
                             (void *)console_explore, (void *)console_unload,

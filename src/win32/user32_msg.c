@@ -516,8 +516,10 @@ static void run_action(const char *step) {
     } else if (sscanf(step, " type %31[^;]", name) == 1) {
         // Handled here rather than pushed: sdl2-compat crashes pushing a
         // text event built by the caller (SDL3 keeps the text elsewhere).
+        // "type Space" types a space (the step's own spaces are skipped).
         SDL_Event e = {.type = SDL_TEXTINPUT};
-        snprintf(e.text.text, sizeof(e.text.text), "%.31s", name);
+        for (char *t = name + strlen(name); t > name && t[-1] == ' ';) *--t = 0;
+        snprintf(e.text.text, sizeof(e.text.text), "%.31s", !strcmp(name, "Space") ? " " : name);
         handle_sdl_event(&e);
     } else if (sscanf(step, " key %63[^;]", name) == 1) {
         int ctrl = !strncasecmp(name, "Ctrl+", 5);
