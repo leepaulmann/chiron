@@ -1,0 +1,51 @@
+# BaseWin's pop_click (0x40a880), the citizens' row: at size 3 a click on a worker brings up the job popup with the small
+# base's note (Worker, Doctor), a Doctor chosen, the doctor clicked and made a worker again, the popup cancelled, a worker
+# dragged from the resource map onto the row (the popup again), then with every tech (give_techs) and size 7 the full list:
+# Librarian and Engineer chosen, and OK closing the screen.
+mask 130 625 620 715
+mask 702 624 760 680
+25 load
+48 click 362 734
+55 key b
+59 poke 0x97d044 0x00030000 or
+64 key Return
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+70 snap open
+72 click 330 650
+76 snap menu-small
+78 click 510 408
+79 click 360 439
+83 snap doctor
+85 click 383 650
+89 snap menu-doctor
+91 click 510 386
+92 click 360 439
+96 snap worker-again
+98 click 330 650
+101 click 660 439
+105 snap cancelled
+107 down 474 221
+108 move 470 260
+109 move 330 650
+111 up 330 650
+115 snap drag-menu
+117 click 510 408
+118 click 360 439
+122 snap drag-doctor
+124 poke 0x97d044 0x00070000 or
+125 open give_techs
+128 click 330 650
+132 snap menu-full
+134 click 510 392
+135 click 360 451
+139 snap librarian
+141 click 573 650
+145 snap menu-librarian
+147 click 510 414
+148 click 360 451
+152 snap engineer
+154 poke 0x7ad34c 1
+155 click 650 523
+161 snap closed
+163 close
