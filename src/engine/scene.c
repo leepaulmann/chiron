@@ -479,6 +479,9 @@ static const struct open_entry open_table[] = {
     {"prefs_redraw_volume", 0x491860, {0}, 0x8578d8},  // and another (the sliders' frame, when the audio page is shown)
     {"prefs_key_up", 0x48fcd0, {0, 0x26}, 0x8578d8},  // PrefWin_on_key_click(0, VK_UP): the Preferences window's Up key (an arrow key of the host goes to the focused box, so the call is made here)
     {"prefs_key_down", 0x48fcd0, {0, 0x28}, 0x8578d8},  // and its Down key
+    // The main screen's interface rebuilt as after a change of screen size (0x58f450 with 1: its windows closed, MapWin's
+    // system shut down, the screen set up again and the desktop laid out anew, MapWin's system set up with its reset).
+    {"interface_rebuild", 0x58f450, {1, 0}},
     // The plan window (src/ui/planwin.c): methods of the object at 0x834d70 (its GraphicWin base, which the redraw and show take, is at 0x856dc0)
     {"plan_init", 0x48bc60, {0}, 0x834d70, 0, 0, 1},
     {"plan_show", 0x5ed9d0, {0}, 0x856dc0, 0, 0, 1},
@@ -920,6 +923,16 @@ static int map_center(int dx, int dy, int u1, int u2) {
     ((center_call)game_at(0x46b1f0))(game_at(0x9156b0), game_vehs[0].x + dx, game_vehs[0].y + dy, 0);
     return 0;
 }
+// `alt_set dx dy delta`: the altitude of the square that far from the first unit's raised (or lowered) by `delta` through the
+// game's alt_set (0x591290), as terraforming does: a change calls delete_landmark, which has each map window that is on
+// forget the corner heights round the square (MapWin's clear_alt), so that the next drawing works them out again.
+static int alt_change(int dx, int dy, int delta, int u) {
+    (void)u;
+    int x = game_vehs[0].x + dx, y = game_vehs[0].y + dy;
+    int alt = (*(uint8_t *)status_tile_at(dx, dy) >> 5) + delta;
+    ((void (*)(int, int, int))game_at(0x591290))(x, y, alt);
+    return alt;
+}
 // ---- Steps for the battle window (src/ui/battlewin.c) ----
 // The window's methods called by hand, each with the arguments its own number of stack bytes wants (an open entry passes three):
 // `bw_status open`, `bw_button id`, `bw_group group a b`, `bw_down x y`, `bw_noop which a b` (which: 0 left_click, 1 right_click, 2
@@ -1249,7 +1262,7 @@ static int host_netmsg_close(int which, int b, int c, int d) {
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"menu", host_menu}, {"map_center", map_center}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"menu", host_menu}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain},
