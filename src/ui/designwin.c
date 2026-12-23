@@ -30,7 +30,8 @@
 // The file holds the whole class. First the life cycle (constructor, destructor, close, shutdown, init and exec), show and hide, the
 // mouse and the keys, the buttons (on_button_clicked and design_it, which makes the design a prototype), the part pickers (select_chassis,
 // weapon, armor and reactor, which open the part picker of selpart.c) and the abilities (the check, the suggestion, the list of select_special),
-// the name question, the sub interface's handlers and the timer; with design_new_veh, a thunk of the HQ code that opens the window.
+// the name question, the sub interface's handlers and the timer; with design_new_veh, a thunk of the HQ code that opens the window, and
+// design_workshop itself, the HQ's list of designs, with its rows' drawing callback (0x583cd0).
 // Then the drawing group (draw_*, on_redraw, the stack, the help line, setup_veh and the construct_* model builders). One table hooks
 // them all, so CHIRON_SKIP=designwin gives the whole class back. The input and logic functions reach the drawing group through the game's
 // own addresses (the game_designwin_* pointers), as the original's calls do.
@@ -38,6 +39,8 @@
 // The popups the originals build on their stacks (on_button_clicked's and select_special's, with the lists of upgrades and abilities) are
 // local objects of the same size, made and taken down as councwin.c's: the original's two short ways out of select_special (a message and no
 // list) take down the same objects with two calls fewer, which cannot be seen.
+// design_workshop's popup is taken down the same way at each of its ways out; the original inlines the destructor differently on each, to
+// the same effect.
 //
 // Differences from the original that can't be seen: the exception frames are not reproduced; the stack's page and centring arithmetic and an
 // ability's cost text are plain functions (a stack of no prototypes and an armor of no cost would stop the original with a division by zero:
@@ -1675,6 +1678,203 @@ static int UI_THIS designwin_exec(struct game_designwin *dw, int faction, int pr
 // design_new_veh, a thunk of the HQ code: the window opened for a faction and a prototype.
 static int UI_CDECL designwin_new_veh(int faction, int proto) { return designwin_exec(game_at(DW_BASE), faction, proto); }
 
+// ---- design_workshop: the HQ's list of designs --------------------------------------------------------------------------
+
+// The game's words the list reads and writes by address.
+enum {
+    WS_FACTION = 0x93fc48,    // the faction whose list is up (the preview reads it)
+    WS_POP_KIND = 0x6a721c,   // the popups' style word, 5 for this list
+    WS_FONT_H = 0x68f0f4,     // the popups' font height, which sizes the rows without a zoom
+    WS_ZOOM_NUM = 0x691e6c, WS_ZOOM_DEN = 0x691e70,  // the 3-D pictures' zoom, as a fraction (no zoom when not above 0)
+    WS_DRAW_NUM = 0x696d18, WS_DRAW_DEN = 0x696d1c,  // the scale a unit is drawn at (veh_draw), 1/1 after
+    WS_SORTED = 0x945b44,     // the 128 designs in proto_sort's order
+    WS_ROWS = 128,
+    WS_CALLBACK = 0x2200,     // the popup's word for its list's drawing callback (the preview below)
+    POP_BUTTON = 0x3100,      // the button the popup was left with
+    LABEL_EMPTY_SLOT = 0x6e, LABEL_OBSOLETE = 0xda, LABEL_PROTOTYPE = 0xb9, LABEL_COST = 0x58,
+    WS_BUTTON_CANCEL = 0, WS_BUTTON_RENAME = 2, WS_BUTTON_OBSOLETE = 3, WS_BUTTON_UPGRADE = 4,
+    SOUND_WS_PICK = 0xf,
+};
+static int ws_word(uint32_t addr) { return *(int32_t *)game_at(addr); }
+// Division toward zero by 16, as the original's shifts make it.
+static int ws_div16(int v) { return v / 16; }
+// A row's width unit: 132 times the zoom, or the font height and 16 in sixteenths.
+int designwin_ws_unit(int zoom_num, int zoom_den, int font_h, int factor) {
+    return zoom_num > 0 ? factor * zoom_num / zoom_den : ws_div16((font_h + 16) * factor);
+}
+
+// The list's callback for a row: the design (the scratch unit of veh_fake, marked when obsolete for the faction) drawn at the
+// row's left, after the selection's margin when the row is the selected one (flag bit 0), centred in the row's height, at the
+// zoom's scale (or the font height's); then the drawing scale back to 1/1.
+static void UI_CDECL designwin_ws_preview(void *win, int id, int flags, int x, int y, int h) {
+    int font_h = ws_word(WS_FONT_H), zn = ws_word(WS_ZOOM_NUM), zd = ws_word(WS_ZOOM_DEN);
+    x += flags & 1 ? designwin_ws_unit(zn, zd, font_h, 132) : 0;
+    if (!(proto_at(id)->flags & PROTO_FLAG_ACTIVE)) return;
+    int pic = zn > 0 ? 75 * zn / zd : ws_div16(75 * (font_h + 16));
+    y += (h - pic) / 2;
+    int32_t *num = game_at(WS_DRAW_NUM), *den = game_at(WS_DRAW_DEN);
+    if (zn > 0) *num = zn, *den = zd;
+    else *den = 16, *num = font_h + 16;
+    int faction = ws_word(WS_FACTION);
+    int v = veh_fake(id, faction);
+    if (proto_at(id)->obsolete_factions & (uint8_t)(1u << faction)) game_vehs[v].order = 1;
+    game_veh_draw(win ? (uint8_t *)win + 0x444 : NULL, v, x, y, font_h, 0x2044, 0);
+    *num = *den = 1;
+}
+
+// A row's text for a design of the faction's (or a basic one): obsolete marked, the name, the obsolete and prototype notes, the
+// cost and the statistics.
+static void ws_row(int faction, int id) {
+    struct unit_proto *p = proto_at(id);
+    uint8_t mask = (uint8_t)(1u << faction);
+    game_str_buffer[0] = 0;
+    if (p->obsolete_factions & mask) cat(text(0x68f1c8));
+    cat(p->name);
+    cat(text(0x68f1cc));
+    if (proto_at(id)->obsolete_factions & mask) {
+        cat(game_label(LABEL_OBSOLETE));
+        cat(text(0x682e90));
+    }
+    if (!(proto_at(id)->flags & PROTO_FLAG_BUILT) && id >= 64) {
+        cat(game_label(LABEL_PROTOTYPE));
+        cat(text(0x682e90));
+    }
+    cat(game_label(LABEL_COST));
+    cat(text(0x682e94));
+    char num[16];
+    snprintf(num, sizeof num, "%d", cost_factor(faction, 1, -1) * proto_at(id)->cost);
+    cat(num);
+    cat(text(0x682e90));
+    game_say_stats(game_str_buffer, id, 0);
+}
+
+// The best slot for a new design: the first unused one, else among the obsolete designs with no units the one with the fewest being
+// built; -1 if none.
+static int ws_new_slot(int faction) {
+    int best = -1, best_score = 0;
+    for (int k = 0; k < 64; k++) {
+        int id = faction * 64 + k, score;
+        struct unit_proto *p = proto_at(id);
+        if (!(p->flags & PROTO_FLAG_ACTIVE)) score = 999;
+        else if (!(p->obsolete_factions & (uint8_t)(1u << faction)) || units_active(faction, id)) continue;
+        else score = 900 - units_queue(faction, id);
+        if (score > best_score) best_score = score, best = id;
+    }
+    return best;
+}
+
+// Upgrade All: the first built design of the faction's, not obsolete, with the chosen one's plan, group and triad, takes the place of
+// the chosen one's units (the network daemon locked meanwhile); a message when there is none. Nothing when the daemon is held by
+// another player.
+static void ws_upgrade(int faction, int chosen) {
+    if (game_net_daemon_lock(game_net_daemon, 2, -1, -1, 0, -1, -1)) return;
+    *(int32_t *)game_at(G_NET_FLAG) = 0;
+    int k;
+    for (k = 0; k < 64; k++) {
+        int id = faction * 64 + k;
+        struct unit_proto *p = proto_at(id), *c = proto_at(chosen);
+        if (id == chosen || !(p->flags & PROTO_FLAG_ACTIVE)) continue;
+        if ((p->obsolete_factions & (uint8_t)(1u << faction)) || !(p->flags & PROTO_FLAG_BUILT)) continue;
+        if (p->plan != c->plan || p->group != c->group) continue;
+        if (game_chassis[p->chassis].triad != game_chassis[c->chassis].triad) continue;
+        upgrade_prototype(faction, id, chosen, 0);
+        break;
+    }
+    game_net_daemon_unlock(game_net_daemon);
+    if (k < 64) return;
+    if (alien(faction)) ask(text(0x68f1ec), text(0x68f1dc), 0);
+    else ask(text(0x68f204), text(0x68f1f8), 0);
+}
+
+// design_workshop(faction, new_design): with new_design, the workshop opened at once on the best slot for a new design (see
+// ws_new_slot). Otherwise, or when there is none, the list of the faction's designs (its 64 slots, with the basic designs it has the
+// tech for) in proto_sort's order, each row with its picture, until the player leaves it: Redesign opens the workshop on the design
+// (a basic one only gets a note that it cannot be), Rename asks for a new name, Mark Obsolete turns the mark over and Upgrade All puts
+// a better design in its place, the last two showing the list again. Answers what the workshop answered, or -1. The original's frame
+// keeps one popup, taken down at each way out (the original inlines its destructor differently on each, to the same effect).
+static int UI_CDECL designwin_workshop(int faction, int new_design) {
+    uint8_t pop[BASE_POP_SIZE] __attribute__((aligned(4)));
+    game_popup_ctor(pop);
+    int result = -1;
+    if (new_design) {
+        int id = ws_new_slot(faction);
+        if (id >= 0) {
+            result = designwin_exec(game_at(DW_BASE), faction, id);
+            popup_end(pop);
+            return result;
+        }
+    }
+    for (;;) {
+        game_proto_sort(faction);
+        game_pop_fonts_default();
+        game_popup_start(pop, game_at(G_UPGRADE_FILE), text(0x68f1b4), -1, 0, 2, 0);
+        *(int32_t *)game_at(WS_FACTION) = faction;
+        *(int32_t *)game_at(WS_POP_KIND) = 5;
+        *(uint32_t *)(pop + WS_CALLBACK) = game_va(0x583cd0);
+        int font_h = ws_word(WS_FONT_H), zn = ws_word(WS_ZOOM_NUM), zd = ws_word(WS_ZOOM_DEN);
+        uint8_t *dlg = pop + POP_DIALOGS + (*(int32_t **)(pop + POP_DIALOGS))[2];
+        *(int32_t *)(dlg + 0x34) = 2 * designwin_ws_unit(zn, zd, font_h, 132) + 3;
+        *(int32_t *)(dlg + 0x48) = designwin_ws_unit(zn, zd, font_h, 75);
+        *(int32_t *)(dlg + 0x50) = 8;
+        const int32_t *sorted = game_at(WS_SORTED);
+        for (int k = 0; k < WS_ROWS; k++) {
+            int id = sorted[k], owner = id / 64;
+            if (owner && owner != faction) continue;
+            struct unit_proto *p = proto_at(id);
+            if (!(p->flags & PROTO_FLAG_ACTIVE)) {
+                if (!owner) continue;
+                game_str_buffer[0] = 0;
+                cat(text(0x68f1c0));
+                cat(game_label(LABEL_EMPTY_SLOT));
+                cat(text(0x68f1c4));
+            } else {
+                if (!owner && !has_tech(p->preq_tech, faction)) continue;
+                ws_row(faction, id);
+            }
+            game_dialogs_item(pop + POP_DIALOGS, game_str_buffer, id);
+        }
+        int chosen = game_base_pop_exec_3(pop, 0, 0);
+        game_pop_style_normal();
+        game_fx_play(game_fx, SOUND_WS_PICK);
+        int button = *(int32_t *)(pop + POP_BUTTON);
+        if (button == WS_BUTTON_CANCEL) break;
+        if (button == WS_BUTTON_RENAME) {
+            struct unit_proto *p = proto_at(chosen);
+            if (!game_x_pop_ask(text(0x68f1d0), 0x1f, p->name, 0, 0)) {
+                strcpy(p->name, text(G_PARSE_BUFFER));
+                game_synch_proto(chosen);
+            }
+            break;
+        }
+        if (button == WS_BUTTON_OBSOLETE) {
+            struct unit_proto *p = proto_at(chosen);
+            uint8_t mask = (uint8_t)(1u << faction);
+            if (p->obsolete_factions & mask) {
+                if (p->flags & 8) p->flags |= 0x200;
+                p->flags |= 8;
+            } else {
+                p->flags &= 0xfdf7;
+            }
+            p->obsolete_factions ^= mask;
+            game_synch_obs(chosen);
+            continue;
+        }
+        if (button == WS_BUTTON_UPGRADE) {
+            ws_upgrade(faction, chosen);
+            continue;
+        }
+        if (chosen / 64 == 0) {
+            game_netmsg_pop(game_netmsg, text(0x68f210), 5000, 0, NULL);
+            break;
+        }
+        *(uint8_t *)&proto_at(chosen)->flags &= 0x7f;
+        result = designwin_exec(game_at(DW_BASE), faction, chosen);
+        break;
+    }
+    popup_end(pop);
+    return result;
+}
+
 // ---- Hooks ------------------------------------------------------------------------------------------------------------------
 
 // ==== The drawing group: the numbers panel, the part boxes, the vehicle, the stack, the help line, the redraw, setup_veh =====
@@ -2956,6 +3156,8 @@ static const struct hook designwin_hooks[] = {
     UI_HOOK(0x43edb0, designwin_scalar_dtor, PROLOGUE, 0x56, 0x8b, 0xf1),
     UI_HOOK(0x43efa0, designwin_operator_delete, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00),
     UI_HOOK(0x583cb0, designwin_new_veh, PROLOGUE, 0x8b, 0x45, 0x0c),  // design_new_veh, a thunk of the HQ code
+    UI_HOOK(0x583cd0, designwin_ws_preview, PROLOGUE, 0x51, 0x8a, 0x45, 0x10),  // the list's row callback: push ecx; mov al, [ebp+16]
+    UI_HOOK(0x583e30, designwin_workshop, PROLOGUE, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // design_workshop, the HQ's list of designs (mov eax, fs:[0])
 };
 
 struct hook_module designwin_module = {"designwin", designwin_hooks, UI_HOOK_COUNT(designwin_hooks), NULL, NULL, -1};

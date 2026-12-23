@@ -1,0 +1,57 @@
+# The HQ's list of designs (design_workshop, see designwin.c), with its rows' pictures (the list's callback, designwin_ws_preview).
+# Faction 1's free design slots are filled first (fill_protos: copies of the basic designs, some built, some obsolete), so the list
+# has its 64 rows of the faction's own and the basic designs it has the tech for.
+# The rows' pictures alternate between two places (the callback's flag bit 0). The buttons along y 498: Redesign (178), Rename (345),
+# Mark Obsolete (510), Upgrade All (676), OK (842); the rows are 46 pixels apart from y 130.
+# The workshop's turning vehicle is masked, as in the other designwin scenes.
+# Steps: the list opened (design_workshop(1, 0)); the selection moved down a row and a page; Escape (no button: the list goes). Then
+# design_workshop(1, 1): the workshop opened at once on the best slot for a new design (an obsolete design with no units: some of the
+# filled slots are), closed with CANCEL. The list again, and Redesign on the basic Scout Patrol (a NetMsg that it cannot be
+# redesigned, and the list goes). The list again: a row clicked, Mark Obsolete (the mark turned over, the list shown again),
+# Upgrade All on it (a built design of the same plan takes its place; the list again), Rename (the name's question, cancelled with
+# Escape: the list goes). Last, Redesign on one of the faction's own designs opens the workshop on it (closed with CANCEL).
+# Not reached: Upgrade All with no better design (its message): every plan the filled slots have has a built design; and
+# design_workshop(1, 1) with no slot to offer (it then shows the list, the same code as design_workshop(1, 0)'s).
+# Leave time after each step; the snaps take 2 s each.
+mask 130 625 310 715
+mask 400 250 600 410
+25 load
+42 state protos1 0x9ac568 0xd00
+42 state words 0x93fc48 4
+44 click 362 734
+46 open tut_off
+47 open fill_protos
+49 open design_workshop
+56 snap list
+58 key Down
+61 snap down
+63 key PageDown
+66 snap next-page
+68 key Escape
+72 snap closed
+74 open design_workshop_new
+81 snap new-slot
+83 click 727 525
+88 snap new-slot-closed
+90 open design_workshop
+97 click 178 498
+99 snap no-redesign
+105 open design_workshop
+112 click 300 175
+114 snap row-clicked
+116 click 510 498
+121 snap obsolete
+123 click 300 175
+125 click 676 498
+130 snap upgrade
+132 click 345 498
+137 snap rename
+139 key Escape
+144 snap rename-cancelled
+146 open design_workshop
+153 click 300 221
+155 click 178 498
+164 snap redesign
+166 click 727 525
+172 snap redesign-closed
+174 close
