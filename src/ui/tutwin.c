@@ -1049,9 +1049,9 @@ static void UI_THIS tutwin_tour(struct game_tutwin *tw) {
         if (!win_is_visible(game_at(WINDOW_9380DC))) game_window_closing(game_at(WINDOW_9380DC));
         if (!tour_note(tw, WIN_IFACE, 0x7af27c, 0x6879f4)) goto end;
         game_window_opening(game_at(WINDOW_9380DC));
-        if (!*game_multi_win_visible) game_overlay_close(game_multi_win);
+        if (!*game_multi_win_visible) game_overlay_open(game_multi_win);
         if (!tour_note(tw, WIN_IFACE, 0x7af28c, 0x687a00)) goto end;
-        game_overlay_open(game_multi_win);
+        game_overlay_close(game_multi_win);
         static const uint32_t panel[][2] = {
             {0x7af4fc, 0x687a10}, {0x7af4ec, 0x687a20}, {0x7af50c, 0x687a30}, {0x7af53c, 0x687a40},
             {0x7af24c, 0x687a50}, {0x7af25c, 0x687a64}, {0x7af51c, 0x687a74}, {0x7af52c, 0x687a84},

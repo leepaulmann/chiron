@@ -1,0 +1,39 @@
+# The Planetary Council called by another faction (council(), src/ui/councwin.c, opened with council_call: council(2, 2, 0), after
+# votes_two has given the factions distinct votes): the popup that faction 2 calls the Council on the Unity Fusion Core's proposal
+# (its leader's title and its name, and the proposal's), which the player's own calls do not show; Return closes it and the window
+# opens; the player's Yea decides the vote and OK closes the window (the base screen comes up behind it, as it does in
+# councwin_vote: its leader portrait and citizens animate, so their row is masked). Then a governor's election (council_gov, the
+# player's own call, so no popup) that the player wins with its own vote: after OK closes the window, the popup that the player is
+# now governor, shown once a game, and its OK. The state regions are the turns each proposal was last put, the governor and (in the
+# default regions) the faction tables: acquaintances, the turn a faction was last a target, the flag that the governor's popup
+# has been shown.
+# Leave time after each step; the snaps take 2 s each.
+mask 275 588 595 651
+mask 268 627 600 676
+25 load
+42 state pturn 0x9a6644 0x2c
+42 state governor 0x9a6614 4
+44 click 362 735
+45 open tut_off
+46 open votes_two
+48 open council_call
+54 snap called
+56 key Return
+62 snap open
+64 click 349 665
+70 snap decided
+72 click 512 665
+78 snap closed
+80 open votes_two
+82 open council_gov
+88 snap election
+90 click 512 665
+94 snap choose
+96 click 512 441
+98 click 345 500
+104 snap elected
+106 click 512 665
+112 snap governor
+114 click 510 470
+120 snap governor-ok
+126 close

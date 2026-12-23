@@ -537,6 +537,32 @@ int main(void) {
     EXPECT(console_assemble_excludes(0x400, 0, 0, 0, 0, 9), 0);
     EXPECT(console_assemble_excludes(0x7ef, 0, 0, 0, 1, 3), 0);             // every box but the sea one: a sea unit of plan 3, near, idle
     test_hints();
+
+    // on_key_click's directions (from its two jump tables): PageUp/keypad 9 is 0 (north-east), then clockwise; the keypad's
+    // 5 (0x65) and the letters are none.
+    static const int dir_keys[8][2] = {{0x21, 0x69}, {0x27, 0x66}, {0x22, 0x63}, {0x28, 0x62},
+                                       {0x23, 0x61}, {0x25, 0x64}, {0x24, 0x67}, {0x26, 0x68}};
+    for (int d = 0; d < 8; d++) {
+        EXPECT(console_key_dir(dir_keys[d][0]), d);
+        EXPECT(console_key_dir(dir_keys[d][1]), d);
+    }
+    EXPECT(console_key_dir(0x65), -1);
+    EXPECT(console_key_dir(0x60), -1);
+    EXPECT(console_key_dir(0x29), -1);
+    EXPECT(console_key_dir(0x20), -1);
+    EXPECT(console_key_dir(0x10026), -1);  // Shift keeps its bit: that is the scroll
+    // Shift's scrolling: Up/8 up, Right/6 right, Down/2 down, Left/4 left; without Shift, none.
+    EXPECT(console_key_scroll(0x10026), 0);
+    EXPECT(console_key_scroll(0x10068), 0);
+    EXPECT(console_key_scroll(0x10027), 1);
+    EXPECT(console_key_scroll(0x10066), 1);
+    EXPECT(console_key_scroll(0x10028), 2);
+    EXPECT(console_key_scroll(0x10062), 2);
+    EXPECT(console_key_scroll(0x10025), 3);
+    EXPECT(console_key_scroll(0x10064), 3);
+    EXPECT(console_key_scroll(0x10065), -1);
+    EXPECT(console_key_scroll(0x10021), -1);
+    EXPECT(console_key_scroll(0x26), -1);
     if (failures) return 1;
     printf("ui_console: all passed\n");
     return 0;

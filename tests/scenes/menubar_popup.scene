@@ -1,0 +1,81 @@
+# The menu bar's popup (the AlphaMenu, alphamenu.c): the MENU button brings up the column of titles (sliding up over the
+# panel), each title lit under the mouse, GAME's PullDown opened and a line of it under the mouse, then each other title's
+# PullDown opened by a click on it (hovering over another title while one is down changes nothing): Action and Terraform as
+# the update set them for the selected unit (lines hidden and greyed, the terraforming lines renamed). Then the PullDown closed
+# by a click on the map, the column put away (sliding back) by the MENU button, brought up again and put away by a window
+# opened over the panel. The bar's titles and lines are state (`menu_state`, before each snap), with the hovered title; the slides'
+# frames are compared through `flips`. (The window that has the mouse's presses, 0x9b7abc, is the open title's PullDown, a heap
+# object whose address differs between runs, so it is not compared.) The panel's right info box changes on its own clock,
+# which a window over the panel restarts: it is masked, in the frames and in `flips`.
+mask 496 584 726 676
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state menu_words 0x696e3c 4      # the title under the mouse
+44.5 host flips 1
+45 host flips_mask 496 584 726 676
+45.5 host menu_state 0
+46 snap start
+50 click 62 538          # MENU: the column slides up
+52 move 500 200
+54 host menu_state 0
+55 snap bar
+58 move 40 358           # over GAME
+60 snap hover-game
+63 move 40 430           # over ACTION
+65 snap hover-action
+68 move 40 502           # over HELP
+70 snap hover-help
+73 click 40 358          # GAME's PullDown
+76 host menu_state 0
+77 snap game
+80 move 200 380          # down its lines
+82 snap game-line
+85 click 40 376          # HQ
+86 move 300 376
+88 host menu_state 0
+89 snap hq
+91 click 40 394          # NETWORK
+92 move 300 394
+94 host menu_state 0
+95 snap network
+97 click 40 412          # MAP
+98 move 300 412
+100 host menu_state 0
+101 snap map
+103 click 40 430         # ACTION: the unit's lines
+104 move 300 430
+106 host menu_state 0
+107 snap action
+109 click 40 448         # TERRAFORM: the unit's terraforming lines
+110 move 300 448
+112 host menu_state 0
+113 snap terraform
+115 click 40 466         # SCENARIO: greyed lines
+116 move 300 466
+118 host menu_state 0
+119 snap scenario
+121 click 40 484         # EDIT
+122 move 300 484
+124 host menu_state 0
+125 snap edit
+127 click 40 502         # HELP
+128 move 300 502
+130 host menu_state 0
+131 snap help
+135 click 600 150        # on the map: the PullDown closes
+138 host menu_state 0
+139 snap closed
+142 click 62 538         # MENU: the column slides away
+146 move 500 200
+148 host menu_state 0
+149 snap away
+152 click 62 538         # up again
+155 move 500 200
+157 snap up-again
+160 key F2               # a window over the panel puts it away
+165 snap lab
+168 click 636 520        # the window's Close
+172 host menu_state 0
+173 snap lab-closed
+176 close

@@ -239,6 +239,7 @@ static void UI_THIS setupwin_dtor(struct game_setupwin *sw) {
     list_empty(l);
     *(uint32_t *)(sw->list + 0x28) = game_va(SL_VB_VTABLE);
     *(uint32_t *)game_at(SL_HEAD) = *(uint32_t *)(sw->list + 0x2c);
+    spot_dtor(&sw->spot);
     buffer_dtor(&sw->canvas);
     graphic_win_dtor(&sw->win);
 }

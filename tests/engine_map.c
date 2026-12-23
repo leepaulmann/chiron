@@ -576,6 +576,64 @@ int main(void) {
         *game_map_seed = seed, turn = saved_turn;
     }
 
+    // A corner's detailed altitude for the terrain drawing (alt_get_ocean_detail):
+    // ocean everywhere at 10 but (2, 2) at 50 and (1, 3) at 30.
+    {
+        static uint8_t image[0x290000];  // up to the corner tables at 0x685ea0 and 0x685ee0
+        uint8_t *saved_image = game_test_image;
+        game_test_image = image;
+        struct map_tile saved[W / 2 * H];
+        memcpy(saved, tiles, sizeof tiles);
+        uint32_t saved_flat = flat;
+        flat = 0;
+        for (int i = 0; i < W / 2 * H; i++) tiles[i].climate = 1 << 5, tiles[i].contour = 10;
+        at(2, 2)->contour = 50, at(1, 3)->contour = 30;
+        EXPECT(alt_get_ocean_detail(-1, 0, 0, 0), 0);
+        EXPECT(alt_get_ocean_detail(8, 0, 0, 1), 0);
+        EXPECT(alt_get_ocean_detail(0, 6, 0, 2), 0);
+        EXPECT(alt_get_ocean_detail(2, 2, 0, 0), 50);
+        EXPECT(alt_get_ocean_detail(2, 2, 0, 1), 40);  // with (1, 3), the neighbour 4: (50 + 30) / 2
+        // Land on that side: a coast's corner, by corner and mode.
+        at(1, 3)->climate = 3 << 5;
+        EXPECT(alt_get_ocean_detail(2, 2, 0, 1), 57);
+        EXPECT(alt_get_ocean_detail(2, 2, 0, 3), 30);  // mode 3 looks at its last neighbour, (1, 1): (50 + 10) / 2
+        at(1, 3)->climate = 1 << 5, at(1, 1)->climate = 3 << 5;
+        EXPECT(alt_get_ocean_detail(2, 2, 0, 1), 40);  // land only on the last of the three
+        EXPECT(alt_get_ocean_detail(2, 2, 0, 3), 67);
+        at(1, 1)->climate = 1 << 5;
+        // A land square beside ocean, and a corner past 3.
+        at(2, 2)->climate = 3 << 5;
+        EXPECT(alt_get_ocean_detail(2, 2, 0, 1), 67);
+        EXPECT(alt_get_ocean_detail(2, 2, 2, 1), 57);   // corner 2: the neighbour 0, (3, 1)
+        EXPECT(alt_get_ocean_detail(2, 2, 5, 1), 60);
+        at(2, 2)->climate = 1 << 5;
+        // The mean of the four round corner 1 (the game's table), with land on the second (+7) and the fourth (-3).
+        static const int32_t dx[4] = {0, 1, 2, 1}, dy[4] = {0, 1, 0, -1};
+        for (int i = 0; i < 4; i++) {
+            ((int32_t *)game_at(0x685ea0))[4 + i] = dx[i];
+            ((int32_t *)game_at(0x685ee0))[4 + i] = dy[i];
+        }
+        at(3, 3)->contour = 30, at(4, 2)->contour = 20, at(3, 1)->contour = 40;
+        EXPECT(alt_get_ocean_detail(2, 2, 1, 2), 35);  // (50 + 30 + 20 + 40) / 4
+        at(3, 3)->climate = 3 << 5;
+        EXPECT(alt_get_ocean_detail(2, 2, 1, 2), 42);
+        at(3, 1)->climate = 3 << 5;
+        EXPECT(alt_get_ocean_detail(2, 2, 1, 2), 39);
+        EXPECT(alt_get_ocean_detail(2, 2, 1, 4), 35);  // even modes past 2: the mean alone
+        // Kept to 79: each square's in the means, and the answer.
+        at(2, 2)->contour = 200;
+        EXPECT(alt_get_ocean_detail(2, 2, 0, 0), 79);
+        EXPECT(alt_get_ocean_detail(2, 2, 0, 1), 54);  // (79 + 30) / 2
+        // Wrapping east to west, or not on a flat map.
+        at(0, 2)->contour = 20, at(7, 3)->contour = 70;
+        EXPECT(alt_get_ocean_detail(0, 2, 0, 1), 45);
+        flat = 1;
+        EXPECT(alt_get_ocean_detail(0, 2, 0, 1), 10);
+        flat = saved_flat;
+        memcpy(tiles, saved, sizeof tiles);
+        game_test_image = saved_image;
+    }
+
     if (failures) return 1;
     puts("PASS");
     return 0;

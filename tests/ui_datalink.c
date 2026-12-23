@@ -105,6 +105,13 @@ int main(void) {
     EXPECT(datalink_font_line_height(-1, 5, 7), 5);
     EXPECT(datalink_font_line_height(0, 5, 7), 7);
     EXPECT(datalink_font_line_height(2, 5, 7), 9);
+    // The terraforming page's text starts 0x67 right of the picture's corner, except for the kinds 16-18 (no picture).
+    EXPECT(datalink_terraform_shift(0), 0x67);
+    EXPECT(datalink_terraform_shift(10), 0x67);
+    EXPECT(datalink_terraform_shift(15), 0x67);
+    EXPECT(datalink_terraform_shift(16), 0);
+    EXPECT(datalink_terraform_shift(18), 0);
+    EXPECT(datalink_terraform_shift(19), 0x67);
 
     if (failures) return 1;
     printf("ui_datalink: ok\n");

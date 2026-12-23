@@ -63,6 +63,7 @@ add_executable(chiron
   src/engine/upkeep.c
   src/engine/soak.c
   src/engine/scene.c
+  src/engine/artstate.c
   src/engine/social.c
   src/engine/faction.c
   src/engine/diplomacy.c
@@ -106,6 +107,8 @@ add_executable(chiron
   src/engine/rules.c
   src/ui/pickwin.c
   src/ui/filebox.c
+  src/ui/artload.c
+  src/ui/alphamenu.c
   src/ui/picktech.c
   src/ui/selpart.c
   src/ui/prodpicker.c
@@ -116,6 +119,9 @@ add_executable(chiron
   src/ui/prefwin.c
   src/ui/statuswin.c
   src/ui/councwin.c
+  src/ui/credits.c
+  src/ui/interlude.c
+  src/ui/winmain.c
   src/ui/diplopop.c
   src/ui/socialwin.c
   src/ui/ratingwin.c
@@ -141,6 +147,7 @@ add_executable(chiron
   src/ui/diplowin.c
   src/ui/maininterface.c
   src/ui/netmsg.c
+  src/ui/popups.c
   src/ui/numdlg.c
   src/ui/multiwin.c
   src/loader/pe.c

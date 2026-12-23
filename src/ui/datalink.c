@@ -10,18 +10,20 @@
 // Not rebuilt (they stay with the original, and what is hooked calls them by address):
 //  - the constructor, the destructors and init (0x429300, which builds the window and its eighteen buttons at start-up, where no
 //    scene can plant a value), because they could not be proved;
-//  - the pages of the units, chassis, reactors, weapons, defenses and terraforming (draw_unit ... draw_terraform; draw_entry calls them by
-//    address, through the table page_drawers), and the three-dimensional previews (0x42beb0). The pages of the concepts, the advanced
-//    concepts, the effects, the abilities, the facilities, the projects, the social models, the factions, and the Tech page that
-//    draw_entry draws itself, are rebuilt;
 //  - the empty handlers (on_left_click, on_mouse_move, on_group_clicked, the SubInterface's stubs and the bare `ret` entries):
 //    a function that does nothing can have no plant that changes a snap.
+// Every page is rebuilt: the concepts, the advanced concepts, the effects, the abilities, the facilities, the projects, the
+// social models, the factions, the terraforming, the units, chassis, reactors, weapons and armour, and the Tech page (which
+// the original's draw_entry draws inline; its own copy at 0x430b30 is called by nothing). Only the original's draw_entry calls
+// the page functions, so their hooks matter only to a caller outside this file; draw_entry calls ours directly. The part and
+// unit previews are drawn once when the page is drawn (the window's Model, or the game's unit renderer for a unit): nothing
+// turns them afterwards, so the scenes need no mask.
 //
-// Proven by a planted wrong value that changed a snap (scenes datalink_cats, datalink_debug, datalink_nav, datalink_pages, datalink_pages2, datalink_faction, datalink_keys, datalink_links): every other hook and every rebuilt page (the faction page's quote section draws nothing in either run, so a wrong label there changes no snap; parse_id's only caller is the original NewTechWin_exec, so its plant was compared with that one module skipped — the rebuilt window hands the link over its own way).
-// Left off (datalink_unproven): make_id, parse_text_id, close, hide, remember and back.
+// Left off (datalink_unproven): make_id, parse_text_id, close, hide, remember, back and the debug viewer (0x42beb0).
 // Differences from the original that can't be seen: the exception frames are not reproduced; the concept pages do not build (and take apart again) the large scratch object the original makes and never uses; the identification numbers are
 // written with snprintf, not _itoa; the project list's "The " is cut with a local copy, not by the original's two strcpy calls; the reader is closed by one call sequence in every page (the original's pages close its two string lists
-// inline or by the virtual call, in slightly different orders, with the same effect).
+// inline or by the virtual call, in slightly different orders, with the same effect); the stack list of the part and unit pages
+// is emptied by strlist_remove_all where some of the original's pages inline that loop.
 // Differences from OpenSMACX/Thinker: they have none of these bodies; the field names are our own.
 #include "datalink.h"
 
@@ -40,6 +42,8 @@
 #include "../engine/strlist.h"
 #include "../engine/tech.h"
 #include "../engine/text.h"
+#include "../engine/texture.h"
+#include "../engine/veh.h"
 #include "../engine/win.h"
 
 // ---- Pure parts ------------------------------------------------------------------------------------------
@@ -96,6 +100,8 @@ int datalink_social_effects_y(int top, int bottom, int line_h, int count) {
 int datalink_font_line_height(int32_t first, int32_t ascent, int32_t height) {
     return first >= 0 ? height + first : ascent;
 }
+
+int datalink_terraform_shift(int kind) { return kind >= 16 && kind <= 18 ? 0 : 0x67; }
 
 // ---- The object ------------------------------------------------------------------------------------------
 
@@ -198,7 +204,6 @@ static uint8_t *list_part(struct game_datalink *d, int entry) { return d->list +
 static struct game_strlist *item_list(struct game_datalink *d) { return (struct game_strlist *)(list_part(d, 2) + 0xbc); }
 
 typedef void(UI_THIS *page_fn)(struct game_datalink *);
-static void page_call(uint32_t addr, struct game_datalink *d) { ((page_fn)(uintptr_t)game_va(addr))(d); }
 static void draw_entry(struct game_datalink *d);
 static void redraw_list(struct game_datalink *d) { UI_VCALL(void(UI_THIS *)(void *), list_part(d, 1), VT_REDRAW); }
 static void release_modal(struct game_datalink *d) { UI_VCALL(void(UI_THIS *)(void *), d, VT_RELEASE_MODAL); }
@@ -831,6 +836,486 @@ static void UI_THIS datalink_draw_faction(struct game_datalink *d) {
     reader_close(reader);
 }
 
+// ---- The terraforming page ----------------------------------------------------------------------------------------
+
+// The pictures of the terraforming page, one for each of the twenty kinds and each of land and sea (the entries 0-19 are the
+// land's, 20-39 the sea's): a texture drawn on a diamond, the same with transparency, or a sprite at its size.
+enum { PIC_NONE, PIC_TEXTURE, PIC_TEXTURE_TRANS, PIC_SPRITE };
+struct terraform_pic {
+    uint8_t kind;
+    uint32_t addr;
+};
+static const struct terraform_pic terraform_pics[20][2] = {
+    {{PIC_TEXTURE, 0x799238}, {PIC_SPRITE, 0x7a6860}},
+    {{PIC_SPRITE, 0x79a710}, {PIC_SPRITE, 0x79a710}},
+    {{PIC_SPRITE, 0x776a50}, {PIC_SPRITE, 0x789b68}},
+    {{PIC_SPRITE, 0x7991f8}, {PIC_SPRITE, 0x78a5b0}},
+    {{PIC_TEXTURE_TRANS, 0x78a758}, {PIC_TEXTURE_TRANS, 0x78a758}},
+    {{PIC_TEXTURE_TRANS, 0x792218}, {PIC_TEXTURE_TRANS, 0x792218}},
+    {{PIC_TEXTURE_TRANS, 0x798e08}, {PIC_TEXTURE_TRANS, 0x798e08}},
+    {{PIC_SPRITE, 0x7ad010}, {PIC_SPRITE, 0x7ad010}},
+    {{PIC_SPRITE, 0x7acc60}, {PIC_SPRITE, 0x7acc60}},
+    {{PIC_SPRITE, 0x7a6830}, {PIC_SPRITE, 0x7a6830}},
+    {{PIC_NONE, 0}, {PIC_NONE, 0}},
+    {{PIC_TEXTURE_TRANS, 0x776a80}, {PIC_TEXTURE_TRANS, 0x777110}},
+    {{PIC_SPRITE, 0x779390}, {PIC_SPRITE, 0x779390}},
+    {{PIC_SPRITE, 0x7abf60}, {PIC_SPRITE, 0x7abf60}},
+    {{PIC_SPRITE, 0x78dd20}, {PIC_SPRITE, 0x78dd20}},
+    {{PIC_TEXTURE_TRANS, 0x7a7aa0}, {PIC_TEXTURE_TRANS, 0x7a7aa0}},
+    {{PIC_NONE, 0}, {PIC_NONE, 0}},
+    {{PIC_NONE, 0}, {PIC_NONE, 0}},
+    {{PIC_NONE, 0}, {PIC_NONE, 0}},
+    {{PIC_SPRITE, 0x75b098}, {PIC_SPRITE, 0x75b098}},
+};
+
+// A terraforming entry's page. Unless the kind is one of 16-18 (which have no picture), the ground (a land or a sea texture)
+// is drawn on a diamond 100 by 50 at the text box's corner, the kind's picture over it (a texture on the same diamond, or a
+// sprite at the diamond's left edge, 25 down), and the text starts 0x67 to the right of it. Then the title (the kind's land or
+// sea name), the numbers the text asks for (the tech it needs, as a name and as a link, and the turns it takes; and the name of
+// the improvement it makes, from the strings table for the kinds 3, 5 and 6, else the game's text variable at 0x71f238), the
+// help file's description in the text box and the second text (its land or sea section) in the lower box, both read through
+// the reader.
+static void UI_THIS datalink_draw_terraform(struct game_datalink *d) {
+    uint8_t reader[READER_SIZE] __attribute__((aligned(16)));
+    reader_open(reader);
+    int entry = d->entry;
+    int land = entry < 20, kind = entry % 20;
+    int sea = !land;
+    const int32_t *box = rect_at(d, 0x10384);
+    int32_t x = box[0] + 5, y = box[1] + 5, right = box[2] - 5;
+    int32_t diamond[8] = {x, y + 50, x + 50, y + 25, x + 100, y + 50, x + 50, y + 75};
+    int32_t uv[8] = {0, 0, 0x37, 0, 0x37, 0x37, 0, 0x37};
+    int32_t z[4] = {0, 0, 0, 0};
+    int pictured = datalink_terraform_shift(kind) != 0;
+    if (pictured)
+        texture_draw_2((struct game_texture *)at(land ? 0x799eb8 : 0x7a7890), &d->buf, diamond, z, 4, uv);
+    const struct terraform_pic *p = &terraform_pics[kind][sea];
+    if (p->kind == PIC_TEXTURE) {
+        texture_draw_2((struct game_texture *)at(p->addr), &d->buf, diamond, z, 4, uv);
+    } else if (p->kind == PIC_TEXTURE_TRANS) {
+        texture_draw_trans_4((struct game_texture *)at(p->addr), &d->buf, diamond, z, 4, uv);
+    } else if (p->kind == PIC_SPRITE) {
+        struct game_sprite *s = (struct game_sprite *)at(p->addr);
+        sprite_draw_2(s, &d->buf, s->key, x, y + 25, 1, 1);
+    }
+    int32_t tx = x + datalink_terraform_shift(kind);
+    set_page_font(d);
+    write_page_title(d, game_strings_get(game_strings, (char *)(uintptr_t)word(0x96c8a8 + 4 * (kind * 3 + sea))));
+    int tech = word(0x691880 + 4 * (sea + kind * 8));
+    game_parse_says(1, tech_name(tech, 0), -1, -1);
+    game_parse_num(0, tech + 0x222e0);
+    game_parse_num(1, word(0x691890 + kind * 32));
+    if (kind == 5 || kind == 6 || kind == 3)
+        game_parse_says(2, game_label(0x444), -1, -1);
+    else
+        game_parse_says(2, (char *)at(0x71f238), -1, -1);
+    char *line = line_buf();
+    line[0] = 0;
+    strcat(line, text(0x683514));
+    reader_load(reader, *(const char **)at(0x691b00), line);
+    set_reader_look(d);
+    buffer_write_strings(&d->buf, (struct str_list *)(reader + READER_LIST), tx, y, right - tx, 0);
+    line[0] = 0;
+    strcat(line, text(0x683524));
+    strcat(line, text(land ? 0x683530 : 0x683538));
+    char num[16];
+    snprintf(num, sizeof num, "%d", kind);
+    strcat(line, num);
+    reader_load(reader, *(const char **)at(0x691b00), line);
+    set_reader_look(d);
+    const int32_t *qbox = rect_at(d, 0x10394);
+    int32_t qx = qbox[0] + 5 + datalink_terraform_shift(kind);
+    buffer_write_strings(&d->buf, (struct str_list *)(reader + READER_LIST), qx, qbox[1] + 5, qbox[2] - 5 - qx, 0);
+    reader_close(reader);
+}
+
+// ---- The pages of the parts: reactors, weapons, armour ----------------------------------------------------------------
+
+// Scales of the previews, as the bits of the floats the original pushes.
+enum { SCALE_0_1 = 0x3dcccccd, SCALE_0_15 = 0x3e19999a, SCALE_0_2 = 0x3e4ccccd, SCALE_0_3 = 0x3e99999a };
+// The window's Model, the three-dimensional preview of a part or a unit, and a word draw_unit uses that the part pages clear.
+enum { DL_MODEL = 0x150c, DL_MODEL_TURN = 0x28d8 };
+
+static void *dl_model(struct game_datalink *d) { return (uint8_t *)d + DL_MODEL; }
+static void set_model_turn(struct game_datalink *d, int32_t v) { *(int32_t *)((uint8_t *)d + DL_MODEL_TURN) = v; }
+// The middle of the icon box (each halving rounds towards zero, as the original's does).
+static int32_t icon_mid_x(struct game_datalink *d) { const int32_t *r = rect_at(d, 0x10354); return (r[0] + r[2]) / 2; }
+static int32_t icon_mid_y(struct game_datalink *d) { const int32_t *r = rect_at(d, 0x10354); return (r[1] + r[3]) / 2; }
+static int32_t icon_width(struct game_datalink *d) { const int32_t *r = rect_at(d, 0x10354); return r[2] - r[0]; }
+
+// The help file's second text of a part's page (its label, and for some parts the number) in the third text viewer, which is
+// shown only when the section is there; then the window is told a rectangle (the text box, or for the units the page frame)
+// changed.
+static void part_footnote(struct game_datalink *d, const char *line, int rect) {
+    void *viewer = (uint8_t *)d + 0x15c54;
+    game_stringbox_clear(viewer);
+    if (!game_stringlist_load((uint8_t *)d + 0x187c4, *(const char **)at(0x691b00), line, 1, 0)) {
+        game_stringbox_add_fixup(viewer);
+        UI_VCALL(void(UI_THIS *)(void *, int), viewer, VT_SHOW, 0);
+    }
+    graphic_win_soft_update_3(&d->win, rect_at(d, rect));
+}
+
+// A part's description: the stack list is emptied, the help file's section read into it and written beside the preview.
+static void part_text(struct game_datalink *d, uint8_t *sl, const char *label, int tech, int32_t x, int32_t y, int32_t right) {
+    strlist_remove_all((struct game_strlist *)sl);
+    game_stringlist_load(sl, *(const char **)at(0x691b00), label, 1, 0);
+    set_reader_look_tech(d, tech);
+    buffer_write_strings(&d->buf, (struct str_list *)sl, x, y, right - x, 0);
+}
+
+// A reactor's page: the preview (the reactor's model for the current faction at a fifth of its size, drawn unclipped in the
+// middle of the icon box), the title, the numbers the text asks for (the reactor's number, the tech it needs as a name and a
+// link), its description beside the preview and the help file's footnote.
+static void UI_THIS datalink_draw_reactor(struct game_datalink *d) {
+    uint8_t sl[0x40] __attribute__((aligned(4)));
+    local_list_open(sl);
+    const int32_t *box = rect_at(d, 0x10384);
+    int32_t x = box[0] + 6, y = box[1] + 6, right = box[2] - 6;
+    int entry = d->entry;
+    set_model_turn(d, 0);
+    game_model_build_reactor(word(CURRENT_FACTION), -1, -1, entry, 0, dl_model(d));
+    game_model_scale(dl_model(d), SCALE_0_2);
+    game_model_draw(dl_model(d), &d->buf, icon_mid_x(d), icon_mid_y(d), 6);
+    uint32_t rec = 0x9527ec + 0xc * entry;  // the reactors' ids start at 1
+    set_page_font(d);
+    write_page_title(d, name_of(rec));
+    x += icon_width(d) + 3;
+    game_parse_num(0, entry);
+    int tech = *(int16_t *)at(rec + 8);
+    game_parse_says(1, tech_name(tech, 0), -1, -1);
+    game_parse_num(1, tech + 0x222e0);
+    part_text(d, sl, text(0x6833f4), tech, x, y, right);
+    char *line = line_buf();
+    line[0] = 0;
+    strcat(line, text(0x683400));
+    part_footnote(d, line, 0x10384);
+    local_list_close(sl);
+}
+
+// A weapon's page: the preview clipped to the icon box (the weapon's model, or for the first entry, which has none, the
+// model data at 0x7871c0 added as it is; a tenth of the size for the entries 16 and 23, else three tenths for the weapons whose
+// mode is below 3 and a fifth for the rest), the title, the numbers (the kind of weapon — the label "none" for the negative
+// strengths, the mode's name, or the label for the modes past 2 — the strength, the cost, the tech it needs), its
+// description (the section's label with a 2 after it when the strength equals the cost) and the footnote with the entry's
+// number.
+static void UI_THIS datalink_draw_weapon(struct game_datalink *d) {
+    uint8_t sl[0x40] __attribute__((aligned(4)));
+    local_list_open(sl);
+    const int32_t *box = rect_at(d, 0x10384);
+    int32_t x = box[0] + 6, y = box[1] + 6, right = box[2] - 6;
+    int entry = d->entry;
+    uint32_t rec = 0x94ae60 + 0x10 * entry;
+    buffer_set_clip(&d->buf, rect_at(d, 0x10354));
+    set_model_turn(d, 0);
+    int small = 0;
+    if (entry == 0) {
+        game_model_add(dl_model(d), at(0x7871c0), 0);
+    } else {
+        game_model_build_weapon(word(CURRENT_FACTION), -1, entry, dl_model(d));
+        small = entry == 16 || entry == 23;
+    }
+    game_model_scale(dl_model(d), small ? SCALE_0_1 : *(uint8_t *)at(rec + 0xa) < 3 ? SCALE_0_3 : SCALE_0_2);
+    game_model_draw(dl_model(d), &d->buf, icon_mid_x(d), icon_mid_y(d), 6);
+    buffer_set_clip(&d->buf, (const int32_t *)((uint8_t *)&d->buf + 0x30));
+    set_page_font(d);
+    write_page_title(d, name_of(rec));
+    x += icon_width(d) + 6;
+    char *line = line_buf();
+    line[0] = 0;
+    int8_t strength = *(int8_t *)at(rec + 8);
+    uint8_t mode = *(uint8_t *)at(rec + 0xa), cost = *(uint8_t *)at(rec + 0xb);
+    const char *kind = strength < 0 ? game_label(0xc4)
+                     : mode < 3     ? game_strings_get(game_strings, (char *)(uintptr_t)word(0x946178 + 0x10 * mode))
+                                    : game_label(0x80);
+    strcat(line, kind);
+    game_parse_says(1, line, -1, -1);
+    int tech = *(int16_t *)at(rec + 0xc);
+    game_parse_num(0, strength);
+    game_parse_num(1, cost);
+    game_parse_says(2, tech_name(tech, 0), -1, -1);
+    game_parse_num(2, tech + 0x222e0);
+    line[0] = 0;
+    strcat(line, text(0x68340c));
+    if (strength == cost) strcat(line, "2");
+    part_text(d, sl, line, tech, x, y, right);
+    line[0] = 0;
+    strcat(line, text(0x683418));
+    char num[16];
+    snprintf(num, sizeof num, "%d", entry);
+    strcat(line, num);
+    part_footnote(d, line, 0x10384);
+    local_list_close(sl);
+}
+
+// An armour's page: for every entry but the first (no armour, no preview) the armour's model clipped to the icon box, at
+// 0.15 of its size for the entry 8 and a fifth for the others, the entry 5 drawn with the special colours at 0x6eef7c; the
+// title, the numbers (the kind — "none" for a negative strength, else the name of its mode —, the strength, the tech), the
+// description (one section for the negative strengths, another for the rest) and the footnote, with the number for the
+// entries from 9.
+static void UI_THIS datalink_draw_defense(struct game_datalink *d) {
+    uint8_t sl[0x40] __attribute__((aligned(4)));
+    local_list_open(sl);
+    const int32_t *box = rect_at(d, 0x10384);
+    int32_t x = box[0] + 6, y = box[1] + 6, right = box[2] - 6;
+    int entry = d->entry;
+    uint32_t rec = 0x94f278 + 0x10 * entry;
+    if (entry) {
+        buffer_set_clip(&d->buf, rect_at(d, 0x10354));
+        set_model_turn(d, 0);
+        game_model_build_armor(word(CURRENT_FACTION), -1, -1, entry, 1, dl_model(d));
+        game_model_scale(dl_model(d), entry == 8 ? SCALE_0_15 : SCALE_0_2);
+        int32_t cx = icon_mid_x(d), cy = icon_mid_y(d);
+        if (entry == 5)
+            game_model_draw_special(dl_model(d), &d->buf, cx, cy, 0x18, at(0x6eef7c), 6);
+        else
+            game_model_draw(dl_model(d), &d->buf, cx, cy, 6);
+        buffer_set_clip(&d->buf, (const int32_t *)((uint8_t *)&d->buf + 0x30));
+    }
+    set_page_font(d);
+    write_page_title(d, name_of(rec));
+    x += icon_width(d) + 3;
+    char *line = line_buf();
+    line[0] = 0;
+    int8_t strength = *(int8_t *)at(rec + 8);
+    const char *kind = strength < 0 ? game_label(0xc4)
+                                    : game_strings_get(game_strings, (char *)(uintptr_t)word(0x946a00 + 0x10 * *(uint8_t *)at(rec + 9)));
+    strcat(line, kind);
+    game_parse_says(1, line, -1, -1);
+    game_parse_num(0, strength);
+    int tech = *(int16_t *)at(rec + 0xc);
+    game_parse_says(2, tech_name(tech, 0), -1, -1);
+    game_parse_num(2, tech + 0x222e0);
+    part_text(d, sl, text(strength < 0 ? 0x683424 : 0x683434), tech, x, y, right);
+    line[0] = 0;
+    strcat(line, text(0x683440));
+    if (entry >= 9) {
+        char num[16];
+        snprintf(num, sizeof num, "%d", entry);
+        strcat(line, num);
+    }
+    part_footnote(d, line, 0x10384);
+    local_list_close(sl);
+}
+
+// ---- The chassis and unit pages ------------------------------------------------------------------------------------
+
+// These pages write their facts as lines into the stack list: each line is built in the line buffer and added (the list's
+// pending item, 0x1c in, is the text, the kind 4 and no number).
+static void sl_add_line(uint8_t *sl, char *line) {
+    *(char **)(sl + 0x1c) = line;
+    *(int32_t *)(sl + 0x20) = 4;
+    *(int32_t *)(sl + 0x24) = 0;
+    strlist_add((struct game_strlist *)sl, 0);
+}
+
+static void cat_num(char *line, int v) {
+    char num[16];
+    snprintf(num, sizeof num, "%d", v);
+    strcat(line, num);
+}
+
+static void cat_text(char *line, uint32_t addr) { strcat(line, text(addr)); }
+static void cat_string(char *line, uint32_t addr) {
+    strcat(line, game_strings_get(game_strings, (char *)(uintptr_t)word(addr)));
+}
+
+// A fact's line starts with its label, then the two separators the original writes after every label, then the text of
+// its own (the markup that sets the column).
+static void fact_start(char *line, int label, uint32_t after) {
+    line[0] = 0;
+    cat_label(line, label);
+    cat_text(line, 0x682e94);
+    cat_text(line, 0x682820);
+    cat_text(line, after);
+}
+
+// The tech a part or a unit needs: its name, as a link to its page when there is one.
+static void cat_tech_link(char *line, int tech) {
+    char name[256];
+    name[0] = 0;
+    say_tech(name, tech, 0);
+    if (tech >= 0) {
+        char id[16];
+        snprintf(id, sizeof id, "%d", tech + 0x222e0);
+        cat_text(line, 0x683544);
+        strcat(line, name);
+        cat_text(line, 0x683540);
+        strcat(line, id);
+        cat_text(line, 0x68353c);
+    } else {
+        strcat(line, name);
+    }
+}
+
+// The chassis's speed line (the triad's name and the speed), which the chassis page and the unit page both write.
+static void chassis_speed_line(uint8_t *sl, uint32_t chassis_rec, uint32_t after, uint32_t end) {
+    char *line = line_buf();
+    fact_start(line, 7, after);
+    cat_string(line, 0x94f1a8 + 4 * *(uint8_t *)at(chassis_rec + 0x49));
+    cat_text(line, 0x682820);
+    cat_num(line, *(uint8_t *)at(chassis_rec + 0x48));
+    cat_text(line, end);
+    sl_add_line(sl, line);
+}
+
+// The missile line, for a chassis of the air triad whose range word is set: the range and "turn"/"turns".
+static void chassis_missile_line(uint8_t *sl, uint32_t chassis_rec, uint32_t after, uint32_t end) {
+    char *line = line_buf();
+    uint8_t range = *(uint8_t *)at(chassis_rec + 0x4a);
+    fact_start(line, 0xc3, after);
+    cat_num(line, range);
+    cat_text(line, 0x682820);
+    cat_label(line, range == 1 ? 0x30 : 0x31);
+    cat_text(line, end);
+    sl_add_line(sl, line);
+}
+
+// A chassis's page: the chassis's model at a tenth of its size, unclipped, in the middle of the icon box; the title; the
+// facts (speed; cargo when it carries any, with a further label for a chassis of the sea triad; for the air triad the range,
+// or a label when its word is 0; the cost and the tech it needs) as lines beside the preview; the footnote with the number.
+static void UI_THIS datalink_draw_chassis(struct game_datalink *d) {
+    uint8_t sl[0x40] __attribute__((aligned(4)));
+    local_list_open(sl);
+    const int32_t *box = rect_at(d, 0x10384);
+    int32_t x = box[0] + 6, y = box[1] + 6, right = box[2] - 6;
+    int entry = d->entry;
+    set_model_turn(d, 0);
+    game_model_build_chassis(word(CURRENT_FACTION), entry, 0, 0, 1, dl_model(d));
+    game_model_scale(dl_model(d), SCALE_0_1);
+    game_model_draw(dl_model(d), &d->buf, icon_mid_x(d), icon_mid_y(d), 6);
+    uint32_t rec = 0x94a330 + 0x90 * entry;
+    set_page_font(d);
+    write_page_title(d, name_of(rec));
+    x += icon_width(d) + 3;
+    strlist_remove_all((struct game_strlist *)sl);
+    chassis_speed_line(sl, rec, 0x6833c0, 0x6833c4);
+    char *line = line_buf();
+    uint8_t cargo = *(uint8_t *)at(rec + 0x4b);
+    if (cargo) {
+        fact_start(line, 0xd8, 0x6833c8);
+        cat_num(line, cargo);
+        if (*(uint8_t *)at(rec + 0x49) == 1) {
+            cat_text(line, 0x682820);
+            cat_label(line, 0x3cd);
+        }
+        cat_text(line, 0x6833cc);
+        sl_add_line(sl, line);
+    }
+    if (*(uint8_t *)at(rec + 0x49) == 2) {
+        if (*(uint8_t *)at(rec + 0x4a)) {
+            chassis_missile_line(sl, rec, 0x6833d0, 0x6833d4);
+        } else {
+            fact_start(line, 0xc3, 0x6833d0);
+            cat_label(line, 0x3cc);
+            cat_text(line, 0x6833d4);
+            sl_add_line(sl, line);
+        }
+    }
+    fact_start(line, 0x58, 0x6833d8);
+    cat_num(line, *(uint8_t *)at(rec + 0x4c));
+    cat_text(line, 0x6833dc);
+    sl_add_line(sl, line);
+    fact_start(line, 0x3c9, 0x6833e0);
+    cat_tech_link(line, *(int16_t *)at(rec + 0x8e));
+    cat_text(line, 0x6833e4);
+    sl_add_line(sl, line);
+    set_reader_look(d);
+    buffer_write_strings(&d->buf, (struct str_list *)sl, x, y, right - x, 0);
+    line[0] = 0;
+    cat_text(line, 0x6833e8);
+    cat_num(line, entry);
+    part_footnote(d, line, 0x10384);
+    local_list_close(sl);
+}
+
+// A unit's page: the unit itself, a made-up unit of the design for the current faction (its byte 0x24 set to 4), drawn by the
+// game's unit renderer at the icon box's corner, clipped to it; the title (the design's name); the facts (the weapon — its
+// strength, or for the weapons of the modes 7-12 the weapon's name, or for the other modes past 2 the label then the
+// strength as a weapon's —, the armour, the chassis's speed, the cargo, the missile's range, the cost times the faction's
+// cost factor and the tech it needs) as lines beside it; and the footnote, after which the window is told the page frame
+// changed.
+static void UI_THIS datalink_draw_unit(struct game_datalink *d) {
+    uint8_t sl[0x40] __attribute__((aligned(4)));
+    local_list_open(sl);
+    const int32_t *box = rect_at(d, 0x10384);
+    int32_t x = box[0] + 6, y = box[1] + 6, right = box[2] - 6;
+    int entry = d->entry;
+    int veh = veh_fake(entry, word(CURRENT_FACTION));
+    *((uint8_t *)&game_vehs[veh] + 0x24) = 4;
+    const int32_t *icon = rect_at(d, 0x10354);
+    buffer_set_clip(&d->buf, icon);
+    game_veh_draw(&d->buf, veh, icon[0], icon[1], 4, 0x40, 0);
+    buffer_set_clip(&d->buf, (const int32_t *)((uint8_t *)&d->buf + 0x30));
+    uint32_t proto = 0x9ab868 + 0x34 * entry;
+    set_page_font(d);
+    write_page_title(d, (const char *)at(proto));
+    x += icon_width(d) + 3;
+    strlist_remove_all((struct game_strlist *)sl);
+    char *line = line_buf();
+    line[0] = 0;
+    uint32_t weapon = 0x94ae60 + 0x10 * *(uint8_t *)at(proto + 0x25);
+    uint8_t mode = *(uint8_t *)at(weapon + 0xa);
+    int8_t strength = *(int8_t *)at(weapon + 8);
+    if (mode < 3) {
+        fact_start(line, 0x81, 0x68336c);
+        if (strength < 0) cat_label(line, 0xc4);
+        else cat_num(line, strength);
+        cat_text(line, 0x683370);
+    } else {
+        cat_label(line, 0x80);
+        cat_text(line, 0x682e94);
+        cat_text(line, 0x682820);
+        if (mode >= 7 && mode <= 12) {
+            cat_text(line, 0x683374);
+            cat_string(line, weapon);
+            cat_text(line, 0x683378);
+        } else {
+            // The label and separators of a weapon follow the ones already written (the line is not started again).
+            cat_label(line, 0x81);
+            cat_text(line, 0x682e94);
+            cat_text(line, 0x682820);
+            cat_text(line, 0x68337c);
+            if (strength < 0) cat_label(line, 0xc4);
+            else cat_num(line, strength);
+            cat_text(line, 0x683380);
+        }
+    }
+    sl_add_line(sl, line);
+    int8_t armor = *(int8_t *)at(0x94f278 + 0x10 * *(uint8_t *)at(proto + 0x26) + 8);
+    fact_start(line, 0x55, 0x683384);
+    if (armor < 0) cat_label(line, 0xc4);
+    else cat_num(line, armor);
+    cat_text(line, 0x683388);
+    sl_add_line(sl, line);
+    uint32_t chassis = 0x94a330 + 0x90 * *(uint8_t *)at(proto + 0x24);
+    chassis_speed_line(sl, chassis, 0x68338c, 0x683390);
+    uint8_t cargo = *(uint8_t *)at(proto + 0x28);
+    if (cargo) {
+        fact_start(line, 0xd8, 0x683394);
+        cat_num(line, cargo);
+        cat_text(line, 0x683398);
+        sl_add_line(sl, line);
+    }
+    if (*(uint8_t *)at(chassis + 0x49) == 2 && *(uint8_t *)at(chassis + 0x4a))
+        chassis_missile_line(sl, chassis, 0x68339c, 0x6833a0);
+    fact_start(line, 0x58, 0x6833a4);
+    cat_num(line, cost_factor(word(CURRENT_FACTION), 1, -1) * *(uint8_t *)at(proto + 0x29));
+    cat_text(line, 0x6833a8);
+    sl_add_line(sl, line);
+    fact_start(line, 0x3c9, 0x6833ac);
+    cat_tech_link(line, *(int16_t *)at(proto + 0x32));
+    cat_text(line, 0x6833b0);
+    sl_add_line(sl, line);
+    set_reader_look(d);
+    buffer_write_strings(&d->buf, (struct str_list *)sl, x, y, right - x, 0);
+    line[0] = 0;
+    cat_text(line, 0x6833b4);
+    cat_num(line, entry);
+    part_footnote(d, line, 0x103b4);
+    local_list_close(sl);
+}
+
 // ---- The page ------------------------------------------------------------------------------------------------------
 
 
@@ -865,12 +1350,22 @@ static void draw_tech_page(struct game_datalink *d) {
     }
 }
 
-static const uint32_t page_drawers[16] = {
-    0x42c2e0, 0x42c650, 0,        0x42c9c0, 0x42d610, 0x42def0, 0x42e2e0, 0x42e8e0,
-    0x42ee30, 0x431180, 0x42f490, 0x42fad0, 0x430090, 0x430770, 0,        0x430c80,
-};
+// The debug viewer (0x42beb0): in the game's debug mode (a word nothing sets in play) a section of a help file in the second text
+// viewer. Nothing calls it.
+static void UI_THIS datalink_debug_text(struct game_datalink *d, const char *file, const char *label) {
+    if (!word(0x7d3930)) return;
+    void *viewer = (uint8_t *)d + DL_VIEWER_D;
+    game_stringbox_clear(viewer);
+    game_stringlist_load((uint8_t *)d + 0x15c24, file, label, 1, 0);
+    game_stringbox_add_fixup(viewer);
+    UI_VCALL(void(UI_THIS *)(void *, int), viewer, VT_SHOW, 0);
+}
 
-// The pages rebuilt (the others are the original's, called by address).
+// The original's own copy of the Tech page (0x430b30): the same instructions as the case draw_entry inlines, which nothing
+// calls.
+static void UI_THIS datalink_draw_tech(struct game_datalink *d) { draw_tech_page(d); }
+
+// The page of each category (the list of all entries has none of its own).
 static page_fn const page_ours[16] = {
     [CAT_CONCEPT] = datalink_draw_concept,
     [CAT_ADV_CONCEPT] = datalink_draw_adv_concept,
@@ -880,6 +1375,13 @@ static page_fn const page_ours[16] = {
     [CAT_PROJECT] = datalink_draw_project,
     [CAT_SOCIAL] = datalink_draw_social,
     [CAT_FACTION] = datalink_draw_faction,
+    [CAT_TERRAFORM] = datalink_draw_terraform,
+    [CAT_UNIT] = datalink_draw_unit,
+    [CAT_CHASSIS] = datalink_draw_chassis,
+    [CAT_REACTOR] = datalink_draw_reactor,
+    [CAT_WEAPON] = datalink_draw_weapon,
+    [CAT_DEFENSE] = datalink_draw_defense,
+    [CAT_TECH] = datalink_draw_tech,
 };
 
 static void draw_entry(struct game_datalink *d) {
@@ -904,9 +1406,7 @@ static void draw_entry(struct game_datalink *d) {
     hide_part((uint8_t *)d + DL_VIEWER_A);
     hide_part((uint8_t *)d + 0x15c54);
     hide_part((uint8_t *)d + DL_STRINGBOX);
-    if (cat == CAT_TECH) draw_tech_page(d);
-    else if ((unsigned)cat < 16 && page_ours[cat]) page_ours[cat](d);
-    else if ((unsigned)cat < 16 && page_drawers[cat]) page_call(page_drawers[cat], d);
+    if ((unsigned)cat < 16 && page_ours[cat]) page_ours[cat](d);
     graphic_win_soft_update_3(&d->win, rect_at(d, 0x103b4));
     graphic_win_soft_update_3((struct game_win *)at(MAIN_IFACE), rect_at(d, 0x10374));
 }
@@ -1181,9 +1681,26 @@ static const struct hook datalink_hooks[] = {
     UI_HOOK(0x42bf10, draw_entry_hook, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x64),  // push; mov; sub
     UI_HOOK(0x429180, datalink_exec, 0x55, 0x8b, 0xec, 0xa1, 0x1c, 0x7b, 0x9b, 0x00),  // push; mov; mov
     UI_HOOK(0x431fc0, datalink_on_key_click, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),  // push; mov; mov
+    // The pages: only the original's draw_entry calls them (and nothing the Tech page's own copy), so these run only if
+    // something else reaches them.
+    UI_HOOK(0x42c2e0, datalink_draw_concept, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // push; mov; mov fs
+    UI_HOOK(0x42c650, datalink_draw_adv_concept, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
+    UI_HOOK(0x42ee30, datalink_draw_ability, 0x55, 0x8b, 0xec, 0x6a, 0xff),  // push; mov; push -1
+    UI_HOOK(0x42f490, datalink_draw_facility, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
+    UI_HOOK(0x42fad0, datalink_draw_project, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
+    UI_HOOK(0x430090, datalink_draw_social, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
+    UI_HOOK(0x430770, datalink_draw_effect, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
+    UI_HOOK(0x430b30, datalink_draw_tech, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x50),  // push; mov; sub
+    UI_HOOK(0x430c80, datalink_draw_faction, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
+    UI_HOOK(0x431180, datalink_draw_terraform, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
+    UI_HOOK(0x42c9c0, datalink_draw_unit, 0x55, 0x8b, 0xec, 0x6a, 0xff),  // push; mov; push -1
+    UI_HOOK(0x42d610, datalink_draw_chassis, 0x55, 0x8b, 0xec, 0x6a, 0xff),
+    UI_HOOK(0x42def0, datalink_draw_reactor, 0x55, 0x8b, 0xec, 0x6a, 0xff),
+    UI_HOOK(0x42e2e0, datalink_draw_weapon, 0x55, 0x8b, 0xec, 0x6a, 0xff),
+    UI_HOOK(0x42e8e0, datalink_draw_defense, 0x55, 0x8b, 0xec, 0x6a, 0xff),
 };
 
-// Nothing in the original's image calls make_id, parse_text_id, close, remember or back (no call site, no data
+// Nothing in the original's image calls make_id, parse_text_id, close, remember, back or the debug viewer (no call site, no data
 // word holds their address: the caller's bodies inline the same logic — the history push in draw_entry, the
 // going back in on_button_clicked, the closing in the window's own paths, and the id arithmetic at each use), so
 // no scene can reach them. hide sits in the window's vtable, but every path that hides the window calls the base
@@ -1197,6 +1714,7 @@ static const struct hook datalink_unproven[] __attribute__((unused)) = {
     UI_HOOK_CALL(0x42bd60, datalink_hide, 0x56, 0x8b, 0xf1, 0xe8, 0x28, 0xc1, 0x1c, 0x00),  // push; mov; call
     UI_HOOK(0x42bd80, datalink_remember, 0x55, 0x8b, 0xec, 0x8b, 0x81, 0x38, 0x2a, 0x00, 0x00),  // push; mov; mov
     UI_HOOK(0x42be00, datalink_back, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x34, 0x2a, 0x00, 0x00),  // push; mov; mov
+    UI_HOOK(0x42beb0, datalink_debug_text, 0x55, 0x8b, 0xec, 0xa1, 0x30, 0x39, 0x7d, 0x00),  // push; mov; mov eax, [debug]
 };
 
 struct hook_module datalink_module = {"datalink", datalink_hooks, UI_HOOK_COUNT(datalink_hooks), NULL, NULL, -1};

@@ -2128,6 +2128,69 @@ void faction_upkeep(int faction) {
         game_auto_save();
 }
 
+// ---- The faction's energy tally ----------------------------------------------
+
+// What a faction's energy comes to, for the screens that show it (the info
+// panel, Social Engineering, the reports): each base's facility upkeep
+// (halved with the Self-Aware Colony, an odd half carried from one base to
+// the next), the facilities counted, the bases' labs and economy, then
+// labs scaled by RESEARCH (pending, kept to -5..5) and the turns to the
+// next tech, and loan payments with every other faction in play that is
+// not at vendetta with it, each kept back while the other side is under
+// sanctions. With `recompute` each base is worked out again first. The
+// original counts the first 65 facilities of its 70 slots; the tally is
+// left in game_energy_tally (0x7492dc).
+void energy_compute(int faction, int recompute) {
+    struct energy_tally *t = game_energy_tally;
+    memset(t->fac_count, 0, sizeof t->fac_count);
+    t->labs = 0, t->net = 0, t->maint_total = 0, t->economy = 0, t->loans = 0;
+    int carry = 0;
+    for (int i = 0; i < *game_base_count; i++) {
+        t->base_maint[i] = 0;
+        struct base *b = &game_bases[i];
+        if (b->faction != faction) continue;
+        if (recompute) {
+            set_base(i);
+            base_compute(1);
+        }
+        int sum = 0;
+        for (int fac = 0; fac < 65; fac++) {
+            int offset;
+            uint32_t mask;
+            bitmask(fac, &offset, &mask);
+            if (b->facilities_built[offset] & (uint8_t)mask) {
+                t->fac_count[fac]++;
+                sum += fac_maint(fac, faction);
+            }
+        }
+        int sac = game_secret_projects[SP_SELF_AWARE_COLONY];
+        if (sac >= 0 && game_bases[sac].faction == faction) {
+            if (carry) sum++;
+            carry = sum & 1;
+            sum /= 2;
+        }
+        t->base_maint[i] = sum;
+        t->labs += b->labs_total;
+        t->net += b->economy_total - sum;
+        t->maint_total += sum;
+        t->economy += b->economy_total;
+    }
+    int cost = tech_rate(faction);
+    struct faction_data *F = &game_factions[faction];
+    int research = F->se_pending[SE_RESEARCH];
+    research = research < -5 ? -5 : research > 5 ? 5 : research;
+    t->labs = (int32_t)((uint32_t)(research + 10) * (uint32_t)t->labs * 10u);
+    if (t->labs > 0) t->labs_turns = (int32_t)(((uint32_t)cost * 100u + (uint32_t)t->labs - 1u)) / t->labs;
+    else t->labs_turns = 9999;
+    for (int j = 1; j < FACTION_COUNT; j++) {
+        if (j == faction || !(*game_factions_alive & (1u << j)) || !(*game_factions_alive & (1u << faction))) continue;
+        if (F->diplo_status[j] & TREATY_VENDETTA) continue;
+        struct faction_data *J = &game_factions[j];
+        if (F->loan_balance[j] && !J->sanction_turns) t->net -= F->loan_payment[j], t->loans -= F->loan_payment[j];
+        if (J->loan_balance[faction] && !F->sanction_turns) t->net += J->loan_payment[faction], t->loans += J->loan_payment[faction];
+    }
+}
+
 // ---- Hooks and shadow checks ------------------------------------------------
 
 extern struct hook_module upkeep_module;
@@ -2136,6 +2199,11 @@ extern struct hook_module upkeep_module;
 SHADOW_WRITER(UPKEEP, void, base_energy_costs, (void), (), WRITES(game_vehs, *game_veh_count * sizeof(struct veh)), "%s", "")
 SHADOW_WRITER(UPKEEP, void, base_research, (void), (), WRITES_BASE, "%s", "")
 SHADOW2(UPKEEP, int, fac_maint, int, int)
+// The tally alone; with `recompute` each base is worked out again, which writes the bases and their globals.
+#define WRITES_ENERGY                      \
+    if (b) hooks_writes_game(&w_);         \
+    else WRITES(game_energy_tally, sizeof *game_energy_tally)
+SHADOW_WRITER(UPKEEP, void, energy_compute, (int a, int b), (a, b), WRITES_ENERGY, "%d, %d", a, b)
 SHADOW_WRITER(UPKEEP, void, base_maint, (void), (), WRITES_BASE, "%s", "")
 // Riots, and the AI choosing again, write widely.
 #define WRITES_DRONES                                                                          \
@@ -2378,6 +2446,36 @@ static void sweep_ecology(int b, struct base saved) {
 
 // Each base as the current one, as it is and made up: an energy deficit,
 // labs, maintenance it can't pay, and drones and talents.
+// Each faction's energy tally as it stands and worked out again, then
+// with made-up RESEARCH, the Self-Aware Colony held by the faction, and
+// loans both ways with one side under sanctions or at vendetta.
+static void sweep_energy(void) {
+    struct base *current = B;
+    int current_id = ID;
+    int32_t sac = game_secret_projects[SP_SELF_AWARE_COLONY];
+    for (int f = 0; f < FACTION_COUNT; f++) {
+        check_energy_compute(f, 0);
+        check_energy_compute(f, 1);
+        struct faction_data *F = &game_factions[f], saved = *F;
+        int j = f % 7 + 1, k = (f + slice) % 7 + 1;
+        struct faction_data *J = &game_factions[j], saved_j = *J;
+        for (int b = 0; b < *game_base_count; b++)
+            if (game_bases[b].faction == f) game_secret_projects[SP_SELF_AWARE_COLONY] = b;
+        F->se_pending[SE_RESEARCH] = (f + slice) % 15 - 7;
+        F->loan_balance[j] = 100, F->loan_payment[j] = 7 + f;
+        J->loan_balance[f] = 50, J->loan_payment[f] = 3 + j;
+        check_energy_compute(f, 0);
+        J->sanction_turns = 2;
+        check_energy_compute(f, 0);
+        J->sanction_turns = saved_j.sanction_turns, F->sanction_turns = 3;
+        F->diplo_status[k] |= TREATY_VENDETTA;
+        check_energy_compute(f, 0);
+        *J = saved_j, *F = saved;
+        game_secret_projects[SP_SELF_AWARE_COLONY] = sac;
+    }
+    B = current, ID = current_id;
+}
+
 static void upkeep_sweep(void) {
     slice++;
     if (!*game_map || *game_base_count <= 0) return;
@@ -2387,6 +2485,7 @@ static void upkeep_sweep(void) {
     int current_id = ID;
     for (int f = 0; f < FACTION_COUNT; f++)
         for (int fac = 0; fac <= FAC_STOCKPILE_ENERGY; fac++) check_fac_maint(fac, f);
+    sweep_energy();
     // Names for each faction, land and sea, the next and some way down
     // the lists (and past their end).
     for (int f = 1; f < FACTION_COUNT; f++) {
@@ -2573,6 +2672,7 @@ static const struct hook upkeep_hooks[] = {
     HOOK(0x4f4dc0, base_energy_costs, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x08),     // sub esp, 8
     HOOK(0x4f4e80, base_research, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x08),
     HOOK(0x4f6510, fac_maint, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x55, 0x08),             // mov edx, [ebp+8]
+    HOOK(0x445130, energy_compute, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x1c),        // sub esp, 28
     HOOK(0x4f65f0, base_maint, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x20),            // sub esp, 32
     HOOK(0x4f5ce0, base_drones, 0x8b, 0x0d, 0x30, 0xea, 0x90, 0x00),               // mov ecx, [0x90ea30]
     HOOK(0x4f4fb0, drone_riot, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x5c),           // sub esp, 92
