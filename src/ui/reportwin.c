@@ -41,8 +41,11 @@
 // reportwin_ops, reportwin_energy, reportwin_labs, reportwin_sat, reportwin_intel), called from the redraw through the
 // game's addresses (game_reportwin_draw) as the original calls them. So are the event handlers: the keys
 // (reportwin_keys.scene), the buttons' clicks and passing over, the button groups' clicks and the double click (the
-// ops, labs and energy scenes). A function is hooked only once a planted wrong value in it has changed a snap of a
-// scene; see the hook table for what is not.
+// ops, labs and energy scenes), the left and right clicks with the base operations report's menu
+// (reportwin_ops_clicks, reportwin_security_clicks and reportwin_open.scene), and the orbital report's satellite attack
+// (its dialog, start_attack and the explosion's frames, exp_anim) and the scenario editor's satellite counts
+// (reportwin_open.scene). A function is hooked only once a planted wrong value in it has changed a snap of a scene; see
+// the hook table for what is not.
 //
 // Differences from the original that can't be seen: the exception frames of the constructor and destructor are not
 // reproduced. Differences from OpenSMACX/Thinker: they have none of these functions' bodies; Thinker's UNK1 is set_scroll.
@@ -72,6 +75,7 @@
 #include "../engine/veh.h"
 #include "../engine/win.h"
 #include "prodpicker.h"
+
 
 // ---- Pure parts ------------------------------------------------------------------------------------------
 
@@ -3010,6 +3014,8 @@ static void UI_THIS reportwin_on_button_passover(struct game_reportwin *rw, int 
     graphic_win_soft_update_2(w);
 }
 
+static void sat_attack_dialog(int faction, int target, int kind);
+
 // The window's buttons clicked. Below id 0x378 (the window's own buttons), and only when the main interface is not in the
 // Datalinks' mode (8): Close (9) lets the modal loop go (ReportWin's, by its global address) and gives the main interface
 // its mode back; Datalinks (1) opens the Datalinks on the page of what the report shows: the intelligence report the
@@ -3021,7 +3027,7 @@ static void UI_THIS reportwin_on_button_passover(struct game_reportwin *rw, int 
 // that has the selected one as a prerequisite (counting both prerequisites of each tech in order), the panel's list
 // shows the selected tech, and the window is drawn again, or in the Datalinks' mode the Datalinks' tech page opened on it
 // (0x42bcc0). In the orbital report the attack button (0xd3e): with a faction picked in the panel (1 to 7) and a kind
-// (0x41 to 0x45) the attack is made (0x4a0260: the player's faction, the target, the kind), else the button hidden.
+// (0x41 to 0x45) the attack is made (sat_attack_dialog: the player's faction, the target, the kind), else the button hidden.
 static void UI_THIS reportwin_on_button_clicked(struct game_reportwin *rw, int id) {
     int datalinks = ((int32_t *)game_at(0x7ae778))[*(int32_t *)game_at(0x7d392c)] == 8;
     void *dl = game_at(0x703ea0);
@@ -3081,7 +3087,7 @@ static void UI_THIS reportwin_on_button_clicked(struct game_reportwin *rw, int i
     if (report != REPORT_SAT || id != 0xd3e) return;
     int target = *(int32_t *)game_at(0x8996a0), kind = *(int32_t *)game_at(0x89e648) - 0x41;
     if (target > 0 && target < 8 && kind >= 0 && kind < 5) {
-        ((void (*)(int, int, int))game_at(0x4a0260))(*(int32_t *)game_at(0x939284), target, kind);
+        sat_attack_dialog(*(int32_t *)game_at(0x939284), target, kind);
         return;
     }
     UI_VCALL(void(UI_THIS *)(void *), (uint8_t *)rw + 0xb5ac, 0x8);
@@ -3170,6 +3176,599 @@ static int UI_THIS reportwin_on_key_click(struct game_reportwin *rw, int unused,
 static void UI_THIS reportwin_on_mouse_move(struct game_reportwin *rw, int x, int y) { (void)rw, (void)x, (void)y; }
 static void UI_THIS reportwin_on_mouse_leave(struct game_reportwin *rw, int x, int y) { (void)rw, (void)x, (void)y; }
 
+// ---- The left click -------------------------------------------------------------------------------------------
+
+enum {
+    LC_CONTROL_TURN = 0x93a938,   // set while the game, not the player, has the turn
+    LC_NET_PEERS = 0x93e8ec, LC_NET_FLAG_A = 0x93e944, LC_NET_FLAG_B = 0x93e8c8,  // a network game's state
+    LC_PLAYER = 0x939284,
+    LC_REPORT_A = 0x8a4160,       // ReportIf's report_a: whose report it is
+    LC_PICKED = 0x8a417c,         // ReportIf's picked: the military report's filter
+    LC_TECH_SEL = 0x885f30,       // the labs report's selected tech (just past this object's end, 0xfab8)
+    LC_RESEARCH = 0x96cdac,       // a faction's tech being researched (the faction table, 0x20cc apart)
+    LC_GAME_FLAGS = 0x9a64c0, LC_GAME_STATE = 0x9a649c,  // the "blind research" flags (see draw_labs)
+    LC_CONSOLE = 0x9156b0,
+    LC_BASEWIN = 0x6a7628,
+    LC_NET = 0x93cd90,
+    LC_CUR_BASE = 0x90ea30, LC_CUR_BASE_ID = 0x689370,
+    LC_PROJECTS = 0x9a6514,
+    LC_REPORTIF = 0x885f38,
+    LC_MAIN = 0x7ae820,
+    LC_PAIRS = 0x8a418c,          // ReportIf's pairs (the base operations report's sorted list)
+    LC_BLINK_STEP = 0x8a4180, LC_BLINK_X = 0x8a4184, LC_BLINK_Y = 0x8a4188,  // ReportIf's bl_anim step and place
+    LC_SAY_GOV = 0x686ed0, LC_SAY_GARRISON = 0x686ee8, LC_SAY_WORKER = 0x686f04,
+};
+
+typedef short(__attribute__((stdcall)) * key_state_fn)(int key);
+// Whether a key is held (GetAsyncKeyState through the game's import table, the journal's wrapper in shadow mode): any bit
+// of the answer's high byte, as the original tests it.
+static int held(int key) { return ((*(key_state_fn *)game_at(0x669330))(key) >> 8 & 0xff) != 0; }
+
+static struct base *lc_base(int i) { return &game_bases[i]; }
+static struct base *lc_cur(void) { return *(struct base **)game_at(LC_CUR_BASE); }
+static void ri_call(uint32_t addr) { ((void(UI_THIS *)(void *))game_at(addr))(game_at(LC_REPORTIF)); }
+
+// One of the window's bit sets (zeroed[], 512 bits: the marked bases; zeroed2[], 128: the marked designs).
+static int lc_bit(const int32_t *set, int i) { return (set[i / 32] >> (i % 32)) & 1; }
+static void lc_set(int32_t *set, int i) { set[i / 32] |= 1 << (i % 32); }
+static void lc_clear(int32_t *set, int i) { set[i / 32] &= ~(1 << (i % 32)); }
+static void lc_flip(int32_t *set, int i) { set[i / 32] ^= 1 << (i % 32); }
+
+// The labs report drawn again, both halves.
+static void lc_labs(struct game_reportwin *rw) {
+    reportwin_reset(rw);
+    reportwin_draw_labs(rw);
+    graphic_win_soft_update_2(&rw->win);
+    ri_call(0x4a3d20);
+    ri_call(0x4a7000);
+    graphic_win_soft_update_2(game_at(LC_MAIN));
+}
+
+// A base's square blinks on the world map (ReportIf's bl_anim, every 150 ms from ReportWin's first timer) when it is
+// the player's or the player sees it.
+static void lc_blink(struct game_reportwin *rw, int base) {
+    struct base *b = lc_base(base);
+    int me = word(LC_PLAYER);
+    if (b->faction != me && !(b->visibility & (1 << me))) return;
+    ((void(UI_THIS *)(void *, int, int, int32_t *, int32_t *))game_at(0x4c44e0))(game_world_win, b->x, b->y, game_at(LC_BLINK_X),
+                                                                                game_at(LC_BLINK_Y));
+    *(int32_t *)game_at(LC_BLINK_X) -= 7;
+    *(int32_t *)game_at(LC_BLINK_Y) -= 5;
+    *(int32_t *)game_at(LC_BLINK_STEP) = -1;
+    ri_call(0x4a4060);
+    time_init(&rw->timer_a, (void *)(uintptr_t)game_va(0x4a4050), game_at(LC_REPORTIF), 0x96, 5);
+    time_start_3(&rw->timer_a);
+}
+
+// The base operations report's clicks (the hot spot's id: a row's worker under 0x400, as the base's number with the
+// citizen's place; 0x400 on a base's row; 0x800 on its garrison; 0xc00 on its governor).
+static void lc_ops(struct game_reportwin *rw, int id, int kind, int x, int y) {
+    int me = word(LC_PLAYER);
+    void *basewin = game_at(LC_BASEWIN), *net = game_at(LC_NET);
+    if (id < 0x400) {
+        // A worker: with Shift, the base window's citizen click on the specialist counted from the end (-1 for a worker);
+        // without, one more specialist (the highest of the base's specialist kinds 1 to 20 cleared), under the base's lock.
+        if (held(0x10)) {
+            if (id < 0) goto marks;
+            game_base_win_soft_zoom(basewin, id);
+            int n = *(int32_t *)((uint8_t *)lc_cur() + 0x7c);
+            ((void(UI_THIS *)(void *, int, int, int, int))game_at(0x40a880))(basewin, id < n ? n - id - 1 : -1, 0, 0, 0);
+            base_compute(1);
+            goto marks;
+        }
+        game_base_win_soft_zoom(basewin, id);
+        game_log_say(rtext(LC_SAY_WORKER), 0, 0, 0);
+        if (game_net_lock_base(net, word(LC_CUR_BASE_ID), 0, -1, -1)) return;
+        uint8_t *cb = (uint8_t *)lc_cur();
+        int32_t *kinds = (int32_t *)(cb + 0x78);
+        int c = 0x14;
+        while (!(*kinds & (1 << c))) {
+            if (--c <= 0) break;
+        }
+        if (c > 0) *kinds &= ~(1 << c);
+        cb = (uint8_t *)lc_cur();
+        (*(int32_t *)(cb + 0x7c))++;
+        base_compute(1);
+        game_net_unlock_base(net, word(LC_CUR_BASE_ID));
+        goto marks;
+    }
+    int base = id - 0x400;
+    if (base < 0x400) {
+        // A base's row: marked alone; with Ctrl flipped; with Shift the rows from the last one clicked to this one
+        // (the player's bases among them) marked, the others first unmarked unless Ctrl is held too.
+        if (lc_base(base)->faction != me) return;
+        if (held(0x10)) {
+            if (!held(0x11)) memset(rw->zeroed, 0, sizeof rw->zeroed);
+            if (rw->hover) {
+                int lo = rw->hover - 0x400, hi = base;
+                rw->hover = lo;
+                if (lo > hi) rw->hover = hi, hi = lo;
+                for (int b = rw->hover; b <= hi; b++)
+                    if (lc_base(b)->faction == word(LC_PLAYER)) lc_set(rw->zeroed, b);
+                goto marks;
+            }
+        } else if (held(0x11)) {
+            lc_flip(rw->zeroed, base);
+            goto marks;
+        }
+        memset(rw->zeroed, 0, sizeof rw->zeroed);
+        lc_set(rw->zeroed, base);
+        goto marks;
+    }
+    base -= 0x400;
+    if (base < 0x400) {
+        // The garrison: the base window's garrison click on the unit (the spot's kind), and nothing more.
+        if (lc_base(base)->faction != me) return;
+        game_log_say(rtext(LC_SAY_GARRISON), base, kind, 0);
+        game_base_win_soft_zoom(basewin, base);
+        ((void(UI_THIS *)(void *, int, int, int, int))game_at(0x40b140))(basewin, kind, x, y, 0);
+        return;
+    }
+    // The governor: turned off when it is on in its last kind (0x8000000), else on in the next kind, and applied; the
+    // base's radius drawn again.
+    base -= 0x400;
+    if (lc_base(base)->faction != me) return;
+    game_log_say(rtext(LC_SAY_GOV), 0, 0, 0);
+    if (game_net_lock_base(net, base, 0, -1, -1)) goto marks;
+    game_base_win_soft_zoom(basewin, base);
+    uint32_t g = lc_cur()->governor;
+    if ((g & 0x80000000) && (g & 0x8000000)) {
+        lc_cur()->governor = g & 0x7fffffff;
+    } else {
+        int k = (g & 0x1000000) ? 0 : (g & 0x2000000) ? 1 : (((~g) & 0x4000000) | 0x8000000) >> 26;
+        lc_cur()->governor = g | 0x80000000;
+        lc_cur()->governor &= 0xf0ffffff;
+        static const uint32_t next[4] = {0x2000000, 0x4000000, 0x8000000, 0x1000000};
+        lc_cur()->governor |= next[k];
+        ((void(UI_THIS *)(void *))game_at(0x415f00))(basewin);
+    }
+    game_draw_radius(lc_base(base)->x, lc_base(base)->y, 2, 2);
+    game_net_unlock_base(net, base);
+marks:;
+    int n = 0;
+    for (int i = 0; i < 0x200; i++) n += lc_bit(rw->zeroed, i);
+    rw->one_marked = n == 1 ? 1 : 0;
+    rw->hover = id;
+    reportwin_reset(rw);
+    reportwin_draw_ops(rw);
+    graphic_win_soft_update_2(&rw->win);
+    ri_call(0x4a3d20);
+    ri_call(0x4a9050);
+    graphic_win_soft_update_2(game_at(LC_MAIN));
+    if (rw->one_marked) lc_blink(rw, id % 0x400);
+}
+
+// Whether the military report's row for design `proto` is one the filter lists, judged against the design `like`
+// (the filter's triad is taken from that design's chassis, not from the filter itself).
+static int lc_like(int filter, int proto, int like) {
+    const uint8_t *protos = game_at(0x9ab868);
+    int triad = *(uint8_t *)game_at(0x94a379 + 0x90 * protos[0x34 * proto + 0x24]);
+    int like_triad = *(uint8_t *)game_at(0x94a379 + 0x90 * protos[0x34 * like + 0x24]);
+    int armed = *(uint8_t *)game_at(0x94ae68 + 0x10 * protos[0x34 * proto + 0x25]) != 0;
+    if (filter < 3) return triad == like_triad && armed;
+    if (filter == 3) return !armed;
+    return filter == 4;
+}
+static int lc_row_proto(int row) { return row < 64 ? row : word(LC_REPORT_A) * 64 + row - 64; }
+static int lc_proto_row(int proto) { return proto % 64 + (proto >= 64 ? 64 : 0); }
+
+// The military report's rows (the spot's id is the row's design): marked alone, Ctrl flips it, Shift marks the rows from
+// the last one clicked (the ones the filter lists like the clicked design), first unmarking those like it unless Ctrl.
+static void lc_security(struct game_reportwin *rw, int id) {
+    if (word(LC_REPORT_A) != word(LC_PLAYER)) return;
+    int like = id;
+    if (held(0x10)) {
+        if (!held(0x11))
+            for (int r = 0; r < 0x80; r++)
+                if (lc_like(word(LC_PICKED), lc_row_proto(r), like)) lc_clear(rw->zeroed2, r);
+        if (rw->hover > like) {
+            int t = rw->hover;
+            rw->hover = like, like = t;
+        }
+        int lo = lc_proto_row(rw->hover), hi = lc_proto_row(like);
+        for (int r = lo; r <= hi; r++)
+            if (word(LC_REPORT_A) == word(LC_PLAYER) && lc_like(word(LC_PICKED), lc_row_proto(r), like)) lc_set(rw->zeroed2, r);
+    } else if (held(0x11)) {
+        lc_flip(rw->zeroed2, lc_proto_row(id));
+    } else {
+        for (int r = 0; r < 0x80; r++)
+            if (lc_like(word(LC_PICKED), lc_row_proto(r), like)) lc_clear(rw->zeroed2, r);
+        lc_set(rw->zeroed2, lc_proto_row(id));
+    }
+    rw->hover = id;
+    reportwin_reset(rw);
+    reportwin_draw_security(rw);
+    graphic_win_soft_update_2(&rw->win);
+    ri_call(0x4a3d20);
+    ri_call(0x4ab600);
+    graphic_win_soft_update_2(game_at(LC_MAIN));
+}
+
+// A left click in the window (nothing while the game has the turn or in a network game's busy states). On a hot spot:
+// the labs report's research box (0x29a) makes the faction's current research the selected tech (when there is one and
+// research is not blind) and then opens the research choice (the console's set_ai in the blind state, else 0x515010);
+// the base operations report's spots (lc_ops); the secret projects report's boxes select the box and blink the base
+// that built it (a box under 0x400 is a project, whose base is read from the projects' table; else a base); the military
+// report's rows (lc_security). Off every spot, the base operations report loses its sort (ops_sort 0, ReportIf's pairs
+// back to (i, 0, i, 0)) and is drawn again.
+static void UI_THIS reportwin_on_left_click(struct game_reportwin *rw, int x, int y) {
+    if (word(LC_CONTROL_TURN)) return;
+    if (word(LC_NET_PEERS) & (1 << word(LC_PLAYER))) return;
+    if (word(LC_NET_FLAG_A) || word(LC_NET_FLAG_B)) return;
+    int id, kind;
+    if (spot_check(&rw->spot, x, y, &id, &kind) == -1) {
+        if (word(0x885f40) != REPORT_OPS) return;
+        rw->ops_sort = 0;
+        int32_t *pairs = game_at(LC_PAIRS);
+        for (int i = 0; i < 0x200; i++) pairs[4 * i] = i, pairs[4 * i + 1] = 0, pairs[4 * i + 2] = i, pairs[4 * i + 3] = 0;
+        redraw(rw);
+        ri_call(0x4a9050);
+        graphic_win_soft_update_2(game_at(LC_MAIN));
+        return;
+    }
+    switch (word(0x885f40)) {
+    case REPORT_LABS: {
+        if (id != 0x29a) return;
+        int r = word(LC_RESEARCH + 0x20cc * word(LC_REPORT_A));
+        if (r >= 0 && ((*(uint8_t *)game_at(LC_GAME_FLAGS) & 0x80) || !(word(LC_GAME_STATE) & 0x200))) {
+            *(int32_t *)game_at(LC_TECH_SEL) = r;
+            rw->hover = r;
+            lc_labs(rw);
+        }
+        void *console = game_at(LC_CONSOLE);
+        if (word(LC_GAME_STATE) & 0x200) ((void(UI_THIS *)(void *, int))game_at(0x514f50))(console, word(LC_PLAYER));
+        else ((void(UI_THIS *)(void *, int))game_at(0x515010))(console, word(LC_PLAYER));
+        lc_labs(rw);
+        return;
+    }
+    case REPORT_OPS: lc_ops(rw, id, kind, x, y); return;
+    case REPORT_PROJECTS: {
+        rw->hover = id;
+        reportwin_reset(rw);
+        reportwin_draw_projects(rw);
+        graphic_win_soft_update_2(&rw->win);
+        ri_call(0x4a3d20);
+        ri_call(0x4aa0b0);
+        graphic_win_soft_update_2(game_at(LC_MAIN));
+        lc_blink(rw, id >= 0x400 ? id - 0x400 : word(LC_PROJECTS + 4 * id));
+        return;
+    }
+    case REPORT_SECURITY: lc_security(rw, id); return;
+    default: return;
+    }
+}
+// ---- The right click --------------------------------------------------------------------------------------------
+
+enum { RC_SAY_POP = 0x686f3c, RC_SAY_GARRISON = 0x686f1c, RC_SATS = 0x96d1e8, RC_SAT_MAX = 0x96cd44, RC_MENU_CALLBACK = 0x539920 };
+enum { RC_SEPARATOR = 0x63 };
+
+// The base operations report's menu on a base's row (base): zoom, production, hurry, the four governors, the governor
+// off, its options, and centring the map on the base; nothing outside the player's own bases or while the game has the
+// turn or a network game is busy, and no choice is carried out when the game's flag bit 0x800 is set. The menu is shown
+// at the click's place on the screen (its callback the game's modal wait); the choice made with the base made current
+// (the base window's soft zoom). Production and the map's centring close the report first (its modal loop let go of and
+// ReportIf's mode given back); all but production then draw the window again.
+static void UI_THIS reportwin_right_menu(struct game_reportwin *rw, int base, int x, int y) {
+    struct game_pulldown menu;
+    pulldown_ctor(&menu);
+    int me = word(LC_PLAYER);
+    if (lc_base(base)->faction != me || word(LC_CONTROL_TURN) || (word(LC_NET_PEERS) & (1 << me)) || word(LC_NET_FLAG_A) ||
+        word(LC_NET_FLAG_B)) {
+        pulldown_dtor(&menu);
+        return;
+    }
+    win_client_to_screen_2(&rw->win, &x, &y);
+    pulldown_init(&menu.win, 0);
+    static const int16_t items[12][2] = {{1, 0x894}, {0x64, 0x910}, {RC_SEPARATOR, 0}, {2, 0x898}, {3, 0x89c}, {RC_SEPARATOR, 0},
+                                         {4, 0x8a0}, {5, 0x8a4},    {6, 0x8a8},          {7, 0x8ac}, {8, 0xbfc}, {9, 0xa54}};
+    for (int i = 0; i < 12; i++) {
+        if (items[i][0] == RC_SEPARATOR) pulldown_add_separator(&menu, RC_SEPARATOR);
+        else game_pulldown_add_item(&menu, items[i][0], game_label(items[i][1] / 4));
+    }
+    game_pulldown_show(&menu, x, y, (void *)(uintptr_t)game_va(RC_MENU_CALLBACK));
+    if (*(uint32_t *)game_at(LC_GAME_FLAGS) & 0x800) {
+        pulldown_dtor(&menu);
+        return;
+    }
+    int sel = pulldown_get_selected(&menu);
+    int choice = sel < 0x40 ? menu.items[sel].id : -1;
+    void *basewin = game_at(LC_BASEWIN);
+    game_base_win_soft_zoom(basewin, base);
+    switch (choice) {
+    case 1: game_base_win_zoom(basewin, base, 0); break;
+    case 2:
+        win_release_modal(&rw->win);
+        game_release_iface_mode(game_at(LC_REPORTIF));
+        game_base_win_production(basewin, 0, 0);
+        pulldown_dtor(&menu);
+        return;
+    case 3: game_base_win_hurry(basewin); break;
+    case 4: game_base_win_gov_on(basewin, 0x1000000); break;
+    case 5: game_base_win_gov_on(basewin, 0x2000000); break;
+    case 6: game_base_win_gov_on(basewin, 0x4000000); break;
+    case 7: game_base_win_gov_on(basewin, 0x8000000); break;
+    case 8: lc_cur()->governor &= 0x7fffffff; break;
+    case 9: ((int(UI_THIS *)(void *, int))game_at(0x419a90))(basewin, 0); break;
+    case 0x64: {
+        struct base *b = lc_cur();
+        game_map_win_set_center(game_map_wins[0], b->x, b->y, 1);
+        win_release_modal(&rw->win);
+        game_release_iface_mode(game_at(LC_REPORTIF));
+        break;
+    }
+    default: break;
+    }
+    redraw(rw);
+    pulldown_dtor(&menu);
+}
+
+// The orbital report's right click in the scenario editor's mode: on a faction's count of satellites of a kind (the
+// spot's id 0 to 3, its kind the faction), one more, or with Shift one less (not below 0; for the fourth kind the
+// faction's highest count follows it down); then the game's recount (0x5a96d0) and the window drawn again.
+static void sat_count_click(int faction_shown, int faction, int kind) {
+    if (kind >= 4 || faction_shown == 0) return;
+    int32_t *count = game_at(RC_SATS + 0x20cc * faction + 4 * kind);
+    if (held(0x10)) {
+        if (*count) (*count)--;
+        if (kind == 3) {
+            int32_t v = *(int32_t *)game_at(RC_SATS + 0x20cc * faction + 0xc), *max = game_at(RC_SAT_MAX + 0x20cc * faction);
+            if ((int32_t)((uint32_t)v - (uint32_t)*max) < 0) *max = v;
+        }
+    } else {
+        (*count)++;
+    }
+    ((void (*)(void))game_at(0x5a96d0))();
+    game_graphic_win_redraw(game_at(0x876478));
+}
+
+// A right click (nothing while the game has the turn or a network game is busy) on a hot spot. The base operations
+// report: on a worker (under 0x400, the base) one specialist fewer, under the base's lock, then the window drawn again;
+// on a base's row the menu (right_menu); further on, the base window's garrison click on the unit (the spot's kind) with
+// its right-click flag. The orbital report, in the scenario editor's mode (the game's flags 0x40 and 0x80): the counts of
+// satellites (sat_count_click). Any other report: the window drawn again.
+static void UI_THIS reportwin_on_right_click(struct game_reportwin *rw, int x, int y) {
+    int me = word(LC_PLAYER);
+    if (word(LC_CONTROL_TURN) || (word(LC_NET_PEERS) & (1 << me)) || word(LC_NET_FLAG_A) || word(LC_NET_FLAG_B)) return;
+    int id, kind;
+    if (spot_check(&rw->spot, x, y, &id, &kind) < 0) return;
+    switch (word(0x885f40)) {
+    case REPORT_OPS: {
+        if (id < 0x400) {
+            game_log_say(rtext(RC_SAY_POP), 0, 0, 0);
+            game_base_win_soft_zoom(game_at(LC_BASEWIN), id);
+            if (game_net_lock_base(game_at(LC_NET), word(LC_CUR_BASE_ID), 0, -1, -1)) return;
+            int32_t *spec = (int32_t *)((uint8_t *)lc_cur() + 0x7c);
+            if (*spec) (*spec)--;
+            base_compute(1);
+            game_net_unlock_base(game_at(LC_NET), word(LC_CUR_BASE_ID));
+            redraw(rw);
+            return;
+        }
+        int base = id - 0x400;
+        if (base < 0x400) {
+            if (lc_base(base)->faction != word(LC_PLAYER)) return;
+            reportwin_right_menu(rw, base, x, y);
+            return;
+        }
+        base -= 0x400;
+        if (lc_base(base)->faction != word(LC_PLAYER)) return;
+        game_log_say(rtext(RC_SAY_GARRISON), kind, base, 0);
+        game_base_win_soft_zoom(game_at(LC_BASEWIN), base);
+        ((void(UI_THIS *)(void *, int, int, int, int))game_at(0x40b140))(game_at(LC_BASEWIN), kind, x, y, 1);
+        return;
+    }
+    case REPORT_SAT: {
+        uint8_t flags = *(uint8_t *)game_at(LC_GAME_FLAGS);
+        if ((flags & 0x40) && (flags & 0x80)) sat_count_click(word(LC_REPORT_A), kind, id);
+        redraw(rw);
+        return;
+    }
+    default: redraw(rw); return;
+    }
+}
+// ---- The satellite attack's animation ----------------------------------------------------------------------------
+
+enum { SA_FRAMES = 0x7aa370, SA_SHADE = 0x6f2b7c, SA_TIMER_CB = 0x4a0250, SA_KEY = 9 };
+
+// The attack begins (from the attack's dialog, sat_attack_dialog): the attack's four arguments kept for exp_anim
+// (attacker, target, kind, base), its flags and frame cleared; then, unless no dot is left, the last dot of the orbit view
+// is taken away (the total one less, and the dot not shown when it was one of the 16), the orbit view drawn (sat_anim),
+// and where that dot was (its place truncated, from the view's centre, 0x15 left and 0x17 up) a box of 0x2b by 0x2f is
+// kept: the picture under it saved into pic[0], and the second of the orbit view's timers started on exp_anim (through
+// 0x4a0250) every 50 ms.
+static void UI_THIS reportwin_start_attack(struct game_reportwin *rw, int faction, int target, int kind, int base) {
+    struct sat_tail *t = sat_tail(rw);
+    t->att_faction = faction;
+    t->att_target = target;
+    t->att_base = base;
+    t->att_kind = kind;
+    t->attacked = 0;
+    t->done = 0;
+    t->frame = 0;
+    if (!t->total) return;
+    t->total--;
+    int i = t->total % 16;
+    if (t->total < 16) t->shown[i] = 0;
+    reportwin_sat_anim(rw);
+    int top = (int)t->y[i] + rw->sat_cy - 0x17;
+    int left = (int)t->x[i] + rw->sat_cx - 0x15;
+    rw->sat_hit.top = top;
+    rw->sat_hit.left = left;
+    rw->sat_hit.right = left + 0x2b;
+    rw->sat_hit.bottom = top + 0x2f;
+    buffer_init(&rw->pic[0], 0x2b, 0x2f, 0, NULL);
+    buffer_copy_full(&rw->buf, &rw->pic[0], rw->sat_hit.left, rw->sat_hit.top, 0, 0, 0x2b, 0x2f);
+    time_init(&rw->timer_b[1], (void *)(uintptr_t)game_va(SA_TIMER_CB), rw, 0x32, 5);
+    time_start_3(&rw->timer_b[1]);
+}
+
+// One frame of the attack, clipped to the orbit view: the saved picture put back over the box and the explosion's next
+// frame (16 of them, from the game's sprites at 0x7aa370, through the shade table 0x6f2b7c) drawn on it, the box updated
+// on the screen; after the last frame the timer is stopped and, once, the picture put back, the box updated and the
+// attack carried out (action_sat_attack with the kept arguments).
+static void UI_THIS reportwin_exp_anim(struct game_reportwin *rw) {
+    struct sat_tail *t = sat_tail(rw);
+    struct game_buffer *buf = &rw->buf;
+    buffer_set_clip(buf, (const int32_t *)&rw->sat_rect);
+    if (t->done) {
+        time_stop(&rw->timer_b[1]);
+        if (!t->attacked) {
+            t->attacked = 1;
+            buffer_draw(&rw->pic[0], buf, SA_KEY, rw->sat_hit.left, rw->sat_hit.top);
+            graphic_win_update_2(&rw->win, (const int32_t *)&rw->sat_hit, 0);
+            game_action_sat_attack(t->att_faction, t->att_target, t->att_kind, t->att_base);
+        }
+    } else {
+        buffer_draw(&rw->pic[0], buf, SA_KEY, rw->sat_hit.left, rw->sat_hit.top);
+        struct game_sprite *s = game_at(SA_FRAMES + 0x2c * (uint32_t)t->frame);
+        sprite_draw_multi_table_dest_2(s, buf, s->key, rw->sat_hit.left, rw->sat_hit.top, game_at(SA_SHADE));
+        if (++t->frame >= 16) t->done = 1;
+        graphic_win_update_2(&rw->win, (const int32_t *)&rw->sat_hit, 0);
+    }
+    buffer_set_clip(buf, buf->full);
+}
+
+// ---- The satellite attack's dialog ---------------------------------------------------------------------------------
+
+// The original builds on its stack the game's large dialog object (the BasePop with its text reader, as datalink.c's
+// pages do: the constructor at 0x4048a0) and takes it apart again in one of three fixed orders, depending on how far it
+// got; the orders are repeated here call for call, with the stores of vtable pointers.
+enum { SD_SIZE = 0x5400, SD_SCROLL = 0x3230, SD_LIST_A = 0x4828, SD_LIST_B = 0x3cdc, SD_SPRITE = 0x2118, SD_PICTURE = 0x2144,
+       SD_ITEMS = 0x21d0 };
+enum {
+    SD_SATS = 0x96d1e8,          // a faction's satellites of the four kinds (the faction table, 0x20cc apart)
+    SD_USED = 0x96cd44,          // a faction's killer satellites already used (compared with the fourth kind's count)
+    SD_SCRIPT = 0x691b0c,        // the popups' script file (a pointer)
+    SD_NO_KILLERS = 0x687118, SD_NO_KILLERS_PIC = 0x687108, SD_DEPLOYED = 0x687134, SD_DEPLOYED_PIC = 0x687124,
+    SD_FILE = 0x9b8aa8, SD_LABEL = 0x687144, SD_PCX = 0x687150, SD_PCX_NAME = 0x687160,
+    SD_MULTIPLAYER = 0x93f660, SD_NET = 0x93cd90,
+    SD_FAC = 0x29,               // the facility the base attack aims at (the orbital defence pods)
+};
+
+typedef void(UI_THIS *sd_fn)(void *);
+static void sd_call(uint32_t addr, uint8_t *o) { ((sd_fn)(uintptr_t)game_va(addr))(o); }
+static void sd_put(uint8_t *o, uint32_t off, uint32_t v) { *(uint32_t *)(o + off) = game_va(v); }
+static void sd_head(uint8_t *p) {
+    sd_put(p, 0, 0x6695c8);
+    sd_put(p, 0x444, 0x6695c0);
+    sd_call(0x404900, p);
+}
+// Taken apart before anything was asked (the scroll member through its own destructor).
+static void sd_close_early(uint8_t *p) {
+    sd_head(p);
+    sd_call(0x406e60, p + SD_SCROLL);
+    sd_call(0x4064d0, p);
+}
+// After the "already deployed" popup or a refused lock: the members one by one.
+static void sd_close_mid(uint8_t *p) {
+    sd_head(p);
+    sd_put(p, SD_SCROLL, 0x669d58);
+    sd_put(p, SD_SCROLL + 0x444, 0x669d50);
+    sd_call(0x605370, p + SD_SCROLL);
+    sd_call(0x406880, p + SD_LIST_A);
+    sd_call(0x406880, p + SD_LIST_B);
+    sd_call(0x5d4dd0, p + SD_SCROLL);
+    sd_call(0x4064d0, p);
+}
+// At the end: the first list member taken apart as a string list.
+static void sd_close_late(uint8_t *p) {
+    sd_head(p);
+    sd_put(p, SD_SCROLL, 0x669d58);
+    sd_put(p, SD_SCROLL + 0x444, 0x669d50);
+    sd_call(0x605370, p + SD_SCROLL);
+    sd_put(p, SD_LIST_A, 0x669754);
+    sd_put(p, SD_LIST_A + 0x444, 0x66974c);
+    sd_call(0x607da0, p + SD_LIST_A);
+    sd_call(0x607040, p + SD_LIST_A);
+    sd_call(0x406880, p + SD_LIST_B);
+    sd_call(0x5d4dd0, p + SD_SCROLL);
+    sd_call(0x4064d0, p);
+}
+
+static int has_pods(int base) {
+    int off;
+    uint32_t mask;
+    bitmask(SD_FAC, &off, &mask);
+    return (((const uint8_t *)&game_bases[base])[0x8c + off] & (uint8_t)mask) != 0;
+}
+
+// The attack button of the orbital report: `faction` (the player's) attacks `target` with its killer satellites, at the
+// satellites of kind `kind` (0 to 3) or at a base with orbital defence pods (kind 4). Nothing for the faction itself or no
+// target. Without killer satellites, or with all of them used (the used count at least the count), the player is told
+// (popups NOKILLERS and the deployed one, by the script's labels) and nothing more. Nothing either when the target has
+// no such satellites or no base with the pods, or when the treaty is not broken (break_treaty with 7: the player
+// refused) or the diplomacy lock is refused. Otherwise, while a killer is left: for a base, the player picks it from a
+// list of the target's bases with pods (the dialog SD_LABEL with its picture; cancelled, nothing happens); for
+// satellites, the "base" argument is the faction itself. Then in a network game the attack is sent (message 0x2412)
+// and awaited; else the window's animation starts it (start_attack). The lock is let go.
+static void sat_attack_dialog(int faction, int target, int kind) {
+    uint8_t pop[SD_SIZE] __attribute__((aligned(16)));
+    sd_call(0x4048a0, pop);
+    if (faction == target || target <= 0) {
+        sd_close_early(pop);
+        return;
+    }
+    uint32_t fo = 0x20cc * (uint32_t)faction;
+    int killers = word(SD_SATS + fo + 0xc);
+    char *script = *(char **)game_at(SD_SCRIPT);
+    if (!killers) {
+        if (faction == word(LC_PLAYER)) game_popp(script, rtext(SD_NO_KILLERS), 0, rtext(SD_NO_KILLERS_PIC), 0);
+        sd_close_early(pop);
+        return;
+    }
+    if (word(SD_USED + fo) >= killers) {
+        if (faction == word(LC_PLAYER)) game_popp(script, rtext(SD_DEPLOYED), 0, rtext(SD_DEPLOYED_PIC), 0);
+        sd_close_mid(pop);
+        return;
+    }
+    int pods = 0;
+    for (int i = 0; i < *game_base_count; i++)
+        if (game_bases[i].faction == target && has_pods(i)) pods++;
+    uint32_t to = 0x20cc * (uint32_t)target;
+    if (kind == 4 ? !pods : kind > 4 || !word(SD_SATS + to + 4 * (uint32_t)kind)) {
+        sd_close_early(pop);
+        return;
+    }
+    if (game_break_treaty(faction, target, 7)) {
+        sd_close_early(pop);
+        return;
+    }
+    if (game_diplo_lock(100)) {
+        sd_close_mid(pop);
+        return;
+    }
+    killers = word(SD_SATS + fo + 0xc);
+    if (killers && word(SD_USED + fo) < killers) {
+        int base = -1, go = 0;
+        if (kind == 4) {
+            if (pods) {
+                ((void(UI_THIS *)(void *, const char *, const char *, int, int, int, int))(uintptr_t)game_va(0x406380))(
+                    pop, game_at(SD_FILE), rtext(SD_LABEL), -1, 0, 0x40, 0);
+                int w, h;
+                if (!game_pcx_dimensions(rtext(SD_PCX), &w, &h) &&
+                    !game_sprite_init((struct game_sprite *)(pop + SD_SPRITE), rtext(SD_PCX_NAME), w, h))
+                    *(uint8_t **)(pop + SD_PICTURE) = pop + SD_SPRITE;
+                for (int i = 0; i < *game_base_count; i++)
+                    if (game_bases[i].faction == target && has_pods(i)) game_dialogs_item(pop + SD_ITEMS, game_bases[i].name, i);
+                base = game_base_pop_exec_3(pop, 0, 0);
+                go = base >= 0;
+            }
+        } else if (word(SD_SATS + to + 4 * (uint32_t)kind)) {
+            base = faction;
+            go = 1;
+        }
+        if (go) {
+            if (word(SD_MULTIPLAYER)) {
+                game_message_data(0x2412, 0, faction, target, kind, base);
+                game_net_await_exec(game_at(SD_NET), 0);
+            } else {
+                reportwin_start_attack(game_at(0x876478), faction, target, kind, base);
+            }
+        }
+    }
+    game_diplo_unlock();
+    sd_close_late(pop);
+}
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 #define PROLOGUE 0x55, 0x8b, 0xec  // push ebp; mov ebp, esp
@@ -3188,6 +3787,13 @@ static const struct hook reportwin_hooks[] = {
     UI_HOOK(0x498280, reportwin_on_key_click, PROLOGUE, 0x8b, 0x45, 0x0c),  // mov eax, [ebp+0xc]
     UI_HOOK(0x4986d0, reportwin_on_button_clicked, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
     UI_HOOK(0x4989f0, reportwin_on_group_clicked, PROLOGUE, 0x56, 0x8b, 0xf1, 0x57),  // push esi; mov esi, ecx; push edi
+    UI_HOOK(0x496e10, reportwin_on_left_click, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
+    UI_HOOK(0x497ac0, reportwin_right_menu, SEH_PROLOGUE, 0x68, 0x2b, 0x94, 0x65, 0x00),
+    UI_HOOK(0x497f00, reportwin_on_right_click, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
+    UI_HOOK(0x4a0810, sat_count_click, PROLOGUE, 0x57, 0x8b, 0x7d, 0x10),  // push edi; mov edi, [ebp+0x10]
+    UI_HOOK(0x49ffd0, reportwin_start_attack, PROLOGUE, 0x8b, 0x45, 0x08),  // mov eax, [ebp+8]
+    UI_HOOK(0x4a0260, sat_attack_dialog, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00, 0x6a, 0xff, 0x68, 0x76, 0x95, 0x65, 0x00),
+    UI_HOOK(0x4a0100, reportwin_exp_anim, 0x53, 0x56, 0x8b, 0xf1, 0x57),  // push ebx; push esi; mov esi, ecx; push edi
     UI_HOOK(0x4980f0, reportwin_on_mouse_move, RET8),
     UI_HOOK(0x498100, reportwin_on_mouse_leave, RET8),
     UI_HOOK(0x498110, reportwin_set_scroll, PROLOGUE, 0x8b, 0x45, 0x08),
@@ -3231,4 +3837,15 @@ static const struct hook reportwin_hooks[] = {
 // dependent tech counted one more: reportwin_labs.scene from "dep"), on_button_passover (the frame's look flipped: from
 // "dep") and on_key_click (Right one report further: reportwin_keys.scene at "energy" and "ops"; a plant in Down changed
 // nothing, as the base operations report of the scene's 14 bases shows no scroll bar).
+// The events, each with a plant run against the original's frames: on_left_click (a row's mark one base further:
+// reportwin_ops_clicks.scene at "mark"; the Ctrl flip and the Shift range one base further: "ctrl", "shift"; the
+// governor's line one kind further: "gov"; a click off every spot leaving the first pair's key set: "unsorted"; a worker
+// made two specialists: base 0 at "worker"; the blink's place 2 px further left: its state at "mark"; a military row's
+// mark one row further: reportwin_security_clicks.scene at "row"; the labs research box selecting the next tech:
+// reportwin_open.scene at "research-choice"; a plant in the Shift-click's citizen number changed nothing, as the base window's
+// citizen click it makes has no effect while the base window is closed), right_menu (DISCOVER setting BUILD:
+// reportwin_ops_clicks.scene at "menu-discover"), on_right_click (the specialist not taken away: "worker-r"),
+// sat_count_click (two more: reportwin_open.scene at "sat-more"), sat_attack_dialog (the window's animation not started:
+// "attack"), start_attack (the box 2 px lower: its state at "attack") and exp_anim (one frame fewer: the attack's state
+// at "attack").
 struct hook_module reportwin_module = {"reportwin", reportwin_hooks, UI_HOOK_COUNT(reportwin_hooks), NULL, NULL, -1};

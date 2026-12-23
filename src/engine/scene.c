@@ -695,6 +695,8 @@ static const struct open_entry open_table[] = {
     {"report_if_redraw", 0x4a3fc0, {0}, 0x885f38, .discard = 1},
     // ReportIf's report(0, 1, 2): the intelligence report (which no click or key opens) on faction 2, for faction 1.
     {"report_intel", 0x4a3950, {0, 1, 2}, 0x885f38, .discard = 1},
+    // report_intel(2): the intelligence report on faction 2 opened as the Commlink and the diplomacy popup open it.
+    {"intel_open", 0x4acbd0, {2}, .discard = 1},
 };
 
 // ---- Steps for the status panel (src/ui/statuswin.c) ----

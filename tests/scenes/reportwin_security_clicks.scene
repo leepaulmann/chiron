@@ -1,0 +1,44 @@
+# The military report's clicks and buttons (ReportWin's left click on a design's row, ReportIf's buttons 0xcf6 to 0xcf8),
+# with the lost units poked as in reportwin_security.scene so that rows are listed: a row clicked (marked alone), one
+# Ctrl-clicked (flipped) and one Shift-clicked (the rows from the last one); the panel's SELECT ALL, AUTOMATE UNITS and
+# CANCEL ORDERS (the marked designs' units given new orders; the newest unit is put on a go-to first, so that there is an
+# order to clear). The marks and the first eight units' records are state.
+25 load
+40 state rw_work 0x876e8c 0x24
+40 state rw_marks 0x87be6c 0x10
+40 state if_picked 0x8a417c 4
+40 state vehs 0x952828 0x1a0
+42 click 362 734         # the tutorial note's Close
+44 poke 0x96f704 0x10001
+44.5 poke 0x96f708 0x10001
+45 poke 0x96f70c 0x10001
+45.5 poke 0x96f710 0x10001
+46 poke 0x96f714 0x10001
+46.5 poke 0x96f718 0x10001
+47 poke 0x96f71c 0x10001
+47.5 poke 0x96f720 0x10001
+48 poke 0x96f724 0x10001
+48.5 poke 0x96f728 0x10001
+50 host veh_goto 10 10
+60 key F2
+64 click 486 731        # the military tab
+68 snap military
+70 click 300 92         # a row
+74 snap row
+76 hold Left Ctrl
+76.5 click 300 134
+77 release Left Ctrl
+81 snap ctrl
+83 hold Left Shift
+83.5 click 300 218
+84 release Left Shift
+88 snap shift
+90 click 898 608        # SELECT ALL
+94 snap b1
+96 click 898 630        # AUTOMATE UNITS
+100 snap b2
+102 click 898 652       # CANCEL ORDERS
+106 snap b3
+108 click 636 520        # Close
+112 snap closed
+115 close
