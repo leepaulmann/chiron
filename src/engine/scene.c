@@ -1304,6 +1304,32 @@ static int vd_stand(int flags, int zoom, int tilt, int d) {
 }
 // `menu ID`: a menu command given as the menu bar gives it, through the main menu's callback (Console menu_daemon,
 // 0x51d720, which passes it to menu_proc), for the commands whose menu lines a scene cannot easily reach.
+// `menu_state`: the Console's menu bar (0x9380dc) as it is now, put in a region `menu_state` written at every later snap: for
+// each title its id, flags, text and key, and its PullDown's counts, width and selection and each line's id, flags, text, tail
+// and key (strings by a hash, so that heap addresses don't count). Run it before each snap that should compare the bar's lines.
+enum { MS_TITLES = 15, MS_LINES = 64, MS_TITLE_WORDS = 8 + 5 * MS_LINES };
+static uint32_t menu_state[MS_TITLES][MS_TITLE_WORDS];
+static uint32_t str_hash(const char *s) { return s ? fnv((const uint8_t *)s, strlen(s), 2166136261u) : 0; }
+static int host_menu_state(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    const struct game_menu *m = game_at(0x9380dc);
+    memset(menu_state, 0, sizeof(menu_state));
+    for (int i = 0; i < MS_TITLES; i++) {
+        const struct game_menu_entry *e = &m->entries[i];
+        uint32_t *o = menu_state[i];
+        o[0] = (uint32_t)e->id, o[1] = e->flags, o[2] = str_hash(e->text), o[3] = str_hash(e->hotkey);
+        if (e->id == -1 || !e->pd) continue;
+        const struct game_pulldown *p = e->pd;
+        o[4] = (uint32_t)p->count, o[5] = (uint32_t)p->shown, o[6] = (uint32_t)p->width, o[7] = (uint32_t)p->sel;
+        for (int j = 0; j < MS_LINES; j++) {
+            const struct game_pd_item *it = &p->items[j];
+            uint32_t *l = o + 8 + 5 * j;
+            l[0] = (uint32_t)it->id, l[1] = it->flags, l[2] = str_hash(it->text), l[3] = str_hash(it->tail), l[4] = str_hash(it->hotkey);
+        }
+    }
+    scene_live_state("menu_state", menu_state, sizeof(menu_state));
+    return 0;
+}
 static int host_menu(int id, int b, int c, int d) {
     (void)b, (void)c, (void)d;
     ((void (*)(int))game_at(0x51d720))(id);
@@ -1324,7 +1350,7 @@ static int host_netmsg_close(int which, int b, int c, int d) {
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"menu", host_menu}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"menu", host_menu}, {"menu_state", host_menu_state}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},
