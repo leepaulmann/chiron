@@ -246,6 +246,33 @@ int main(void) {
     bases_reset(-1, 1, 0);
     EXPECT(bases[0].queue[0], -FAC_STOCKPILE_ENERGY);
 
+    // generators: an alien faction's bases with a Subspace Generator of the Ascent's size, the smaller ones counted
+    // apart; none for another faction.
+    {
+        struct base saved[2];
+        memcpy(saved, bases, sizeof saved);
+        int32_t saved_count = base_count, saved_need = game_ascent_numbers[0];
+        uint32_t saved_flags = defs[1].rule_flags;
+        base_count = 2, game_ascent_numbers[0] = 4;
+        bases[0].faction = bases[1].faction = 1;
+        bases[0].pop_size = 4, bases[1].pop_size = 3;
+        memset(bases[0].facilities_built, 0, sizeof bases[0].facilities_built);
+        memset(bases[1].facilities_built, 0, sizeof bases[1].facilities_built);
+        bases[0].facilities_built[40 / 8] |= 1 << (40 % 8);
+        bases[1].facilities_built[40 / 8] |= 1 << (40 % 8);
+        int small = -1;
+        defs[1].rule_flags = 0;
+        EXPECT(generators(1, &small) * 10 + small, 0);
+        defs[1].rule_flags = 0x80;
+        EXPECT(generators(1, &small) * 10 + small, 11);
+        EXPECT(generators(1, NULL), 1);
+        EXPECT(generators(2, &small) * 10 + small, 0);
+        bases[0].facilities_built[40 / 8] = 0;
+        EXPECT(generators(1, &small) * 10 + small, 1);
+        memcpy(bases, saved, sizeof saved);
+        base_count = saved_count, game_ascent_numbers[0] = saved_need, defs[1].rule_flags = saved_flags;
+    }
+
     if (failures) return 1;
     printf("engine_build: all tests passed\n");
     return 0;

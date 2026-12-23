@@ -99,6 +99,7 @@ void faction_upkeep(int faction);
 
 // Finding, marking and setting up bases (base.c).
 void bitmask(int n, int *offset, uint32_t *mask);
+int best_specialist(void);  // for the current base
 void set_base(int base);
 void say_base(char *buf, int base);
 int base_at(int x, int y);

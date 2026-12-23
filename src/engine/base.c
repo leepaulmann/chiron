@@ -1476,6 +1476,30 @@ void bitmask(int n, int *offset, uint32_t *mask) {
     *mask = 1u << (n & 7);
 }
 
+// The bits set in a word (0x50ba30).
+int bit_count(uint32_t bits) {
+    int n = 0;
+    for (; bits; bits >>= 1) n += (int)(bits & 1);
+    return n;
+}
+
+// The specialist the current base's extra citizens become (0x4e4020): of
+// those its faction has the tech for, the one with the most psych, counted
+// three times, plus economy and labs in a base big enough for them; the
+// first of equals.
+int best_specialist(void) {
+    const struct base *b = *game_current_base;
+    int kind = 0, most = -999;
+    for (int k = 0; k < CITIZEN_KINDS; k++) {
+        const struct citizen *c = &game_citizens[k];
+        if (!has_tech(c->preq_tech, b->faction)) continue;
+        int v = 3 * c->psych;
+        if (b->pop_size >= game_rules_basic->min_base_size_specialists) v += c->econ + c->labs;
+        if (v > most) most = v, kind = k;
+    }
+    return kind;
+}
+
 // Makes a base the current one.
 void set_base(int base) {
     *game_current_base_id = base;
@@ -1995,6 +2019,8 @@ SHADOW_WRITER(BASE, int, black_market, (int a), (a), WRITES_CURRENT, "%d", a)
 #define WRITES_PSYCH_CHECK WRITES(b, sizeof(*b)); WRITES(c, sizeof(*c))
 SHADOW_WRITER(BASE, void, psych_check, (int a, int *b, int *c), (a, b, c), WRITES_PSYCH_CHECK, "%d", a)
 SHADOW2(BASE, int, base_rank, int, int)
+SHADOW1(BASE, int, bit_count, uint32_t)
+SHADOW_FN(BASE, int, best_specialist, (void), (), "%s", "")
 SHADOW_WRITER(BASE, void, bitmask, (int a, int *b, uint32_t *c), (a, b, c), (WRITES(b, sizeof(*b)), WRITES(c, sizeof(*c))),
               "%d", a)
 SHADOW_WRITER(BASE, void, set_base, (int a), (a), (WRITES(game_current_base_id, 4), WRITES(game_current_base, 4)), "%d", a)
@@ -2291,6 +2317,8 @@ static void sweep_lookups(void) {
         uint32_t m;
         check_bitmask(n, &o, &m);
     }
+    for (int i = 0; i < 64; i++) check_bit_count(i < 33 ? (i ? 1u << (i - 1) : 0) - (i > 1) : (uint32_t)(i * 0x9e3779b1u + t));
+    check_bit_count(0xffffffffu);
     for (int sp = 0; sp < SP_COUNT; sp++) {
         check_base_project(sp);
         for (int f = -1; f <= FACTION_COUNT; f++) check_has_project(sp, f);
@@ -2320,6 +2348,27 @@ static void sweep_lookups(void) {
         const struct base *B = &game_bases[b];
         check_set_base(b);
         *game_current_base_id = b;
+        check_best_specialist();
+        {
+            int8_t pop = game_bases[b].pop_size;
+            game_bases[b].pop_size = (int8_t)(game_rules_basic->min_base_size_specialists - 1 + (b + t) % 3);
+            check_best_specialist();
+            // With every specialist's tech had (in a game's first years only the first three are, and they never tie
+            // or change places with the size).
+            uint8_t had[CITIZEN_KINDS];
+            for (int k = 0; k < CITIZEN_KINDS; k++) {
+                int tech = game_citizens[k].preq_tech;
+                had[k] = tech >= 0 && tech < TECH_COUNT ? game_tech_achieved[tech] : 0;
+                if (tech >= 0 && tech < TECH_COUNT) game_tech_achieved[tech] |= (uint8_t)(1u << (B->faction & 31));
+            }
+            check_best_specialist();
+            game_bases[b].pop_size = pop;
+            check_best_specialist();
+            for (int k = CITIZEN_KINDS - 1; k >= 0; k--) {
+                int tech = game_citizens[k].preq_tech;
+                if (tech >= 0 && tech < TECH_COUNT) game_tech_achieved[tech] = had[k];
+            }
+        }
         for (int fac = 0; fac < 70; fac += 3) check_has_fac_built(fac + (b + t) % 3);
         check_has_fac_built(65 + b % 3);
         for (int i = 0; i < 9; i++) {
@@ -2440,6 +2489,8 @@ static void base_sweep(void) {
 #define PUSH_EBP_MOV_EBP_ESP 0x55, 0x8b, 0xec
 static const struct hook base_hooks[] = {
     HOOK(0x50ba00, bitmask, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x4d, 0x08),                       // mov ecx, [ebp+8]
+    HOOK(0x50ba30, bit_count, PUSH_EBP_MOV_EBP_ESP, 0x53, 0x33, 0xc0),                     // push ebx; xor eax, eax
+    HOOK(0x4e4020, best_specialist, PUSH_EBP_MOV_EBP_ESP, 0x51, 0x8b, 0x0d, 0x30, 0xea, 0x90, 0x00),  // push ecx; mov ecx, [current_base]
     HOOK(0x4e39d0, set_base, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x08),                      // mov eax, [ebp+8]
     HOOK(0x4e3a00, say_base, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x0c),                      // mov eax, [ebp+12]
     HOOK(0x4e3a50, base_at, PUSH_EBP_MOV_EBP_ESP, 0x53, 0x56, 0x57),                       // push ebx; push esi; push edi

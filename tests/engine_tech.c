@@ -1,6 +1,7 @@
 // Unit test for the reimplemented technology queries, on a small made-up
 // tech tree: no game files needed.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../src/engine/game.h"
@@ -54,6 +55,10 @@ static int ambience_stub(int sound) { return 0; }
 static void __attribute__((thiscall)) popup_stub(void *pop) {}
 static void mon_secrets_stub(int faction) { secret_calls++; }
 static int rand_zero(void) { return 0; }
+static int advances, mon_tech;
+static int advance_stub(int faction) { return advances++, 7; }
+static void mon_tech_stub(int faction, int tech) { mon_tech = faction * 100 + tech; }
+static int climax(void) { return 1; }
 static int random_top(int min, int max) { return max - 1; }
 
 #define EXPECT_STR(expr, want)                                                   \
@@ -485,6 +490,76 @@ int main(void) {
         EXPECT((int)tiles[0].bits_seen[1], 1 | (0x14 & 0x6));
         EXPECT((int)factions[2].maps_traded, 1 << 5 | 1 << 3);
         tree[7].flags = 0;
+    }
+
+    // tech_research: the labs paid in, the research discovered at its cost (tech_advance) and the monument told, the
+    // cost worked out again; past the tree the labs count twice; an AI near the end without the Psi Gate's tech
+    // researches at double speed; a secret's free tech pending is discovered at once. No next research is chosen here:
+    // the stand-in for tech_advance leaves the research in place.
+    {
+        uint8_t *img = calloc(0x5ca000, 1), *saved_image = game_test_image;
+        game_test_image = img;
+        int32_t net0 = 0, pbem0 = 0, cur = 2;
+        game_tech_advance = (void (*)(int))advance_stub, game_mon_tech_discovered = mon_tech_stub;
+        game_log_say5 = log_say5_stub, game_net_multiplayer = &net0, game_pbem = &pbem0, game_current_faction = &cur;
+        game_climactic_battle = no_climax;
+        humans = 0;
+        struct faction_data *F = &factions[1];
+        int32_t *acc = (int32_t *)((char *)F + 0x3c8);
+        F->tech_research_id = 5, *acc = 0, F->tech_cost = 100, F->flags = 0;
+        advances = 0, mon_tech = -1;
+        tech_research(1, 0);
+        tech_research(1, -4);
+        EXPECT(*acc, 0);
+        tech_research(1, 40);
+        EXPECT(*acc * 10 + advances, 400);
+        tech_research(1, 60);
+        EXPECT(*acc * 10 + advances, 1);
+        EXPECT(mon_tech, 1 * 100 + 7);
+        EXPECT(F->tech_cost != -1, 1);
+        F->tech_research_id = TECH_COUNT, F->tech_cost = 100;
+        tech_research(1, 30);
+        EXPECT(*acc, 60);
+        F->tech_research_id = TECH_COUNT - 1;
+        game_climactic_battle = climax;
+        facilities[33].preq_tech = TECH_NONE, facilities[102].preq_tech = TECH_NONE;
+        tech_research(1, 10);
+        EXPECT(*acc, 70);  // both techs "had"
+        facilities[33].preq_tech = 3, achieved[3] = 0;
+        tech_research(1, 10);
+        EXPECT(*acc, 90);
+        humans = 1 << 1;
+        tech_research(1, 5);
+        EXPECT(*acc, 95);  // a human never
+        humans = 0, game_climactic_battle = no_climax;
+        F->flags = 0x40;
+        tech_research(1, 1);
+        EXPECT(*acc * 10 + advances, 962);
+        EXPECT(F->flags, 0);
+        // A human playing elsewhere in an email game with no research: the labs wait, nothing is chosen.
+        humans = 1 << 1, pbem0 = 1, F->tech_research_id = -1;
+        tech_research(1, 4);
+        EXPECT(*acc * 10 + advances, 1002);
+        // see_map_check: a satellite or a map-revealing tech had.
+        F->flags = 0x200 | 1;
+        see_map_check();
+        EXPECT(F->flags, 1);
+        F->satellites[3] = 1;
+        see_map_check();
+        EXPECT(F->flags, 0x201);
+        F->satellites[3] = 0;
+        struct rules_tech saved_tech = game_tech[11];
+        game_tech[11].flags |= 8, game_tech[11].preq1 = game_tech[11].preq2 = TECH_NONE;
+        game_tech_achieved[11] = 1 << 2;
+        see_map_check();
+        EXPECT(F->flags * 10 + (factions[2].flags >> 9 & 1), 11);  // the faction that has it, not faction 1
+        game_tech_achieved[11] = 1 << 1;
+        see_map_check();
+        EXPECT(F->flags, 0x201);
+        game_tech[11] = saved_tech;
+        humans = 0, pbem0 = 0;
+        game_test_image = saved_image;
+        free(img);
     }
 
     if (failures) return 1;

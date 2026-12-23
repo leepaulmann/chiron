@@ -32,3 +32,18 @@ int pop_wait(void);
 int pop_wait_state(void);
 // The network's checksum: `seed` xor every byte of p[0..n).
 int checksum(const uint8_t *p, int n, int seed);
+// Bits of a faction's agenda towards another: read, and set or cleared.
+int has_agenda(int faction, int other, uint32_t agenda);
+void set_agenda(int faction, int other, uint32_t agenda, int on);
+// Whether the current faction sees into `faction`'s affairs.
+int spying(int faction);
+// The messages and treaties of a pact broken, and of a faction joining another against a human player.
+void pact_unpact(int faction, int other);
+void enemies_unpact(int faction, int other);
+void enemies_team_up(int faction, int other, int target);
+// The third faction whose base `other`'s units cross `faction`'s land to attack, while asked to withdraw, or 0.
+int dont_withdrawal(int faction, int other);
+// The base of `faction` to attack `base` from.
+int attack_from(int base, int faction);
+// Logs the seed and seeds the C runtime's generator.
+void my_srand(int seed);

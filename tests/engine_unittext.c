@@ -197,6 +197,43 @@ static void test_orders(void) {
     EXPECT_TEXT(battle_text, "O3land R1 L434 Home");
 }
 
+// says, say_facility (whose bracketed label goes to the shared text) and say_loc on the base square and off it.
+static void test_places(void) {
+    static struct rules_facility facilities[FACILITY_COUNT];
+    static char hq[] = "HQ";
+    uint32_t state = 0;
+    game_facilities = facilities, game_state = &state;
+    facilities[1].name = hq;
+    battle_text[0] = 0;
+    says("ab"), says("c");
+    EXPECT_TEXT(battle_text, "abc");
+    strcpy(buf, "x ");
+    say_facility(buf, 1, 0);
+    EXPECT_TEXT(buf, "x HQ");
+    say_facility(buf, 1, 1);
+    EXPECT_TEXT(buf, "x HQHQ ()");
+    EXPECT_TEXT(battle_text, "abcL155");
+    put(0x682e90, "-");
+    strcpy(buf, "");
+    say_loc(buf, 3, 1, 0, 0, 1);
+    EXPECT_TEXT(buf, "L8 Home");
+    strcpy(buf, "");
+    say_loc(buf, 3, 1, 1, 1, 1);  // a base there: no search, and `of` kept
+    EXPECT_TEXT(buf, "L8 Home (3-1)");
+    strcpy(buf, "");
+    say_loc(buf, 5, 1, 0, 2, 1);
+    EXPECT_TEXT(buf, "(5-1)");
+    strcpy(buf, "");
+    say_loc(buf, 3, 1, 0, 2, 0);
+    EXPECT_TEXT(buf, "Home ");
+    battle_text[0] = 0, state = 0x1040, tiles[0 * half_width + 2].region = 9;
+    strcpy(buf, "");
+    say_loc(buf, 5, 0, 0, 1, 0);
+    EXPECT_TEXT(buf, "(5-0)");
+    EXPECT_TEXT(battle_text, " 9");
+    tiles[0 * half_width + 2].region = 0;
+}
+
 int main(void) {
     game_test_image = calloc(0x5ca000, 1);
     game_map = &tiles_ptr, game_map_width = &width, game_map_height = &height, game_map_half_width = &half_width;
@@ -226,6 +263,7 @@ int main(void) {
     protos[15] = (struct unit_proto){.weapon = 1, .plan = 8};
     test_morale();
     test_orders();
+    test_places();
     if (failures) return 1;
     printf("engine_unittext: ok\n");
     return 0;

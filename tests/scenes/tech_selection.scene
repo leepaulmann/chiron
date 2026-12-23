@@ -1,0 +1,13 @@
+# tech_selection (0x5be380) for the player's faction, which the game calls when a research is done. The tutorial note
+# on research and the research priorities come first (as in picktech.scene) and are answered; in the scenes' save
+# (blind research) tech_pick then chooses without a picker. The choice is the open_result region, and the faction
+# table's research the state's factions region.
+25 load
+48 click 362 734        # the first-turn note's Close
+50 open tech_selection
+54 snap note
+58 click 511 423        # the tutorial note's OK
+62 snap priorities
+66 click 511 444        # the research priorities' OK
+72 snap chosen
+76 close

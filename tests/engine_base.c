@@ -2005,6 +2005,33 @@ int main(void) {
         factions[2] = saved_f;
     }
 
+    // bit_count; best_specialist: the most psych (three times), with economy and labs from the size for specialists,
+    // among those the faction has the tech for; the first of equals.
+    {
+        int bit_count(uint32_t bits);
+        EXPECT(bit_count(0), 0);
+        EXPECT(bit_count(0x80000001u), 2);
+        EXPECT(bit_count(0xffffffffu), 32);
+        struct citizen saved_c[CITIZEN_KINDS];
+        memcpy(saved_c, game_citizens, sizeof saved_c);
+        struct base *saved_current = current, b = {.faction = 1, .pop_size = 3};
+        int32_t saved_min = rules_basic.min_base_size_specialists;
+        current = &b;
+        memset(game_citizens, 0, sizeof saved_c);
+        for (int k = 0; k < CITIZEN_KINDS; k++) game_citizens[k].preq_tech = TECH_NONE;
+        game_citizens[1].econ = 3, game_citizens[1].labs = 3;  // 6, with the size
+        game_citizens[2].psych = 1, game_citizens[2].labs = 2; // 3, or 5
+        game_citizens[3].psych = 2;                            // 6: a tie with 1 at full size
+        rules_basic.min_base_size_specialists = 5;
+        EXPECT(best_specialist(), 3);
+        b.pop_size = 5;
+        EXPECT(best_specialist(), 1);
+        game_citizens[1].preq_tech = TECH_DISABLED;
+        EXPECT(best_specialist(), 3);
+        memcpy(game_citizens, saved_c, sizeof saved_c);
+        current = saved_current, rules_basic.min_base_size_specialists = saved_min;
+    }
+
     if (failures) return 1;
     printf("engine_base: all tests passed\n");
     return 0;

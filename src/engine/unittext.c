@@ -220,6 +220,220 @@ void say_orders(char *buf, int veh) {
 
 void say_orders_2(int veh) { say_orders(game_battle_text, veh); }
 
+// ---- A design's statistics, a facility's name, a place ------------------------------------------------------
+//
+// The design texts the design workshop, the base screen's lists, the battle report and the Datalinks show:
+// say_offense (0x57d560), say_defense (0x57d6d0), say_stats_3 (0x57d7d0), say_stats_2 (0x57d8e0) and say_stats
+// (0x57daa0); say_facility (0x590910), a facility's name; say_loc (0x592250), a place by its base and coordinates; and
+// says (0x500130), which adds a text to the shared text. Each adds to the end of the text it is given, as the
+// original's strcat does, and writes numbers in decimal (the original's itoa). Two quirks are kept: say_facility's
+// bracketed label, and say_loc's region number in the debug view, go to the shared text (game_battle_text), not to
+// the text being built. Names follow Thinker; OpenSMACX calls say_defense say_armor.
+
+enum {
+    S_OFF_20 = 0x68f0f8,  // say_offense's marks, in its order
+    S_OFF_10 = 0x68f0fc, S_OFF_8 = 0x68f100, S_OFF_100000 = 0x68f104, S_OFF_800 = 0x68f108, S_OFF_20000 = 0x68f10c,
+    S_OFF_20_END = 0x68f110, S_OFF_PSI_WEAPON = 0x68f114,
+    S_DEF_100 = 0x68f118, S_DEF_200 = 0x68f11c, S_DEF_40000 = 0x68f120, S_DEF_100_END = 0x68f124,
+    S_DEF_ARMOR_A = 0x68f128, S_DEF_ARMOR_B = 0x68f12c,
+    S_ST3_PSI = 0x68f130, S_ST3_MAX = 0x68f134, S_ST3_SEP1 = 0x68f138, S_ST3_PSI_DEF = 0x68f13c, S_ST3_SEP2 = 0x68f140,
+    S_ST3_REACTOR = 0x68f144,
+    S_ST2_MAX = 0x68f148, S_ST2_SEP1 = 0x68f14c, S_ST2_SEP2 = 0x68f150, S_ST2_REACTOR = 0x68f154,
+    S_ST_SEP1 = 0x68f158, S_ST_SEP2 = 0x68f15c, S_ST_REACTOR = 0x68f160,
+    S_DASH = 0x682e90,      // after a design's kind, and between coordinates
+    PLAN_NAMES = 0x945fe0,  // char *[]: a design's kind by plan (or by weapon mode, for a non-combat weapon)
+    MODE_NAMES = 0x952360,  // char *[]: by weapon mode, for some non-combat designs; [3] the basic colony pod
+    L_PSI = 196, L_SEA = 163, L_AIR = 162, L_DEFENSIVE = 312, L_FAC_FLAG = 155, L_NEAR = 62, L_BASE_OF = 8,
+    ABL_20 = 0x20, ABL_10 = 0x10, ABL_8 = 0x8, ABL_100000 = 0x100000, ABL_800 = 0x800, ABL_20000 = 0x20000,
+    ABL_100 = 0x100, ABL_200 = 0x200, ABL_40000 = 0x40000,
+    PLAN_DEFENSE_ = 2, PLAN_COLONY_ = 3, PLAN_TRANSPORT_ = 7,
+    WEAPON_PSI_A = 12, WEAPON_PSI_B = 13, ARMOR_A1 = 10, ARMOR_A2 = 12, ARMOR_B1 = 11, ARMOR_B2 = 13,
+    MODE_NONCOMBAT_ = 3, MODE_TRANSPORT_ = 7, CHASSIS_3 = 3,
+    TRIAD_SEA_ = 1, TRIAD_AIR_ = 2,
+    MAP_BASE_BIT = 0x1000,
+    STATE_DEBUG_A = 0x40, STATE_DEBUG_B = 0x1000,  // game_state: with both, say_loc adds the square's region
+};
+
+static void cat_num(char *buf, int n) {
+    char t[16];
+    snprintf(t, sizeof t, "%d", n);
+    strcat(buf, t);
+}
+static char *name_at(uint32_t table, int i) { return str(((char **)game_at(table))[i]); }
+static const struct unit_proto *design(int proto) { return &game_protos[proto]; }
+static int design_offense(int proto) { return game_weapons[design(proto)->weapon].offense; }
+static int design_mode(int proto) { return game_weapons[design(proto)->weapon].mode; }
+static int design_defense(int proto) { return game_armor[design(proto)->armor].defense; }
+static int design_triad(int proto) { return game_chassis[design(proto)->chassis].triad; }
+static int design_moves(int proto) { return speed_proto(proto) / game_rules_basic->move_rate_roads; }
+
+// The attack: marks for some abilities around the weapon's strength (in brackets for artillery), and a mark for the
+// two psi weapons.
+void say_offense(char *buf, int proto) {
+    if (has_abil(proto, ABL_20)) strcat(buf, text(S_OFF_20));
+    if (can_arty(proto, 1)) strcat(buf, text(S_OPEN));
+    cat_num(buf, offense_proto(proto, -1, 0));
+    if (has_abil(proto, ABL_10)) strcat(buf, text(S_OFF_10));
+    if (has_abil(proto, ABL_8)) strcat(buf, text(S_OFF_8));
+    if (has_abil(proto, ABL_100000)) strcat(buf, text(S_OFF_100000));
+    if (has_abil(proto, ABL_800)) strcat(buf, text(S_OFF_800));
+    if (has_abil(proto, ABL_20000)) strcat(buf, text(S_OFF_20000));
+    if (can_arty(proto, 1)) strcat(buf, text(S_CLOSE));
+    if (has_abil(proto, ABL_20)) strcat(buf, text(S_OFF_20_END));
+    int w = design(proto)->weapon;
+    if (w == WEAPON_PSI_A || w == WEAPON_PSI_B) strcat(buf, text(S_OFF_PSI_WEAPON));
+}
+
+// The defense: the armor's strength with marks for some abilities, and one for each of two pairs of armors.
+void say_defense(char *buf, int proto) {
+    if (has_abil(proto, ABL_100)) strcat(buf, text(S_DEF_100));
+    cat_num(buf, armor_proto(proto, -1, 0));
+    if (has_abil(proto, ABL_200)) strcat(buf, text(S_DEF_200));
+    if (has_abil(proto, ABL_40000)) strcat(buf, text(S_DEF_40000));
+    if (has_abil(proto, ABL_100)) strcat(buf, text(S_DEF_100_END));
+    int a = design(proto)->armor;
+    if (a == ARMOR_A1 || a == ARMOR_A2) strcat(buf, text(S_DEF_ARMOR_A));
+    if (a == ARMOR_B1 || a == ARMOR_B2) strcat(buf, text(S_DEF_ARMOR_B));
+}
+
+// The reactor past the first, after `sep`.
+static void say_reactor(char *buf, int proto, uint32_t sep) {
+    if (design(proto)->reactor > 1) {
+        strcat(buf, text(sep));
+        cat_num(buf, design(proto)->reactor);
+    }
+}
+// The sea or air triad named, after a space.
+static void say_triad(char *buf, int proto) {
+    if (design_triad(proto) == TRIAD_SEA_) strcat(buf, text(S_SPACE)), strcat(buf, game_label(L_SEA));
+    if (design_triad(proto) == TRIAD_AIR_) strcat(buf, text(S_SPACE)), strcat(buf, game_label(L_AIR));
+}
+
+// Attack, defense and moves, and the reactor: the short form, psi and the strongest weapon by a mark.
+void say_stats_3(char *buf, int proto) {
+    int off = design_offense(proto);
+    if (off < 0) strcat(buf, text(S_ST3_PSI));
+    else if (off >= 99) strcat(buf, text(S_ST3_MAX));
+    else say_offense(buf, proto);
+    strcat(buf, text(S_ST3_SEP1));
+    if (design_defense(proto) < 0) strcat(buf, text(S_ST3_PSI_DEF));
+    else say_defense(buf, proto);
+    strcat(buf, text(S_ST3_SEP2));
+    cat_num(buf, design_moves(proto));
+    say_reactor(buf, proto, S_ST3_REACTOR);
+}
+
+// The same with psi by its label, and the sea or air triad named.
+void say_stats_2(char *buf, int proto) {
+    int off = design_offense(proto);
+    if (off < 0) strcat(buf, game_label(L_PSI));
+    else if (off >= 99) strcat(buf, text(S_ST2_MAX));
+    else say_offense(buf, proto);
+    strcat(buf, text(S_ST2_SEP1));
+    if (design_defense(proto) < 0) strcat(buf, game_label(L_PSI));
+    else say_defense(buf, proto);
+    strcat(buf, text(S_ST2_SEP2));
+    cat_num(buf, design_moves(proto));
+    say_triad(buf, proto);
+    say_reactor(buf, proto, S_ST2_REACTOR);
+}
+
+// The long form: the design's kind first (the basic colony pod's own name; a combat design's plan, a defensive
+// design whose weapon outdoes its armor, or a psi one, called by label 312; nothing for a non-combat weapon), then
+// attack, defense and moves between `spacer`s (or the default marks), the triad and the reactor in brackets. A
+// non-combat weapon is named by its mode instead of an attack, with a transport's capacity in brackets; a slow (speed
+// 1) unarmored one, or a transport foil, has neither defense nor moves.
+void say_stats(char *buf, int proto, char *spacer) {
+    const struct unit_proto *P = design(proto);
+    int plan = P->plan;
+    if (plan == PLAN_COLONY_ && design_triad(proto) == 0 && design_offense(proto) == 1 && design_defense(proto) == 1 &&
+        !P->abilities) {
+        strcat(buf, name_at(MODE_NAMES, 3));
+        strcat(buf, text(S_DASH));
+    } else if (design_mode(proto) < MODE_NONCOMBAT_) {
+        int off = design_offense(proto);
+        if (plan == PLAN_DEFENSE_ && (off < 0 || off > design_defense(proto))) strcat(buf, game_label(L_DEFENSIVE));
+        else strcat(buf, name_at(PLAN_NAMES, plan));
+        strcat(buf, text(S_DASH));
+    }
+    int mode = design_mode(proto);
+    if (design_offense(proto) < 0 || mode < MODE_NONCOMBAT_) {
+        if (design_offense(proto) < 0) strcat(buf, game_label(L_PSI));
+        else say_offense(buf, proto);
+        strcat(buf, spacer ? spacer : text(S_ST_SEP1));
+    } else {
+        int bare = design_defense(proto) == 1 && !P->abilities &&
+                   (game_chassis[P->chassis].speed == 1 || (mode == MODE_TRANSPORT_ && P->chassis == CHASSIS_3));
+        strcat(buf, name_at(bare ? MODE_NAMES : PLAN_NAMES, mode));
+        if (P->plan == PLAN_TRANSPORT_) {
+            strcat(buf, text(S_OPEN));
+            cat_num(buf, P->carry);
+            strcat(buf, text(S_CLOSE));
+        }
+        if (bare) {
+            if (design_triad(proto)) strcat(buf, text(S_DASH));
+            goto tail;
+        }
+        strcat(buf, text(S_DASH));
+    }
+    if (design_defense(proto) < 0) strcat(buf, game_label(L_PSI));
+    else say_defense(buf, proto);
+    strcat(buf, spacer ? spacer : text(S_ST_SEP2));
+    cat_num(buf, design_moves(proto));
+tail:
+    say_triad(buf, proto);
+    if (P->reactor > 1) {
+        strcat(buf, text(S_SPACE));
+        strcat(buf, text(S_OPEN));
+        strcat(buf, text(S_ST_REACTOR));
+        cat_num(buf, P->reactor);
+        strcat(buf, text(S_CLOSE));
+    }
+}
+
+// Adds to the shared text.
+void says(char *s) { strcat(game_battle_text, s); }
+
+// A facility's name; with `flag`, a bracket pair around label 155, which the original adds to the shared text rather
+// than to `buf` (so `buf` gets the brackets alone).
+void say_facility(char *buf, int fac, int flag) {
+    strcat(buf, str(game_facilities[fac].name));
+    if (flag) {
+        strcat(buf, text(S_SPACE));
+        strcat(buf, text(S_OPEN));
+        strcat(game_battle_text, game_label(L_FAC_FLAG));
+        strcat(buf, text(S_CLOSE));
+    }
+}
+
+// A place: the base on the square or, with `near` and none there, the nearest base the current faction has seen
+// (after label 62, and then without `of`'s label 8); `coords` 1 adds the coordinates in brackets, 2 only when no base
+// was named. In the debug view (game_state 0x40 and 0x1000) the square's region follows, in the shared text.
+void say_loc(char *buf, int x, int y, int near, int coords, int of) {
+    int base = base_at(x, y);
+    if (near && base < 0) {
+        of = 0;
+        base = base_find_3(x, y, -1, -1, -1, *game_current_faction);
+        if (base >= 0) strcat(buf, game_label(L_NEAR)), strcat(buf, text(S_SPACE));
+    }
+    if (base >= 0) {
+        if (of) strcat(buf, game_label(L_BASE_OF)), strcat(buf, text(S_SPACE));
+        strcat(buf, game_bases[base].name);
+        if (coords) strcat(buf, text(S_SPACE));
+    }
+    if (coords == 1 || (coords == 2 && base < 0)) {
+        strcat(buf, text(S_OPEN));
+        cat_num(buf, x);
+        strcat(buf, text(S_DASH));
+        cat_num(buf, y);
+        strcat(buf, text(S_CLOSE));
+        if ((*game_state & STATE_DEBUG_A) && (*game_state & STATE_DEBUG_B)) {
+            strcat(game_battle_text, text(S_SPACE));
+            cat_num(game_battle_text, (*game_map)[(x >> 1) + y * *game_map_half_width].region);
+        }
+    }
+}
+
 // ---- Shadow checks and the sweep ----------------------------------------------------------------------------
 
 extern struct hook_module unittext_module;
@@ -231,6 +445,20 @@ SHADOW_WRITER(UT, void, say_morale_2, (int a, int b), (a, b),
               (WRITES(game_battle_text, strlen(game_battle_text) + 128), WRITES(bonus_count(), 4)), "%d, %d", a, b)
 SHADOW_WRITER(UT, void, say_orders, (char *a, int b), (a, b), WRITES(a, strlen(a) + 512), "%d", b)
 SHADOW_WRITER(UT, void, say_orders_2, (int a), (a), WRITES(game_battle_text, strlen(game_battle_text) + 512), "%d", a)
+// The design and place texts: the text they add to, from its start to 256 bytes past its end, and the shared text,
+// which say_facility and say_loc may add to as well.
+#define TEXT_SPAN(t) WRITES(t, strlen(t) + 256)
+SHADOW_WRITER(UT, void, say_offense, (char *a, int b), (a, b), TEXT_SPAN(a), "%d", b)
+SHADOW_WRITER(UT, void, say_defense, (char *a, int b), (a, b), TEXT_SPAN(a), "%d", b)
+SHADOW_WRITER(UT, void, say_stats_3, (char *a, int b), (a, b), TEXT_SPAN(a), "%d", b)
+SHADOW_WRITER(UT, void, say_stats_2, (char *a, int b), (a, b), TEXT_SPAN(a), "%d", b)
+SHADOW_WRITER(UT, void, say_stats, (char *a, int b, char *c), (a, b, c), TEXT_SPAN(a), "%d, %.16s", b, c ? c : "(null)")
+SHADOW_WRITER(UT, void, says, (char *a), (a), WRITES(game_battle_text, strlen(game_battle_text) + strlen(a) + 64), "%.32s",
+              a)
+SHADOW_WRITER(UT, void, say_facility, (char *a, int b, int c), (a, b, c), (TEXT_SPAN(a), TEXT_SPAN(game_battle_text)),
+              "%d, %d", b, c)
+SHADOW_WRITER(UT, void, say_loc, (char *a, int b, int c, int d, int e, int f), (a, b, c, d, e, f),
+              (TEXT_SPAN(a), TEXT_SPAN(game_battle_text)), "%d, %d, %d, %d, %d", b, c, d, e, f)
 
 static char sweep_text[4096];
 
@@ -241,6 +469,50 @@ static char sweep_text[4096];
 // unit's square for its order's name, out of bounds there. The fault went to the game's exception handlers, which
 // unwound frames above the sweep (destroying a popup on a game function's stack, freeing to the heap mid-check) and
 // left the C runtime's heap corrupted. The game says a unit's orders only for units on the map.
+// Every design with a name, a slice of them each turn, through each design text (say_stats with and without a
+// spacer); every facility, with and without the flag; say_loc on every base's square and a square beside it, with
+// each choice of its arguments, in and out of the debug view.
+static void say_sweep(unsigned s) {
+    for (int p = (int)(s % 4); p < PROTO_COUNT; p += 4) {
+        if (!game_protos[p].name[0]) continue;
+        sweep_text[0] = 0;
+        check_say_offense(sweep_text, p);
+        check_say_defense(sweep_text, p);
+        sweep_text[0] = 0;
+        check_say_stats_3(sweep_text, p);
+        sweep_text[0] = 0;
+        check_say_stats_2(sweep_text, p);
+        sweep_text[0] = 0;
+        check_say_stats(sweep_text, p, NULL);
+        sweep_text[0] = 0;
+        check_say_stats(sweep_text, p, text(S_SPACE));
+    }
+    for (int f = 0; f < FACILITY_COUNT; f++) {
+        if (!game_facilities[f].name) continue;
+        game_battle_text[0] = 0;
+        strcpy(sweep_text, "x");
+        check_say_facility(sweep_text, f, (int)((s + (unsigned)f) & 1));
+    }
+    game_battle_text[0] = 0;
+    check_says(text(S_OPEN));
+    check_says(sweep_text);
+    if (!*game_map) return;
+    uint32_t state = *game_state;
+    for (int b = 0; b < *game_base_count; b++) {
+        const struct base *B = &game_bases[b];
+        for (int k = 0; k < 2; k++) {
+            int x = B->x, y = B->y;
+            if (k) x = (x + 2) % *game_map_width;
+            unsigned r = s + (unsigned)b * 5 + (unsigned)k;
+            *game_state = r & 8 ? state | STATE_DEBUG_A | STATE_DEBUG_B : state;
+            game_battle_text[0] = 0;
+            sweep_text[0] = 0;
+            check_say_loc(sweep_text, x, y, (int)(r & 1), (int)(r % 3), (int)(r >> 1 & 1));
+        }
+    }
+    *game_state = state;
+}
+
 static void unittext_sweep(void) {
     static unsigned slice;
     unsigned s = slice++;
@@ -316,6 +588,7 @@ static void unittext_sweep(void) {
         }
         *V = keep;
     }
+    say_sweep(s);
     memcpy(game_battle_text, battle_keep, sizeof battle_keep);
     hooks_sweeping = sweeping;
 }
@@ -325,6 +598,15 @@ static const struct hook unittext_hooks[] = {
     HOOK(0x4b43c0, say_morale_2, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),                  // ...; mov eax, [ebp+12]
     HOOK(0x4b43e0, say_orders, 0x55, 0x8b, 0xec, 0x81, 0xec, 0xf0, 0x00, 0x00, 0x00),  // ...; sub esp, 0xf0
     HOOK(0x4b4970, say_orders_2, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),                  // ...; mov eax, [ebp+8]
+#define SUB_ESP_50 0x55, 0x8b, 0xec, 0x83, 0xec, 0x50  // push ebp; mov ebp, esp; sub esp, 0x50
+    HOOK(0x57d560, say_offense, SUB_ESP_50),
+    HOOK(0x57d6d0, say_defense, SUB_ESP_50),
+    HOOK(0x57d7d0, say_stats_3, SUB_ESP_50),
+    HOOK(0x57d8e0, say_stats_2, SUB_ESP_50),
+    HOOK(0x57daa0, say_stats, SUB_ESP_50),
+    HOOK(0x500130, says, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),          // ...; mov eax, [ebp+8]
+    HOOK(0x590910, say_facility, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),  // ...; mov eax, [ebp+12]
+    HOOK(0x592250, say_loc, SUB_ESP_50),
 };
 // The start-up tables (startup.c) are swept with this module: the game calls setup_defaults only at the main menu.
 extern struct hook_module startup_module;

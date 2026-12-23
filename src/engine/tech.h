@@ -25,3 +25,8 @@ int terrain_avail(int terraform, int sea, int faction);
 void tech_secret(int tech, int faction);
 int tech_ai(int faction);
 void tech_achieved(int faction, int tech, int from, int steal);
+int tech_pick(int faction, int flag, int other, char *label);  // the research picker; the tech chosen
+int tech_selection(int faction);                               // the faction chooses its next research
+int tech_advance(int faction);                                 // the research is discovered
+void tech_research(int faction, int labs);                     // labs paid in
+void see_map_check(void);                                      // the "map seen" flags made over
