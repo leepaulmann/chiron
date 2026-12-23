@@ -120,8 +120,9 @@
 // editor's view; pick_key's j, g and Space (they need a patrol pick in a map window with the go-to window open, 0x68a5cc,
 // which only a press on a map sets); the report pane's Return and Escape; Ctrl+Return (ends the turn), Escape, Ctrl+Q,
 // Shift+Q and Ctrl+Shift+Q (quit or retire), Ctrl+S (save), Ctrl+F4 and Ctrl+Shift+F4 (movies), Pause, the credits; the
-// editor's F-keys other than Ctrl+Shift+F2, its ;, & and ! (the sync dump) and @ (odds_test, which never returns); 1 to 6 (diplomacy), * (the upkeep base), e, t, A, j, D, comma, + and R, Backspace and Shift+Backspace, Ctrl+B,
-// Ctrl+Shift+N and the preference pages (Ctrl+A, I, M, O, P, W).
+// editor's F-keys other than Ctrl+Shift+F2, its ;, & and ! (the sync dump) and @ (odds_test, which never returns); 1 to 6
+// (diplomacy), * (the upkeep base), e, t, A, j, D, comma, + and R, Backspace and Shift+Backspace, Ctrl+B, Ctrl+Shift+N and
+// the preference pages (Ctrl+A, I, M, O, P, W).
 // See the notes in each order for what the original does that OpenSMACX does not say.
 // Written but NOT hooked (kept compiled in console_unhooked):
 // - the MAP menu's toggles, base labels, prev_cursor and centre (toggle_flatten, toggle_grid, toggle_base_grid, toggle_dest,
