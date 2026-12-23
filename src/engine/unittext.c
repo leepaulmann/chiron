@@ -241,6 +241,8 @@ static void unittext_sweep(void) {
     unsigned s = slice++;
     int sweeping = hooks_sweeping;
     hooks_sweeping = 1;
+    static char battle_keep[0x400];
+    memcpy(battle_keep, game_battle_text, sizeof battle_keep);
     for (int veh = 0; veh < *game_veh_count; veh++) {
         struct veh *V = &game_vehs[veh];
         if (V->proto < 0 || V->faction >= FACTION_COUNT) continue;
@@ -252,8 +254,11 @@ static void unittext_sweep(void) {
         strcpy(sweep_text, "x");
         check_say_morale(sweep_text, veh, (int)(s % 8));
         check_say_orders(sweep_text, veh);
-        sweep_text[0] = 0;
+        // The front ends append to the game's shared battle text, which nothing here would otherwise empty: kept
+        // growing over the units, it ran past its end into the string table and the objects after it.
+        game_battle_text[0] = 0;
         check_say_morale_2(veh, 0);
+        game_battle_text[0] = 0;
         check_say_orders_2(veh);
 
         for (int k = 0; k < 4; k++) {
@@ -305,6 +310,7 @@ static void unittext_sweep(void) {
         }
         *V = keep;
     }
+    memcpy(game_battle_text, battle_keep, sizeof battle_keep);
     hooks_sweeping = sweeping;
 }
 
