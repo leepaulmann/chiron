@@ -132,6 +132,18 @@
 // iface_click differs from the original in one way that can't be seen: a click on the citizens' frame outside every citizen
 // takes its id from an unset stack slot in the original (pop_click then treats it as a citizen's index); here it is -1.
 // exit inlines MapWin's in-view test (0x4216f0) as the original does; here it is a call of that function.
+// Round 10 AN, the rest of the game's calls on the screen (tests/scenes/basewin_rest.scene: in the scenario editor, the + and -
+// keys change the base's size through focus and recompute; a garrison unit held, then disbanded). Hooked, each with the plant
+// that changed a snap: recompute (0x416d90; the screen not drawn again: the size and the faces after +) and check_veh
+// (0x41a8b0; nothing done for a unit at the base: the held unit's icon and record). Written but not hooked: focus (0x415dd0,
+// the same as recompute's numbers half; the plant, nothing done, changed nothing, since recompute follows it on that path and
+// the tutorial's tours show the screen already worked out), check_base (0x41a7a0) and check_loc (0x41a7e0) (the disband calls
+// both, but the plants, nothing done, changed nothing: closing the popup draws the screen again, and a unit the base doesn't
+// support changes none of its numbers), base_killed (0x41a620; no scene destroys a base while the screen shows it; it closes
+// the screen through exit, whose copy the original inlines). UNK5 (0x41a610) is a bare ret 4. Four neighbours the survey
+// listed have no caller in the executable and are left alone: 0x408410 (reads the INVERTLIST and BASENAME lists into the table
+// at 0x6a7528), 0x408470 (a rectangle's centre), 0x4090c0 (a table lookup) and 0x40b120 (a thunk to garrison_click); 0x421640
+// is another class's scalar destructor, and 0x4216f0 is MapWin's in-view test (mapwin.c).
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): CHIRON_SKIP=basewin gives the functions
 // rebuilt so far back. The object keeps the original's layout (basewin.h), the toolkit is called directly, and what is not
@@ -250,6 +262,13 @@ uint32_t basewin_drag_cursor(int type, int alien, int panel) {
     panel = panel != 0, alien = alien != 0;
     return type >= 4 ? spec[panel][alien] + (uint32_t)(type - 4) * 0x2c : plain[panel][alien] + (uint32_t)type * 0x2c;
 }
+
+int basewin_after_kill(int shown, int killed) {
+    if (shown > killed) return shown - 1;
+    return shown == killed ? -1 : shown;
+}
+
+int basewin_veh_concerns(int vx, int vy, int home, int bx, int by, int shown) { return (vx == bx && vy == by) || home == shown; }
 
 int basewin_farm_cell(int x, int y, const struct ui_rect *map, int *dx, int *dy, int *px, int *py) {
     int mx = x + 0xc0 - (map->right - map->left) / 2 - map->left, my = y - map->top;
@@ -3837,6 +3856,10 @@ static void gov_apply(void) {
 }
 static void UI_CDECL basewin_gov_activate(void) { gov_apply(); }
 
+// The screen given the focus (the tutorial's base and drone tours call it once they have the screen up): the base's numbers worked
+// out again, as recompute does.
+static void UI_THIS basewin_focus(struct game_basewin *bw) { recompute(bw); }
+
 // A governor's button: `flag` one of its priorities (0x1000000 << k), or 0 for the governor itself. Unless the base is locked
 // in a network game: a priority is toggled (with the base's own flags kept, 0x200000) or made the only one, and the governor is
 // on with its defaults while any priority is set, off when none is; 0 turns it on. Only a human faction's base keeps it on.
@@ -4149,6 +4172,57 @@ static void UI_THIS basewin_exit(struct game_basewin *bw) {
     if (v < 0) return;
     if (!((in_view_fn)game_at(FN_IN_VIEW))(game_at(CONSOLE_OBJ), game_vehs[v].x, game_vehs[v].y, 2))
         ((bw_fn)game_at(FN_CENTER))(game_at(CONSOLE_OBJ));
+}
+
+// The rest of the game's calls on the screen, made while it may be up: each does nothing unless it is.
+
+// The base's numbers worked out again (for the main screen's view) and the screen and the main interface drawn again. The
+// argument is not used.
+static void UI_THIS basewin_recompute(struct game_basewin *bw, int unused) {
+    (void)unused;
+    if (!win_is_visible(&bw->win)) return;
+    set_base(bw->base_id);
+    base_compute(1);
+    vredraw(bw);
+    game_graphic_win_redraw(game_main_interface);
+}
+
+// A base is gone: the screen's base number is moved down if it was after it; if it was the screen's own, the screen is closed
+// as by its OK (the timer stopped, the panel given back, everything drawn and the main map centred on the console's unit).
+static void UI_THIS basewin_base_killed(struct game_basewin *bw, int id) {
+    if (!win_is_visible(&bw->win)) return;
+    int after = basewin_after_kill(bw->base_id, id);
+    if (after >= 0) bw->base_id = after;
+    else basewin_exit(bw);
+}
+
+// Something changed at a base: when it is the screen's, its numbers are worked out again and it is drawn again.
+static void UI_THIS basewin_check_base(struct game_basewin *bw, int id) {
+    if (!win_is_visible(&bw->win) || id != bw->base_id) return;
+    base_compute(1);
+    vredraw(bw);
+    game_graphic_win_redraw(game_main_interface);
+}
+
+// Something changed at square (x, y): the same, when the screen's base is no more than `range` squares away.
+static void UI_THIS basewin_check_loc(struct game_basewin *bw, int x, int y, int range) {
+    if (!win_is_visible(&bw->win)) return;
+    struct base *b = &game_bases[bw->base_id];
+    if (vector_dist(x, y, b->x, b->y) > range) return;
+    base_compute(1);
+    vredraw(bw);
+    game_graphic_win_redraw(game_main_interface);
+}
+
+// A unit changed: when it stands on the screen's base or is supported by it, the base's numbers are worked out again and the
+// screen is drawn again (not the main interface).
+static void UI_THIS basewin_check_veh(struct game_basewin *bw, int veh) {
+    if (!win_is_visible(&bw->win)) return;
+    struct base *b = &game_bases[bw->base_id];
+    struct veh *v = &game_vehs[veh];
+    if (!basewin_veh_concerns(v->x, v->y, v->home_base, b->x, b->y, bw->base_id)) return;
+    base_compute(1);
+    vredraw(bw);
 }
 
 // A button of the screen (or of the panel): the base's numbers worked out again and the tutorial's note taken down; then, while
@@ -5130,6 +5204,10 @@ static void *const basewin_unhooked[] __attribute__((unused)) = {
     (void *)basewin_dtor,
     (void *)basewin_scalar_dtor,
     (void *)basewin_operator_delete,
+    (void *)basewin_focus,
+    (void *)basewin_base_killed,
+    (void *)basewin_check_base,
+    (void *)basewin_check_loc,
 };
 
 // The entries commented out are written but not verified yet (see STATUS at the top).
@@ -5154,6 +5232,12 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x409100, basewin_farm_get, PROLOGUE, 0x8b, 0x81, 0x94, 0x0b, 0x04, 0x00),  // ...; mov eax, [ecx+0x40b94]
     UI_HOOK(0x41a4c0, basewin_exit, 0x53, 0x56, 0x8b, 0xf1, 0x57),  // push ebx; push esi; mov esi, ecx; push edi
     UI_HOOK(0x415f70, basewin_gov_on, PROLOGUE, 0xa1, 0x70, 0x93, 0x68, 0x00),  // ...; mov eax, [0x689370]
+    UI_HOOK_CALL(0x416d90, basewin_recompute, 0x56, 0x8b, 0xf1, 0xe8, 0xf8, 0x10, 0x1e, 0x00),  // push esi; mov esi, ecx; call Win_is_visible
+    // UI_HOOK(0x41a620, basewin_base_killed, 0x55, 0x8b, 0xec, 0x53, 0x56, 0x57, 0x8b, 0xf1),
+    // UI_HOOK(0x41a7a0, basewin_check_base, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1),
+    // UI_HOOK(0x41a7e0, basewin_check_loc, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0xd9),
+    UI_HOOK(0x41a8b0, basewin_check_veh, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0xf1),
+    // UI_HOOK(0x415dd0, basewin_focus, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x86, 0x0c, 0x0b, 0x04, 0x00),  // push esi; mov esi, ecx; ...
     // UI_HOOK(0x415f00, basewin_gov_activate, 0xa1, 0x30, 0xea, 0x90, 0x00),    // mov eax, [0x90ea30]
     UI_HOOK(0x41a920, basewin_zoom, PROLOGUE, 0x83, 0xec, 0x10),
     UI_HOOK(0x41a010, basewin_prev, PROLOGUE, 0x83, 0xec, 0x14),

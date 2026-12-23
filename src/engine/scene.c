@@ -15,6 +15,7 @@
 // (a screen object's fields, say). Tables are read through the pointers
 // game.c binds, never copied.
 #include <SDL.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1299,6 +1300,40 @@ static int host_netmsg_close(int which, int b, int c, int d) {
     game_netmsg_close(game_at(which ? 0x7fff80 : 0x805338));
     return which;
 }
+// `copy_saves N`: N copies of the scene's save (saves/scene.SAV in the run's user folder) as saves/copy00.SAV and on, so that the
+// file box's list (src/ui/filebox.c) is longer than it shows and scrolls. Only with CHIRON_USER_DIR set, the scratch folder
+// snapcheck makes for each run, and never when that is the developer's own folder (~/.local/share/chiron/user): nothing is
+// written then.
+static int copy_saves(int n, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    const char *user = getenv("CHIRON_USER_DIR"), *home = getenv("HOME");
+    if (!user || !*user || n <= 0 || n > 100) return 0;
+    char path[1024], real_user[PATH_MAX], real_dev[PATH_MAX];
+    if (!realpath(user, real_user)) return 0;
+    if (home) {
+        snprintf(path, sizeof path, "%s/.local/share/chiron/user", home);
+        if (realpath(path, real_dev) && !strcmp(real_dev, real_user)) return 0;
+    }
+    snprintf(path, sizeof path, "%s/saves/scene.SAV", user);
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *data = size > 0 ? malloc((size_t)size) : NULL;
+    int ok = data && fread(data, 1, (size_t)size, f) == (size_t)size;
+    fclose(f);
+    int made = 0;
+    for (int i = 0; ok && i < n; i++) {
+        snprintf(path, sizeof path, "%s/saves/copy%02d.SAV", user, i);
+        FILE *o = fopen(path, "wb");
+        if (!o) break;
+        if (fwrite(data, 1, (size_t)size, o) == (size_t)size) made++;
+        fclose(o);
+    }
+    free(data);
+    return made;
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
@@ -1323,7 +1358,9 @@ static const struct {
     // vehdraw
     {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand},
     // NetMsg
-    {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close}};
+    {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close},
+    // the file box
+    {"copy_saves", copy_saves}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {

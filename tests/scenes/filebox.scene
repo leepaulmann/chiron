@@ -1,0 +1,49 @@
+# The Load / Save file box (src/ui/filebox.c), loaded from the game's autosave with twenty copies of it made in the run's own
+# user folder (host copy_saves), so that the list is longer than it shows; the list also shows the game folder's own saves
+# folder. Save (the menu's 0x59): the box as it slides in; Down twice (the list, and the file's name copied into the name line);
+# Page Down; a click on a file; the name line clicked, End, four Backspaces and a "b" typed (which leaves "cb"), saved with
+# Return as cb.SAV (Return goes on to open the base screen). Save again: cb.SAV in the list; CANCEL. Load (0x5a): the box; a
+# file double clicked, the game's summary of it and its OK (loaded); load again, Escape (which goes on to the quit question).
+# The scroll bar is left alone: the box is made on the stack, its Scroll's constructor leaves fields (from +0x1ac on) holding
+# whatever the stack held, and after a turn of the wheel or a click on an arrow the bar goes on stepping, up or down by those
+# leftovers, which differ whenever any code that ran before differs (the original's own runs went opposite ways).
+mask 275 588 595 651   # the main screen's ticker strip
+mask 130 625 310 715   # the base screen's leader portraits (Return after the save opens it)
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 host copy_saves 20
+46 host menu 0x59
+50 snap save-open
+53 key Down
+54 key Down
+56 snap save-down
+59 key PageDown
+62 snap save-pgdn
+65 click 450 303         # a file
+68 snap save-click
+70 click 600 485         # the name line
+71 key End
+72 key BackSpace
+72.3 key BackSpace
+72.6 key BackSpace
+72.9 key BackSpace
+73.5 type b
+76 snap save-typed
+78 key Return
+82 snap saved
+85 host menu 0x59
+89 snap save-again
+92 click 585 513         # CANCEL
+95 snap save-cancel
+98 host menu 0x5a
+102 snap load-open
+105 dblclick 450 281
+110 snap load-ask
+112 click 356 468        # the game's OK
+117 snap loaded
+121 host menu 0x5a
+125 snap load-again
+128 key Escape
+131 snap load-escape
+135 close

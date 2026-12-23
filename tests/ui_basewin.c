@@ -239,6 +239,18 @@ int main(void) {
         EXPECT(px, 0);
     }
 
+    // base_killed (0x41a620): the screen's base number after base 5 is gone.
+    EXPECT(basewin_after_kill(7, 5), 6);
+    EXPECT(basewin_after_kill(5, 5), -1);
+    EXPECT(basewin_after_kill(3, 5), 3);
+    EXPECT(basewin_after_kill(0, 0), -1);
+
+    // check_veh (0x41a8b0): a unit on the base's square (10, 20), or one the base (number 4) supports.
+    EXPECT(basewin_veh_concerns(10, 20, -1, 10, 20, 4), 1);
+    EXPECT(basewin_veh_concerns(11, 20, 4, 10, 20, 4), 1);
+    EXPECT(basewin_veh_concerns(10, 21, 3, 10, 20, 4), 0);
+    EXPECT(basewin_veh_concerns(11, 20, -1, 10, 20, 4), 0);
+
     if (failures) printf("%d failures\n", failures);
     else printf("ui_basewin: all passed\n");
     return failures != 0;
