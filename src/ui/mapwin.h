@@ -3,6 +3,11 @@
 
 #include <stdint.h>
 
+// The GraphicWin flags mapwin_init_2 (0x470a90) gives a window by its mode, number and whether it is the world map's, and the
+// rectangle of a spare window past those whose rectangles are kept.
+uint32_t mapwin_window_flags(int mode, int number, int world_map);
+void mapwin_spare_rect(int number, int32_t rect[4]);
+
 // The square in the middle of a map `width` by `height` squares (MapWin_clear, 0x462870): half of each, the column moved by one
 // where needed to share the row's parity (the map's squares lie on alternate columns of each row).
 void mapwin_middle(int width, int height, int *x, int *y);

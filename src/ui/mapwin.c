@@ -15,10 +15,10 @@
 // `ret 8`, do_image_buttons (0x46fb80) and 0x467960, each a lone `ret`, and on_resize (0x46fa00), which calls only
 // do_image_buttons.
 // Not hooked (still the original's): on_sys_close and on_lose_mouse_capture (no scene resizes, closes or loses the
-// capture of a map window), the rest of the life cycle (ctor 0x4626e0, dtor, init, init_2, init_dummy, close, the system set-up and
-// shut-down, terrain_fixup: run before a scene's first step or after its last, so no plant can show), and the virtual-table
-// thunks at 0x421820..0x421950 (they only step `this` back by the word before it, which is 0, and jump; they stay as the
-// original's bytes). clear_terrain, clear_alt and get_relative_alt: see STATUS (M7).
+// capture of a map window), the constructor (0x4626e0) and destructor (static: they run before a scene's first step or
+// after its last, so no plant can show), and the virtual-table thunks at 0x421820..0x421950 (they only step `this` back by
+// the word before it, which is 0, and jump; they stay as the original's bytes). The rest of the life cycle: STATUS (M8).
+// clear_terrain, clear_alt and get_relative_alt: see STATUS (M7).
 // STATUS (M2). All eight hooked, each with the plant that changed a snap. On a scene loading the first-turn save and snapping
 // the map (first_turn.scene's start, with the mouse wheel turned, which does not zoom): calculate_dimensions (0x462980; the
 // square unit one larger: the whole map), tile_to_pixel (0x462f00; one pixel right: every map snap of first_turn),
@@ -96,9 +96,34 @@
 // The editor's UNK4 (0x46c020) is still the original's.
 // clear_terrain (0x46fd90) and get_relative_alt (0x46fe00) are hooked: the cells left zero changed "editor-ctrl" and
 // "editor-mode" of mapwin_click.scene (the map editor's climate pass calls clear_terrain); the corner heights 3 higher
-// changed the snaps that draw the cursor's square from "road-to" on. clear_alt (0x46fb90) is written but NOT hooked:
-// its cells left zero changed no snap (it runs when a square's height changes: terraforming or the editor's height
-// tools, which no scene uses). quiet.c holds clear_alt and clear_terrain in shadow mode either way.
+// changed the snaps that draw the cursor's square from "road-to" on. clear_alt (0x46fb90) is hooked: it is called only by
+// delete_landmark (which alt_set calls whenever a square's altitude changes in a game under way) and by 0x46fd20, a MapWin
+// method nothing references. tests/scenes/mapwin_alt.scene changes two squares' altitude through alt_set (the host's
+// `alt_set` step); nothing cleared changed "raised", "lowered" and "back" (the squares drawn at their old heights). Clearing
+// the square alone (radius 0) changed nothing: its corners, worked out again, are written to its neighbours' cells too.
+// quiet.c holds clear_alt and clear_terrain in shadow mode either way.
+// STATUS (M8, the M1 tail: the life cycle's set-up and tear-down). All hooked, each with the plant (Chiron with it against
+// Chiron without and against a second plain run) that changed a snap or a soak: MapWin_init (0x470920; the new cache freed
+// again: every snap of tests/scenes/mapwin_reload.scene, the main map drawn unlit), init_2 (0x470a90; the Console's zoom -3:
+// every snap of first_turn.scene), close (0x470f70; the GraphicWin left open: planwin.scene's "closed"), the system set-up
+// (0x471030; the lighting table not worked out: first_turn's map snaps; with its reset, the Console cleared as spare window
+// 1: mapwin_reload's "rebuilt", after the scene's `open interface_rebuild`, the game's 0x58f450 with 1), the system shut-down
+// (0x4710e0; the Console closed with the spare windows: "rebuilt"), init_dummy (0x470ed0; its cache 16 bytes long: the base
+// screen's resource panel clears the dummy's cache, which then writes past it, and basewin_farm.scene's snaps from "tile" on
+// changed). terrain_fixup (0x4711a0) and mapwin_terrain_fixup (0x471240, from map_init): on a load from the title or the
+// game's own Load Game every cache they make is replaced (init, init_dummy) before anything draws with it, so no scene shows
+// them; the crosswise loads of CHIRON_SAVE_CHECK=1 CHIRON_SAVE_CHECK_LOAD=1 are not followed by the set-up, and a
+// normal-mode soak with them showed the main map flat and unlit (CHIRON_SNAPSHOT) with either plant: terrain_fixup leaving
+// the window without a cache, or mapwin_terrain_fixup dropping the Console's. Plants that changed nothing: init_2's flag
+// bits (0x40000000 for the Console, 0x80 of the last 0x8c0), modes 1-3's zoom and the base screen's rectangle (draw_view sets
+// its own), the world map's and the plan window's GraphicWin flags, the table at 0x7d3c60, the dummy's height unit and
+// zeroed cache, the shut-down leaving the dummy or the spare windows open, the reset leaving spare window 1 off, and the
+// light bytes of a new cache (forgotten when the zoom changes). Shut-down is reached only through 0x58f450 (a change of
+// screen size, a new game from the main loop) and 0x58db30/0x58eff0 (the main loop): Load Game calls it only when 0x9b2074 is
+// set, which the load itself overwrites.
+// Not hooked: 0x470fa0 (a spare window opened again: nothing in the executable references it), 0x4712d0 (the cdecl
+// gen_terrain_poly wrapper: only the original's gen_radius calls it, and gen_radius is hooked here), the `ret 8` slots at
+// 0x471160..0x471190 (empty virtual-table entries) and the static initializer thunks (CRT; skipped as planwin.c did).
 // In shadow mode quiet.c keeps its hooks on the cdecl wrappers, set_center and focus: hooks_apply puts them in front of the
 // functions here, so drawing stays idle (and the centring held) inside a check as it did for the original's.
 // Differences from OpenSMACX/Thinker: none of these bodies is in either; the names are theirs where they have one.
@@ -194,6 +219,23 @@ int mapwin_frame_button(int x, int y, int left) {
     for (int id = 3; id >= 0; id--, left += 0x15)
         if (x >= left && x < left + 0x11 && y >= 0xe && y < 0x1f) return id;
     return -1;
+}
+
+// The GraphicWin flags mapwin_init_2 (0x470a90) gives MapWin_init: 0x20000430, the plan window's (mode 3) 0x400020, a spare
+// window's (mode 0, its number not 0) 0x20010430; the world map's without bit 0x10 and with 0x40400001.
+uint32_t mapwin_window_flags(int mode, int number, int world_map) {
+    uint32_t flags = 0x20000430;
+    if (mode == 3) flags = 0x400020;
+    else if (!mode && number) flags = 0x20010430;
+    if (world_map) flags = (flags & ~0x10u) | 0x40400001;
+    return flags;
+}
+
+// The rectangle of a spare map window past those whose rectangles are kept (mapwin_init_2): a 400-pixel square, 40 pixels
+// down and right for each number.
+void mapwin_spare_rect(int number, int32_t rect[4]) {
+    rect[0] = rect[1] = number * 40;
+    rect[2] = rect[3] = number * 40 + 400;
 }
 
 void mapwin_middle(int width, int height, int *x, int *y) {
@@ -2695,6 +2737,206 @@ static int UI_THIS mapwin_get_relative_alt(uint8_t *mw, int x, int y, int corner
     return (w >> (((corner - 1) * 4) & 0x1f)) & 0xf;
 }
 
+// ---- The life cycle's set-up and tear-down (M1 tail) ------------------------------------------------------------
+
+enum {
+    MAP_DUMMY = 0x7d4060, WORLD_MAP = 0x8eb48c, BASE_MAP = 0x6c5c9c, PLAN_MAP = 0x834d70,
+    DIPLO_POP = 0x733990, MAIN_IFACE = 0x7ae820, MAP_TILES = 0x94a30c, RECT_MAIN = 0x939f08, RECT_BASE = 0x6e81b4,
+    RECT_SPARE = 0x939f48, RECT_SET = 0x939edc, SPARE_WIN_WORD = 0x945778, NO_INFO_FLAGS = 0x68f21c,
+    SHADE_TABLE = 0x7d3c60, MAPWIN_SPARE_BUFFER = 0x1e938, MAPWIN_UNK5 = 0x46fa20, GRAPHIC_WIN_INIT_2 = 0x5d50a0,
+    FACTION_ADJ = 0x946dd4, FACTION_GENDER = 0x946d4c, FACTION_PLURAL = 0x946d50, TEXT_SPACE = 0x682820,
+    TEXT_NUMBER = 0x6863a8,
+};
+typedef int(UI_THIS *graphic_win_init_2_fn)(void *win, const void *rect, const char *caption, uint32_t flags, void *parent,
+                                            void *owner, void *extra);
+#define MAPW(mw, off) (*(int32_t *)((uint8_t *)(mw) + (off)))
+static uint8_t *map_win(int i) { return ((uint8_t **)game_at(MAP_WINS))[i]; }
+
+// A new cache for the window (any old one freed): 12 bytes a square, the lights (0-3) and corner offsets (4-8) not worked
+// out yet (0xff), byte 9 the bits 0xd0 of the FIRST square's first byte (the original reads square 0 for every cell), and
+// bytes 10 and 11 as the allocator left them.
+static void cache_new(uint8_t *mw) {
+    void **cache = (void **)(mw + MAPWIN_CACHE);
+    if (*cache) {
+        game_free(*cache);
+        *cache = NULL;
+    }
+    *cache = game_mem_get(12 * word(TILE_COUNT));
+    for (int i = 0; i < word(TILE_COUNT); i++) {
+        uint8_t *cell = (uint8_t *)*cache + 12 * i;
+        memset(cell, 0xff, 9);
+        cell[9] = 0;
+        cell[9] |= **(uint8_t **)game_at(MAP_TILES) & 0xd0;
+    }
+}
+
+// MapWin_init (0x470920): the window cleared (as spare window `+0x1dd78`, its number), the height unit 25, a new cache, the
+// window on; then, unless the Console (or a window whose flag 0x1000000 is set, which clear has just cleared), the
+// GraphicWin set up on `rect`: the plan window (after asking whether the comm window shows, with either answer alike) and the
+// first spare window under the main interface (the spare with no caption and flags 0x20), the world map's with nothing, any
+// other with the caption and the flags plus 0x30000000.
+static void UI_THIS mapwin_init(uint8_t *mw, const int32_t *rect, const char *caption, uint32_t flags) {
+    mapwin_clear(mw, MAPW(mw, MAPWIN_TOGGLE_B));
+    MAPW(mw, MAPWIN_HEIGHT_UNIT) = 25;
+    cache_new(mw);
+    MAPW(mw, MAPWIN_ON) = 1;
+    if ((MAPW(mw, MAPWIN_FLAGS) & 0x1000000) || mw == game_at(CONSOLE)) return;
+    graphic_win_init_2_fn init_2 = (graphic_win_init_2_fn)game_at(GRAPHIC_WIN_INIT_2);
+    void *win = win_of(mw);
+    if (mw == game_at(PLAN_MAP)) {
+        win_is_visible((struct game_win *)game_at(DIPLO_POP));
+        init_2(win, rect, caption, flags, game_at(MAIN_IFACE), NULL, NULL);
+    } else if (mw == map_win(1)) {
+        init_2(win, rect, NULL, 0x20, game_at(MAIN_IFACE), NULL, NULL);
+    } else if (mw == game_at(WORLD_MAP)) {
+        init_2(win, rect, NULL, 0, NULL, NULL, NULL);
+    } else {
+        init_2(win, rect, caption, flags | 0x30000000, NULL, NULL, NULL);
+    }
+}
+
+// mapwin_init_2 (0x470a90): the window set up by kind. `mode` 0 is a map window of its own (the Console or a spare window),
+// 2 the base screen's, 3 the plan window's, 1 (WorldWin's) any other. The window's small Buffer (100 by 50) is made, the
+// window is on, and its rectangle chosen: the first spare window's and modes 1 and 3 the main screen's, mode 2 the base
+// screen's map area; in mode 0 a window under the number of windows kept (two when the network lock is set, else one) has
+// its kept rectangle (worked out first when its bit in 0x939edc is clear) and a later one a 400-pixel square 40 pixels on
+// for each number. The caption: label 30 (516 for the plan window) in modes 1-3; label 29, then for a spare window " #" and
+// its number, or for the Console (the buffer emptied again) the viewing faction's adjective, label 0 and the year. Then
+// MapWin_init, the window's flags and zoom by kind, a spare window's word +0xf8 of its Win part from 0x945778, and in mode 0
+// the flags' bits 0x60000000 (the Console: 0x20000000 with the network lock set, else both; spare window 1: 0x40000000, which
+// picks its caption, label 256 or 257) and, unless `keep`, the window shown (its slot 0xf8) with flags 0x8c0 (the info
+// flags 0x8c0 cleared first when 0x68f21c is set, before the call, and set again after).
+static void UI_THIS mapwin_init_2(uint8_t *mw, int mode, int keep) {
+    buffer_init((struct game_buffer *)(mw + MAPWIN_SPARE_BUFFER), 100, 50, 0, NULL);
+    MAPW(mw, MAPWIN_ON) = 1;
+    int32_t rect[4];
+    int number = MAPW(mw, MAPWIN_TOGGLE_B);
+    if (mw == map_win(1)) {
+        memcpy(rect, game_at(RECT_MAIN), sizeof rect);
+        MAPW(mw, MAPWIN_ZOOM) = -8;
+    } else if (mode) {
+        memcpy(rect, game_at(mode == 2 ? RECT_BASE : RECT_MAIN), sizeof rect);
+    } else if (number < (word(WORD_93F660) != 0) + 1) {
+        if (!(word(RECT_SET) & (1 << number))) ((void(UI_THIS *)(void *, int))game_at(MAPWIN_UNK5))(mw, number);
+        memcpy(rect, (int32_t *)game_at(RECT_SPARE) + 4 * MAPW(mw, MAPWIN_TOGGLE_B), sizeof rect);
+        if (MAPW(mw, MAPWIN_TOGGLE_B)) MAPW(mw, MAPWIN_ZOOM) = -8;
+    } else {
+        mapwin_spare_rect(number, rect);
+    }
+    char *s = game_at(STR_BUFFER);
+    s[0] = 0;
+    if (mode) {
+        strcat(s, game_label(mode == 3 ? 516 : 30));
+    } else {
+        strcat(s, game_label(29));
+        if (MAPW(mw, MAPWIN_TOGGLE_B)) {
+            strcat(s, game_at(TEXT_SPACE));
+            strcat(s, game_at(TEXT_NUMBER));
+            char n[16];
+            snprintf(n, sizeof n, "%d", MAPW(mw, MAPWIN_TOGGLE_B) + 1);
+            strcat(s, n);
+        } else {
+            s[0] = 0;
+            int f = word(VIEW_FACTION);
+            *(int32_t *)game_at(NOUN_GENDER) = word(FACTION_GENDER + f * FACTION_NOUN_STEP);
+            *(int32_t *)game_at(NOUN_PLURAL) = word(FACTION_PLURAL + f * FACTION_NOUN_STEP);
+            strcat(s, game_at(FACTION_ADJ + f * FACTION_NOUN_STEP));
+            strcat(s, game_at(WARS_AFTER));
+            strcat(s, game_label(0));
+            strcat(s, game_at(TEXT_SPACE));
+            say_year(s);
+        }
+    }
+    mapwin_init(mw, rect, s, mapwin_window_flags(mode, MAPW(mw, MAPWIN_TOGGLE_B), mw == game_at(WORLD_MAP)));
+    if (mode) {
+        MAPW(mw, MAPWIN_FLAGS) = (int32_t)0x80000082;
+        MAPW(mw, MAPWIN_ZOOM) = -7;
+    } else {
+        MAPW(mw, MAPWIN_FLAGS) = 0x10ee3;
+        MAPW(mw, MAPWIN_ZOOM) = MAPW(mw, MAPWIN_TOGGLE_B) ? -8 : 0;
+    }
+    if (MAPW(mw, MAPWIN_TOGGLE_B)) *(int32_t *)(win_of(mw) + 0xf8) = word(SPARE_WIN_WORD);
+    if (mode) return;
+    mapwin_nothing(mw);  // do_image_buttons
+    uint32_t f = (uint32_t)MAPW(mw, MAPWIN_FLAGS) & 0x9fffffff;
+    MAPW(mw, MAPWIN_FLAGS) = (int32_t)f;
+    if (!MAPW(mw, MAPWIN_TOGGLE_B)) {
+        MAPW(mw, MAPWIN_FLAGS) = (int32_t)(f | (word(WORD_93F660) ? 0x20000000 : 0x60000000));
+    } else {
+        if (MAPW(mw, MAPWIN_TOGGLE_B) == 1) MAPW(mw, MAPWIN_FLAGS) = (int32_t)(f | 0x40000000);
+        s[0] = 0;
+        strcat(s, game_label(MAPW(mw, MAPWIN_FLAGS) & 0x40000000 ? 256 : 257));
+        win_set_caption((struct game_win *)win_of(mw), s);
+    }
+    if (keep) return;
+    if (word(NO_INFO_FLAGS)) MAPW(mw, MAPWIN_FLAGS) &= (int32_t)0xfffff73f;
+    UI_VCALL(void(UI_THIS *)(void *), win_of(mw), 0xf8);
+    MAPW(mw, MAPWIN_FLAGS) |= 0x8c0;
+}
+
+// MapWin_init_dummy (0x470ed0): the static dummy's height unit 25 and a new cache.
+static void UI_THIS mapwin_init_dummy(uint8_t *mw) {
+    MAPW(mw, MAPWIN_HEIGHT_UNIT) = 25;
+    cache_new(mw);
+}
+
+// MapWin_close (0x470f70): the cache freed and the GraphicWin closed.
+static void UI_THIS mapwin_close(uint8_t *mw) {
+    void **cache = (void **)(mw + MAPWIN_CACHE);
+    if (*cache) {
+        game_free(*cache);
+        *cache = NULL;
+    }
+    graphic_win_close((struct game_win *)win_of(mw));
+}
+
+// mapwin_system_init (0x471030): the lighting table, the shading table at 0x7d3c60 (256 words, 1 for entries 10 to 65), and
+// each of the eight map windows that exists set up (mode 0; with `reset`, first cleared as window number i, the Console on,
+// spare window 1 on and the rest off): the Console always, a spare window when on. Then the dummy's cache.
+static void UI_CDECL mapwin_system_init(int reset) {
+    mapwin_compute_lighting_table();
+    int32_t *shade = game_at(SHADE_TABLE);
+    for (int i = 0; i < 256; i++) shade[i] = i >= 10 && i <= 65;
+    for (int i = 0; i < 8; i++) {
+        uint8_t *mw = map_win(i);
+        if (!mw) continue;
+        if (reset) {
+            mapwin_clear(mw, i);
+            MAPW(map_win(i), MAPWIN_ON) = i == 0;
+            if (i == 1) MAPW(map_win(1), MAPWIN_ON) = 1;
+        }
+        if (i == 0 || MAPW(map_win(i), MAPWIN_ON)) mapwin_init_2(map_win(i), 0, 0);
+    }
+    mapwin_init_dummy(game_at(MAP_DUMMY));
+}
+
+// mapwin_system_shutdown (0x4710e0): each spare window that is on has its cache freed and its GraphicWin closed (the Console
+// is left alone), then the dummy the same.
+static void UI_CDECL mapwin_system_shutdown(void) {
+    for (int i = 0; i < 8; i++) {
+        uint8_t *mw = map_win(i);
+        if (!mw || i == 0 || !MAPW(mw, MAPWIN_ON)) continue;
+        mapwin_close(mw);
+    }
+    mapwin_close(game_at(MAP_DUMMY));
+}
+
+// terrain_fixup (0x4711a0): a window's new cache, as for a new map (nothing for a null window).
+static void UI_CDECL mapwin_terrain_fixup(uint8_t *mw) {
+    if (mw) cache_new(mw);
+}
+
+// mapwin_terrain_fixup (0x471240, from map_init): new caches for the Console, each spare window that is on (the original
+// reads a spare window's word without checking it exists), the world map's, the base screen's and the dummy.
+static void UI_CDECL mapwin_terrain_fixup_all(void) {
+    for (int i = 0; i < 8; i++)
+        if (i == 0 || MAPW(map_win(i), MAPWIN_ON)) mapwin_terrain_fixup(map_win(i));
+    mapwin_terrain_fixup(game_at(WORLD_MAP));
+    mapwin_terrain_fixup(game_at(BASE_MAP));
+    mapwin_terrain_fixup(game_at(MAP_DUMMY));
+}
+#undef MAPW
+
 // ---- The mouse (M6; this = the Win part, as the virtual table calls them) --------------------------------------
 
 typedef int16_t(__attribute__((stdcall)) * key_state_fn)(int key);
@@ -3668,7 +3910,7 @@ static const struct hook mapwin_hooks[] = {
     UI_HOOK(0x4672c0, mapwin_direct_dest_line, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),          // ...; sub esp, 0x10
     UI_HOOK(0x467430, mapwin_dest_line, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x20),                 // ...; sub esp, 0x20
     UI_HOOK(0x467970, mapwin_draw_base_dest, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x20),            // ...; sub esp, 0x20
-    // UI_HOOK(0x46fb90, mapwin_clear_alt, 0x55, 0x8b, 0xec, 0x8b, 0x41, 0x04),                 // ...; mov eax, [ecx+4]
+    UI_HOOK(0x46fb90, mapwin_clear_alt, 0x55, 0x8b, 0xec, 0x8b, 0x41, 0x04),                 // ...; mov eax, [ecx+4]
     UI_HOOK(0x46fd90, mapwin_clear_terrain, 0x8b, 0x41, 0x04, 0x53, 0x56, 0x57),             // mov eax, [ecx+4]; push ebx, esi, edi
     UI_HOOK(0x46fe00, mapwin_get_relative_alt, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),          // ...; mov eax, [ebp+12]
     UI_HOOK(0x46d5d0, mapwin_click, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),       // ...; mov eax, fs:[0]
@@ -3681,12 +3923,19 @@ static const struct hook mapwin_hooks[] = {
     UI_HOOK(0x46f660, mapwin_on_nc_hittest, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),               // ...; sub esp, 0x10
     UI_HOOK(0x46f700, mapwin_on_nc_left_down, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),
     UI_HOOK(0x46f8c0, mapwin_on_button_clicked, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1),            // ...; push esi; mov esi, ecx
+    UI_HOOK(0x470920, mapwin_init, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1, 0x57),                     // ...; push esi; mov esi, ecx; push edi
+    UI_HOOK(0x470a90, mapwin_init_2, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x60),                        // ...; sub esp, 0x60
+    UI_HOOK(0x470ed0, mapwin_init_dummy, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),                   // push esi; mov esi, ecx; push edi; xor edi, edi
+    UI_HOOK(0x470f70, mapwin_close, 0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04),                        // push esi; mov esi, ecx; mov eax, [esi+4]
+    UI_HOOK_CALL(0x471030, mapwin_system_init, 0x55, 0x8b, 0xec, 0xe8, 0xe8, 0xf3, 0xff, 0xff),  // ...; call the lighting table
+    UI_HOOK(0x4710e0, mapwin_system_shutdown, 0x56, 0x57, 0xbf, 0x3c, 0x3c, 0x7d, 0x00),         // push esi; push edi; mov edi, the windows
+    UI_HOOK(0x4711a0, mapwin_terrain_fixup, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0x75, 0x08),           // ...; push esi; mov esi, [ebp+8]
+    UI_HOOK(0x471240, mapwin_terrain_fixup_all, 0x56, 0xbe, 0x3c, 0x3c, 0x7d, 0x00),            // push esi; mov esi, the windows
 };
 
 // Written but not hooked (kept compiled).
 void *mapwin_unhooked[] = {(void *)mapwin_on_redraw,         (void *)mapwin_main_caption,      (void *)mapwin_draw_cursor,
                            (void *)mapwin_draw_tile_all,     (void *)mapwin_draw_tiles_all,    (void *)mapwin_draw_tile_fixup,
-                           (void *)mapwin_draw_tile_fixup_2, (void *)mapwin_draw_tile,
-                           (void *)mapwin_clear_alt};
+                           (void *)mapwin_draw_tile_fixup_2, (void *)mapwin_draw_tile};
 
 struct hook_module mapwin_module = {"mapwin", mapwin_hooks, UI_HOOK_COUNT(mapwin_hooks), NULL, NULL, -1};

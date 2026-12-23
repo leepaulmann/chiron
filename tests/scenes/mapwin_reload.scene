@@ -1,0 +1,21 @@
+# A game loaded over the one under way (MapWin's life cycle, src/ui/mapwin.c): the game's autosave loaded from the title,
+# then loaded again from the game's own Load Game (Ctrl+L): the map windows are shut down (the spare windows closed, the
+# dummy's cache freed), the desktop laid out again (each map window set up anew) and the map's caches made for the new map.
+# The main map's words are state.
+mask 266 625 310 678     # the base screen's leader portraits
+mask 702 624 760 680
+mask 255 575 770 680     # the info panel (its text cycles on a clock)
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state mainmap 0x933420 0x80      # the main map's flags, zoom, centre and view
+47 snap start
+49 key Ctrl+l
+53 snap dialog
+55 dblclick 417 269
+60 key Return
+70 snap reloaded
+71 click 475 735         # the tutorial note's Close
+73 open interface_rebuild
+80 snap rebuilt
+82 close

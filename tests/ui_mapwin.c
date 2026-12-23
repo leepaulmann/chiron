@@ -204,6 +204,20 @@ int main(void) {
     EXPECT(mapwin_frame_button(1013, 20, 933), -1);
     EXPECT(mapwin_frame_button(980, 31, 933), -1);   // below the strip
     EXPECT(mapwin_frame_button(980, 13, 933), -1);
+
+    // mapwin_init_2's flags (0x470d40..0x470d6c) and a far spare window's rectangle (0x470bde).
+    EXPECT(mapwin_window_flags(0, 0, 0), 0x20000430);   // the Console
+    EXPECT(mapwin_window_flags(0, 2, 0), 0x20010430);   // a spare window
+    EXPECT(mapwin_window_flags(2, 0, 0), 0x20000430);   // the base screen's
+    EXPECT(mapwin_window_flags(3, 0, 0), 0x400020);     // the plan window's
+    EXPECT(mapwin_window_flags(1, 0, 1), 0x60400421);   // the world map's: bit 0x10 off, 0x40400001 on
+    EXPECT(mapwin_window_flags(3, 0, 1), 0x40400021);
+    int32_t r[4];
+    mapwin_spare_rect(3, r);
+    EXPECT(r[0], 120);
+    EXPECT(r[1], 120);
+    EXPECT(r[2], 520);
+    EXPECT(r[3], 520);
     if (failures) printf("%d failures\n", failures);
     else printf("ui_mapwin: all passed\n");
     return failures != 0;
