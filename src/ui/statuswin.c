@@ -1277,14 +1277,17 @@ void UI_THIS statuswin_on_left_click_c(struct game_statuswin *sw, int x, int y) 
     }
 }
 
-// The click's entry keeps the top byte of EBX, which the original's own code hands to the info panel's reset untouched
-// (see infowin.c).
+// The click's entry keeps the top byte of EBX, which the original's own code hands to the info panel's reset untouched,
+// and where the reset's draw would have its frame in the original (0x18 pushed before it calls the reset, whose own entry
+// is 0x24 above the draw's frame; see infowin.c).
 __asm__(".text\n"
         ".globl statuswin_on_left_click\n"
         "statuswin_on_left_click:\n"
         "    movl %ebx, %eax\n"
         "    shrl $24, %eax\n"
         "    movb %al, infowin_entry_byte\n"
+        "    leal -0x3c(%esp), %eax\n"
+        "    movl %eax, infowin_entry_frame\n"
         "    jmp statuswin_on_left_click_c\n");
 void UI_THIS statuswin_on_left_click(struct game_statuswin *sw, int x, int y);
 

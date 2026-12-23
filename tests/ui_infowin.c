@@ -155,6 +155,23 @@ int main(void) {
     EXPECT(infowin_planet_table_offset(25), 0x260);
     EXPECT(infowin_planet_table_offset(30), 0x300);
 
+    // Where the typing left off, per depth of the stack: the main pump's ticks (frame 0x1000) leave 356 and the menu's
+    // (0x2000) 585; each depth gets back its own, not the last one left. A depth not seen yet starts from the value last
+    // left anywhere. With more depths than slots the one used longest ago is given up (and starts again from the last).
+    struct infowin_stale t = {0};
+    EXPECT(infowin_stale_get(&t, 0x1000), 0);
+    infowin_stale_set(&t, 0x1000, 356);
+    EXPECT(infowin_stale_get(&t, 0x1000), 356);
+    EXPECT(infowin_stale_get(&t, 0x2000), 356);
+    infowin_stale_set(&t, 0x2000, 585);
+    EXPECT(infowin_stale_get(&t, 0x1000), 356);
+    EXPECT(infowin_stale_get(&t, 0x2000), 585);
+    infowin_stale_set(&t, 0x1000, 364);
+    EXPECT(infowin_stale_get(&t, 0x3000), 364);
+    EXPECT(infowin_stale_get(&t, 0x2000), 585);
+    for (int k = 0; k < INFOWIN_STALE_SLOTS; k++) infowin_stale_set(&t, 0x4000 + 0x10 * k, k);
+    EXPECT(infowin_stale_get(&t, 0x2000), INFOWIN_STALE_SLOTS - 1);
+
     if (failures) return 1;
     printf("ui_infowin: ok\n");
     return 0;
