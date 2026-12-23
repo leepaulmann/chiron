@@ -50,6 +50,29 @@ int main(void) {
     reportwin_layout(&l, 1, 0x200, 0x300);
     EXPECT(l.x, -0x45);
 
+    // ReportIf's sort: largest key first, equal keys in their order; the range clamped to the count and put in order.
+    {
+        int32_t pairs[8][4];
+        static const int keys[8] = {3, 7, 3, 9, 1, 7, 0, 5};
+        for (int i = 0; i < 8; i++) pairs[i][0] = i, pairs[i][1] = keys[i], pairs[i][2] = pairs[i][3] = -1;
+        reportif_merge_pairs(pairs, 6, 99, -4);  // 0 to 5
+        static const int order[6] = {3, 1, 5, 0, 2, 4};
+        for (int i = 0; i < 6; i++) EXPECT(pairs[i][0], order[i]);
+        EXPECT(pairs[1][1], 7);
+        EXPECT(pairs[6][0], 6);  // past the count: untouched
+        EXPECT(pairs[6][2], -1);
+        EXPECT(pairs[5][2], 4);  // the scratch half holds the merged run
+        for (int i = 0; i < 8; i++) pairs[i][0] = i, pairs[i][1] = keys[i];
+        reportif_merge_pairs(pairs, 8, 7, 4);  // 4 to 7 only
+        EXPECT(pairs[3][0], 3);
+        EXPECT(pairs[4][0], 5);
+        EXPECT(pairs[5][0], 7);
+        EXPECT(pairs[6][0], 4);
+        EXPECT(pairs[7][0], 6);
+        reportif_merge_pairs(pairs, 0, 0, 5);  // no bases: nothing
+        EXPECT(pairs[0][0], 0);
+    }
+
     // ReportIf's tabs.
     int32_t tabs[7];
     reportif_tab_starts(tabs, 0);

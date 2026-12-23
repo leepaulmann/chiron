@@ -425,6 +425,24 @@ static void test_mat(void) {
              fake_atan((long double)10.0f / -2));
 }
 
+// The turn before a move: the shorter way round between two light angles (here a whole turn is 6 and k 2), the frames speed
+// times the way times k, truncated, and the step the way over the frames, negative when the way computed from the larger
+// angle first is the shorter. No turn gives 0 frames and a NaN step (0 over 0), as the original's does.
+static void turn_case(int line, float from, float to, int speed, int want_frames, float want_step) {
+    float step = 99;
+    int frames = vehdraw_turn_frames(from, to, speed, 6.0f, 2.0f, &step);
+    int ok = frames == want_frames && (isnan(want_step) ? isnan(step) : step == want_step);
+    if (!ok) printf("FAIL line %d: frames %d step %g (want %d %g)\n", line, frames, step, want_frames, want_step), failures++;
+}
+
+static void test_turn(void) {
+    turn_case(__LINE__, 0.0f, 1.5f, 4, 12, 0.125f);    // forward 1.5 (the other way 4.5)
+    turn_case(__LINE__, 5.0f, 1.0f, 4, 16, 0.125f);    // forward through a whole turn: 2 (back 4)
+    turn_case(__LINE__, 2.0f, 1.0f, 4, 8, -0.125f);    // back 1 (forward 5)
+    turn_case(__LINE__, 0.0f, 0.75f, 3, 4, 0.1875f);   // 3 * 0.75 * 2 = 4.5 frames, truncated
+    turn_case(__LINE__, 3.0f, 3.0f, 4, 0, NAN);         // no turn
+}
+
 int main(void) {
     image = calloc(0x5ca000, 1);
     game_test_image = image;
@@ -456,6 +474,7 @@ int main(void) {
     test_projection();
     test_view();
     test_mat();
+    test_turn();
     if (failures) return 1;
     printf("engine_vehdraw: ok\n");
     return 0;

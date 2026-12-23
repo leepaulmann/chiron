@@ -3,6 +3,7 @@
 # orbital, military, score), the mouse moved over the window and the panel, a right click on the panel, and the Close
 # button closes it. The state lines take in both objects' fields that the
 # rebuilt functions write (ReportWin's working numbers, rectangles and flags; ReportIf's head, strip and tail).
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 25 load
 40 state rw_work 0x876e8c 0x24
 40 state rw_rects 0x87bdec 0x20

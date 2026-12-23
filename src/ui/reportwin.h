@@ -47,9 +47,9 @@ struct game_reportwin {
     GAME_PAD(0x59a8, 0x59ac);
     int32_t hover;           // 0x59ac: put to -1 by every redraw (the spot the mouse is over?)
     int32_t hover_base;      // 0x59b0: 1 when `hover` is a base's number (the energy report: else a facility's)
-    int32_t zeroed[16];      // 0x59b4: put to 0 by init
-    int32_t zeroed2[4];      // 0x59f4: put to 0 by init
-    GAME_PAD(0x5a04, 0x5a08);
+    int32_t zeroed[16];      // 0x59b4: put to 0 by init; the base operations report's marked bases (512 bits)
+    int32_t zeroed2[4];      // 0x59f4: put to 0 by init; the military report's marked designs (128 bits, by row)
+    int32_t one_marked;      // 0x5a04: 1 when exactly one base is marked (the left click; ReportIf's mark-all button)
     int32_t ops_sort;        // 0x5a08: how the base operations report is sorted (0 none, else a reportwin_ops_labels entry
                              // less one); put to 0 by ReportIf's init (by address, 0x87be80)
     uint8_t list[RW_LISTBOX_SIZE];  // 0x5a0c: a ListBox (see scroll.c)
@@ -74,7 +74,7 @@ struct game_reportwin {
     int32_t sat_cx, sat_cy;  // 0xe2a8: the orbit view's centre (the orbits' origin)
     struct ui_rect sat_rect; // 0xe2b0: the orbit view, later 3 smaller on each side
     struct game_time timer_b[2];  // 0xe2c0
-    GAME_PAD(0xe310, 0xe320);
+    struct ui_rect sat_hit;  // 0xe310: the satellite attack's box (its picture saved in pic[0])
     struct game_buffer pic[2];  // 0xe320
     float sat_step;          // 0xee30: the orbit view's step (0.02), set by draw_sat
     uint8_t flic[RW_FLIC_SIZE];  // 0xee34: a movie player (its Buffer at 4 and palette at 0x5bc)
@@ -89,6 +89,7 @@ GAME_AT(struct game_reportwin, hover, 0x59ac);
 GAME_AT(struct game_reportwin, hover_base, 0x59b0);
 GAME_AT(struct game_reportwin, zeroed, 0x59b4);
 GAME_AT(struct game_reportwin, zeroed2, 0x59f4);
+GAME_AT(struct game_reportwin, one_marked, 0x5a04);
 GAME_AT(struct game_reportwin, list, 0x5a0c);
 GAME_AT(struct game_reportwin, button_a, 0x6560);
 GAME_AT(struct game_reportwin, inner, 0x7bf8);
@@ -148,8 +149,8 @@ struct game_reportif {
     int32_t f1e23c;          // 0x1e23c: report reads it and puts it to 0 (marks the report changed)
     int32_t f1e240;          // 0x1e240: put to 0 by init
     int32_t picked;          // 0x1e244: the id of the spot last clicked (4 after init)
-    int32_t anim_step;       // 0x1e248: bl_anim's step
-    GAME_PAD(0x1e24c, 0x1e254);
+    int32_t anim_step;       // 0x1e248: bl_anim's step (-1 when ReportWin's left click starts it)
+    int32_t blink_x, blink_y;  // 0x1e24c: where bl_anim draws its marks in the world map's Buffer
     int32_t pairs[0x200][4]; // 0x1e254: init sets each to {i, 0, i, 0}
     struct game_sprite mark[4];  // 0x20254: four small pictures (12 by 12), one from each of four files
 };
@@ -186,6 +187,7 @@ GAME_AT(struct game_reportif, big, 0x1e230);
 GAME_AT(struct game_reportif, f1e240, 0x1e240);
 GAME_AT(struct game_reportif, picked, 0x1e244);
 GAME_AT(struct game_reportif, anim_step, 0x1e248);
+GAME_AT(struct game_reportif, blink_x, 0x1e24c);
 GAME_AT(struct game_reportif, pairs, 0x1e254);
 GAME_AT(struct game_reportif, mark, 0x20254);
 
@@ -230,7 +232,10 @@ int reportwin_ops_turns(int total, int stored, int surplus);
 struct sat_tail {             // at rw + 0xf918
     int32_t total;            // 0xf918: the satellites of factions 1 to 7 (all four kinds) added up; the first `total` of the
                               //         16 dots are drawn
-    uint8_t unused[0x1c];     // 0xf91c: never touched by the code read so far
+    int32_t done;             // 0xf91c: the satellite attack's explosion is over (exp_anim)
+    int32_t attacked;         // 0xf920: the attack has been carried out
+    int32_t att_faction, att_target, att_kind, att_base;  // 0xf924: start_attack's arguments, for action_sat_attack
+    int32_t frame;            // 0xf934: the explosion's frame (0 to 16)
     float x[16];              // 0xf938: the dots' positions (relative to the centre) ...
     float y[16];              // 0xf978
     float vx[16];             // 0xf9b8: ... and their velocities
@@ -254,6 +259,9 @@ extern const int16_t reportwin_ops_labels[8];
 // The left ends of the seven tabs along ReportIf's panel before init moves them right (by panel[3].left, plus 0x2b
 // more on a wide screen, plus 0x2e): 0x25 apart on an 800-wide screen (wide 0), else 0x2a.
 void reportif_tab_starts(int32_t tabs[7], int wide);
+// The base operations report's sort (ReportIf's merge_sort, 0x4acc30): the pairs (base, key, scratch base, scratch key)
+// from lo to hi in order of key, largest first, equal keys kept in order; lo and hi kept within 0 and count - 1.
+void reportif_merge_pairs(int32_t (*pairs)[4], int count, int lo, int hi);
 
 // The sprite of the game's table (an index from 0x78f554, 0x2c bytes each) ReportIf keeps for faction row `row` (0 for
 // faction 1) and picture `j` (0 to 2). For the player's own row on a wide screen the original reads from 0x78f5d8

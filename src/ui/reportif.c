@@ -28,7 +28,11 @@
 // energy, labs, orbital and intelligence reports are rebuilt here, with close_ops, close_sat, the labs list's colour
 // callback, the report switch (report) and the enter / leave handler (vtable slot 0, called on_status by the references);
 // every report's panel is now Chiron's (draw_panel still calls them through the game's addresses, game_reportif_draw,
-// which the hooks lead back here).
+// which the hooks lead back here). So are the panel's events: the list selections (on_iface_selected: the base
+// operations report's sorts with merge_sort, the energy and labs lists), the buttons (on_iface_button_clicked: the
+// faction tabs, the governor and military buttons, the report tabs) and the button groups (on_iface_group_clicked), the
+// base locator's blink (bl_anim) and the openers the console's keys and menus call (0x4ac9a0 to 0x4acbd0); checked by
+// reportwin_ops_clicks, reportwin_security_clicks and reportwin_open.scene.
 //
 // Differences from the original that can't be seen: the exception frames of the constructor, destructor and init are not
 // reproduced; init's itoa is snprintf. Differences from OpenSMACX/Thinker: they have none of these functions' bodies.
@@ -53,7 +57,9 @@
 #include "../engine/strlist.h"
 #include "../engine/tech.h"
 #include "../engine/text.h"
+#include "../engine/veh.h"
 #include "../engine/win.h"
+
 
 // ---- Pure parts ------------------------------------------------------------------------------------------
 
@@ -2166,11 +2172,377 @@ static void UI_THIS reportif_enter(struct game_reportif *ri, int open) {
     UI_VCALL(void(UI_THIS *)(void *, int, void *, void *), rw, VT_SET_MODAL, 0, (void *)(uintptr_t)game_va(POP_WAIT), main_iface);
 }
 
+// ---- Events: the panel's lists, buttons and groups, and the openers -----------------------------------------------
+
+enum {
+    EV_BASES = 0x9a64cc,          // the game's base count
+    EV_VEHS = 0x9a64c8,           // its unit count
+    EV_CUR_BASE = 0x90ea30,       // the current base (set_base)
+    EV_PROJECTS = 0x9a6514,       // the secret projects' bases (64 words, -1 when not built)
+    EV_BASE_MARKS = 0x87be2c,     // ReportWin's 512 bits: the bases marked in the base operations report
+    EV_ONE_MARKED = 0x87be7c,     // ReportWin's word: 1 when exactly one base is marked
+    EV_DESIGN_MARKS = 0x87be6c,   // ReportWin's 128 bits: the designs marked in the military report
+    EV_OPS_SORT = 0x87be80,       // ReportWin's ops_sort
+    EV_ENERGY_SEL = 0x87be24,     // ReportWin's hover and hover_base: the energy report's selected line
+    EV_ENERGY_BASE = 0x87be28,
+    EV_TECH_SEL = 0x885f30,       // the labs report's selected tech
+    EV_BASEWIN = 0x6a7628,        // the base window
+    EV_NET = 0x93cd90,            // the net daemon (its base locks)
+    EV_GOV_DEFAULT = 0x96cbb0,    // a faction's default governor flags (faction table, 0x20cc apart)
+    EV_SAY_MARK = 0x687280, EV_SAY_GOV = 0x687298, EV_SAY_GOV_OFF = 0x6872b8,  // the log's lines
+    EV_SAT_BUTTON = 0x881a24,     // ReportWin's button_c[2] (the orbital report's attack button)
+    EV_SAT_BUTTON_FLAG = 0x8824cc, EV_SAT_BUTTON_WORD = 0x8824c0,  // two of its words
+    EV_WORLD_OPEN = 0x4c3990, EV_WORLD_CLOSE = 0x4c3950,
+};
+
+static int bit_test(uint32_t addr, int i) { return (word(addr + 4 * (i / 32)) >> (i % 32)) & 1; }
+static void bit_set(uint32_t addr, int i) { *(int32_t *)game_at(addr + 4 * (i / 32)) |= 1 << (i % 32); }
+static struct base *ev_base(int i) { return &game_bases[i]; }
+static struct base *cur_base(void) { return *(struct base **)game_at(EV_CUR_BASE); }
+
+// The sort of the base list: the pairs (base, key) from lo to hi ordered by key, largest first, keeping the order of
+// equal keys (a merge sort that merges into the pairs' second half and copies back). lo and hi are first kept within 0
+// and `count` less one (the base count; 0 when either is negative) and put in order. The merge reads the key of the run that is
+// used up one past its end, which never changes which side is taken.
+void reportif_merge_pairs(int32_t (*pairs)[4], int count, int lo, int hi) {
+    int last = count - 1;
+    lo = (lo < 0 || last < 0) ? 0 : lo > last ? last : lo;
+    hi = (hi < 0 || last < 0) ? 0 : hi > last ? last : hi;
+    if (lo == hi) return;
+    if (lo > hi) {
+        int t = lo;
+        lo = hi, hi = t;
+    }
+    int mid = (lo + hi) / 2;
+    reportif_merge_pairs(pairs, count, lo, mid);
+    reportif_merge_pairs(pairs, count, mid + 1, hi);
+    int i = lo, j = mid + 1;
+    for (int k = lo; k <= hi; k++) {
+        int take_j = pairs[j][1] > pairs[i][1] ? j <= hi : i > mid;
+        int from = take_j ? j++ : i++;
+        pairs[k][2] = pairs[from][0];
+        pairs[k][3] = pairs[from][1];
+    }
+    for (int k = lo; k <= hi; k++) {
+        pairs[k][0] = pairs[k][2];
+        pairs[k][1] = pairs[k][3];
+    }
+}
+
+// ReportIf's method (0x4acc30): its pairs sorted, the base count read from the game.
+static void UI_THIS reportif_merge_sort(struct game_reportif *ri, int lo, int hi) {
+    reportif_merge_pairs(ri->pairs, word(EV_BASES), lo, hi);
+}
+
+// The key of the base operations report's sort `sort` (1 to 8) for the current base: four of its numbers (0xd4, 0xd0,
+// 0x100, 0x108, 0x104 of the base), its size, the units in the stack on its square, or its facilities and five for each
+// secret project it holds.
+static int sort_key(int sort, int base) {
+    struct base *b = cur_base();
+    const uint8_t *raw = (const uint8_t *)b;
+    int key = 0;
+    switch (sort) {
+    case 1: key = *(const int32_t *)(raw + 0xd4); break;
+    case 2: key = *(const int32_t *)(raw + 0xd0); break;
+    case 3: key = *(const int32_t *)(raw + 0x100); break;
+    case 4: key = *(const int32_t *)(raw + 0x108); break;
+    case 5: key = *(const int32_t *)(raw + 0x104); break;
+    case 6: key = b->pop_size; break;
+    case 7: {
+        int veh = game_veh_at(b->x, b->y);
+        if (veh < 0) break;
+        while (game_vehs[veh].prev_in_stack >= 0) veh = game_vehs[veh].prev_in_stack;
+        for (int v = veh; v >= 0; v = game_vehs[v].next_in_stack) key++;
+        break;
+    }
+    case 8:
+        for (int f = 0; f < 0x46; f++)
+            if (raw[0x8c + f / 8] & (1 << (f % 8))) key++;
+        for (int p = 0; p < 64; p++)
+            if (word(EV_PROJECTS + 4 * p) == base) key += 5;
+        break;
+    }
+    return key;
+}
+
+// A line of one of the panel's lists picked. The base operations report (its list of sorts, ids 1 to 8): every pair
+// put back to (i, 0, i, 0), each base made current and computed (base_compute) and its key for the sort written to both
+// halves of its pair, the pairs sorted (merge_sort over the whole list), the sort kept (ops_sort) and ReportWin drawn
+// again. The energy report: ReportWin's selected line set from the id (under 0x400 a facility's, from the first list;
+// else a base's, 0x400 on, from the second), the list it came from unselected (listbox_set_selected_pos -1, notifying),
+// then ReportWin's reset, its energy report drawn and the window updated. The labs report: an id under 0x400 is the tech
+// to select (ReportWin drawn again); from 0x400 the base window opens on base id - 0x400.
+static void UI_THIS reportif_on_iface_selected(struct game_reportif *ri, int id, int unused) {
+    (void)unused;
+    switch (ri->report) {
+    case REPORT_OPS: {
+        if (id < 1 || id > 8) return;
+        for (int i = 0; i < 0x200; i++) {
+            ri->pairs[i][0] = i;
+            ri->pairs[i][1] = 0;
+            ri->pairs[i][2] = i;
+            ri->pairs[i][3] = 0;
+        }
+        for (int b = 0; b < word(EV_BASES); b++) {
+            set_base(b);
+            base_compute(0);
+            ri->pairs[b][1] = sort_key(id, b);
+            ri->pairs[b][3] = ri->pairs[b][1];
+        }
+        reportif_merge_sort(ri, 0, word(EV_BASES) - 1);
+        *(int32_t *)game_at(EV_OPS_SORT) = id;
+        game_graphic_win_redraw(game_at(REPORTWIN));
+        return;
+    }
+    case REPORT_ENERGY:
+        if (id < 0x400) {
+            *(int32_t *)game_at(EV_ENERGY_SEL) = id;
+            *(int32_t *)game_at(EV_ENERGY_BASE) = 0;
+            listbox_set_selected_pos((struct game_listbox *)ri->list_a, -1, 1);
+        } else {
+            *(int32_t *)game_at(EV_ENERGY_SEL) = id - 0x400;
+            *(int32_t *)game_at(EV_ENERGY_BASE) = 1;
+            listbox_set_selected_pos((struct game_listbox *)ri->list_b, -1, 1);
+        }
+        ((void(UI_THIS *)(void *))game_at(0x496bb0))(game_at(REPORTWIN));
+        ((void(UI_THIS *)(void *))game_at(0x49bcd0))(game_at(REPORTWIN));
+        graphic_win_soft_update_2(game_at(REPORTWIN));
+        return;
+    case REPORT_LABS:
+        if (id < 0x400) {
+            *(int32_t *)game_at(EV_TECH_SEL) = id;
+            game_graphic_win_redraw(game_at(REPORTWIN));
+        } else {
+            game_base_win_zoom(game_at(EV_BASEWIN), id - 0x400, 0);
+        }
+        return;
+    default: return;
+    }
+}
+
+// A group of the panel's buttons clicked (the group's number, then the button's id). Group 2 (the labs report's pair):
+// 0x92 and 0x93 set the word before history (LABS_IF_TECHS) to 1 and 0. Group 4 (the base operations report's pair):
+// 0xd0b hides button_c[2] to [8] (slot 8), the other shows them (slot 4). Group 0x6a (the orbital report's factions):
+// ReportWin's attack button hidden, after its word 0x8824c0 is put to 0 when its flag 0x8824cc is clear. Group 0xce: that
+// button shown. Then, except after 0x92 and 0x93, the ids 0x3ee and 0x3ef open and close the world windows. Last, unless
+// f1e234 is set, the panel is drawn again: reset, the report's panel, and the main interface updated.
+static void UI_THIS reportif_on_iface_group_clicked(struct game_reportif *ri, int group, int unused, int id) {
+    (void)unused;
+    int world = 1;
+    if (group == 2) {
+        if (id == 0x92) LABS_IF_TECHS(ri) = 1, world = 0;
+        else if (id == 0x93) LABS_IF_TECHS(ri) = 0, world = 0;
+    } else if (group == 4) {
+        if (id == 0xd0b) {
+            for (int k = 2; k <= 8; k++) UI_VCALL(void(UI_THIS *)(void *), &ri->button_c[k], VT_HIDE_RIF);
+            world = 0;
+        } else {
+            for (int k = 2; k <= 8; k++) UI_VCALL(void(UI_THIS *)(void *, int), &ri->button_c[k], 0x4, 0);
+        }
+    } else if (group == 0x6a) {
+        if (!word(EV_SAT_BUTTON_FLAG)) *(int32_t *)game_at(EV_SAT_BUTTON_WORD) = 0;
+        game_win_hide(game_at(EV_SAT_BUTTON));
+    } else if (group == 0xce) {
+        game_win_show(game_at(EV_SAT_BUTTON), 0);
+    }
+    if (world) {
+        if (id == 0x3ee) ((void(UI_THIS *)(void *))game_at(EV_WORLD_OPEN))(game_world_win);
+        else if (id == 0x3ef) ((void(UI_THIS *)(void *))game_at(EV_WORLD_CLOSE))(game_world_win);
+    }
+    if (ri->f1e234[0]) return;
+    reportif_reset(ri);
+    draw_panel(ri, (unsigned)ri->report);
+    graphic_win_soft_update_2(game_at(MAIN_IFACE));
+}
+
+// A report opened from the keys, the menu or a panel button: the report number set, then the report window run modally
+// when the main interface's top sub interface is not this one (mode 5), else the report shown in place with the faction
+// report_a and 0.
+static void open_report(int report) {
+    *(int32_t *)game_at(REPORT_NUMBER) = report;
+    if (word(IFACE_LIST + 4 * word(IFACE_TOP)) != 5) {
+        UI_VCALL(void(UI_THIS *)(void *, int, void *, void *), game_at(REPORTWIN), VT_SET_MODAL, 0,
+                 (void *)(uintptr_t)game_va(POP_WAIT), game_at(MAIN_IFACE));
+        return;
+    }
+    reportif_report(game_at(REPORTIF_ADDR), report, word(MODE_ARG), 0);
+}
+
+// The design a row of the military report is about (the 64 basic designs, then the faction's own), and whether it is one
+// the panel's filter (`picked`) lists: 0 to 2 the armed designs of that triad, 3 the unarmed ones, 4 every design.
+static int listed_design(int filter, int proto) {
+    int triad = *(uint8_t *)game_at(0x94a379 + 0x90 * *(uint8_t *)game_at(0x9ab88c + 0x34 * proto));
+    int armed = *(uint8_t *)game_at(0x94ae68 + 0x10 * *(uint8_t *)game_at(0x9ab88d + 0x34 * proto)) != 0;
+    if (filter < 3) return triad == filter && armed;
+    if (filter == 3) return !armed;
+    return filter == 4;
+}
+
+// The marked designs' units of faction report_a given new orders: under the diplomacy lock (when it is taken; else
+// nothing more of the click happens but ReportWin's redraw), each unit of the design that is not in jail has its order and
+// waypoints cleared and its state's bits 0x3004000 cleared (and without `automate` 0x200 as well); with `automate` the
+// byte at 0x26 is cleared and the state's bit 0x200 set. The unit is sent to the other players (synch_veh).
+static int design_orders(struct game_reportif *ri, int automate) {
+    for (int i = 0; i < 0x80; i++) {
+        int proto = i < 64 ? i : ri->report_a * 64 + i - 64;
+        if (!listed_design(ri->picked, proto) || !bit_test(EV_DESIGN_MARKS, i)) continue;
+        if (game_diplo_lock(100)) return 0;
+        for (int v = 0; v < word(EV_VEHS); v++) {
+            struct veh *u = &game_vehs[v];
+            if (u->faction != ri->report_a || u->proto != proto || veh_jail(v)) continue;
+            u->order = 0;
+            if (automate) {
+                u->state &= 0xfcffbfff;
+                u->order_auto_type = 0;
+                u->state |= 0x200;
+            } else {
+                u->state &= 0xfcffbdff;
+            }
+            u->waypoint_count = 0;
+            game_synch_veh(v);
+        }
+        game_diplo_unlock();
+    }
+    return 1;
+}
+
+// A button of the panel clicked. A faction's tab (ids from 0x2710): the report marked changed (f1e23c), the old faction's
+// tab given the plain look and the new one's the chosen look (each redrawn), and the report shown again for that faction.
+// Otherwise, in the player's own base operations report: 0xcef marks every base of the player's (all 512 slots, not just
+// the base count), and ReportWin's word 0x87be7c says whether exactly one base is marked; 0xcf0 to 0xcf3 put each marked
+// base that can be locked under the governor of that kind (bit 31 set, the four kind bits 0x1000000 << (id - 0xcf0) the
+// only one set) and apply it (gov_activate, after the base window is made to show it); 0xcf4 asks the governor's options
+// for the first marked base (basewin_governor: when it is cancelled nothing more happens) and gives each marked base the
+// faction's default governor flags, applied, with its radius drawn again; 0xcf5 turns the governor off on each marked base
+// (radius drawn again). The log says a line first for each of the last three. ReportWin is then drawn again. In the
+// player's own military report: 0xcf6 marks every design the filter lists; 0xcf7 clears the orders of the marked designs'
+// units (CANCEL ORDERS), 0xcf8 automates them (AUTOMATE UNITS; design_orders); ReportWin drawn again. Then the ids 2 to
+// 8 (the report tabs) open that report.
+static void UI_THIS reportif_on_iface_button_clicked(struct game_reportif *ri, int id) {
+    if (id > 0x270f) {
+        ri->f1e23c = 1;
+        int f = id - 0x270f;
+        struct game_flat_button *old = &ri->tab[word(MODE_ARG) - 1];
+        *(int32_t *)((uint8_t *)old + 0xab8) = -1;
+        UI_VCALL(void(UI_THIS *)(void *), old, VT_REDRAW_RIF);
+        struct game_flat_button *t = &ri->tab[f - 1];
+        *(int32_t *)((uint8_t *)t + 0xab8) = 2;
+        UI_VCALL(void(UI_THIS *)(void *), t, VT_REDRAW_RIF);
+        reportif_report(ri, word(REPORT_NUMBER), f, ri->report_b);
+        return;
+    }
+    int me = word(RIF_PLAYER);
+    void *basewin = game_at(EV_BASEWIN), *net = game_at(EV_NET);
+    if (ri->report == REPORT_OPS && ri->report_a == me && id >= 0xcef && id <= 0xcf5) {
+        if (id == 0xcef) {
+            for (int i = 0; i < 0x200; i++)
+                if (ev_base(i)->faction == me && ev_base(i)->faction == word(MODE_ARG)) bit_set(EV_BASE_MARKS, i);
+            int n = 0;
+            for (int i = 0; i < 0x200; i++) n += bit_test(EV_BASE_MARKS, i);
+            *(int32_t *)game_at(EV_ONE_MARKED) = n == 1;
+        } else if (id <= 0xcf3) {
+            game_log_say(text(EV_SAY_MARK), 0, 0, 0);
+            for (int i = 0; i < word(EV_BASES); i++) {
+                if (ev_base(i)->faction != word(RIF_PLAYER) || !bit_test(EV_BASE_MARKS, i)) continue;
+                if (game_net_lock_base(net, i, 0, -1, -1)) continue;
+                game_base_win_soft_zoom(basewin, i);
+                cur_base()->governor |= 0x80000000;
+                cur_base()->governor &= 0xf0ffffff;
+                cur_base()->governor |= 0x1000000u << (id - 0xcf0);
+                ((void(UI_THIS *)(void *))game_at(0x415f00))(basewin);
+                game_net_unlock_base(net, i);
+            }
+        } else if (id == 0xcf4) {
+            game_log_say(text(EV_SAY_GOV), 0, 0, 0);
+            int asked = 0;
+            for (int i = 0; i < word(EV_BASES); i++) {
+                if (ev_base(i)->faction != word(RIF_PLAYER) || !bit_test(EV_BASE_MARKS, i)) continue;
+                if (!asked) {
+                    game_base_win_soft_zoom(basewin, i);
+                    if (((int(UI_THIS *)(void *, int))game_at(0x419a90))(basewin, 1)) break;
+                    asked = 1;
+                }
+                if (game_net_lock_base(net, i, 0, -1, -1)) continue;
+                game_base_win_soft_zoom(basewin, i);
+                cur_base()->governor = word(EV_GOV_DEFAULT + 0x20cc * ri->report_a) ^ (0);
+                ((void(UI_THIS *)(void *))game_at(0x415f00))(basewin);
+                game_draw_radius(cur_base()->x, cur_base()->y, 2, 2);
+                game_net_unlock_base(net, i);
+            }
+        } else {
+            game_log_say(text(EV_SAY_GOV_OFF), 0, 0, 0);
+            for (int i = 0; i < word(EV_BASES); i++) {
+                struct base *b = ev_base(i);
+                if (b->faction != word(RIF_PLAYER) || !bit_test(EV_BASE_MARKS, i)) continue;
+                if (game_net_lock_base(net, i, 0, -1, -1)) continue;
+                b->governor &= 0x7fffffff;
+                game_draw_radius(b->x, b->y, 2, 2);
+                game_net_unlock_base(net, i);
+            }
+        }
+        game_graphic_win_redraw(game_at(REPORTWIN));
+        me = word(RIF_PLAYER);
+    } else if (ri->report == REPORT_OPS && ri->report_a == me) {
+        game_graphic_win_redraw(game_at(REPORTWIN));
+        me = word(RIF_PLAYER);
+    }
+    if (ri->report == REPORT_SECURITY && ri->report_a == me) {
+        if (id == 0xcf6) {
+            for (int i = 0; i < 0x80; i++) {
+                int proto = i < 64 ? i : ri->report_a * 64 + i - 64;
+                if (listed_design(ri->picked, proto)) bit_set(EV_DESIGN_MARKS, i);
+            }
+        } else if (id == 0xcf7 || id == 0xcf8) {
+            design_orders(ri, id == 0xcf8);
+        }
+        game_graphic_win_redraw(game_at(REPORTWIN));
+    }
+    if (id >= 2 && id <= 8) open_report(id);
+}
+
+// The openers the console's keys and menu call (F2 to F8: labs, energy, base operations, secret projects, orbital,
+// military, score), and the faction intelligence report for `faction` (kept as report_b, by address, first).
+static void reportif_open_labs(void) { open_report(REPORT_LABS); }
+static void reportif_open_energy(void) { open_report(REPORT_ENERGY); }
+static void reportif_open_ops(void) { open_report(REPORT_OPS); }
+static void reportif_open_projects(void) { open_report(REPORT_PROJECTS); }
+static void reportif_open_sat(void) { open_report(REPORT_SAT); }
+static void reportif_open_security(void) { open_report(REPORT_SECURITY); }
+static void reportif_open_score(void) { open_report(REPORT_SCORE); }
+static void reportif_open_intel(int faction) {
+    *(int32_t *)game_at(REPORT_NUMBER) = REPORT_INTEL;
+    *(int32_t *)game_at(MODE_ARG + 4) = faction;
+    if (word(IFACE_LIST + 4 * word(IFACE_TOP)) != 5) {
+        UI_VCALL(void(UI_THIS *)(void *, int, void *, void *), game_at(REPORTWIN), VT_SET_MODAL, 0,
+                 (void *)(uintptr_t)game_va(POP_WAIT), game_at(MAIN_IFACE));
+        return;
+    }
+    reportif_report(game_at(REPORTIF_ADDR), REPORT_INTEL, word(MODE_ARG), faction);
+}
+// The blink of a base on the world map (a timer's callback through 0x4a4050, every 150 ms, started by ReportWin's left
+// click with the step at -1): the world map drawn again, then for steps 0 to 10 one of the four marks drawn over it at
+// (blink_x, blink_y), growing and shrinking (0 0 1 2 3 2 3 2 1 0 0); at step 11 ReportWin's timer is stopped. The step
+// goes on counting.
+static void UI_THIS reportif_bl_anim(struct game_reportif *ri) {
+    static const uint8_t mark_of[11] = {0, 0, 1, 2, 3, 2, 3, 2, 1, 0, 0};
+    game_graphic_win_redraw(game_world_win);
+    unsigned step = (unsigned)(ri->anim_step + 1);
+    if (step <= 10) {
+        struct game_sprite *m = &ri->mark[mark_of[step]];
+        struct game_buffer *b = game_world_win ? (struct game_buffer *)((uint8_t *)game_world_win + 0x444) : NULL;
+        sprite_draw_3(m, b, m->key, ri->blink_x, ri->blink_y);
+    } else if (step == 11) {
+        time_stop(game_at(0x8846ec));
+    }
+    ri->anim_step++;
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 #define PROLOGUE 0x55, 0x8b, 0xec  // push ebp; mov ebp, esp
 #define SEH_PROLOGUE PROLOGUE, 0x6a, 0xff  // push -1 (the exception frame's)
 #define RET8 0xc2, 0x08, 0x00, 0x90, 0x90
+#define MOV_EAX_TOP 0xa1, 0x2c, 0x39, 0x7d, 0x00  // mov eax, [0x7d392c] (the main interface's top mode)
 
 // Each hooked entry was switched on after a planted wrong value in it changed a snap. NOT hooked: done (the window's
 // modal loop not let go of changed no snap of reportwin_hand.scene), on_iface_left_click and on_iface_left_down (no
@@ -2210,6 +2582,19 @@ static const struct hook reportif_hooks[] = {
     UI_HOOK(0x4ac140, reportif_draw_intel, PROLOGUE, 0x83, 0xec, 0x60),  // sub esp, 0x60
     // UI_HOOK(0x4acda0, reportif_dtor, SEH_PROLOGUE, 0x68, 0x6a, 0x8f, 0x65, 0x00),
     UI_HOOK(0x4ad170, reportif_ctor, SEH_PROLOGUE, 0x68, 0x2a, 0x91, 0x65, 0x00),
+    UI_HOOK(0x4a6050, reportif_on_iface_selected, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
+    UI_HOOK(0x4a6330, reportif_on_iface_button_clicked, PROLOGUE, 0x83, 0xec, 0x0c),  // sub esp, 0xc
+    UI_HOOK(0x4a6d70, reportif_on_iface_group_clicked, PROLOGUE, 0x8b, 0x45, 0x08),  // mov eax, [ebp+8]
+    UI_HOOK(0x4a4060, reportif_bl_anim, 0x56, 0x8b, 0xf1, 0xb9, 0x60, 0x9f, 0x8e, 0x00),  // push esi; mov esi, ecx; mov ecx, WorldWin
+    UI_HOOK(0x4acc30, reportif_merge_sort, PROLOGUE, 0x83, 0xec, 0x18),  // sub esp, 0x18
+    UI_HOOK(0x4ac9a0, reportif_open_labs, MOV_EAX_TOP),
+    UI_HOOK(0x4ac9f0, reportif_open_energy, MOV_EAX_TOP),
+    UI_HOOK(0x4aca40, reportif_open_ops, MOV_EAX_TOP),
+    UI_HOOK(0x4aca90, reportif_open_projects, 0x8b, 0x0d, 0x2c, 0x39, 0x7d, 0x00),  // mov ecx, [0x7d392c]
+    UI_HOOK(0x4acae0, reportif_open_sat, MOV_EAX_TOP),
+    UI_HOOK(0x4acb30, reportif_open_security, MOV_EAX_TOP),
+    UI_HOOK(0x4acb80, reportif_open_score, MOV_EAX_TOP),
+    UI_HOOK(0x4acbd0, reportif_open_intel, PROLOGUE, 0x8b, 0x0d, 0x2c, 0x39, 0x7d, 0x00),  // mov ecx, [0x7d392c]
 };
 
 // Proved by plants: the constructor, init, draw_score (the round before), reset (the first area's box left out:
@@ -2225,4 +2610,19 @@ static const struct hook reportif_hooks[] = {
 // and close_sat (the kind buttons left shown: the button's state from "away"), draw_intel (each tech marked as one the
 // player lacks: reportwin_intel.scene from "pact"), report (the new report's tab given the plain look: from "labs")
 // and the enter / leave handler (ReportWin's two top buttons 2 px lower: reportwin_tabs.scene from "labs").
+// The events, each with a plant run against the original's frames: on_iface_selected (the base operations report's sort
+// one more: reportwin_ops_clicks.scene from "sort1", pixels and ReportWin's sort; the energy lists' line one more:
+// reportwin_energy.scene from "facility"; the labs list's tech one more: reportwin_labs.scene from "picked"), merge_sort
+// (smallest key first: the pairs' state from "sort1"), on_iface_group_clicked (the map and world buttons swapped:
+// reportwin_ops_clicks.scene at "map-button"; the panel not drawn again after the governor / best bases group: "best";
+// the labs group's techs flag left 0: reportwin_labs.scene from "labs"; the attack button not shown after a satellite
+// kind: reportwin_open.scene at "kind"), on_iface_button_clicked (SELECT ALL marking base 5 as well: the marks from
+// "all"; a governor kind one further: "explore"; the advanced settings' governor with the explore bit flipped:
+// "advanced-ok"; the governor off leaving bit 31: "off"; the base operations tab opening the secret projects report:
+// "ops"; a faction's tab passing the next faction: report_b in reportwin_open.scene at "faction"; the military SELECT ALL
+// leaving design 0 out: reportwin_security_clicks.scene at "b1"; AUTOMATE UNITS and CANCEL ORDERS swapped: the units'
+// state from "b2"), bl_anim (its timer not stopped: the step's state from "mark"), and the openers (each opening the next
+// report: labs, from "labs" in reportwin_ops_clicks.scene and reportwin_open.scene; energy, base operations, secret
+// projects, orbital, military and score at their snaps in reportwin_open.scene; the intelligence report on the next
+// faction: "intel").
 struct hook_module reportif_module = {"reportif", reportif_hooks, UI_HOOK_COUNT(reportif_hooks), NULL, NULL, -1};

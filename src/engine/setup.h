@@ -15,6 +15,7 @@ int setup_player(int faction, int setup_id, int probe);
 // other drawn. With `editor` (the scenario editor) no faction lands, and
 // the agendas and the rules' extras (time warp, balance) are skipped.
 void setup_game(int editor);
+void clear_council_notify(void);
 // The landing message for the faction.
 void planetfall(int faction);
 // A network game closed when the player is out of it, or at its end: the

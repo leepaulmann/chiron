@@ -58,6 +58,7 @@ int MENU_THIS menu_disable_menu_item(struct game_menu *m, int menu_id, int id);
 int MENU_THIS menu_enable_menu_item(struct game_menu *m, int menu_id, int id);
 int MENU_THIS menu_check_menu_item(struct game_menu *m, int menu_id, int id);
 int MENU_THIS menu_uncheck_menu_item(struct game_menu *m, int menu_id, int id);
+int MENU_THIS menu_rename_menu_item(struct game_menu *m, int menu_id, int id, const char *text);  // held while state is protected
 void MENU_THIS menu_set_menu_proc(struct game_menu *m, void(__attribute__((cdecl)) * proc)(int));
 int MENU_THIS menu_unk11(struct game_menu *m, int menu_id, int id);
 int MENU_THIS menu_unk12(struct game_menu *m, int menu_id, int index);

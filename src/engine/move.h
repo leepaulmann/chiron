@@ -7,6 +7,7 @@ void action_go_to(int veh);
 void action_road_to(int veh);
 int action_home(int veh, int type);
 int valid_patrol(int veh, int x, int y);
+int contribution(int veh, int terraform);
 void action_patrol(int veh, int x, int y);
 int terraform_cost(int x, int y, int faction);
 int can_terraform(int faction, int x, int y, int keen, int base);

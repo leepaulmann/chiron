@@ -238,6 +238,22 @@ static int STD post_(void *wnd, unsigned msg, uintptr_t wp, intptr_t lp) {
     if (nposts < 4) posts[nposts].hwnd = (uint32_t)(uintptr_t)wnd, posts[nposts].msg = msg, posts[nposts].wp = wp, posts[nposts].lp = lp;
     return nposts++, 1;
 }
+// Time callbacks that keep the EBX they were called with (see win_proc's 0x401 case).
+static uint32_t time_ebx_[2];
+volatile uint32_t time_ebx_seen_;
+void time_cb_c_(void *a) { (void)a; time_ebx_[0] = time_ebx_seen_; }
+void time_cb2_c_(void *a, int b) { (void)a, (void)b; time_ebx_[1] = time_ebx_seen_; }
+__asm__(".text\n"
+        "time_cb_:\n"
+        "    movl %ebx, time_ebx_seen_\n"
+        "    jmp time_cb_c_\n"
+        "time_cb2_:\n"
+        "    movl %ebx, time_ebx_seen_\n"
+        "    jmp time_cb2_c_\n");
+void time_cb_(void *a);
+void time_cb2_(void *a, int b);
+intptr_t win_call_proc_ebx(void *fn, uint32_t ebx, uint32_t hwnd, uint32_t msg, uint32_t wp, intptr_t lp);
+
 static intptr_t STD defproc_(uint32_t hwnd, unsigned msg, uintptr_t wp, intptr_t lp) {
     if (ndefs < 4) defs[ndefs].hwnd = hwnd, defs[ndefs].msg = msg, defs[ndefs].wp = wp, defs[ndefs].lp = lp;
     return ndefs++, 0x1234;
@@ -1108,6 +1124,23 @@ static void test_close_init(void) {
         game_ddraw = &dd_test_;
         EXPECT(win_proc(1, 0x30f, 0, 0), 1);  // asked for a palette under DirectDraw
         game_ddraw = keep_dd;
+    }
+    // A Time's message: the callbacks run with the EBX the procedure was entered with, as the original's (which never touches
+    // EBX) do; the info panel draws its top byte.
+    {
+        static struct game_time t;
+        static uint32_t flush = 0;
+        static void *current = NULL;
+        uint32_t *keep_flush = game_time_flush_flag;
+        void **keep_current = game_time_current;
+        game_time_flush_flag = &flush, game_time_current = &current;
+        memset(&t, 0, sizeof t);
+        t.cb = time_cb_, t.cb2 = time_cb2_, t.arg = (void *)5, t.arg2 = 6, t.fired = 1;
+        time_ebx_[0] = time_ebx_[1] = 0;
+        win_call_proc_ebx((void *)win_proc, 0x0840acac, 1, 0x401, (uint32_t)(uintptr_t)&t, 0);
+        EXPECT(t.fired, 0);
+        EXPECT(time_ebx_[0], 0x0840acac), EXPECT(time_ebx_[1], 0x0840acac);
+        game_time_flush_flag = keep_flush, game_time_current = keep_current;
     }
     // PullDown_init: the menu colour word (0x9b7b68) is taken from the game's default if it isn't set; the menu's own words are set
     // before and after the window's init.

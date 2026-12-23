@@ -2186,7 +2186,57 @@ static void wp_realize(void) {
     game_realize_palette(*game_dc);
 }
 
-intptr_t WIN_STD win_proc(uint32_t hwnd, uint32_t msg, uint32_t wp, intptr_t lp) {
+// The original procedure never touches EBX, so a Time's callbacks run with the EBX the procedure was called with (the
+// message pump's), and the info panel draws the top byte of it as a character at the start of a line (see infowin.c's
+// draw_text_b): the entry keeps EBX and the 0x401 case calls the callbacks with it.
+volatile uint32_t win_proc_entry_ebx;
+intptr_t WIN_STD win_proc_c(uint32_t hwnd, uint32_t msg, uint32_t wp, intptr_t lp);
+__asm__(".text\n"
+        ".globl win_proc\n"
+        "win_proc:\n"
+        "    movl %ebx, win_proc_entry_ebx\n"
+        "    jmp win_proc_c\n"
+        // call_ebx1(fn, ebx, arg) and call_ebx2(fn, ebx, a, b): a cdecl callback called with EBX set.
+        ".globl win_call_ebx1\n"
+        "win_call_ebx1:\n"
+        "    pushl %ebx\n"
+        "    movl 8(%esp), %eax\n"
+        "    movl 12(%esp), %ebx\n"
+        "    pushl 16(%esp)\n"
+        "    call *%eax\n"
+        "    addl $4, %esp\n"
+        "    popl %ebx\n"
+        "    ret\n"
+        ".globl win_call_ebx2\n"
+        "win_call_ebx2:\n"
+        "    pushl %ebx\n"
+        "    movl 8(%esp), %eax\n"
+        "    movl 12(%esp), %ebx\n"
+        "    pushl 20(%esp)\n"
+        "    pushl 20(%esp)\n"
+        "    call *%eax\n"
+        "    addl $8, %esp\n"
+        "    popl %ebx\n"
+        "    ret\n"
+        // win_call_proc_ebx(fn, ebx, hwnd, msg, wp, lp): a window procedure (stdcall) called with EBX set.
+        ".globl win_call_proc_ebx\n"
+        "win_call_proc_ebx:\n"
+        "    pushl %ebx\n"
+        "    movl 8(%esp), %eax\n"
+        "    movl 12(%esp), %ebx\n"
+        "    pushl 28(%esp)\n"
+        "    pushl 28(%esp)\n"
+        "    pushl 28(%esp)\n"
+        "    pushl 28(%esp)\n"
+        "    call *%eax\n"
+        "    popl %ebx\n"
+        "    ret\n");
+void win_call_ebx1(void *fn, uint32_t ebx, void *arg);
+void win_call_ebx2(void *fn, uint32_t ebx, void *a, int b);
+intptr_t win_call_proc_ebx(void *fn, uint32_t ebx, uint32_t hwnd, uint32_t msg, uint32_t wp, intptr_t lp);
+
+intptr_t WIN_STD win_proc_c(uint32_t hwnd, uint32_t msg, uint32_t wp, intptr_t lp) {
+    uint32_t entry_ebx = win_proc_entry_ebx;
     int32_t x = lo16((uint32_t)lp), y = hi16((uint32_t)lp);
     switch (msg) {
     case 0x6: {  // WM_ACTIVATE
@@ -2280,8 +2330,8 @@ intptr_t WIN_STD win_proc(uint32_t hwnd, uint32_t msg, uint32_t wp, intptr_t lp)
                 }
             }
             if (go && (!*game_time_current || t == *game_time_current)) {
-                if (t->cb) t->cb(t->arg);
-                if (t->cb2) t->cb2(t->arg, t->arg2);
+                if (t->cb) win_call_ebx1((void *)t->cb, entry_ebx, t->arg);
+                if (t->cb2) win_call_ebx2((void *)t->cb2, entry_ebx, t->arg, t->arg2);
             }
         }
         break;
@@ -3221,21 +3271,29 @@ static void writes_winproc(struct hook_writes *w, uint32_t msg) {
         screen_writes_flip(w);
     }
 }
-static intptr_t WIN_STD shadow_win_proc(uint32_t hwnd, uint32_t msg, uint32_t wp, intptr_t lp) {
+// In shadow mode the original runs, entered with the EBX the game called with (see win_proc).
+intptr_t WIN_STD shadow_win_proc_c(uint32_t hwnd, uint32_t msg, uint32_t wp, intptr_t lp) {
+    uint32_t entry_ebx = win_proc_entry_ebx;
     if (!hooks_nested && !shadow_bypass()) stats_win_proc.calls++, shadow_tick(WIN);
-    return orig_win_proc(hwnd, msg, wp, lp);
+    return win_call_proc_ebx((void *)orig_win_proc, entry_ebx, hwnd, msg, wp, lp);
 }
+__asm__(".text\n"
+        "shadow_win_proc:\n"
+        "    movl %ebx, win_proc_entry_ebx\n"
+        "    jmp shadow_win_proc_c\n");
+intptr_t WIN_STD shadow_win_proc(uint32_t hwnd, uint32_t msg, uint32_t wp, intptr_t lp);
 static int check_win_proc(uint32_t hwnd, uint32_t msg, uint32_t wp, intptr_t lp) {
     struct hook_writes w_ = {0};
     writes_winproc(&w_, msg);
     hooks_writes_begin(&w_);
     hooks_nested++;
     if (wp_prepare) wp_prepare();
-    int want = (int)orig_win_proc(hwnd, msg, wp, lp);
+    uint32_t ebx = rnd();  // both runs entered with the same EBX, which the original passes on to a Time's callbacks
+    int want = (int)win_call_proc_ebx((void *)orig_win_proc, ebx, hwnd, msg, wp, lp);
     hooks_nested--;
     hooks_writes_middle(&w_);
     if (wp_prepare) wp_prepare();
-    int got = (int)win_proc(hwnd, msg, wp, lp);
+    int got = (int)win_call_proc_ebx((void *)win_proc, ebx, hwnd, msg, wp, lp);
     const char *diff_ = hooks_writes_end(&w_, got, want);
     if (diff_) hooks_mismatch(&stats_win_proc, "(0x%x, 0x%x, 0x%x, 0x%x) %s", hwnd, msg, wp, (uint32_t)lp, diff_);
     hooks_ui_release();
@@ -3401,8 +3459,20 @@ static void sweep_dispatch(void) {
 // rectangle invalidated first, the back buffer's pixels made up so the flip changes the window) and a Time's
 // message (with pulses fired once, twice and not at all, callbacks that log, and the game's flush flag and
 // waited-for Time at random). A message the procedure leaves to DefWindowProc is one that does nothing.
-static void wp_time_cb(void *a) { vrec(0x3001, NULL, (int)(intptr_t)a, 0, 0); }
-static void wp_time_cb2(void *a, int b) { vrec(0x3002, NULL, (int)(intptr_t)a, b, 0); }
+// The Time callbacks the sweep's 0x401 messages call record the EBX they were called with as well (the original passes
+// its caller's on, see win_proc).
+volatile uint32_t wp_cb_ebx;
+void wp_time_cb_c(void *a) { vrec(0x3001, NULL, (int)(intptr_t)a, 0, (int)wp_cb_ebx); }
+void wp_time_cb2_c(void *a, int b) { vrec(0x3002, NULL, (int)(intptr_t)a, b, (int)wp_cb_ebx); }
+__asm__(".text\n"
+        "wp_time_cb:\n"
+        "    movl %ebx, wp_cb_ebx\n"
+        "    jmp wp_time_cb_c\n"
+        "wp_time_cb2:\n"
+        "    movl %ebx, wp_cb_ebx\n"
+        "    jmp wp_time_cb2_c\n");
+void wp_time_cb(void *a);
+void wp_time_cb2(void *a, int b);
 static int32_t *wp_prepare_rect;
 static void wp_invalidate(void) { game_invalidate_rect((void *)(uintptr_t)wp_hwnd, wp_prepare_rect, 0); }
 static void sweep_winproc(uint32_t real) {

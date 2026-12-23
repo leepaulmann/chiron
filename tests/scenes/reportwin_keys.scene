@@ -4,6 +4,7 @@
 # that Down, Page Down, End, Up, Page Up and Home move the scroll bar; F4 again closes the window, F2 opens it, F1 opens
 # the Datalinks (Escape closes them), and Escape closes the window. The working numbers and the scroll words are part of
 # the state compared.
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 mask 505 333 552 356      # the line under Alpha Prime's name on the map (garbage for the poked pairs, as in reportwin_ops)
 25 load
 40 state rw_work 0x876e8c 0x24
