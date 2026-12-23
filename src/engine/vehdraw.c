@@ -45,6 +45,18 @@
 // control says (under the default 64-bit precision both products are exact before the store anyway: 24 bits times
 // 4, then times 24). No other builder touches a float.
 //
+// The up-vector matrix (vehdraw_mat_from_up, 0x4bf740), which the unit draws here (draw_frame) and the original's move
+// animation (0x4bfaec) call to stand a model on sloping ground, is float code from end to end. It turns the
+// up vector by a fixed tilt (angles 0, 0, the float at bits 0xbf85f92d), takes a turn about the first axis from the
+// turned vector's x over y and a lean about the third from its length in x and y over its z, each the C runtime's
+// atan of the quotient (0 when the numerator is 0, 1.57 when the denominator is), and returns the product of the two
+// angle matrices with its last row negated. The first angles are also left in the globals 0x8e9f40..0x8e9f4b. The
+// original's own helpers (angles to matrix, matrix times vector, length, product, atan) are called through game_*
+// pointers, and its arithmetic in between is repeated as it is: each quotient a float over a float on the x87 stack
+// (long double here, so gcc emits the same fdiv, rounded by the precision control as the original's is), stored as a
+// double for atan, whose result is stored as a float; the length's test for 0 is made on its unrounded value and the
+// quotient on its float. A test for 0 is fcomp's C3 flag, which a NaN sets too: a NaN counts as 0.
+//
 // Where the original differs from what one might expect, kept here: build_abil adds a faction's free abilities
 // (bonus 15, once the ability's tech is known) a second time, but only those the design has anyway; build_armor's
 // owner is not clamped (build_chassis's and build_weapon's faction is, to 0..7); construct_vehicle reckons morale
@@ -122,6 +134,45 @@ static float game_float(uint32_t addr) {
     float f;
     memcpy(&f, game_at(addr), 4);
     return f;
+}
+
+// ---- The up-vector matrix -------------------------------------------------------------------------------
+
+enum { MAT_ANGLES = 0x8e9f40 };  // float[3]: the first angles mat_from_up made
+static const uint32_t TILT_BITS = 0xbf85f92d, QUARTER_BITS = 0x3fc8f5c3;  // -1.0472 and 1.57
+
+static float bits_float(uint32_t bits) {
+    float f;
+    memcpy(&f, &bits, 4);
+    return f;
+}
+// Zero as fcomp against 0.0 and C3 tell it: equal, or unordered (a NaN).
+static int zero_or_nan(long double x) { return !(x < 0 || x > 0); }
+// The angle whose tangent is a / b: 0 for a = 0, 1.57 for b = 0.
+static float turn_angle(float a, float b) {
+    if (zero_or_nan(a)) return 0.0f;
+    if (zero_or_nan(b)) return bits_float(QUARTER_BITS);
+    long double q = (long double)a / (long double)b;
+    return (float)game_atan((double)q);
+}
+
+void vehdraw_mat_from_up(const float *up, float *out) {
+    float angles[3] = {0.0f, 0.0f, bits_float(TILT_BITS)};
+    float m[9], lean[9], v[3];
+    game_matrix_from_angles(angles, m);
+    game_mat_apply(m, up, v);
+    angles[0] = turn_angle(v[0], v[1]);
+    angles[1] = 0.0f, angles[2] = 0.0f;
+    memcpy(game_at(MAT_ANGLES), angles, sizeof angles);
+    game_matrix_from_angles(angles, m);
+    float flat[3] = {v[0], v[1], 0.0f};
+    long double length = game_vector_length(flat);
+    float length_f = (float)length;
+    angles[0] = 0.0f, angles[1] = 0.0f;
+    angles[2] = zero_or_nan(length) ? 0.0f : turn_angle(length_f, v[2]);
+    game_matrix_from_angles(angles, lean);
+    game_matrix_multiply(m, lean, out);
+    for (int i = 6; i < 9; i++) out[i] = (float)-(long double)out[i];
 }
 
 // ---- The builders ----------------------------------------------------------------------------------------
@@ -738,7 +789,7 @@ static int draw_offset(int zoom) {
 // copied, the light turned into the model's frame), the Model's mode, and the eye along the turned up axis.
 static void draw_frame(const float up[3], const uint32_t light_in[3], float rot[9], float eye[3]) {
     float inv[9], light[3];
-    game_mat_from_up(up, rot);
+    vehdraw_mat_from_up(up, rot);
     memcpy(game_at(LIGHT_COPY), light_in, 12);
     game_mat_inverse(rot, inv);
     game_mat_apply(inv, (const float *)LIGHT_DIR, light);
@@ -870,6 +921,30 @@ SHADOW_WRITER(&vehdraw_module, void, model_build_armor, (int a, int b, int c, in
               (a, b, c, d, e, f), model_writes(&w_, f), "%d, %d, %d, %d, %d", a, b, c, d, e)
 SHADOW_WRITER(&vehdraw_module, void, model_build_reactor, (int a, int b, int c, int d, int e, void *f),
               (a, b, c, d, e, f), model_writes(&w_, f), "%d, %d, %d, %d, %#x", a, b, c, d, e)
+SHADOW_WRITER(&vehdraw_module, void, vehdraw_mat_from_up, (const float *a, float *b), (a, b),
+              (WRITES(b, 9 * sizeof(float)), WRITES(game_at(MAT_ANGLES), 3 * sizeof(float))), "%a, %a, %a", (double)a[0],
+              (double)a[1], (double)a[2])
+
+// Up vectors for the sweep: level ground and every tilt the map's slopes give (components from a small set, with
+// zeros, which the original tests for, signed zeros, a NaN, an infinity and a denormal).
+static void mat_sweep(unsigned s) {
+    static const uint32_t parts[] = {0x00000000, 0x80000000, 0x3f800000, 0xbf800000, 0x3f000000, 0x3e800000,
+                                     0xbe99999a, 0x40400000, 0x3c23d70a, 0x7fc00000, 0x7f800000, 0x00000001,
+                                     0x3f3504f3, 0xc1200000, 0x3a83126f, 0x3f7fffff};
+    enum { N = sizeof parts / sizeof parts[0] };
+    float out[9];
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++) {
+            float up[3] = {bits_float(parts[i]), bits_float(parts[j]), bits_float(parts[(s + (unsigned)(i * N + j)) % N])};
+            check_vehdraw_mat_from_up(up, out);
+        }
+    for (int k = 0; k < 64; k++) {  // and a slice of arbitrary ones
+        uint32_t r = (s * 64 + (unsigned)k) * 2654435761u;
+        float up[3] = {(float)(int)(r % 2001) / 1000.0f - 1.0f, (float)(int)((r >> 11) % 2001) / 1000.0f - 1.0f,
+                       (float)(int)((r >> 21) % 1001) / 1000.0f};
+        check_vehdraw_mat_from_up(up, out);
+    }
+}
 
 SHADOW_WRITER(&vehdraw_module, void, vehdraw_projection, (void), (), hooks_writes_add(&w_, game_at(SLOPE_TABLES), 4 * SLOPE_TABLE_SIZE), "%s", "")
 
@@ -884,12 +959,16 @@ static int model_ready(void *m) {
 // One slice of every builder's inputs a turn, into the map's Model with a few slot counts (0, partly full, and
 // near the end, where adds stop) and clock values; ids run one past each end of their tables.
 static void vehdraw_sweep(void) {
-    void *m = game_at(MAP_MODEL);
-    if (!model_ready(m)) return;
     static unsigned slice;
     unsigned s = slice++;
     int sweeping = hooks_sweeping;
     hooks_sweeping = 1;
+    mat_sweep(s);
+    void *m = game_at(MAP_MODEL);
+    if (!model_ready(m)) {
+        hooks_sweeping = sweeping;
+        return;
+    }
     int32_t count = *part_count(m), clock = *anim_clock();
     static const int32_t starts[3] = {0, 37, 196};
     *part_count(m) = starts[s % 3];
@@ -973,5 +1052,8 @@ static const struct hook vehdraw_hooks[] = {
     // The art loader calls the tables' builder through a thunk, a lone jmp: hooked by its bytes to the same entry.
     {0x4c1d10, (const uint8_t[]){0xe9, 0xfb, 0xfd, 0xff, 0xff}, 5, (void *)vehdraw_projection,
      (void *)shadow_vehdraw_projection, &(void *){0}, &(struct hook_stats){"vehdraw_projection_thunk"}, 0, 1},
+    HOOK(0x4bf740, vehdraw_mat_from_up, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x6c),        // ...; sub esp, 0x6c
 };
-struct hook_module vehdraw_module = {"vehdraw", vehdraw_hooks, HOOK_COUNT(vehdraw_hooks), vehdraw_sweep, NULL, -1};
+// The unit text module is swept along with this one: the game calls its functions only to draw the player's units.
+extern struct hook_module unittext_module;
+struct hook_module vehdraw_module = {"vehdraw", vehdraw_hooks, HOOK_COUNT(vehdraw_hooks), vehdraw_sweep, &unittext_module, -1};

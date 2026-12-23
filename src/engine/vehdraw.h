@@ -17,6 +17,8 @@ int vehdraw_slope_index(const int corner[4]);
 void vehdraw_view(int veh, int facing, int steps, int flags);
 void vehdraw_draw(void *buf, int x, int y, int step, int zoom);
 void vehdraw_draw_tilt(void *buf, int veh, int x, int y, int flags, int zoom, int tilt);
+// The matrix that stands a model on ground whose up vector is `up` (three floats); `out` is a 3 by 3 matrix.
+void vehdraw_mat_from_up(const float *up, float *out);
 
 // The Model object's fields these functions touch.
 enum {

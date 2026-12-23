@@ -373,6 +373,58 @@ static void test_view(void) {
     if (middle[0] != 0 || middle[2] != 1 || edge[2] != 1) printf("FAIL: ocean view\n"), failures++;
 }
 
+// The up-vector matrix, with stand-ins for its helpers: the angles-to-matrix one puts the angles in its matrix's first
+// three entries (and 1, 2, 3 in the last row), the product keeps the first's angles and the second's lean, and the turned
+// vector is made up.
+static float turned[3];
+static int angle_calls;
+static void angles_stub(const float *a, float *m) {
+    angle_calls++;
+    for (int i = 0; i < 9; i++) m[i] = i < 3 ? a[i] : (float)(i - 5);
+}
+static void apply_stub(const float *m, const float *v, float *out) {
+    uint32_t bits;
+    memcpy(&bits, &m[2], 4);
+    if (bits != 0xbf85f92d) printf("FAIL: tilt %#x\n", (unsigned)bits), failures++;
+    memcpy(out, turned, sizeof turned);
+}
+#include <math.h>  // NAN
+static long double length_stub(const float *v) { return (long double)v[0] * v[0] + (long double)v[1] * v[1]; }  // squared: a stand-in
+static void multiply_stub(const float *a, const float *b, float *out) {
+    out[0] = a[0], out[1] = a[1], out[2] = a[2], out[3] = b[0], out[4] = b[1], out[5] = b[2];
+    out[6] = a[6], out[7] = a[7], out[8] = a[8];
+}
+static long double atan_stub(double x) { return (long double)x * 2; }  // a stand-in: only what it is given matters
+
+// What the stand-in atan makes of a quotient: rounded to a double, doubled, rounded to a float.
+static float fake_atan(long double q) { return (float)((long double)(double)q * 2); }
+
+static void mat_case(int line, float x, float y, float z, float turn, float lean) {
+    turned[0] = x, turned[1] = y, turned[2] = z;
+    float up[3] = {0, 0, 1}, out[9];
+    angle_calls = 0;
+    vehdraw_mat_from_up(up, out);
+    float *g = (float *)game_at(0x8e9f40);
+    if (angle_calls != 3 || out[0] != turn || out[1] != 0 || out[2] != 0 || out[3] != 0 || out[4] != 0 || out[5] != lean ||
+        out[6] != -1 || out[7] != -2 || out[8] != -3 || g[0] != turn || g[1] != 0 || g[2] != 0)
+        printf("FAIL line %d: turn %a lean %a (want %a %a), last row %g %g %g\n", line, (double)out[0], (double)out[5],
+               (double)turn, (double)lean, out[6], out[7], out[8]), failures++;
+}
+
+static void test_mat(void) {
+    game_matrix_from_angles = angles_stub, game_mat_apply = apply_stub, game_vector_length = length_stub;
+    game_matrix_multiply = multiply_stub, game_atan = atan_stub;
+    float quarter = 1.57f;
+    mat_case(__LINE__, 0, 5, 2, 0, fake_atan(25.0L / 2));  // x 0: no turn (the stand-in length is squared)
+    mat_case(__LINE__, 3, 0, 0, quarter, quarter);                      // y 0, z 0: a quarter each
+    mat_case(__LINE__, 0, 0, 7, 0, 0);                                  // straight up: length 0
+    mat_case(__LINE__, NAN, 1, 1, 0, 0);                                // a NaN counts as 0 (and so does its length)
+    float len = 5.0f;
+    mat_case(__LINE__, 1, 2, 4, fake_atan(1.0L / 2), fake_atan((long double)len / 4));
+    mat_case(__LINE__, -1, 3, -2, fake_atan(-1.0L / 3),
+             fake_atan((long double)10.0f / -2));
+}
+
 int main(void) {
     image = calloc(0x5ca000, 1);
     game_test_image = image;
@@ -403,6 +455,7 @@ int main(void) {
     game_vec_cross = vcross;
     test_projection();
     test_view();
+    test_mat();
     if (failures) return 1;
     printf("engine_vehdraw: ok\n");
     return 0;

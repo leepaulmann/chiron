@@ -70,6 +70,8 @@ add_executable(chiron
   src/engine/build.c
   src/engine/veh.c
   src/engine/vehdraw.c
+  src/engine/unittext.c
+  src/engine/startup.c
   src/engine/score.c
   src/engine/tech.c
   src/engine/spot.c

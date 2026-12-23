@@ -1,0 +1,58 @@
+# A unit's text in the status panel (say_morale and say_orders, src/engine/unittext.c) and its destination line
+# (draw_my_dest, src/ui/statuswin.c), with the text colour table (startup.c's text_colors_load, read at start-up) and the
+# up-vector matrix's angles (vehdraw.c) as state. A stack of three units (ids 6 to 8, the player's scout patrols) is made on the first unit's
+# square, unit 6 picked, and its fields set with pokes (unit 6 at 0x952960: +4 the state, +0x10 damage, order, waypoint count
+# and patrol point, +0x14 and +0x18 the waypoints' x, +0x1c and +0x20 their y, +0x24 morale and the automatic type in the third
+# byte): morale 0, automatic orders, a route, part-way along a patrol (a go-to, with its destination line), a compass order, a
+# place, state 0x4000; then a new unit put on a go-to with the host's veh_goto and picked: its destination line.
+25 load
+45 click 362 734
+46 state sw_text 0x9b86a0 0x100
+46 state sw_title 0x6874c4 4
+46 state bonus_count 0x8c6b54 4
+46 state text_colors 0x8c6b5c 0x308
+46 state mat_angles 0x8e9f40 12
+47 host status_stack 3 2 1 0
+48 host status_look 0 0
+49 poke 0x8c6b24 6
+50 open status_redraw
+53 snap unit
+55 poke 0x952984 0
+56 open status_redraw
+59 snap morale0
+61 poke 0x952984 3
+62 poke 0x952964 0x200
+63 open status_redraw
+66 snap auto
+68 poke 0x952964 0x1000200
+69 poke 0x952974 0x00160014
+70 poke 0x952978 0x00000018
+71 poke 0x95297c 0x00140014
+72 poke 0x952980 0x00000014
+73 poke 0x952970 0x00020000
+74 open status_redraw
+77 snap route
+79 poke 0x952964 0x2000200
+80 poke 0x952970 0x01021800
+81 open status_redraw
+84 snap patrol
+86 poke 0x952964 0
+87 poke 0x952970 0x00001900
+88 poke 0x952974 0x00160002
+89 open status_redraw
+92 snap compass
+94 poke 0x952970 0x00001b00
+95 poke 0x952974 0x00160014
+96 open status_redraw
+99 snap place
+101 poke 0x952964 0x4000
+102 open status_redraw
+105 snap labelled
+106 poke 0x952964 0
+107 poke 0x952970 0
+108 host make_veh 2 1
+109 host veh_goto 61 31
+110 poke 0x8c6b24 9
+111 open status_redraw
+114 snap goto
+116 close

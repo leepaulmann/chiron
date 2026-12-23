@@ -9,7 +9,8 @@
 // pictures are hit rectangles of kinds 0 the unit, 1 and 0xb the base, 3 the square's picture, 0xa the active unit's
 // picture) and one menu on the right button.
 //
-// Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): all its functions are here and
+// Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): all its functions are here, with the
+// active unit's destination line (draw_my_dest, a plain function the map's set_center calls too), and
 // CHIRON_SKIP=statuswin gives them all back. The object keeps the original's layout, the toolkit is called directly, and
 // what it draws, in what order, and what it writes are the original's. What isn't rebuilt: the game functions the text is put
 // together by (say_stats_3, say_orders, say_morale, say_loc, the yield functions), the picture of a square (the map
@@ -40,6 +41,7 @@
 
 #include "../engine/base.h"
 #include "../engine/buffer.h"
+#include "../engine/button.h"
 #include "../engine/bufobj.h"
 #include "../engine/font.h"
 #include "../engine/game.h"
@@ -260,6 +262,7 @@ static void update_panels(void) {
 
 static void UI_THIS statuswin_draw_status(struct game_statuswin *sw, int a, int b, int c, int d, int e);
 static void UI_THIS statuswin_draw_active(struct game_statuswin *sw, int veh, int base, int reg);
+static void statuswin_draw_my_dest(int veh);
 static int32_t *buffer_full(struct game_buffer *b) { return b->full; }
 
 // A redraw of the square's panel after the fonts or the picked unit changed (every handler that does one makes it so).
@@ -939,7 +942,7 @@ static void active_unit(struct game_statuswin *sw, int veh, int reg, int32_t *r,
     }
     if (reg != 0) spot_add(&sw->spot, veh, 0xa, r[0], r[1], r[2] - r[0], r[3] - r[1]);
     if ((v->faction == mine || flags80()) && v->order == 0x18 && !(word(PREFERENCES) & 0x2000000)) {
-        game_draw_my_dest(veh);
+        statuswin_draw_my_dest(veh);
         game_win_show(game_at(TITLE_WIN), 0);
     } else {
         *(int32_t *)text(TITLE_DEST) = -1;
@@ -1489,6 +1492,22 @@ static void *UI_THIS statuswin_ctor(struct game_statuswin *sw) {
     return sw;
 }
 
+// The destination line of a unit on a go-to (order 0x18) that is the viewing faction's (or with the whole map shown): the
+// title box over the map filled with colour 9, the line drawn on the Console's map (dest_line: the patrol flag 0, dash 3,
+// gap 5, boxed), the box put to the screen, and the unit kept as the title's (0x6874c4). Any other unit draws nothing.
+// The game calls it (draw_my_dest, 0x4b4bf0) from here and from the map's set_center.
+static void statuswin_draw_my_dest(int veh) {
+    if (veh < 0 || veh >= *game_veh_count) return;
+    const struct veh *v = &game_vehs[veh];
+    if (v->faction != me() && !flags80()) return;
+    if (v->order != 0x18) return;
+    graphic_win_fill(game_at(TITLE_WIN), 9);
+    game_mapwin_dest_line(game_at(CONSOLE), v->x, v->y, v->waypoint_x[0], v->waypoint_y0, v->proto, v->faction,
+                          game_chassis[game_protos[v->proto].chassis].triad, 0, 3, 5, 1);
+    graphic_win_update_3(game_at(TITLE_WIN), 0);
+    *(int32_t *)text(TITLE_DEST) = veh;
+}
+
 static void UI_THIS statuswin_dtor(struct game_statuswin *sw) {
     spot_dtor(&sw->spot);
     font_dtor(&sw->font[2]);
@@ -1504,6 +1523,7 @@ static void UI_THIS statuswin_stub_close(struct game_statuswin *sw) { (void)sw; 
 static const struct hook hooks[] = {
     UI_HOOK(0x4b4990, statuswin_resize_fonts, 0x56, 0x8b, 0x35, 0x1c, 0x7b, 0x9b, 0x00),
     UI_HOOK(0x4b4a20, statuswin_set_title, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
+    UI_HOOK(0x4b4bf0, statuswin_draw_my_dest, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0x7d, 0x08),  // ...; push esi; push edi; mov edi, [ebp+8]
     UI_HOOK(0x4b4cd0, statuswin_hide_title, 0xc7, 0x05, 0xc4, 0x74, 0x68, 0x00, 0xff, 0xff, 0xff, 0xff),
     UI_HOOK(0x4b4cf0, statuswin_draw_active, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x7c),
     UI_HOOK(0x4b6530, statuswin_reset_active, 0x8b, 0x81, 0xc4, 0x15, 0x00, 0x00, 0x85, 0xc0),

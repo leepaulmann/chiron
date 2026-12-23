@@ -1437,6 +1437,12 @@ extern void (*game_model_build_weapon)(int faction, int chassis, int weapon, voi
 extern void (*game_model_build_armor)(int owner, int chassis, int weapon, int armor, int flag, void *m);
 extern void (*game_model_build_reactor)(int owner, int chassis, int weapon, int reactor, int abilities, void *m);
 extern void (*game_matrix_from_angles)(const float *angles, float *matrix);
+// The 3-D helpers the up-vector matrix (vehdraw.c) calls besides game_mat_apply, cdecl: a vector's
+// length (0x6281e0; left on the x87 stack unrounded, hence long double), the product of two matrices (0x627e20), and the
+// C runtime's atan (0x646664; its result is taken off the x87 stack unrounded too).
+extern long double (*game_vector_length)(const float *v);
+extern void (*game_matrix_multiply)(const float *a, const float *b, float *out);
+extern long double (*game_atan)(double x);
 extern void(__attribute__((thiscall)) *game_scroll_init)(void *scroll, int x, int y, int w, int h, void *parent, void *owner, int last);
 extern void (*game_energy_compute)(int faction, int unk);
 extern void (*game_say_fac)(char *text, int facility, int with_kind);  // a facility's name added to text (and its kind, when asked)
@@ -1759,6 +1765,10 @@ extern int (*game_x_pop_ask_number)(char *label, int value, int unk);  // a numb
 extern void (*game_synch_energy)(int faction);  // tells the other players of a faction's credits (network games)
 extern int(__attribute__((thiscall)) * game_map_win_corner_offset)(void *win, int x, int y, int corner);  // a square corner's height on screen (0x46fe70)
 extern void (*game_draw_my_dest)(int veh);
+// The Console map's destination line (MapWin dest_line, 0x467430; Chiron's mapwin.c through its hook): squares from and to,
+// the design, faction and triad, the patrol flag, the dash and gap and whether it is boxed.
+extern void(__attribute__((thiscall)) * game_mapwin_dest_line)(void *mw, int x1, int y1, int x2, int y2, int proto, int faction,
+                                                                int triad, int patrol, int dash, int gap, int boxed);
 extern void(__attribute__((thiscall)) * game_battle_report)(void *win, int veh_att, int veh_def, int off, int def, int combat);
 extern void(__attribute__((thiscall)) * game_release_iface_mode)(void *win);
 extern void(__attribute__((thiscall)) * game_base_win_soft_zoom)(void *win, int base);
