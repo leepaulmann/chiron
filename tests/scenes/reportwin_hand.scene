@@ -1,6 +1,7 @@
 # The reports' methods no click reaches, called by hand with the script host's "open" steps while F2's labs report is up:
 # ReportWin's set_scroll, on_scrolled and on_scrolling (the report redrawn), on_mouse_leave, and ReportIf's done (the
 # report closed, as the console's Return key does). The state lines are reportwin_tabs.scene's.
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 25 load
 40 state rw_work 0x876e8c 0x24
 40 state rw_rects 0x87bdec 0x20

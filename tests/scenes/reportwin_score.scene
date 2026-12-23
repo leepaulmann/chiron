@@ -1,5 +1,6 @@
 # The reports, short: F2 opens the labs report, the seventh tab shows the score report (ReportIf's score panel is
 # Chiron's), and the Close button closes it.
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 25 load
 42 click 362 734         # the tutorial note's Close
 44 snap map

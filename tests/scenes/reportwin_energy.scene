@@ -4,6 +4,7 @@
 # panel's list of upkeep picked (the report lists the bases that have it), the base of the panel's other list picked (the
 # report lists the base's facilities), the interest made a penalty and then none (the report drawn again by the scroll
 # bar's callback), and Close. The working numbers are part of the state compared.
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 25 load
 40 state rw_work 0x876e8c 0x24
 40 state rw_hover 0x87be24 0x8

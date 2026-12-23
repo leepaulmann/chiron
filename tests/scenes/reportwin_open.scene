@@ -8,6 +8,7 @@
 # faction 2 picked in the panel, then its satellites, then the attack button, the dialog's animation and the attack,
 # whose message is answered); and the orbital report in the scenario editor's mode (flags 0x40 and 0x80): a count right
 # clicked (one more) and Shift-right clicked (one less).
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 mask 505 333 552 356      # the line under Alpha Prime's name on the map (garbage for the poked projects)
 25 load
 40 state rw_work 0x876e8c 0x24

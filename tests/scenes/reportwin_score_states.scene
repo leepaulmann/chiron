@@ -5,6 +5,7 @@
 # the other branch of the leader's line), the state's 0x80000 (the leader by the score's part 7), and its 0x20 (the
 # note at the foot, in another font, and no bonus line). The Close button closes it. The working numbers the report
 # moves down the window are part of the state compared.
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 25 load
 40 state rw_work 0x876e8c 0x24
 42 click 362 734         # the tutorial note's Close

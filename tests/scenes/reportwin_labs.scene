@@ -2,6 +2,7 @@
 # reportwin.c and reportif.c), from F2: the research's tech, a tech it leads to picked (with two before it), a button
 # hovered, the panel's bases and techs (after the first 40 techs are given), a tech picked from the panel's list, the
 # Datalinks' page of that tech and back, and Close.
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 25 load
 40 state rw_work 0x876e8c 0x24
 40 state rw_labs 0x87bdc4 0x30

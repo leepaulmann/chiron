@@ -3,6 +3,7 @@
 # report 0 on faction 2 for faction 1. First as the player sees another faction without contact, then with a pact
 # towards faction 2, then with the game's flag that shows everything as well (0x9a64c0 bit 0x80: the techs, the energy
 # and research lines, every base), then back to the labs tab and Close.
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 25 load
 40 state rw_work 0x876e8c 0x24
 40 state if_work 0x885f44 0x14

@@ -3,6 +3,7 @@
 # Ctrl-clicked (flipped) and one Shift-clicked (the rows from the last one); the panel's SELECT ALL, AUTOMATE UNITS and
 # CANCEL ORDERS (the marked designs' units given new orders; the newest unit is put on a go-to first, so that there is an
 # order to clear). The marks and the first eight units' records are state.
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 25 load
 40 state rw_work 0x876e8c 0x24
 40 state rw_marks 0x87be6c 0x10
