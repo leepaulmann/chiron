@@ -185,6 +185,97 @@ static void test_planetfall(void) {
     projects[3] = -1;
 }
 
+// The ring two squares out, as the radius table's entries 9 to 24.
+static const int32_t ring2_x[16] = {2, 3, 4, 3, 2, 1, 0, -1, -2, -3, -4, -3, -2, -1, 0, 1};
+static const int32_t ring2_y[16] = {-2, -1, 0, 1, 2, 3, 4, 3, 2, 1, 0, -1, -2, -3, -4, -3};
+static int count_bits(uint32_t bits) {
+    int n = 0;
+    for (int i = 0; i < AREA; i++) n += (tiles[i].bits & bits) != 0;
+    return n;
+}
+
+static void test_balance(void) {
+    int32_t saved_x[16], saved_y[16];
+    memcpy(saved_x, radius_x + 9, sizeof saved_x), memcpy(saved_y, radius_y + 9, sizeof saved_y);
+    memcpy(radius_x + 9, ring2_x, sizeof ring2_x), memcpy(radius_y + 9, ring2_y, sizeof ring2_y);
+    land();
+    alive = 0xfe, humans = 0, difficulty = 3, turn = 0;
+    for (int i = 1; i < 8; i++) faction_defs[i].bonus_count = 0, faction_defs[i].rule_flags = 0;
+    // The land round faction 2's start is wet (all 21 squares count, a
+    // score of 8); faction 1's dry land scores nothing.
+    for (int i = 0; i < 21; i++) at(18 + radius_x[i], 10 + radius_y[i])->climate = 3 << 5 | 2 << 3;
+    EXPECT(balance_land_score(18, 10), 8);
+    EXPECT(balance_land_score(4, 4), 0);
+    vehs[0] = (struct veh){.x = 4, .y = 4, .faction = 1, .proto = 2, .next_in_stack = -1, .prev_in_stack = -1};
+    vehs[1] = (struct veh){.x = 18, .y = 10, .faction = 2, .proto = 2, .next_in_stack = -1, .prev_in_stack = -1};
+    veh_count = 2;
+    // Both are 12 squares apart (200 after scaling to the map, room 37) on
+    // a region of 300 squares (3): faction 1 is owed 8. Three of that buy a
+    // colony pod; of the five left, two pods of the first kind (each
+    // counting twice) and one of the second.
+    balance();
+    EXPECT(veh_count, 3);
+    EXPECT(vehs[2].proto, 0);
+    EXPECT(vehs[2].faction, 1);
+    EXPECT(vehs[2].x == 4 && vehs[2].y == 4, 1);
+    EXPECT(vehs[2].home_base, -1);
+    EXPECT(count_bits(0x4000000), 2);
+    EXPECT(count_bits(0x8000000), 1);
+    // At the lowest levels no colony pod, and half as many pods (rounded up).
+    land();
+    for (int i = 0; i < 21; i++) at(18 + radius_x[i], 10 + radius_y[i])->climate = 3 << 5 | 2 << 3;
+    veh_count = 2;
+    difficulty = 1;
+    balance();
+    EXPECT(veh_count, 2);
+    EXPECT(count_bits(0x4000000), 1);  // owed 4: one of the first kind, then the second
+    EXPECT(count_bits(0x8000000), 2);
+    // A sea faction gets no colony pod: its unit loses its home base.
+    land();
+    for (int i = 0; i < 21; i++) at(18 + radius_x[i], 10 + radius_y[i])->climate = 3 << 5 | 2 << 3;
+    veh_count = 2;
+    difficulty = 3;
+    vehs[0].home_base = 5;
+    faction_defs[1].rule_flags = RULE_FLAG_AQUATIC;
+    balance();
+    EXPECT(veh_count, 2);
+    EXPECT(vehs[0].home_base, -1);
+    faction_defs[1].rule_flags = 0;
+    memcpy(radius_x + 9, saved_x, sizeof saved_x), memcpy(radius_y + 9, saved_y, sizeof saved_y);
+}
+
+static void test_scenario_setup(void) {
+    land();
+    // One unit, to be placed anywhere: with nothing else on the map the
+    // first square drawn will do.
+    vehs[0] = (struct veh){.x = 6, .y = 6, .faction = 1, .proto = 2, .flags = 0x80, .next_in_stack = -1,
+                           .prev_in_stack = -1};
+    at(6, 6)->bits |= MAP_UNIT, at(6, 6)->owner_site = 0x01;
+    veh_count = 1;
+    uint32_t s = seed;
+    int x = rand_() % (W - 4) + 2, y = rand_() % (H - 4) + 2;
+    x = (x & ~1) + (y & 1);
+    seed = s;
+    scenario_setup();
+    EXPECT(vehs[0].x, x);
+    EXPECT(vehs[0].y, y);
+    EXPECT(veh_count, 1);
+    // On a map of sea with one land square, a land unit finds it.
+    land();
+    for (int i = 0; i < AREA; i++) tiles[i].climate = 1 << 5;
+    at(9, 7)->climate = 3 << 5;
+    vehs[0] = (struct veh){.x = 9, .y = 7, .faction = 1, .proto = 2, .flags = 0x80, .next_in_stack = -1,
+                           .prev_in_stack = -1};
+    veh_count = 1;
+    scenario_setup();
+    EXPECT(vehs[0].x, 9);
+    EXPECT(vehs[0].y, 7);
+    // A unit without the marks stays put.
+    vehs[0].flags = 0;
+    scenario_setup();
+    EXPECT(vehs[0].x, 9);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     static uint8_t image[0x310000];  // the game's strings and globals, from 0x400000
@@ -249,6 +340,11 @@ int main(void) {
     test_out();
     test_duplicates();
     test_planetfall();
+    static int32_t find_veh_dist, map_seed;
+    static uint32_t draw_state;
+    game_veh_find_dist = &find_veh_dist, game_map_seed = &map_seed, game_draw_state = &draw_state;
+    test_balance();
+    test_scenario_setup();
     // The council's notice lists emptied: eight words at 0x703dec and eight at 0x703e0c, and nothing round them.
     {
         int32_t *w = (int32_t *)game_at(0x703de8);
