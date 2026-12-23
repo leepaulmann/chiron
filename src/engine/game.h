@@ -1408,6 +1408,24 @@ extern int32_t *game_diplo_region_factions;  // [REGION_COUNT] bit per faction w
 extern int32_t *game_encounter_x, *game_encounter_y;  // where two factions met, while they talk
 extern int32_t *game_un_charter_a, *game_un_charter_b;  // the UN Charter stands while a <= b
 extern int32_t *game_net_income;  // energy_compute()'s answer
+// What energy_compute() (src/engine/upkeep.c) leaves for the screens that show a faction's energy (0x7492dc).
+struct energy_tally {
+    int32_t maint_total;      // facility upkeep of all the faction's bases
+    int32_t base_maint[512];  // each base's facility upkeep (0 for other factions' bases)
+    int32_t labs;             // labs a turn, times (10 + RESEARCH) * 10
+    int32_t labs_turns;       // turns to the next tech at that rate (9999 with no labs)
+    int32_t economy;          // the bases' economy
+    int32_t fac_count[70];    // bases with each facility (the first 65 counted)
+    int32_t loans;            // loan payments received less those paid
+    int32_t unk_92c;
+    int32_t net;              // economy less upkeep, with the loans (game_net_income)
+};
+_Static_assert(sizeof(struct energy_tally) == 0x934, "energy_compute's tally");
+GAME_AT(struct energy_tally, labs, 0x804);
+GAME_AT(struct energy_tally, fac_count, 0x810);
+GAME_AT(struct energy_tally, loans, 0x928);
+GAME_AT(struct energy_tally, net, 0x930);
+extern struct energy_tally *game_energy_tally;
 extern void **game_faction_portraits;  // [FACTION_COUNT]
 extern int32_t *game_console_veh_mode;  // non-zero while the console moves game_veh_ref_map_1
 extern void *game_info_win, *game_diplo_pop, *game_tut_win, *game_pop_wait;

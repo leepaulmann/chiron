@@ -1295,6 +1295,54 @@ int main(void) {
     base_maint();
     EXPECT(has_fac(FAC_RECYCLING_TANKS, 1, 0), 1);
     EXPECT(factions[1].energy_credits, 0);
+    // The energy tally (energy_compute): the tanks' upkeep at base 1 (the
+    // only base of faction 1), its labs times (10 + RESEARCH) * 10, the
+    // turns to a tech at a set cost, and a loan each way; then the
+    // Self-Aware Colony halves the upkeep (1 to 0, the odd unit carried).
+    {
+        static struct energy_tally tally;
+        struct faction_data saved_factions[FACTION_COUNT];
+        memcpy(saved_factions, factions, sizeof factions);
+        struct base saved_b0 = bases[0], saved_tb1 = *b1;
+        int32_t saved_count = base_count;
+        static uint8_t alive_all = 0xff;
+        game_energy_tally = &tally, game_factions_alive = &alive_all;
+        base_count = 2, bases[0].faction = 2;
+        b1->faction = 1, b1->labs_total = 7, b1->economy_total = 20;
+        factions[1].tech_cost = 50, factions[1].se_pending[SE_RESEARCH] = 2, factions[1].sanction_turns = 0;
+        factions[1].loan_balance[3] = 100, factions[1].loan_payment[3] = 4;
+        factions[2].loan_balance[1] = 50, factions[2].loan_payment[1] = 6;
+        factions[3].sanction_turns = 0;
+        tally.base_maint[0] = 9;
+        energy_compute(1, 0);
+        EXPECT(tally.base_maint[0], 0);
+        EXPECT(tally.base_maint[1], 1);
+        EXPECT(tally.fac_count[FAC_RECYCLING_TANKS], 1);
+        EXPECT(tally.maint_total, 1);
+        EXPECT(tally.economy, 20);
+        EXPECT(tally.labs, 840);
+        EXPECT(tally.labs_turns, 6);  // (5000 + 839) / 840
+        EXPECT(tally.loans, 2);
+        EXPECT(tally.net, 21);        // 20 - 1 - 4 + 6
+        // Under sanctions the lender's payment is held back; at vendetta neither is paid.
+        factions[3].sanction_turns = 1;
+        energy_compute(1, 0);
+        EXPECT(tally.loans, 6);
+        factions[1].diplo_status[2] |= TREATY_VENDETTA;
+        energy_compute(1, 0);
+        EXPECT(tally.loans, 0);
+        projects[SP_SELF_AWARE_COLONY] = 1;
+        energy_compute(1, 0);
+        EXPECT(tally.base_maint[1], 0);
+        EXPECT(tally.maint_total, 0);
+        projects[SP_SELF_AWARE_COLONY] = -1;
+        // No labs: 9999 turns.
+        b1->labs_total = 0;
+        energy_compute(1, 0);
+        EXPECT(tally.labs_turns, 9999);
+        memcpy(factions, saved_factions, sizeof factions);
+        bases[0] = saved_b0, *b1 = saved_tb1, base_count = saved_count;
+    }
     // Research: 7 labs at RESEARCH 0 are 700 hundredths; 33 left over make
     // a whole one with 70 more.
     factions[1].diff_level = 3, factions[1].se_pending[SE_RESEARCH] = 0, factions[1].labs_total = 0;
