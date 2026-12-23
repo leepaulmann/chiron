@@ -994,12 +994,31 @@ static struct {
     char name[25];
     int32_t land, seas;
 } held_name;
+enum { HELD_NAMES = 64 };
+static struct {
+    int faction, sea;
+    char name[25];
+    int32_t land, seas, land_after, seas_after;
+} held_names[HELD_NAMES];
+static int held_names_n;
 static int name_held(int faction, char *name, int save, int sea) {
-    if (!held_name.on || faction != held_name.faction || sea != held_name.sea || !save) return 0;
-    memcpy(name, held_name.name, sizeof held_name.name);
-    game_factions[faction].base_name_offset = held_name.land;
-    game_factions[faction].base_sea_name_offset = held_name.seas;
-    return 1;
+    if (!save) return 0;
+    struct faction_data *f = &game_factions[faction];
+    if (held_name.on && faction == held_name.faction && sea == held_name.sea) {
+        memcpy(name, held_name.name, sizeof held_name.name);
+        f->base_name_offset = held_name.land;
+        f->base_sea_name_offset = held_name.seas;
+        return 1;
+    }
+    for (int i = 0; i < held_names_n; i++)
+        if (held_names[i].faction == faction && held_names[i].sea == sea && held_names[i].land == f->base_name_offset &&
+            held_names[i].seas == f->base_sea_name_offset) {
+            memcpy(name, held_names[i].name, sizeof held_names[i].name);
+            f->base_name_offset = held_names[i].land_after;
+            f->base_sea_name_offset = held_names[i].seas_after;
+            return 1;
+        }
+    return 0;
 }
 
 void name_base(int faction, char *name, int save, int sea) {
@@ -2272,7 +2291,21 @@ void name_base_hold(int faction, const char *name, int sea) {
     f->base_name_offset = land, f->base_sea_name_offset = seas;
     held_name.faction = faction, held_name.sea = sea, held_name.on = 1;
 }
-void name_base_release(void) { held_name.on = 0; }
+void name_base_hold_next(int faction, int sea, int count) {
+    struct faction_data *f = &game_factions[faction];
+    int32_t land = f->base_name_offset, seas = f->base_sea_name_offset;
+    for (int k = 0; k < count && held_names_n < HELD_NAMES; k++) {
+        int i = held_names_n;
+        held_names[i].faction = faction, held_names[i].sea = sea;
+        held_names[i].land = f->base_name_offset, held_names[i].seas = f->base_sea_name_offset;
+        memset(held_names[i].name, 0, sizeof held_names[i].name);
+        check_name_base(faction, held_names[i].name, 1, sea);
+        held_names[i].land_after = f->base_name_offset, held_names[i].seas_after = f->base_sea_name_offset;
+        held_names_n++;
+    }
+    f->base_name_offset = land, f->base_sea_name_offset = seas;
+}
+void name_base_release(void) { held_name.on = 0, held_names_n = 0; }
 // Goals, roads and (instantly) the map: all of the game's state, and the
 // tables of the game's path finder (from the heap, sized by the map), which
 // base_connect() leaves its last search in and reads again.

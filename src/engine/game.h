@@ -1824,7 +1824,6 @@ extern void (*game_prefs_put_2)(char *key, int value, int flag);
 extern void (*game_prefs_use)(void);
 extern void (*game_clear_monuments)(void), (*game_wipe_undo)(void), (*game_clear_all_offers)(void);
 extern void (*game_clear_hotseat_chat)(void), (*game_clear_council_notify)(void), (*game_clear_tamper)(void);
-extern void (*game_time_warp)(void), (*game_balance)(void);
 // A network game closed when its player is out of it.
 extern void(__attribute__((thiscall)) * game_net_daemon_hang_up)(void *daemon);
 extern void(__attribute__((thiscall)) * game_lock_clear)(void *lock);
