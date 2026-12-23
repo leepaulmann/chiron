@@ -1,0 +1,70 @@
+# The Console's small unit orders, third batch, loaded from the game's autosave: a on the lone scout (activate keeps it), a
+# Transport Foil made on the base's square and a again (the PICKUNIT popup: Down and OK pick the scout), the scout
+# sentried aboard and U on the foil (unload: the scout off again and the unit), Space (skip) and / (explore, the foil sets
+# off; a Supply Crawler made first keeps the turn from ending). Formers made a square west are reached with w, Ctrl+R
+# begins the road's pick and a click on the base's square sets the road's end (set_road_to). A Unity Scout Chopper's b
+# begins the bombing run's pick (automate 10, the cursor kind 0xb) and a click on the base, not a base at war, gets the
+# NOBOMB message (set_bombing_run). Then assemble (menu 0x31a): Assemble At Cursor (the group given the last unit's go-to,
+# group), a click on the map in the group move (the map's click calls group) and Cancel Group Orders. A popup over the map
+# is answered with clicks: Return there also reaches the map and opens the base screen.
+mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
+mask 20 650 130 666    # the status panel's ability line: Chiron's status panel names the chopper's ability "Air Superiority" where the original says "SAM" (not the Console's)
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state con_sel 0x939278 0x2c       # 0x23bc8..0x23bf3: the player, unit mode, the unit, the ready unit, the turn's words
+44 state con_pick 0x9393c0 0x18      # the pick: its kind and range, 0x23d18 .. 0x23d24
+44 state map_cursor 0x9345fc 8       # the main map's cursor picture and shape
+44 state boxes 0x9bc06c 8            # a popup's check boxes and choice
+46 key Left
+50 key Right
+54 click 240 728         # the Scout Patrol in the base's unit bar: unit mode
+58 key a
+58.2 type a              # activate: the scout, alone, stays the unit
+59.5 snap activate1
+62 host make_veh 3 1     # a Transport Foil on the base's square
+64 click 240 728         # it in the unit bar
+68 key a
+68.2 type a              # activate: two units, the player picks
+70 snap pick
+72 key Down             # the second line, the scout
+73 click 360 449         # OK: the scout is the unit
+75 snap picked
+83 key l
+83.2 type l              # sentry: the scout aboard, the foil next
+85 snap sentry
+88 key Shift+u
+88.2 type U              # unload: the scout off the foil's stack, the unit
+90 snap unload
+91 host make_veh 5 1     # a Supply Crawler, so that the turn does not end
+93 key Space
+93.2 type Space          # skip: the scout's turn skipped, the foil next
+95 snap skip
+98 key /
+98.2 type /              # explore: the foil sets off, the crawler next
+100 snap explore
+103 host veh_init 1 1 -2 0   # Formers a square west of the base
+105 key w
+105.2 type w             # the crawler waits: the formers next
+107 snap formers
+110 key Ctrl+r           # road_to: the pick of the road's end
+112 snap road-pick
+115 click 524 290        # the base's square: set_road_to
+117 snap road-set
+120 host make_veh 12 1   # a Unity Scout Chopper on the base's square
+122 click 240 728        # it in the unit bar
+126 key b
+126.2 type b             # automate 10: the pick of the bombing run's target
+128 snap bomb-pick
+131 click 524 290        # the base's square: set_bombing_run, not a base at war
+133 snap bomb-set
+136 host menu 0x31a      # assemble: the group's popup
+138 snap assemble-pop
+141 click 266 498        # Assemble At Cursor: the group sent to the cursor (group)
+143 snap assembled
+146 click 600 330        # a square: the group sent there (the map's click, group)
+148 snap group
+151 host menu 0x31a
+153 click 430 498        # Cancel Group Orders: the group's orders cleared
+155 snap cancelled
+160 close

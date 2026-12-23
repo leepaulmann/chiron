@@ -143,6 +143,31 @@ int main(void) {
     EXPECT(console_upgrade_ai_price(300, 3, 7, 1500, 1000, 1, 0, 0, 4), 255);   // defensive: 1500 / 5 = 300
     EXPECT(console_upgrade_ai_price(300, 3, 7, 1000, 900, 1, 0, 1, 4), -1);     // power: 1000 / 4 = 250
     EXPECT(console_upgrade_ai_price(300, 3, 5, 5000, 6000, 0, 0, 0, 4), 270);   // top ranking 5: 90 / 3 = 30 off
+
+    // assemble's check boxes: each leaves out its kind of unit, and only when its bit is set.
+    EXPECT(console_assemble_excludes(0, 99, 2, 0x4200, 0, 9), 0);           // no boxes: everyone joins
+    EXPECT(console_assemble_excludes(1, 4, 0, 0, 0, 0), 0);                 // 4 from the cursor is near enough
+    EXPECT(console_assemble_excludes(1, 6, 0, 0, 0, 0), 1);
+    EXPECT(console_assemble_excludes(2, 0, 1, 0, 0, 0), 1);                 // sentry
+    EXPECT(console_assemble_excludes(2, 0, 2, 0, 0, 0), 1);                 // hold
+    EXPECT(console_assemble_excludes(2, 0, 3, 0, 0, 0), 0);
+    EXPECT(console_assemble_excludes(4, 0, 0, 0x1000200, 0, 0), 1);         // automated with a goal
+    EXPECT(console_assemble_excludes(4, 0, 0, 0x0000200, 0, 0), 1);         // automated (0x200 is in 0x4200 too)
+    EXPECT(console_assemble_excludes(4, 0, 0, 0x1000000, 0, 0), 0);         // the goal bit alone
+    EXPECT(console_assemble_excludes(4, 0, 0, 0x4000, 0, 0), 1);            // exploring
+    EXPECT(console_assemble_excludes(8, 0, 0, 0, 0, 0), 1);                 // land
+    EXPECT(console_assemble_excludes(8, 0, 0, 0, 1, 0), 0);
+    EXPECT(console_assemble_excludes(0x10, 0, 0, 0, 1, 0), 1);              // sea
+    EXPECT(console_assemble_excludes(0x20, 0, 0, 0, 2, 0), 1);              // air
+    EXPECT(console_assemble_excludes(0x40, 0, 0, 0, 0, 6), 1);              // combat plans 0, 1, 5, 6
+    EXPECT(console_assemble_excludes(0x40, 0, 0, 0, 0, 2), 0);
+    EXPECT(console_assemble_excludes(0x80, 0, 0, 0, 0, 4), 1);              // defensive plans 2, 4
+    EXPECT(console_assemble_excludes(0x80, 0, 0, 0, 0, 3), 0);              // plan 3 is in no box
+    EXPECT(console_assemble_excludes(0x100, 0, 0, 0, 0, 9), 1);             // formers
+    EXPECT(console_assemble_excludes(0x200, 0, 0, 0, 0, 0xb), 1);
+    EXPECT(console_assemble_excludes(0x400, 0, 0, 0, 0, 0xc), 1);           // 7, 8, 0xa, 0xc
+    EXPECT(console_assemble_excludes(0x400, 0, 0, 0, 0, 9), 0);
+    EXPECT(console_assemble_excludes(0x7ef, 0, 0, 0, 1, 3), 0);             // every box but the sea one: a sea unit of plan 3, near, idle
     if (failures) return 1;
     printf("ui_console: all passed\n");
     return 0;
