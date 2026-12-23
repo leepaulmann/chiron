@@ -3320,3 +3320,19 @@ extern void (*game_scroll_look_basewin)(void), (*game_scroll_look_default)(void)
 extern int(__attribute__((thiscall)) * game_scroll_init_rect)(void *scroll, const int32_t *rect, void *parent, int id, int flags);
 // The production picker's category of a facility (0x493b70, thiscall on the picker; its colour is game_mandate_color's).
 extern int(__attribute__((thiscall)) * game_basewin_picker_fac_kind)(void *picker, int fac);
+// The unit renderer's (vehdraw.c) helpers, all cdecl on 3-float vectors and 3x3 float matrices: out = a + b (0x628150),
+// a - b (0x628180), v * k (0x6281b0), v / |v| (0x628220), a x b (0x628290), a matrix's inverse (0x627f50), m * v
+// (0x6280e0) and the rotation that turns (0, 0, 1) to a unit vector (0x4bf740); the Model's draw mode (0x618430), a map
+// square's corner height (MapWin_get_relative_alt 0x46fe00, thiscall on the Console) and the unit of a stack that is drawn
+// (0x5593e0).
+extern void (*game_vec_add)(const float *a, const float *b, float *out);
+extern void (*game_vec_sub)(const float *a, const float *b, float *out);
+extern void (*game_vec_scale)(const float *v, float k, float *out);
+extern void (*game_vec_normalize)(const float *v, float *out);
+extern void (*game_vec_cross)(const float *a, const float *b, float *out);
+extern void (*game_mat_inverse)(const float *m, float *out);
+extern void (*game_mat_apply)(const float *m, const float *v, float *out);
+extern void (*game_mat_from_up)(const float *up, float *m);
+extern void(__attribute__((thiscall)) * game_model_set_mode)(void *m, const void *data);
+extern int(__attribute__((thiscall)) * game_mapwin_relative_alt)(void *mw, int x, int y, int corner);
+extern int (*game_veh_draw_pick)(int veh);
