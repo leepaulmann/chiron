@@ -1,0 +1,78 @@
+# The trade window (DiploWin, see src/ui/diplowin.c), opened with diplo_win_open(1, 2) by hand: outside a network game it opens
+# with a few offers for the other side made up with rand(). The window as it opens; the treaty buttons (each treaty takes the place of
+# the one before); a click on the player's own offer, which takes it back; offers and states poked into the window (every state
+# label, a tech the player has already, energy, a vendetta) with the title's standing poked through pact, vendetta, treaty and truce
+# (diplo_redraw draws the window again after the pokes); Offer All Tech; End Transmission, which closes the window; opened again
+# (with faction 3), Return with nothing typed closes it; opened once more, Decline and Accept, after which the window closes; and
+# last Escape, which closes it too.
+# The window at 0x73acd8: counts 0x73b6f4, states 0x73b6fc, types 0x73b704 (side 1 0x73b724), values 0x73b744 (side 1 0x73b764);
+# faction 1's standing towards faction 2: 0x96eacc.
+mask 268 627 307 676     # the base screen's leader portrait
+25 load
+41 poke 0x7ad34c 1       # the info panel's clock held still
+42 state dw_offers 0x73b6f4 0xa0
+42 state dw_rects 0x73bbb4 0x1d0
+42 state dw_talk 0x7492cc 8
+44 click 362 735
+45 open tut_off
+46 open give_techs
+47 open diplo_open
+53 snap open
+56 click 605 466         # Pledge Truce
+57 click 790 466         # Make Treaty
+58 click 605 488         # Speak Pact
+60 snap pact
+63 click 405 251         # the player's first offer: taken back
+65 snap removed
+68 poke 0x73b6f4 2
+68.1 poke 0x73b6f8 4
+68.2 poke 0x73b704 0
+68.3 poke 0x73b744 10
+68.4 poke 0x73b708 1
+68.5 poke 0x73b748 30
+68.6 poke 0x73b724 0
+68.7 poke 0x73b764 5
+68.8 poke 0x73b728 0
+68.9 poke 0x73b768 60
+69 poke 0x73b72c 1
+69.1 poke 0x73b76c 75
+69.2 poke 0x73b730 5
+69.3 poke 0x73b770 3
+69.4 poke 0x73b6fc 1
+69.5 poke 0x73b700 2
+69.6 poke 0x96eacc 1
+70 open diplo_redraw
+72 snap states-12
+75 poke 0x73b6fc 3
+75.1 poke 0x73b700 4
+75.2 poke 0x96eacc 16
+76 open diplo_redraw
+78 snap states-34
+81 poke 0x73b6fc 5
+81.1 poke 0x73b700 6
+81.2 poke 0x96eacc 2
+82 open diplo_redraw
+84 snap states-56
+87 poke 0x73b6fc 7
+87.1 poke 0x73b700 0
+87.2 poke 0x96eacc 4
+88 open diplo_redraw
+90 snap states-70
+93 click 232 488         # Offer All Tech
+96 snap all-tech
+99 click 690 518         # End Transmission
+103 snap closed
+105 open diplo_open_3
+111 snap open-3
+114 key Return           # Return with nothing typed closes it
+118 snap returned
+120 open diplo_open
+126 click 510 518        # Decline Offer
+129 snap declined
+132 click 330 518        # Accept Offer: both sides have accepted, and the window closes
+135 snap accepted
+150 snap accepted-later
+152 open diplo_open
+158 key Escape           # closes it, and goes on to the map, which asks whether to quit
+162 snap escaped
+164 close

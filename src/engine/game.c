@@ -917,6 +917,14 @@ void(GAME_THIS *game_map_win_tile_to_pixel)(void *win, int x, int y, int *px, in
 void(GAME_THIS *game_graphic_win_update_2)(void *win, int *rect, int unk);
 #undef GAME_THIS
 int(__attribute__((stdcall)) * game_union_rect)(int *to, const int *a, const int *b);
+int(__attribute__((thiscall)) * game_edit_init)(void *edit, int x, int y, int w, int h, void *parent, int flag);
+int(__attribute__((thiscall)) * game_stringbox_add)(void *box, const char *text, int id, int flag);
+void (*game_message_chat)(int type, int faction, const char *text);
+void (*game_diplo_clear_line)(int a, int b);
+void (*game_swap_ints)(int32_t *a, int32_t *b);
+void(__attribute__((thiscall)) * game_iface_clear_slot)(void *iface);
+void(__attribute__((thiscall)) * game_console_talks_net)(void *console, int unk);
+void (*game_pact_end)(int faction, int other, int unk);
 
 void game_bind(struct pe_image *exe) {
     game_tech = (struct rules_tech *)code_at(exe, 0x94f358);
@@ -2088,4 +2096,12 @@ void game_bind(struct pe_image *exe) {
     game_worldwin_show_all = (void *)code_at(exe, 0x4c39d0);
     game_monument = (void *)code_at(exe, 0x476a50);
     game_mon_tech_discovered = (void *)code_at(exe, 0x476c90);
+    game_edit_init = (void *)code_at(exe, 0x614fe0);
+    game_stringbox_add = (void *)code_at(exe, 0x629710);
+    game_message_chat = (void *)code_at(exe, 0x593190);
+    game_diplo_clear_line = (void *)code_at(exe, 0x441100);
+    game_swap_ints = (void *)code_at(exe, 0x628a50);
+    game_iface_clear_slot = (void *)code_at(exe, 0x45d2e0);
+    game_console_talks_net = (void *)code_at(exe, 0x515770);
+    game_pact_end = (void *)code_at(exe, 0x539660);
 }
