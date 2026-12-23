@@ -17,15 +17,30 @@
 // fungal_tower_spread (0x522f00) lets each fungal tower spread fungus (to a random neighbour one turn in five, and
 // always under itself), clearing what was built there, and gives it its morale.
 //
-// Quirks kept: the forest's notes go only to factions that saw the first square; the last tries' worm spawned on an
+// turn_phase (0x5258c0) runs once a round before any faction moves. Air units out of a base or airbase (and not on a
+// carrier) with moves left burn a turn of fuel, or, with none to spare, are damaged (a copter three points a reactor,
+// any other to nothing) and lost if that leaves nothing. Then the turn is counted and the year and caption set; the
+// sea rises or falls a step when the warming's count reaches its mark (the climate redone, the player told); Planet's
+// growth and the fungal towers above; from turn 4 on (by chance on turns 4 to 6) alien factions (or Fungboy's) not yet
+// in the game land, with a message and interlude; the Caretakers turn on every faction building the Ascent to
+// Transcendence; alien factions are put at war with each other; random events; interlude 1 on turn 75 for a faction
+// that knows the tech the game names for it; the Ascent's message once the Voice of Planet stands; territory redone
+// every fourth turn.
+//
+// Quirks kept: in turn_phase, an air unit with fuel to spare ends the whole phase where it is found (the original
+// returns from the function: the units below it in the list, the turn's count and everything after are skipped that
+// round). The forest's notes go only to factions that saw the first square; the last tries' worm spawned on an
 // empty square redraws the square the attack search looked at last (the original's registers left over; ours keeps
 // those coordinates, starting from 0, where the original's are whatever its stack held); the native life code after
 // the last loop (a third spawn that sends a NetMsg) is never reached, since the loop always runs to its end.
 // The square redrawn is the last one growth or the attack search looked at, in or out of the map.
 //
-// Shadow mode: both are writers of the whole game (map, units, rand()). Their popups and drawing are held or kept
-// quiet in a check (quiet.c). Both are called once a turn by the game; the sweep adds made-up settings (native life,
-// Crossfire, difficulty, the turn) on a protected copy.
+// Shadow mode: all three are writers of the whole game (map, units, rand()). Their popups and drawing are held or kept
+// quiet in a check (quiet.c). All are called once a turn by the game; the sweep adds made-up settings (native life,
+// Crossfire, difficulty, the turn) on a protected copy, and for turn_phase air units out of fuel, the sea's change,
+// the Caretakers and alien factions. A late landing (setup_player) names a base from the faction's file and may open
+// talks, which use the heap: turn_phase runs the original unchecked when a faction waits to land, and the sweep's
+// landings stop at the last test.
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the names are our own.
 #include "turn.h"
@@ -33,10 +48,16 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "events.h"
+#include "faction.h"
 #include "game.h"
 #include "map.h"
+#include "mapgen.h"
+#include "score.h"
+#include "setup.h"
 #include "shadow.h"
 #include "spot.h"
+#include "tech.h"
 #include "veh.h"
 
 extern struct hook_module turn_module;
@@ -260,14 +281,294 @@ void fungal_tower_spread(void) {
     }
 }
 
+// ---- The turn's phase --------------------------------------------------------------------------------------------
+
+enum {
+    MAP_AIRBASE = 0x40000,
+    TRIAD_AIR_UNITS = 2, CHASSIS_COPTER = 6, PLAN_ONE_HP = 12,
+    CLIMATE_RATE = 0x9a67cc, CLIMATE_STEP = 0x9a67d0, CLIMATE_ACC = 0x9a67d4,  // game_climate_shown[0..2]
+    INTERLUDE_TECH = 0x9a4d2c,  // the tech that, known on turn 75, shows interlude 1
+    FACTION_FLAG_ASCENT_TOLD = 0x2000,
+    FACTION_UNSET_105C = 0x105c,  // a faction field that must be 0 for it to arrive late
+    TEXT_BUF = 0x9b86a0,
+    S_FUNGBOY = 0x68b950, S_CARETAKE = 0x68b978, S_NOTRANSCEND = 0x68b984,
+    S_SEARISING = 0x68b5a4, S_SEARISING_PIC = 0x68b594, S_SEAFALLING = 0x68b5c0, S_SEAFALLING_PIC = 0x68b5b0,
+    S_ALIENSARRIVE = 0x68b968, S_ALIENSARRIVE_PIC = 0x68b958, S_ASCENT = 0x68b58c, S_ASCENT_PIC = 0x68b57c,
+    INTERLUDE_ALIENS = 0x15, INTERLUDE_TURN_75 = 1,
+    ASCENT_QUEUED = -FAC_ASCENT,
+};
+
+int air_damage(int damage, int reactor, int chassis, int range, int plan) {
+    if (range == 1 && chassis == CHASSIS_COPTER) return (uint8_t)(damage + reactor * 3);
+    int lost = air_hp(reactor, plan) - damage;
+    if (lost < 0) lost = 0;
+    else if (lost > 9999) lost = 9999;
+    return (uint8_t)(damage + lost);
+}
+
+int air_hp(int reactor, int plan) {
+    if (plan == PLAN_ONE_HP) return 1;
+    if (reactor < 1) reactor = 1;
+    else if (reactor > 100) reactor = 100;
+    return reactor * 10;
+}
+
+int climate_step(int change) { return change > 0 ? 1 : change >= 0 ? 0 : -1; }
+
+int aliens_odds(int turn) {
+    switch (turn) {
+    case 4: return 4;
+    case 5: return 3;
+    case 6: return 2;
+    default: return turn >= 7;
+    }
+}
+
+// Air units out of a base or airbase (and not carried) at the turn's start with moves left: a unit with fuel to spare
+// burns a turn of it, any other is damaged (a copter by three points a reactor, the rest to nothing) and lost if that
+// leaves it nothing. Returns 0 where the original returns from turn_phase at once: when a unit still had fuel, the
+// rest of the units and of the phase are skipped (the turn isn't counted).
+static int air_fuel(void) {
+    for (int i = *game_veh_count - 1; i >= 0; i--) {
+        struct veh *v = &game_vehs[i];
+        struct unit_proto *p = &game_protos[v->proto];
+        struct rules_chassis *c = &game_chassis[p->chassis];
+        if (c->triad != TRIAD_AIR_UNITS || !c->range) continue;
+        if (veh_speed(i, 0) - v->moves_spent <= 0) continue;
+        struct map_tile *t = tile(v->x, v->y);
+        if (occupied(t, MAP_BASE)) continue;
+        if (t->bits & MAP_AIRBASE) continue;
+        if (stack_check(i, 6, 0x80, -1, -1)) continue;
+        if (v->movement_turns < c->range - 1) {
+            v->movement_turns++;
+            return 0;
+        }
+        v->state |= 4;
+        v->damage = (uint8_t)air_damage(v->damage, p->reactor, p->chassis, c->range, p->plan);
+        if (air_hp(p->reactor, p->plan) - v->damage <= 0) kill(i);
+    }
+    return 1;
+}
+
+// A faction's file name, upper case, in the game's text buffer.
+static char *faction_file(int f) {
+    char *buf = text(TEXT_BUF);
+    buf[0] = 0;
+    strcat(buf, game_faction_defs[f].filename);
+    (*game_char_upper)(buf);
+    return buf;
+}
+
+// Alien factions (and Fungboy's) not yet in the game land, on turns 4 to 7.
+static void aliens_arrive(void) {
+    int told = 0;
+    for (int f = 1; f < FACTION_COUNT; f++) {
+        int alien = game_faction_defs[f].rule_flags & RULE_FLAG_ALIEN;
+        // The name is read for every faction (the buffer keeps the last); compared only for those not aliens.
+        char *name = faction_file(f);
+        if (!alien && strcmp(name, text(S_FUNGBOY))) continue;
+        struct faction_data *d = &game_factions[f];
+        if (*(int32_t *)((char *)d + FACTION_UNSET_105C)) continue;
+        if ((d->flags | FACTION_FLAG_MAP_REVEALED) != 0xffffffffu || d->diff_level != -1) continue;
+        if (*game_human_factions & 1 << f || *game_factions_alive & 1 << f) continue;
+        if (alien) told = 1;
+        *game_factions_alive |= (uint8_t)(1 << f);
+        setup_player(f, SETUP_LATE_ARRIVAL, 0);
+    }
+    if (told) {
+        game_popp(*game_script_file, text(S_ALIENSARRIVE), 0, text(S_ALIENSARRIVE_PIC), 0);
+        game_interlude(INTERLUDE_ALIENS, 0, 1, 0);
+    }
+}
+
+// The Caretakers (the last faction of theirs in the list) turn on every faction building the Ascent to
+// Transcendence that isn't already at war with them.
+static void caretakers(void) {
+    int care = 0;
+    for (int f = 1; f < FACTION_COUNT; f++)
+        if (!strcmp(faction_file(f), text(S_CARETAKE))) care = f;
+    if (!care) return;
+    for (int i = 0; i < *game_base_count; i++) {
+        struct base *b = &game_bases[i];
+        if (b->queue[0] != ASCENT_QUEUED) continue;
+        int f = b->faction;
+        if (game_factions[care].diplo_status[f] & TREATY_VENDETTA) continue;
+        if (game_factions[f].diplo_status[care] & TREATY_PACT) pact_ends(f, care);
+        treaty_on(care, f, TREATY_VENDETTA | 0x8);
+        set_treaty(care, f, TREATY_UNK_40, 1);
+        game_factions[f].diplo_spoke[care] = *game_turn;
+        if (f == *game_current_faction)
+            game_x_pops_11(text(S_NOTRANSCEND), 0x100000, game_faction_portraits[care], game_pop_wait);
+    }
+}
+
+void turn_phase(void) {
+    if (!air_fuel()) return;
+    *game_terraform_sound_played = 0;
+    rankings(1);
+    *game_mission_year = game_year(++*game_turn);
+    void(__attribute__((thiscall)) * main_caption)(void *) = (void *)game_at(0x46fb10);
+    main_caption(game_map_wins[0]);
+
+    // The sea rises or falls a step when the warming's count reaches its mark.
+    if (*game_climate_change) {
+        int32_t *acc = (int32_t *)game_at(CLIMATE_ACC), step = *(int32_t *)game_at(CLIMATE_STEP);
+        *acc += *(int32_t *)game_at(CLIMATE_RATE);
+        if (*acc >= step) {
+            *acc -= step;
+            int dir = climate_step(*game_climate_change);
+            *game_climate_change -= dir;
+            *game_sea_level += dir;
+            world_climate();
+            game_draw_map(1);
+            if (dir > 0) game_popp(*game_script_file, text(S_SEARISING), 0, text(S_SEARISING_PIC), 0);
+            else game_popp(*game_script_file, text(S_SEAFALLING), 0, text(S_SEAFALLING_PIC), 0);
+        }
+    }
+
+    native_life_spawn();
+    fungal_tower_spread();
+
+    int odds = aliens_odds(*game_turn);
+    if (odds == 1 || (odds > 1 && game_rand() % odds == 0)) aliens_arrive();
+    caretakers();
+
+    // Alien factions keep to their own war with each other.
+    for (int i = 1; i < FACTION_COUNT; i++)
+        for (int j = 1; j < FACTION_COUNT; j++) {
+            if (i == j || !(game_faction_defs[i].rule_flags & RULE_FLAG_ALIEN) ||
+                !(game_faction_defs[j].rule_flags & RULE_FLAG_ALIEN))
+                continue;
+            set_treaty(j, i, 0xc80c0c38, 1);
+            game_set_agenda(j, i, 0x2c2d, 1);
+            game_factions[i].diplo_spoke[j] = *game_turn;
+            game_factions[j].diplo_spoke[i] = *game_turn;
+        }
+
+    random_events(0);
+    if (*game_turn == 75 && has_tech(*(int32_t *)game_at(INTERLUDE_TECH), *game_current_faction))
+        game_interlude(INTERLUDE_TURN_75, 0, 1, 0);
+
+    int cur = *game_current_faction;
+    if (ascending(cur) && !(game_factions[cur].flags & FACTION_FLAG_ASCENT_TOLD)) {
+        game_factions[cur].flags |= FACTION_FLAG_ASCENT_TOLD;
+        struct faction_def *def = &game_faction_defs[cur];
+        *game_parse_plural = 0;
+        *game_parse_gender = def->leader_female;
+        game_parse_says(0, def->leader_title, -1, -1);
+        cur = *game_current_faction;
+        def = &game_faction_defs[cur];
+        *game_parse_plural = 0;
+        *game_parse_gender = def->leader_female;
+        game_parse_says(1, def->leader_name, -1, -1);
+        game_popp(*game_script_file, text(S_ASCENT), 0, text(S_ASCENT_PIC), 0);
+    }
+    if ((*game_turn & 3) == 1) reset_territory();
+    game_do_all_non_input();
+}
+
 // ---- Shadow mode -------------------------------------------------------------------------------------------------
 
 SHADOW_WRITER(TURN, void, native_life_spawn, (void), (), hooks_writes_game(&w_), "%s", "")
 SHADOW_WRITER(TURN, void, fungal_tower_spread, (void), (), hooks_writes_game(&w_), "%s", "")
+SHADOW_WRITER_CHECK(void, turn_phase, (void), (), orig_turn_phase(), hooks_writes_game(&w_), "%s", "")
+
+// Whether a faction waits to land late (aliens_arrive's tests before the landing). Its landing names a base from the
+// faction's file and can open first-contact talks, which allocate: a check can't hold it, so a phase that may land
+// one, from turn 4 on, runs the original unchecked.
+static int landing_waits(void) {
+    for (int f = 1; f < FACTION_COUNT; f++) {
+        char name[sizeof game_faction_defs[0].filename + 1];
+        memcpy(name, game_faction_defs[f].filename, sizeof game_faction_defs[0].filename);
+        name[sizeof name - 1] = 0;
+        (*game_char_upper)(name);
+        if (!(game_faction_defs[f].rule_flags & RULE_FLAG_ALIEN) && strcmp(name, text(S_FUNGBOY))) continue;
+        struct faction_data *d = &game_factions[f];
+        if (*(int32_t *)((char *)d + FACTION_UNSET_105C)) continue;
+        if ((d->flags | FACTION_FLAG_MAP_REVEALED) != 0xffffffffu || d->diff_level != -1) continue;
+        if (*game_human_factions & 1 << f || *game_factions_alive & 1 << f) continue;
+        return 1;
+    }
+    return 0;
+}
+
+static void shadow_turn_phase(void) {
+    if (hooks_nested) return orig_turn_phase();
+    if (shadow_bypass()) return turn_phase();
+    stats_turn_phase.calls++;
+    shadow_tick(TURN);
+    if (*game_turn + 1 >= 4 && landing_waits()) return orig_turn_phase();
+    check_turn_phase();
+}
 
 static uint32_t mix(uint32_t h) {
     h ^= h >> 16, h *= 0x7feb352d, h ^= h >> 15, h *= 0x846ca68b, h ^= h >> 16;
     return h;
+}
+
+// One check of turn_phase on the protected copy, the game put where its rarer paths run: the turns around the aliens'
+// landing and interlude 1, the sea about to change, air units out of fuel (a few units' designs given air chassis, one
+// time in four with fuel left, which ends the phase at once), a faction slot left for a late landing (an alien's, or
+// Fungboy's by name), the Caretakers against bases building the Ascent, alien factions at war, the Voice of Planet.
+static void phase_case(uint32_t h) {
+    static const int32_t turns[] = {3, 4, 5, 6, 74, 99, 100, 8};
+    *game_turn = turns[h & 7];
+    if (h >> 3 & 1) {
+        static const int32_t changes[] = {-2, -1, 1, 2};
+        *game_climate_change = changes[h >> 4 & 3];
+        *(int32_t *)game_at(CLIMATE_RATE) = 1 + (int32_t)(h >> 6 & 3);
+        *(int32_t *)game_at(CLIMATE_STEP) = 4;
+        *(int32_t *)game_at(CLIMATE_ACC) = 2 + (int32_t)(h >> 8 & 1);
+    }
+    if (h >> 9 & 1) {
+        int air[CHASSIS_COUNT], n = 0;
+        for (int c = 0; c < CHASSIS_COUNT; c++)
+            if (game_chassis[c].triad == TRIAD_AIR_UNITS && game_chassis[c].range) air[n++] = c;
+        for (int k = 0; k < 8 && n && *game_veh_count; k++) {
+            uint32_t r = mix(h + 0x300 + (uint32_t)k);
+            int i = (int)(r % (uint32_t)*game_veh_count);
+            struct veh *v = &game_vehs[i];
+            game_protos[v->proto].chassis = (uint8_t)air[(r >> 12) % (uint32_t)n];
+            if (r >> 16 & 1) game_protos[v->proto].plan = PLAN_ONE_HP;
+            v->moves_spent = 0;
+            v->movement_turns = (uint8_t)((r >> 18 & 3) == 0 ? 0 : 1 + (r >> 20 & 3));
+            v->damage = (uint8_t)(r >> 22 & 15);
+        }
+    }
+    if (h >> 10 & 1) {
+        int f = 1 + (int)(h >> 11) % 7;
+        struct faction_data *d = &game_factions[f];
+        // Kept in the game (or human), so every test runs but the landing, which a check can't hold.
+        if (h >> 12 & 1) *game_factions_alive |= (uint8_t)(1 << f);
+        else *game_human_factions |= (uint8_t)(1 << f), *game_factions_alive &= (uint8_t)~(1 << f);
+        d->flags = h >> 14 & 1 ? 0xffffffffu : ~(uint32_t)FACTION_FLAG_MAP_REVEALED;
+        d->diff_level = -1;
+        *(int32_t *)((char *)d + FACTION_UNSET_105C) = 0;
+        if (h >> 15 & 1) game_faction_defs[f].rule_flags |= RULE_FLAG_ALIEN;
+        else strcpy(game_faction_defs[f].filename, text(S_FUNGBOY));
+    }
+    if (h >> 16 & 1) {
+        int f = 1 + (int)(h >> 17) % 7;
+        strcpy(game_faction_defs[f].filename, text(S_CARETAKE));
+        for (int i = 0; i < *game_base_count; i++) {
+            uint32_t r = mix(h + 0x500 + (uint32_t)i);
+            if (r % 3) continue;
+            game_bases[i].queue[0] = ASCENT_QUEUED;
+            int g = game_bases[i].faction;
+            game_factions[f].diplo_status[g] ^= r >> 4 & 1 ? TREATY_VENDETTA : 0;
+            game_factions[g].diplo_status[f] |= r >> 5 & 1 ? TREATY_PACT : 0;
+        }
+    }
+    if (h >> 20 & 1)
+        for (int f = 1; f < FACTION_COUNT; f++)
+            if (mix(h + 0x700 + (uint32_t)f) & 1) game_faction_defs[f].rule_flags |= RULE_FLAG_ALIEN;
+    if (h >> 21 & 1) {
+        game_secret_projects[SP_VOICE_OF_PLANET] = 0;
+        game_factions[*game_current_faction].flags &= ~(uint32_t)FACTION_FLAG_ASCENT_TOLD;
+    }
+    if (h >> 22 & 1) *(int32_t *)game_at(INTERLUDE_TECH) = (int32_t)(h >> 23 & 0x3f);
+    *game_rand_state() = mix(h + 3);
+    if (*game_turn + 1 < 4 || !landing_waits()) check_turn_phase();
 }
 
 // Once a turn, on a protected copy: the settings changed (native life, Crossfire, difficulty, doubled natives, the
@@ -316,6 +617,7 @@ static void turn_sweep(void) {
         *game_rand_state() = mix(h + 2);
         check_fungal_tower_spread();
     }
+    for (int k = 0; k < 2; k++) phase_case(mix(slice * 2 + (unsigned)k + 0x51ed));
     hooks_writes_abandon(&outer);
     hooks_sweeping = sweeping;
 }
@@ -324,5 +626,6 @@ static void turn_sweep(void) {
 static const struct hook turn_hooks[] = {
     HOOK(0x522180, native_life_spawn, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x3c),    // sub esp, 0x3c
     HOOK(0x522f00, fungal_tower_spread, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x0c),  // sub esp, 0x0c
+    HOOK(0x5258c0, turn_phase, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x10),           // sub esp, 0x10
 };
 struct hook_module turn_module = {"turn", turn_hooks, HOOK_COUNT(turn_hooks), turn_sweep, NULL, -1};
