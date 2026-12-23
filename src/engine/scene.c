@@ -1268,7 +1268,7 @@ static int vd_hash(const char *what) {
     int parts = *(int32_t *)(m + 0x13cc);  // the slots past the parts in use hold stale heap bytes
     for (int i = 0; i < 600 && i < 3 * parts; i++)
         if (slots[i]) hm = vd_fnv(hm, slots[i], sizes[i % 3]);
-    static const uint32_t globals[][2] = {{0x8cc820, 4}, {0x8cc25c, 4}, {0x8cdcf8, 4}, {0x8cc268, 0x2c}, {0x8cdd00, 12},
+    static const uint32_t globals[][2] = {{0x8cc820, 4}, {0x8cc258, 12}, {0x8cdcf8, 4}, {0x8cc268, 0x2c}, {0x8cdd00, 12},
                                           {0x8cc888, 24}, {0x8cdbf4, 4}, {0x8e9f50, 4}};
     for (size_t i = 0; i < sizeof globals / sizeof globals[0]; i++) hg = vd_fnv(hg, game_at(globals[i][0]), globals[i][1]);
     fprintf(stderr, "chiron: script: %s: pixels %08x model %08x globals %08x\n", what, hp, hm, hg);
@@ -1292,6 +1292,17 @@ static int vd_move(int facing, int steps, int step, int zoom) {
     vd_clear();
     ((void (*)(void *, int, int, int, int))game_at(0x4c0f50))(vd_buffer(), 200, 200, step, zoom);
     return vd_hash("vd_move");
+}
+// `vd_turn facing speed step zoom`: the turn before a move (0x4bf8d0, flags 2) of the newest unit on its square to `facing`, at
+// `speed`, then a frame of it (0x4bfc70) at `step`, answered as vd_move's (the frame count the turn answers is logged).
+static int vd_turn(int facing, int speed, int step, int zoom) {
+    int veh = *game_veh_count - 1;
+    *game_veh_lift_x = game_vehs[veh].x, *game_veh_lift_y = game_vehs[veh].y;
+    int frames = ((int (*)(int, int, int, int))game_at(0x4bf8d0))(veh, facing, speed, 2);
+    fprintf(stderr, "chiron: script: vd_turn: %d frames\n", frames);
+    vd_clear();
+    ((void (*)(void *, int, int, int, int))game_at(0x4bfc70))(vd_buffer(), 200, 200, step, zoom);
+    return vd_hash("vd_turn");
 }
 // `vd_stand flags zoom tilt`: the newest unit's standing draw (0x4c12a0) into the Console's Buffer at (200, 200), answered as
 // vd_move's.
@@ -1390,7 +1401,7 @@ static const struct {
     // BaseWin's expenses
     {"set_word", set_word},
     // vehdraw
-    {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand},
+    {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand}, {"vd_turn", vd_turn},
     // NetMsg
     {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close}};
 static int host_pending = -1, host_args[4];
