@@ -108,8 +108,8 @@
 //   simple and detailed menus swapped (f11's preferences); the NetMsg close leaving the main notice up (netmsg-closed's
 //   frame); z zooming as Z (zoom-z's main map); the cursor's step two columns over (left2's cursor ring); Ctrl+N's second
 //   state 0x3000 (n1's preferences); Ctrl+G toggling the base grid (grid-on's preferences); u opening the workshop on slot 0
-//   (workshop's designs); v not entering unit mode (unit-mode's selection); the base screen's digit refused (basewin-keys'
-//   frame, no production list); the editor's view flag 0x180 for 0x80 (editor-view's view word); Ctrl+Shift+F2's techs
+//   (workshop-closed's designs); v not entering unit mode (unit-mode's selection); the base screen's digit refused
+//   (basewin-keys' frame, no production list); the editor's view flag 0x180 for 0x80 (editor-view's view word); Ctrl+Shift+F2's techs
 //   stopping at 80 (editor-techs' techs); a Ctrl+arrow move order 0x1a for 0x19 (scout-order's units).
 //   The base screen's digit passed one more changed nothing (the production list opens alike), nor did the editor's 1 as
 //   paint mode 1 (no snap shows the mode), and Ctrl+Shift+Left and Right change nothing with no unit in the status panel.

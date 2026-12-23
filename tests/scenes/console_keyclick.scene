@@ -4,7 +4,7 @@
 # twice, the keypad's 9), c (centre), Shift's scrolling in four directions, Ctrl+Shift+Right and Left (the status panel's
 # pages); z, x, Z, X, Ctrl+Z and Ctrl+X (zoom); the toggles Ctrl+G, Ctrl+Shift+G, X, A and W, each twice, and Ctrl+N three
 # times round; F11 twice (the simple and detailed menus' messages, each closed by OK); = (the objectives, refused outside a
-# scenario); a NetMsg notice closed by Return; Ctrl+L (load_proc's dialog, CANCEL); u (the workshop, Cancel); Shift+N (a
+# scenario); a NetMsg notice closed by Return; Ctrl+L (load_proc's dialog, CANCEL); u (the workshop, snapped once Cancel has closed it); Shift+N (a
 # landmark at the cursor); J (the assemble popup, CANCEL). The scenario editor's flag poked on: y twice (its view on and
 # off), 1 (a paint mode), Ctrl+Shift+F2 (every tech) and Ctrl+K (the editor off). Last, v into unit mode, out and in again,
 # and Ctrl+Left (a one-step move order; the turn then ends, as no unit is left to move, so nothing follows it: the AI's
@@ -130,9 +130,9 @@ mask 266 580 701 665   # the info panel's two boxes: they type their text out a 
 243.5 snap load-closed
 246 key u
 246.2 type u
-249 snap workshop
-251.5 click 726 524         # Cancel
-253.5 key Shift+N
+250 click 726 524         # Cancel (the workshop is not snapped open: its unit picture turns)
+252 snap workshop-closed
+254.5 key Shift+N
 256 snap landmark
 258.5 key Shift+J
 258.7 type J
