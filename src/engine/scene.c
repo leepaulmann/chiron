@@ -23,6 +23,7 @@
 #include "game.h"
 #include "hooks.h"
 #include "screen.h"
+#include "sound.h"
 #include "strlist.h"
 
 enum { CHUNK = 64, MAX_EXTRA = 64, PREF_BASE = 0x400000 };
@@ -1433,10 +1434,30 @@ static int pf_unit(int label, int b, int c, int d) {
     (void)b, (void)c, (void)d;
     return ((int (*)(char *, char *, int, int))game_at(0x48c360))(*game_script_file, game_at(label), 0, 0);
 }
+// `snd WHICH a b c`: a call into the sound front end by its game address (sound_log_call's list in sound.c), with the
+// calls it makes into the sound engine logged into a state region `sound` (their count and a hash of each call's
+// function, object, arguments and answer, and of the front end's words after it), the engine's "playing" questions
+// answered no and the clock held at the time `snd_time T` set (ms). The front end's choices that hang on the clock
+// (the voice lines' ramp, the moods' timers) are so the same in both runs.
+static struct sound_log snd_log;
+static uint32_t snd_time = 100000;
+static int host_snd(int which, int a, int b, int c) {
+    sound_log_install();
+    scene_live_state("sound", &snd_log, sizeof(snd_log));
+    int r = sound_log_call(&snd_log, which, a, b, c, snd_time);
+    fprintf(stderr, "chiron: script: snd %d: %u calls, hash %08x, state %08x\n", which, snd_log.calls, snd_log.hash,
+            snd_log.state);
+    return r;
+}
+static int host_snd_time(int t, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    snd_time = (uint32_t)t;
+    return t;
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"art_hash", host_art_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"snd", host_snd}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},

@@ -1,0 +1,111 @@
+# The sound front end (src/engine/sound.c), called by hand with the host's snd step: each call's calls into the sound
+# engine (function, object, arguments, answers) are hashed into the state region `sound`, with the engine's "playing"
+# questions answered no and the clock held at the time snd_time sets, so the original's code and Chiron's make the same
+# calls in the same order. The screen does not change; the snaps compare the log. Effects and ambience on first, then
+# off. Calls: 0 wave_it, 1 fx_play, 2 fx_play_loc, 3 fx_stop, 4 fx_fade, 5 ambience, 6 ambience_veh, 7 voice_start,
+# 8 the tick, 9 passover, 10 the ambient set's timer, 11 engine pitch, 12 volume, 13 fx_stop2, 14 a base button,
+# 15 an ambient set's slot, 16 fx_play_name, 17 preferences. The words the game's own calls change between the steps
+# (the voice line, the tick's pan) are poked first.
+25 load
+42 click 362 734          # the note's Close
+mask 275 588 595 651
+43.5 poke 0x7ad34c 1
+44 host snd 17 0 0xc00
+44.5 host snd 1 5
+45 host snd 1 0x30
+45.5 host snd 2 7 10 12
+46 host snd 2 0x22 40 3
+46.5 host snd 1 0
+47 host snd 1 0
+47.5 host snd 2 1 3 3
+48 host snd 2 2 3 3
+48.5 host snd 3 5
+49 host snd 4 0x30
+49.5 host snd 13 7
+50 host snd 12 5 -500
+50.5 host snd 11 300 0
+51.5 snap fx
+54 poke 0x74c5e4 0x10       # the unit-movement sound's id, which ambience clears
+54.5 poke 0x74daa4 0       # the voice line playing and the tick's pan, which the game's own calls change
+55 poke 0x74daa8 0
+55.5 host snd 11 300 0
+56 host snd 0 3
+56.5 host snd 8
+57 host snd 8
+57.5 host snd 8
+58 host snd 9
+58.5 host snd 14 5 1
+59 host snd 14 0x10 1
+59.5 host snd 14 0x2b 1
+60 host snd 14 7 0
+60.5 host snd 14 -1 1
+61.5 snap lines
+64 host snd 7 1
+64.5 host snd 10
+65 host snd_time 106000
+65.5 host snd 10
+66 host snd 5 0xc8
+66.5 host snd 5 0xc9
+67 host snd 5 0xca
+67.5 host snd 5 0xcb
+68 host snd 5 0xcc
+68.5 host snd 5 0xcd
+69 host snd 5 0xce
+70 snap moods1
+72.5 host snd 5 0xcf
+73 host snd 5 0xd0
+73.5 host snd 5 0xd1
+74 host snd 5 0xd2
+74.5 host snd 5 0xd3
+75 host snd 5 0xd4
+75.5 host snd 5 0xd5
+76 host snd 5 10
+76.5 host snd 5 10
+77 host snd 5 -1
+78 snap moods2
+80.5 host snd 15 0x12c
+81 host snd 15 0x130
+81.5 host snd 15 0x138
+82 host snd 15 0x13c
+82.5 host snd 15 0x148
+83 host snd 15 0x150
+83.5 host snd 15 0x160
+84 host snd_time 120000
+84.5 host snd 10
+85 host snd 6 0
+85.5 host snd 6 1
+86.5 snap slots
+89 host snd 7 2
+89.5 host snd 10
+90 host snd 5 0xcc
+90.5 host snd 7 3
+91 host snd 10
+91.5 host snd 5 0xcc
+92 host snd 7 4
+92.5 host snd 10
+93 host snd 5 0xd1
+93.5 host snd 7 5
+94 host snd 10
+94.5 host snd 5 0xd3
+95 host snd 7 6
+95.5 host snd 10
+96 host snd 5 0xc9
+96.5 host snd 7 7
+97 host snd 10
+97.5 host snd 5 0xd5
+98.5 snap voices
+101 host snd 16 0x60 0
+101.5 host snd 1 0x60
+102 host snd 16 0x60 0x80
+102.5 host snd 17 0x400 0
+103 host snd 1 5
+103.5 host snd 2 7 10 12
+104 host snd 14 5 1
+104.5 host snd 0 4
+105 host snd 17 0x800 0
+105.5 host snd 5 0xcc
+106 host snd 6 0
+106.5 host snd 7 1
+107 host snd 17 0 0xc00
+108 snap off
+111.5 close
