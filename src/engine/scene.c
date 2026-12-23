@@ -1013,6 +1013,28 @@ static int bw_plain(int which, int u1, int u2, int u3) {
     else if (which == 4) ((void(__attribute__((cdecl)) *)(void))game_at(0x422eb0))();
     return 0;
 }
+// `bw_report a b odds_a odds_b`: the battle report (0x421b50) for units a and b (a negative number counts back from the newest
+// unit, -1 being the newest), with the battle window's mode set on top first as the combat code does (the report draws only
+// then) and the frame cleared; its flags argument and a narrow screen come from `bw_report_flags flags narrow` (narrow: the
+// screen width word reads 800 during the call, for the report's 800x600 layout).
+static int bw_report_flags_value, bw_report_narrow;
+static int bw_report_flags(int flags, int narrow, int u1, int u2) {
+    (void)u1, (void)u2;
+    bw_report_flags_value = flags, bw_report_narrow = narrow;
+    return 0;
+}
+static int bw_report(int a, int b, int odds_a, int odds_b) {
+    typedef void(__attribute__((thiscall)) * report_call)(void *, int, int, int, int, int);
+    if (a < 0) a += *game_veh_count;
+    if (b < 0) b += *game_veh_count;
+    game_set_iface_mode(game_at(0x6eeed8));
+    ((bw_call0)game_at(0x422c50))(game_at(0x6eeed8));
+    int32_t *width = game_at(0x9b7b1c), held = *width;
+    if (bw_report_narrow) *width = 800;
+    ((report_call)game_at(0x421b50))(game_at(0x6eeed8), a, b, odds_a, odds_b, bw_report_flags_value);
+    *width = held;
+    return 0;
+}
 // MessageWin (src/ui/messagewin.c): steps that put lines in the message list and take them out, calling the game's own functions at
 // their original addresses (so both modes run their own code). The texts are the host's: `text` picks one of a few made-up lines.
 static const char *mw_text(int i) {
@@ -1303,7 +1325,7 @@ static const struct {
 } host_table[] = {{"menu", host_menu}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
-    {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain},
+    {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},
     // MessageWin
     {"mw_message", mw_message},
     {"mw_many", mw_many},

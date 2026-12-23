@@ -1,0 +1,98 @@
+# The battle report (BattleWin's battle_report, src/ui/battlewin.c) on the main screen's info panel, drawn by the host step
+# `bw_report a b odds_a odds_b` (the battle window's mode set first, as the combat code does) for units the scene makes with
+# `status_stack 1 proto faction damage` (a negative unit number counts back from the newest). Each report is snapped, then
+# left to the window's timer, which hands the screen back after five seconds. States: two foreign scouts (the adjective
+# before the name), the defender's weapon (flags 2), a ship defending (its armour even with flags 2), negative odds (the
+# weapon line not drawn), odds with hundredths under ten, psi (a native attacker, a psi-armoured defender, a faction's own
+# mind worm attacking), each native picture, dead units (a faction's, a native, an artifact), two probe teams, the player's
+# own unit, a unit against itself, made-up morale and modifiers, another language (the noun after the name), the debug view
+# (the unit's number) and the 800x600 layout. The info panel's clock is held still (its suspended word): the panel redraws when
+# the timer hands the screen back, and the text colour its flash leaves in the main Buffer is the one the report's braces take.
+# (no mask: the report covers the ticker, which does not draw while the report is up)
+25 load
+45 click 362 734
+46 state bw_obj 0x6eeed8 0xa0
+46 state bw_text 0x9b86a0 0x100
+46 state bw_parse 0x9bbfec 8
+46 state bw_scale 0x691e6c 8
+46.5 poke 0x7ad34c 1
+47 host status_stack 1 2 2 0
+47.5 host status_stack 1 2 3 0
+48 host status_stack 1 3 3 0
+48.5 host status_stack 1 8 0 0
+49 host status_stack 1 8 2 0
+49.5 host status_stack 1 6 2 0
+50 host status_stack 1 6 3 0
+50.5 host status_stack 1 9 0 0
+51 host status_stack 1 10 0 0
+51.5 host status_stack 1 14 0 0
+52 host status_stack 1 15 0 0
+52.5 host status_stack 1 19 0 0
+53 host status_stack 1 2 2 10
+53.5 host status_stack 1 8 0 10
+54 host status_stack 1 7 2 1
+# units now, from the newest: -1 artifact (dead), -2 worm (dead), -3 scout f2 (dead), -4 tower, -5 spore launcher, -6 sealurk,
+# -7 locusts, -8 isle, -9 probe f3, -10 probe f2, -11 worm f2, -12 worm, -13 foil f3, -14 scout f3, -15 scout f2
+56 host bw_report -15 -14 384 128
+57.5 snap scouts
+62 host bw_report_flags 2 0
+62.5 host bw_report -15 -14 384 128
+64 snap flags2
+68 host bw_report -15 -13 384 128
+69.5 snap ship
+74 host bw_report_flags 0 0
+74.5 host bw_report -15 -14 -1 128
+76 snap negative
+80 host bw_report -15 -14 261 512
+81.5 snap hundredths
+86 host bw_report -12 -15 300 200
+87.5 snap native
+92 host bw_report -15 -12 300 200
+93.5 snap psi-armour
+98 host bw_report -11 -14 300 200
+99.5 snap psi-weapon
+104 host bw_report -8 -7 300 200
+105.5 snap isle-locusts
+110 host bw_report -6 -5 300 200
+111.5 snap sealurk-spore
+116 host bw_report -4 -12 300 200
+117.5 snap tower-worm
+122 host bw_report -3 -2 300 200
+123.5 snap dead
+128 host bw_report -1 -15 300 200
+129.5 snap dead-artifact
+134 host bw_report -10 -9 300 200
+135.5 snap probes
+140 host bw_report 0 -14 300 200
+141.5 snap player
+146 host bw_report -14 -14 300 200
+147.5 snap itself
+151 poke 0x912420 2
+151 poke 0x912424 5
+151.2 poke 0x915614 2
+151.2 poke 0x915618 1
+151.4 poke 0x9155f0 25
+151.4 poke 0x9155f4 -50
+151.6 poke 0x915600 10
+151.6 poke 0x90f554 0x00646f4d
+151.8 poke 0x90f5a4 0x00797a58
+151.8 poke 0x90f694 0x00726851
+152 host bw_report -15 -14 300 200
+153.5 snap modifiers
+157 poke 0x915614 0
+157 poke 0x915618 0
+157.2 poke 0x912420 0
+157.2 poke 0x912424 0
+157.5 poke 0x9bc054 1
+158 host bw_report -15 -14 300 200
+159.5 snap language
+163 poke 0x9bc054 0
+163.5 poke 0x9a64c0 0x80 or
+164 host bw_report -15 -14 300 200
+165.5 snap debug
+169 host bw_report_flags 0 1
+169.5 host bw_report -15 -12 300 200
+171 snap narrow
+175 host bw_report -3 -1 300 200
+176.5 snap narrow-dead
+180 close

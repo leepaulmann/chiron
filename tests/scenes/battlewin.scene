@@ -1,5 +1,5 @@
-# The battle window (BattleWin, see battlewin.c): the report the status panel's battle entry opens (battle_report of the original calls
-# the window's clear, on_status and pulse_timer), the window's frame cleared again by hand, the report ended by the timer's callback
+# The battle window (BattleWin, see battlewin.c): the status panel's battle entry called (the report itself draws nothing here, since
+# the window's mode is not on top; battlewin_report.scene draws it with `bw_report`), the window's frame cleared again by hand, the report ended by the timer's callback
 # after its five seconds and by hand (the report opened again first, so that there is a mode to hand back), and the layout run again by init. The window's object (0xa0 bytes at 0x6eeed8) and the global
 # init sets (0x7ae818) are part of the state compared. The first unit fights the second (units 0 and 1).
 mask 495 580 730 680
