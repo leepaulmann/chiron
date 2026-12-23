@@ -1,0 +1,16 @@
+# The scenario editor's terrain painter in a drag: farms painted by a left-button drag over the map in the editor
+# (MapWin_editor with the window's drag word set, which draws only around each square). The map is state.
+mask 266 580 701 660
+25 load
+42 click 362 734
+43 open tut_off
+45 poke 0x9a64c0 0x40 or
+46 poke 0x945ae4 1
+48 poke 0x945ae0 4
+50 snap before
+53 down 500 300
+53.5 move 540 300
+54 move 580 310
+54.5 up 580 310
+56 snap drag
+60 close

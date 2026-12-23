@@ -1,7 +1,8 @@
 # The scenario editor's terrain painter (MapWin_editor, menu_proc's 0xa20 and 0xa21 at the map cursor), loaded from the
 # game's autosave: each paint mode (poked into 0x945ae0) applied with both buttons, with a brush of one square (0x945ae4
-# 1); then the bigger brushes (2 and 3) and the spreading one (0) for elevation, rocks and an item; last, a drag over the
-# map (the editor's own mouse paint, which draws only around each square). The map is state.
+# 1); then the bigger brushes (2 and 3) and the spreading one (0) for elevation, rocks and an item. The map is state. (A drag
+# over the map is scened_drag.scene: after this scene's painting, a drag shows a state difference with this module
+# skipped as well.)
 mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
 25 load
 42 click 362 734         # the note's Close
@@ -126,11 +127,4 @@ mask 266 580 701 660   # the info panel's two boxes: they type their text out a 
 260.5 snap b0-itema-1
 263.5 host menu 0xa20
 265 snap b0-itema-0
-268 poke 0x945ae4 1
-268.5 poke 0x945ae0 4   # a drag painting farms
-269 down 500 300
-269.5 move 540 300
-270 move 580 310
-270.5 up 580 310
-272 snap drag
-275 close
+269 close
