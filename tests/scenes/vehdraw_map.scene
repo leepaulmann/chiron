@@ -1,0 +1,135 @@
+# The unit renderer on the map (vehdraw.c: the slope tables, the move camera vehdraw_view and the two draws). Units of two
+# factions (1 and 2, far enough apart that they make no contact, which would open a call) and native life are put around the
+# base by the game's own veh_init (land, sea and air chassis; the Unity Rover's design given the probability sheath, armor 5,
+# by or-ing its armor byte at 0x9abac8 + 2, whose shimmer is drawn over it), each turned to its own facing (byte 0x29 of the
+# newest unit, vd_byte), with the whole map shown (0x9a64c0 = 0x80). The map is snapped as the game draws it (the standing
+# draw), zoomed in and out, with the zoom pair (0x691e6c/0x691e70) poked so the draws' other scale path is taken, and after
+# the active unit's move (its animation runs the camera and the mid-move draw, between snaps). The vd_move and vd_stand
+# steps call the camera and the draws by the game's addresses for the newest unit, into the Console's Buffer, and print a
+# hash of the drawn pixels, the map's Model and the renderer's globals ("vd_move: pixels .. model .. globals .."): the map is
+# drawn over before a snap, so the two modes' logs are compared (tools/snapcheck.py keeps them in its folder). Leave 1.5 s
+# between host steps.
+25 load
+42 open tut_off
+44 click 362 734         # the note's Close
+46 poke 0x9a64c0 0x80
+46.5 poke 0x9abac8 0x50000 or
+48 host veh_init 2 1 2 0   # a Scout Patrol east of the base
+49.5 host vd_byte 0x29 0
+51 host veh_init 2 1 4 0   # another
+52.5 host vd_byte 0x29 1
+54 host veh_init 11 1 -4 0   # a Unity Rover given the probability sheath
+55.5 host vd_byte 0x29 2
+57 host veh_init 12 1 0 -2   # a Unity Scout Chopper (air)
+58.5 host vd_byte 0x29 3
+60 host veh_init 13 1 0 4   # a Unity Foil (sea) in the bay
+61.5 host vd_byte 0x29 5
+63 host veh_init 8 0 -2 2   # Mind Worms
+64.5 host vd_byte 0x29 4
+66 host veh_init 10 0 -6 -2   # Locusts of Chiron (air), facing unset
+67.5 host veh_init 9 0 2 6   # the Isle of the Deep (sea)
+69 host vd_byte 0x29 2
+70.5 host veh_init 3 1 -10 0   # a Transport Foil in Eurytion Bay
+72 host vd_byte 0x29 6
+73.5 host veh_init 2 2 8 -4   # the second faction's Scout Patrol
+75 host vd_byte 0x29 5
+76.5 host veh_init 2 2 10 -4   # another
+78 host vd_byte 0x29 6
+79.5 host veh_init 16 2 10 -2   # a Battle Ogre
+81 host vd_byte 0x29 7
+82.5 host veh_init 12 2 12 -4   # a Unity Scout Chopper
+84 host vd_byte 0x29 1
+85.5 open map_redraw
+88.5 snap units
+92 open mw_zoom_in
+95 snap zoom-in
+98.5 open mw_zoom_out
+100 open mw_zoom_out
+103 snap zoom-out
+106.5 open mw_zoom_in
+108 poke 0x691e70 4
+108.5 poke 0x691e6c 3   # the zoom pair: 3/4
+109 open map_redraw
+112 snap zoom-pair
+115.5 poke 0x691e6c 0
+116 open map_redraw
+118 host veh_init 2 1 6 2   # a Scout Patrol, for the vd_ steps
+119.5 host vd_byte 0x29 0
+121 host vd_move 0 8 1 0
+122.5 host vd_move 1 8 4 0
+124 host vd_move 2 5 5 -6
+125.5 host vd_move 3 16 9 4
+127 host vd_move 4 2 2 0
+128.5 host vd_move 5 1 1 0
+130 host vd_move 6 9 7 -3
+131.5 host vd_move 7 8 8 0
+133 host vd_stand 0 0 1
+134.5 host vd_stand 8192 0 1
+136 host vd_stand 1 -4 1
+137.5 host vd_stand 1027 0 0
+139 poke 0x691e70 5
+139.5 poke 0x691e6c 7
+140 host vd_move 2 8 3 0
+141.5 host vd_stand 0 0 1
+143 poke 0x691e6c 0
+143.5 host veh_init 11 1 -2 -2   # the sheathed Rover, for the vd_ steps
+145 host vd_byte 0x29 3
+146.5 host vd_move 0 8 1 0
+148 host vd_move 1 8 4 0
+149.5 host vd_move 2 5 5 -6
+151 host vd_move 3 16 9 4
+152.5 host vd_move 4 2 2 0
+154 host vd_move 5 1 1 0
+155.5 host vd_move 6 9 7 -3
+157 host vd_move 7 8 8 0
+158.5 host vd_stand 0 0 1
+160 host vd_stand 8192 0 1
+161.5 host vd_stand 1 -4 1
+163 host vd_stand 1027 0 0
+164.5 host veh_init 13 1 1 5   # a Foil, for the vd_ steps
+166 host vd_byte 0x29 6
+167.5 host vd_move 0 8 1 0
+169 host vd_move 1 8 4 0
+170.5 host vd_move 2 5 5 -6
+172 host vd_move 3 16 9 4
+173.5 host vd_move 4 2 2 0
+175 host vd_move 5 1 1 0
+176.5 host vd_move 6 9 7 -3
+178 host vd_move 7 8 8 0
+179.5 host vd_stand 0 0 1
+181 host vd_stand 8192 0 1
+182.5 host vd_stand 1 -4 1
+184 host vd_stand 1027 0 0
+185.5 host veh_init 12 2 12 -6   # the second faction's Chopper, for the vd_ steps
+187 host vd_byte 0x29 1
+188.5 host vd_move 0 8 1 0
+190 host vd_move 1 8 4 0
+191.5 host vd_move 2 5 5 -6
+193 host vd_move 3 16 9 4
+194.5 host vd_move 4 2 2 0
+196 host vd_move 5 1 1 0
+197.5 host vd_move 6 9 7 -3
+199 host vd_move 7 8 8 0
+200.5 host vd_stand 0 0 1
+202 host vd_stand 8192 0 1
+203.5 host vd_stand 1 -4 1
+205 host vd_stand 1027 0 0
+206.5 host veh_init 16 2 8 -6   # a Battle Ogre on the hills, for the vd_ steps
+208 host vd_byte 0x29 4
+209.5 host vd_move 0 8 1 0
+211 host vd_move 1 8 4 0
+212.5 host vd_move 2 5 5 -6
+214 host vd_move 3 16 9 4
+215.5 host vd_move 4 2 2 0
+217 host vd_move 5 1 1 0
+218.5 host vd_move 6 9 7 -3
+220 host vd_move 7 8 8 0
+221.5 host vd_stand 0 0 1
+223 host vd_stand 8192 0 1
+224.5 host vd_stand 1 -4 1
+226 host vd_stand 1027 0 0
+227.5 open map_redraw
+230.5 snap vd-units
+234 key Right   # the active unit moves east: the camera and the mid-move draw
+238 snap moved
+241.5 close

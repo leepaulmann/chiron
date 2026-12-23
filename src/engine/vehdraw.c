@@ -1,7 +1,26 @@
-// The unit renderer's model builders: the functions that put a vehicle's 3D parts (chassis, weapon, armor,
+// The unit renderer: the model builders, the functions that put a vehicle's 3D parts (chassis, weapon, armor,
 // reactor, abilities) into a Model object, which the map's unit drawing, the design workshop, the base screen's
-// unit view, the production picker and the Datalink's part pages then draw. Reimplemented from terranx.exe 2.0's
-// disassembly (0x4c1d20..0x4c3896). The dead build-everything helper between them (0x4c2360) stays the original's.
+// unit view, the production picker and the Datalink's part pages then draw; and the map's own drawing of units: the
+// slope tables (0x4c1b10, and the thunk the art loader calls it through, 0x4c1d10), the camera of a unit's move
+// animation (vehdraw_view, 0x4bfe00) and the two draws game_veh_draw makes (0x4c0f50 for a unit in mid-move,
+// 0x4c12a0 for one standing). Reimplemented from terranx.exe 2.0's disassembly (0x4bfe00..0x4c3896). The dead
+// build-everything helper (0x4c2360) and the dead third draw into a Buffer of its own (0x4c1740, no callers) stay the
+// original's; the draw variant at 0x4bfc70 (game_veh_draw's flag 0x10) is another block's.
+//
+// The slope tables and the camera call the game's own vector and matrix helpers (0x627f50..0x628290, 0x4bf740, as
+// game_vec_* and game_mat_* pointers), so their floats are the original's by construction; what is done here in
+// between (the step scale k / (steps / 2), a draw's scale and light angle, the eye) is long double arithmetic, which
+// gcc keeps on the x87 stack as the original does, stored to a float where the original stores one. Their state is the
+// original's globals at its addresses (the slope tables at 0x8cdd10, the camera's at 0x8cc25c..0x8cc294 and 0x8cdd00,
+// the light at 0x8cc888..0x8cc89c, the clock). Both are SHADOW_WRITERs over what they write, swept each turn (the
+// tables for the map's RenderScale and a made-up one; the camera around a quarter of the units at every facing). The
+// draws write pixels through the Model's methods (block 61, called through game_* pointers), so they have no check:
+// the same code runs in on and shadow mode, and tests/scenes/vehdraw_map.scene compares the map's frames and, for
+// draws no snap can hold (a unit in mid-move), hashes its vd_ steps print.
+//
+// Where the original differs from what one might expect, kept here: the edge normal of a move along a side adds
+// triangle 1 of the unit's square and triangle 3 of the square ahead whichever side it is; the mid-move draw advances
+// the clock and sets the Model's scale twice, the standing one neither.
 //
 // They have no state of their own. Each reads the rules tables (weapons, armor, the faction's rule flags and free
 // abilities, the prototypes and vehicles) and adds part shapes, read-only tables in the game's data by address,
@@ -13,7 +32,7 @@
 // faction's figures) take a frame from the global animation clock (0x8e9f50); the copter's chassis also
 // advances that clock while the design workshop is shown.
 //
-// Shadow checks. Each function is a SHADOW_WRITER over the Model object (0x13d0 bytes, every field a part add
+// Shadow checks. Each builder is a SHADOW_WRITER over the Model object (0x13d0 bytes, every field a part add
 // writes), the clock, and one span over all its part slots' heap blocks (the blocks are allocated in a row when the
 // Model is reset; model_writes takes the lowest to the highest). Nothing here allocates. The sweep builds into the
 // map's own Model (0x8cc828) over a slice of every function's inputs each turn, with the slot count and the clock
@@ -24,7 +43,7 @@
 // fmul), and stores a float (fstp) for model_scale. Here the same arithmetic is long double, which gcc keeps on the
 // x87 stack with the same instructions, so the result is rounded as the original's is whatever the FPU's precision
 // control says (under the default 64-bit precision both products are exact before the store anyway: 24 bits times
-// 4, then times 24). No other function touches a float.
+// 4, then times 24). No other builder touches a float.
 //
 // Where the original differs from what one might expect, kept here: build_abil adds a faction's free abilities
 // (bonus 15, once the ability's tech is known) a second time, but only those the design has anyway; build_armor's
@@ -35,6 +54,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../ui/ui.h"
 #include "game.h"
 #include "shadow.h"
 #include "tech.h"
@@ -512,6 +532,303 @@ void vehdraw_construct_vehicle(int veh, void *m) {
     add(m, shape, V->proto == PROTO_LOCUSTS ? clock : clock % 5 + 30);
 }
 
+// ---- The slope tables (V4) -------------------------------------------------------------------------------
+
+// The four slope tables: for each way a square's four corners can stand (seven heights each, 2401 cases), the unit
+// normal of each of the square's four triangles, three floats. They follow each other in memory.
+enum {
+    SLOPE_TABLES = 0x8cdd10,
+    SLOPE_TABLE_SIZE = 2401 * 12,
+    RENDER_SCALE = 0x93341c,  // the Console's map RenderScale (Console + 0x1dd6c)
+};
+
+float *vehdraw_slope(int table, int index) {
+    return (float *)game_at(SLOPE_TABLES + table * SLOPE_TABLE_SIZE) + 3 * index;
+}
+
+// The slope tables, built when the art is loaded (through the thunk 0x4c1d10). Corner heights 30, 60, .. 210 each
+// stand (h >> 2) - RenderScale above the square's middle; the square's corners lie 50 to the west, north, east and
+// south (in that order a, d, c, b of the loops). Each triangle's normal is the cross product of its two corner vectors
+// (the game's helper), normalized; table 0 is the south and west corners', 1 the east and south, 2 the north and east,
+// 3 the west and north.
+void vehdraw_projection(void) {
+    int rs = *(int32_t *)game_at(RENDER_SCALE);
+    int n = 0;
+    for (int a = 30; a < 240; a += 30) {
+        float fa = (float)((a >> 2) - rs);
+        for (int b = 30; b < 240; b += 30) {
+            float fb = (float)((b >> 2) - rs);
+            for (int c = 30; c < 240; c += 30) {
+                float fc = (float)((c >> 2) - rs);
+                for (int d = 30; d < 240; d += 30, n++) {
+                    float fd = (float)((d >> 2) - rs);
+                    const float west[3] = {-50.0f, 0.0f, fa}, north[3] = {0.0f, -50.0f, fd};
+                    const float east[3] = {50.0f, 0.0f, fc}, south[3] = {0.0f, 50.0f, fb};
+                    float t[4][3];
+                    game_vec_cross(south, west, t[0]);
+                    game_vec_cross(east, south, t[1]);
+                    game_vec_cross(north, east, t[2]);
+                    game_vec_cross(west, north, t[3]);
+                    for (int k = 0; k < 4; k++) game_vec_normalize(t[k], t[k]);
+                    for (int k = 0; k < 4; k++) memcpy(vehdraw_slope(k, n), t[k], 12);
+                }
+            }
+        }
+    }
+}
+
+// ---- The camera (V2) and the draws (V3) ------------------------------------------------------------------
+
+enum {
+    VIEW_VEH = 0x8cc820,        // the unit the view was made for
+    VIEW_FACING = 0x8cc25c,     // its facing turned to the light's steps: (facing - 3) & 7
+    VIEW_DIRECTION = 0x8cdcf8,  // the move's step count
+    VIEW_NEAR = 0x8cc268,       // float[3]: the first half's step, (edge - middle) * k / (steps / 2)
+    VIEW_FAR = 0x8cc278,        // float[3]: the second half's, (ahead - edge) * k / (steps - steps / 2)
+    VIEW_EDGE = 0x8cc288,       // float[3]: the ground's normal at the edge crossed
+    VIEW_MIDDLE = 0x8cdd00,     // float[3]: the ground's normal at the unit's square
+    VIEW_STEP_SCALE = 0x66aa34, // float: k
+    TILE_DX = 0x66ef50, TILE_DY = 0x66ef74,  // int[9]: the eight neighbours' offsets, then the square itself
+    CONSOLE = 0x9156b0,
+    LIGHT_IN = 0x687ad8,        // float[3], copied to LIGHT_COPY at every draw
+    LIGHT_COPY = 0x8cc888,
+    LIGHT_LOCAL = 0x8cc894,     // float[3]: the light turned into the model's frame
+    MODEL_MODE = 0x6f107c,
+    EYE_DISTANCE = 0x66aa40,    // float
+    ZOOM_NUM = 0x691e6c, ZOOM_DEN = 0x691e70,  // the map's zoom, when the first is above 0
+    SCALE_BASE = 0x66df18, SCALE_DEFAULT = 0x66d8d0,  // floats
+    LIGHT_STEP = 0x66df14,      // float: the light's angle per facing step
+    LIGHT_TURN = 0x8e9f40,      // float: taken off the light's angle
+    SHEATH_LATCH = 0x8cdbf4,
+    SHEATH_DATA = 0x6eef7c,
+    MOVING_X = 0x68e564, MOVING_Y = 0x68e568, MOVING_VEH = 0x68e56c,  // a unit drawn away from its square (x -1: none)
+};
+
+static int32_t *g32(uint32_t addr) { return (int32_t *)game_at(addr); }
+static float *gfloat(uint32_t addr) { return (float *)game_at(addr); }
+static uint32_t float_bits(float f) {
+    uint32_t b;
+    memcpy(&b, &f, 4);
+    return b;
+}
+// The light the draws turn into the model's frame: (-1, 1, 1) / sqrt(3), as the float bits the original stores.
+static const uint32_t LIGHT_DIR[3] = {0xbf13cd36, 0x3f13cd36, 0x3f13cd36};
+static const float UP[3] = {0.0f, 0.0f, 1.0f};
+
+int vehdraw_slope_index(const int corner[4]) {
+    return ((corner[0] * 7 + corner[1]) * 7 + corner[2]) * 7 + corner[3] - 400;
+}
+static const float *slope(int table, const int corner[4]) {
+    return (const float *)game_at(SLOPE_TABLES + table * SLOPE_TABLE_SIZE + 12u * (uint32_t)vehdraw_slope_index(corner));
+}
+
+// A square's ground normal from its corner heights: the four triangles' normals added (0 and 1, then 2, then 3) and
+// normalized.
+static void square_normal(const int corner[4], float out[3]) {
+    game_vec_add(slope(0, corner), slope(1, corner), out);
+    game_vec_add(out, slope(2, corner), out);
+    game_vec_add(out, slope(3, corner), out);
+    game_vec_normalize(out, out);
+}
+
+// Whether a unit on square (x, y) leans with the ground: on land, unless it is infantry with a gun.
+static int leans(int veh, int x, int y) {
+    const struct map_tile *t = &(*game_map)[*game_map_half_width * y + (x >> 1)];
+    if ((t->climate & 0xe0) < 0x60) return 0;
+    const struct unit_proto *P = &game_protos[game_vehs[veh].proto];
+    return P->chassis != 0 || game_weapons[P->weapon].mode >= 3;
+}
+
+static int wrap_x(int x) {
+    if (!(*game_map_flat & 1)) {
+        if (x < 0) x += *game_map_width;
+        else if (x >= *game_map_width) x -= *game_map_width;
+    }
+    return x;
+}
+
+// The ground's normal at the edge a unit crosses towards its facing, from the slope entries of the squares the
+// edge touches. An even facing (a side) adds two: triangle 1 of the unit's square and triangle 3 of the square ahead,
+// whichever side it is (the original's choice). An odd facing (a corner) adds eight, in the original's order.
+static void edge_normal(int facing, const int h[9][4], float m[3]) {
+    // {table, square} pairs, the first two added together and then each of the rest to the sum.
+    static const int8_t odd[4][8][2] = {
+        {{1, 8}, {2, 8}, {2, 0}, {3, 0}, {3, 1}, {0, 1}, {0, 2}, {1, 2}},  // facing 1
+        {{2, 8}, {3, 8}, {3, 2}, {0, 2}, {0, 3}, {1, 3}, {1, 4}, {2, 4}},  // 3
+        {{3, 8}, {0, 8}, {0, 4}, {1, 4}, {1, 5}, {2, 5}, {2, 6}, {3, 6}},  // 5
+        {{0, 8}, {1, 8}, {1, 6}, {2, 6}, {2, 7}, {3, 7}, {3, 0}, {0, 0}},  // 7
+    };
+    if (!(facing & 1)) {
+        game_vec_add(slope(3, h[facing]), slope(1, h[8]), m);
+        return;
+    }
+    const int8_t(*e)[2] = odd[facing >> 1];
+    game_vec_add(slope(e[0][0], h[e[0][1]]), slope(e[1][0], h[e[1][1]]), m);
+    for (int i = 2; i < 8; i++) game_vec_add(m, slope(e[i][0], h[e[i][1]]), m);
+}
+
+// What the camera writes: its globals and the clock. (MapWin_get_relative_alt also fills the Console's corner cache,
+// the same for both runs of a check.)
+static void view_writes(struct hook_writes *w) {
+    hooks_writes_add(w, game_at(VIEW_VEH), 4);
+    hooks_writes_add(w, game_at(VIEW_FACING), 4);
+    hooks_writes_add(w, game_at(VIEW_DIRECTION), 4);
+    hooks_writes_add(w, game_at(VIEW_NEAR), VIEW_EDGE + 12 - VIEW_NEAR);
+    hooks_writes_add(w, game_at(VIEW_MIDDLE), 12);
+    hooks_writes_add(w, anim_clock(), 4);
+}
+
+extern struct hook_module vehdraw_module;
+
+SHADOW_WRITER(&vehdraw_module, void, vehdraw_view, (int veh, int facing, int steps, int flags), (veh, facing, steps, flags),
+              view_writes(&w_), "%d, %d, %d, %d", veh, facing, steps, flags)
+
+// The camera for a unit moving across a square edge in `steps` steps (the move animation, 0x55abe5): the ground's
+// normal at the unit's square, at the edge towards its facing and at the square ahead (each straight up off land or
+// for infantry with a gun), and the per-step change from the first to the second over the first half of the steps and
+// from the second to the third over the rest, scaled by k. Bit 0 of flags first takes the stack's drawn unit. The
+// clock is set to 1. A facing outside 0..7 reads past the original's tables and its own stack, so the original is run.
+void vehdraw_view(int veh, int facing, int steps, int flags) {
+    if ((unsigned)facing > 7) {
+        orig_vehdraw_view(veh, facing, steps, flags);
+        return;
+    }
+    if (flags & 1) veh = game_veh_draw_pick(veh);
+    *g32(VIEW_DIRECTION) = steps;
+    *g32(VIEW_VEH) = veh;
+    *g32(VIEW_FACING) = (facing - 3) & 7;
+    int h[9][4], x = 0, y = 0;
+    for (int t = 0; t < 9; t++) {
+        x = wrap_x(g32(TILE_DX)[t] + *game_veh_lift_x);
+        y = g32(TILE_DY)[t] + *game_veh_lift_y;
+        for (int c = 0; c < 4; c++) h[t][c] = game_mapwin_relative_alt(game_at(CONSOLE), x, y, c + 1);
+    }
+    float middle[3], ahead[3], edge[3];
+    if (leans(veh, x, y)) square_normal(h[8], middle);
+    else memcpy(middle, UP, 12);
+    int fx = wrap_x(g32(TILE_DX)[facing] + *game_veh_lift_x), fy = g32(TILE_DY)[facing] + *game_veh_lift_y;
+    *anim_clock() = 1;
+    if (leans(veh, fx, fy)) square_normal(h[facing], ahead);
+    else memcpy(ahead, UP, 12);
+    if (leans(veh, fx, fy)) edge_normal(facing, h, edge);
+    else memcpy(edge, UP, 12);
+    game_vec_normalize(edge, edge);
+    float *near = gfloat(VIEW_NEAR), *far = gfloat(VIEW_FAR);
+    game_vec_sub(edge, middle, near);
+    game_vec_sub(ahead, edge, far);
+    int half = steps >> 1;
+    game_vec_scale(near, (float)((long double)*gfloat(VIEW_STEP_SCALE) / half), near);
+    game_vec_scale(far, (float)((long double)*gfloat(VIEW_STEP_SCALE) / (steps - half)), far);
+    memcpy(gfloat(VIEW_MIDDLE), middle, 12);
+    memcpy(gfloat(VIEW_EDGE), edge, 12);
+}
+
+// The Model's scale for a draw: the map's zoom ratio, or the zoom argument's default.
+static float draw_scale(int zoom) {
+    if (*g32(ZOOM_NUM) > 0) return (float)((long double)*g32(ZOOM_NUM) * *gfloat(SCALE_BASE) / *g32(ZOOM_DEN));
+    return (float)((long double)(zoom + 16) * *gfloat(SCALE_BASE) * *gfloat(SCALE_DEFAULT));
+}
+// How far the model's centre lies right of and below the square's corner.
+static int draw_offset(int zoom) {
+    if (*g32(ZOOM_NUM) > 0) return *g32(ZOOM_NUM) * 50 / *g32(ZOOM_DEN);
+    return (zoom * 5 + 80) * 5 * 2 / 16;
+}
+
+// What both draws begin with, for the ground normal `up`: the model turned to stand on it, the light (its constant
+// copied, the light turned into the model's frame), the Model's mode, and the eye along the turned up axis.
+static void draw_frame(const float up[3], const uint32_t light_in[3], float rot[9], float eye[3]) {
+    float inv[9], light[3];
+    game_mat_from_up(up, rot);
+    memcpy(game_at(LIGHT_COPY), light_in, 12);
+    game_mat_inverse(rot, inv);
+    game_mat_apply(inv, (const float *)LIGHT_DIR, light);
+    memcpy(game_at(LIGHT_LOCAL), light, 12);
+    game_model_set_mode(game_at(MAP_MODEL), game_at(MODEL_MODE));
+    for (int i = 0; i < 3; i++) eye[i] = (float)((long double)rot[6 + i] * *gfloat(EYE_DISTANCE));
+}
+
+static void light(int facing) {
+    float angle = (float)((long double)facing * *gfloat(LIGHT_STEP) - *gfloat(LIGHT_TURN));
+    game_model_light(game_at(MAP_MODEL), float_bits(angle), 0, 0);
+}
+
+// What both draws end with: the probability sheath's shimmer drawn over the unit, or the Model flushed.
+static void draw_sheath(int veh, void *buf, int x, int y, int mode) {
+    void *m = game_at(MAP_MODEL);
+    const struct veh *V = &game_vehs[veh];
+    const struct unit_proto *P = &game_protos[V->proto];
+    if (P->armor != 5) {
+        game_model_flush(m, 0);
+        return;
+    }
+    *g32(SHEATH_LATCH) = 0;
+    game_model_build_armor(V->faction, P->chassis, P->weapon, 5, 1, m);
+    game_model_draw_special(m, buf, x, y, 0x18, game_at(SHEATH_DATA), mode);
+}
+
+// A unit in the middle of a move (game_veh_draw's flag 0x20): the ground normal at step `step` of the view
+// vehdraw_view made, the unit of that view, the clock advanced after the model is built.
+void vehdraw_draw(void *buf, int x, int y, int step, int zoom) {
+    uint32_t light_in[3];
+    memcpy(light_in, game_at(LIGHT_IN), 12);
+    int half = *g32(VIEW_DIRECTION) >> 1;
+    float base[3], delta[3], up[3], rot[9], eye[3];
+    if (step > half) {
+        step -= half;
+        memcpy(base, gfloat(VIEW_EDGE), 12);
+        memcpy(delta, gfloat(VIEW_FAR), 12);
+    } else {
+        memcpy(base, gfloat(VIEW_MIDDLE), 12);
+        memcpy(delta, gfloat(VIEW_NEAR), 12);
+    }
+    game_vec_scale(delta, (float)step, delta);
+    game_vec_add(delta, base, up);
+    game_vec_normalize(up, up);
+    draw_frame(up, light_in, rot, eye);
+    void *m = game_at(MAP_MODEL);
+    game_model_scale(m, float_bits(draw_scale(zoom)));
+    game_model_view(m, eye, rot);
+    game_model_scale(m, float_bits(draw_scale(zoom)));
+    light(*g32(VIEW_FACING));
+    int veh = *g32(VIEW_VEH);
+    game_vehdraw_construct_vehicle(veh, m);
+    ++*anim_clock();
+    int ox = draw_offset(zoom) + x, oy = draw_offset(zoom) + y;
+    game_model_draw(m, buf, ox, oy, 1);
+    draw_sheath(veh, buf, ox, oy, 0);
+}
+
+// A unit standing on its square (game_veh_draw's default): leaning with the ground if `tilt` is set, at its own
+// facing; flag 0x2000 gives the Model's draw mode 3 (else 1) and the sheath's mode 2.
+void vehdraw_draw_tilt(void *buf, int veh, int x, int y, int flags, int zoom, int tilt) {
+    if (!buf) return;
+    uint32_t light_in[3];
+    memcpy(light_in, game_at(LIGHT_IN), 12);
+    if (flags & 1) veh = game_veh_draw_pick(veh);
+    int sx, sy;
+    if (*g32(MOVING_X) != -1 && *g32(MOVING_VEH) == veh) sx = *g32(MOVING_X), sy = *g32(MOVING_Y);
+    else sx = game_vehs[veh].x, sy = game_vehs[veh].y;
+    int facing = (int8_t)((const uint8_t *)&game_vehs[veh])[0x29];
+    if (facing == -1) facing = 0;
+    float up[3], rot[9], eye[3];
+    if (tilt && leans(veh, sx, sy)) {
+        int h[4];
+        for (int c = 0; c < 4; c++) h[c] = game_mapwin_relative_alt(game_at(CONSOLE), sx, sy, c + 1);
+        square_normal(h, up);
+    } else {
+        memcpy(up, UP, 12);
+    }
+    draw_frame(up, light_in, rot, eye);
+    void *m = game_at(MAP_MODEL);
+    game_model_scale(m, float_bits(draw_scale(zoom)));
+    game_model_view(m, eye, rot);
+    game_vehdraw_construct_vehicle(veh, m);
+    light((facing - 3) & 7);
+    int ox = draw_offset(zoom) + x, oy = draw_offset(zoom) + y;
+    game_model_draw(m, buf, ox, oy, ((flags & 0x2000) | 0x1000) >> 12);
+    draw_sheath(veh, buf, ox, oy, (flags >> 12) & 2);
+}
+
 // ---- Shadow mode -----------------------------------------------------------------------------------------
 
 // The memory a builder may write: the Model object, the clock, and its part slots' heap blocks as one span from
@@ -553,6 +870,8 @@ SHADOW_WRITER(&vehdraw_module, void, model_build_armor, (int a, int b, int c, in
               (a, b, c, d, e, f), model_writes(&w_, f), "%d, %d, %d, %d, %d", a, b, c, d, e)
 SHADOW_WRITER(&vehdraw_module, void, model_build_reactor, (int a, int b, int c, int d, int e, void *f),
               (a, b, c, d, e, f), model_writes(&w_, f), "%d, %d, %d, %d, %#x", a, b, c, d, e)
+
+SHADOW_WRITER(&vehdraw_module, void, vehdraw_projection, (void), (), hooks_writes_add(&w_, game_at(SLOPE_TABLES), 4 * SLOPE_TABLE_SIZE), "%s", "")
 
 // Whether a Model has all its part slots (it has been reset since it was built).
 static int model_ready(void *m) {
@@ -602,6 +921,37 @@ static void vehdraw_sweep(void) {
     }
     for (int veh = 0; veh < *game_veh_count; veh++) check_vehdraw_construct_vehicle(veh, m);
 
+    // The slope tables for the map's RenderScale and two others, then put back as they were.
+    static uint8_t tables[4 * SLOPE_TABLE_SIZE];
+    int32_t *rs = (int32_t *)game_at(RENDER_SCALE), rs0 = *rs;
+    memcpy(tables, game_at(SLOPE_TABLES), sizeof tables);
+    static const int32_t scales[] = {0, 1, -7, 13, 52, 100000000};
+    for (int k = 0; k < 2; k++) {
+        *rs = k ? scales[s % 6] : rs0;
+        check_vehdraw_projection();
+    }
+    *rs = rs0;
+    memcpy(game_at(SLOPE_TABLES), tables, sizeof tables);
+
+    // The camera around a quarter of the units (another quarter each turn), off the map's top and bottom rows, at
+    // every facing and a few step counts, with and without the stack's drawn unit; its globals are put back after.
+    uint8_t view_save[VIEW_EDGE + 12 - VIEW_NEAR], middle_save[12];
+    int32_t veh_save = *g32(VIEW_VEH), facing_save = *g32(VIEW_FACING), dir_save = *g32(VIEW_DIRECTION);
+    memcpy(view_save, game_at(VIEW_NEAR), sizeof view_save);
+    memcpy(middle_save, game_at(VIEW_MIDDLE), 12);
+    int32_t lx = *game_veh_lift_x, ly = *game_veh_lift_y;
+    static const int steps[] = {2, 8, 16, 1, 0, 5, -3, 9};
+    for (int veh = (int)(s % 4); veh < *game_veh_count; veh += 4) {
+        if (game_vehs[veh].y < 1 || game_vehs[veh].y >= *game_map_height - 1) continue;
+        *game_veh_lift_x = game_vehs[veh].x, *game_veh_lift_y = game_vehs[veh].y;
+        for (int facing = 0; facing < 8; facing++)
+            check_vehdraw_view(veh, facing, steps[(s + (unsigned)facing) % 8], (facing & 3) == 3 ? 3 : 2);
+    }
+    *game_veh_lift_x = lx, *game_veh_lift_y = ly;
+    *g32(VIEW_VEH) = veh_save, *g32(VIEW_FACING) = facing_save, *g32(VIEW_DIRECTION) = dir_save;
+    memcpy(game_at(VIEW_NEAR), view_save, sizeof view_save);
+    memcpy(game_at(VIEW_MIDDLE), middle_save, 12);
+
     *part_count(m) = count;
     *anim_clock() = clock;
     hooks_sweeping = sweeping;
@@ -614,5 +964,14 @@ static const struct hook vehdraw_hooks[] = {
     HOOK(0x4c2cf0, model_build_weapon, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x68),         // ...; sub esp, 0x68
     HOOK(0x4c3090, model_build_armor, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x14),          // ...; mov ecx, [ebp+20]
     HOOK(0x4c3800, model_build_reactor, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x14),        // ...; mov eax, [ebp+20]
+    HOOK(0x4bfe00, vehdraw_view, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x14, 0x01, 0x00, 0x00),  // ...; sub esp, 0x114
+    // The draws write pixels through the Model's methods: no shadow check, the same code in on and shadow mode, checked by
+    // tests/scenes/vehdraw_map.scene (as a rebuilt screen is).
+    UI_HOOK(0x4c0f50, vehdraw_draw, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x78),                         // ...; sub esp, 0x78
+    UI_HOOK(0x4c12a0, vehdraw_draw_tilt, 0x55, 0x8b, 0xec, 0x81, 0xec, 0xa8, 0x00, 0x00, 0x00),  // ...; sub esp, 0xa8
+    HOOK(0x4c1b10, vehdraw_projection, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x7c),         // ...; sub esp, 0x7c
+    // The art loader calls the tables' builder through a thunk, a lone jmp: hooked by its bytes to the same entry.
+    {0x4c1d10, (const uint8_t[]){0xe9, 0xfb, 0xfd, 0xff, 0xff}, 5, (void *)vehdraw_projection,
+     (void *)shadow_vehdraw_projection, &(void *){0}, &(struct hook_stats){"vehdraw_projection_thunk"}, 0, 1},
 };
 struct hook_module vehdraw_module = {"vehdraw", vehdraw_hooks, HOOK_COUNT(vehdraw_hooks), vehdraw_sweep, NULL, -1};

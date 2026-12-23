@@ -670,6 +670,19 @@ void(__attribute__((thiscall)) * game_window_opening)(void *object);
 void(__attribute__((thiscall)) * game_numdlg_ctor)(void *dlg);
 float(__attribute__((thiscall)) * game_numdlg_run)(void *dlg, void *palette, float value, int flag);
 void(__attribute__((thiscall)) * game_numdlg_dtor)(void *dlg);
+// The unit renderer's (vehdraw.c) vector and matrix helpers, the Model's mode, a map square's corner height and the
+// stack's drawn unit.
+void (*game_vec_add)(const float *a, const float *b, float *out);
+void (*game_vec_sub)(const float *a, const float *b, float *out);
+void (*game_vec_scale)(const float *v, float k, float *out);
+void (*game_vec_normalize)(const float *v, float *out);
+void (*game_vec_cross)(const float *a, const float *b, float *out);
+void (*game_mat_inverse)(const float *m, float *out);
+void (*game_mat_apply)(const float *m, const float *v, float *out);
+void (*game_mat_from_up)(const float *up, float *m);
+void(__attribute__((thiscall)) * game_model_set_mode)(void *m, const void *data);
+int(__attribute__((thiscall)) * game_mapwin_relative_alt)(void *mw, int x, int y, int corner);
+int (*game_veh_draw_pick)(int veh);
 void (*game_model_build_reactor)(int owner, int chassis, int weapon, int reactor, int abilities, void *m);
 void (*game_matrix_from_angles)(const float *angles, float *matrix);
 void(__attribute__((thiscall)) *game_scroll_init)(void *scroll, int x, int y, int w, int h, void *parent, void *owner, int last);
@@ -2104,4 +2117,15 @@ void game_bind(struct pe_image *exe) {
     game_iface_clear_slot = (void *)code_at(exe, 0x45d2e0);
     game_console_talks_net = (void *)code_at(exe, 0x515770);
     game_pact_end = (void *)code_at(exe, 0x539660);
+    game_vec_add = (void *)code_at(exe, 0x628150);
+    game_vec_sub = (void *)code_at(exe, 0x628180);
+    game_vec_scale = (void *)code_at(exe, 0x6281b0);
+    game_vec_normalize = (void *)code_at(exe, 0x628220);
+    game_vec_cross = (void *)code_at(exe, 0x628290);
+    game_mat_inverse = (void *)code_at(exe, 0x627f50);
+    game_mat_apply = (void *)code_at(exe, 0x6280e0);
+    game_mat_from_up = (void *)code_at(exe, 0x4bf740);
+    game_model_set_mode = (void *)code_at(exe, 0x618430);
+    game_mapwin_relative_alt = (void *)code_at(exe, 0x46fe00);
+    game_veh_draw_pick = (void *)code_at(exe, 0x5593e0);
 }

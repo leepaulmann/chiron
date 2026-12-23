@@ -3341,3 +3341,19 @@ extern void(__attribute__((thiscall)) * game_iface_clear_slot)(void *iface);
 // and the end of a pact between two factions (0x539660).
 extern void(__attribute__((thiscall)) * game_console_talks_net)(void *console, int unk);
 extern void (*game_pact_end)(int faction, int other, int unk);
+// The unit renderer's (vehdraw.c) helpers, all cdecl on 3-float vectors and 3x3 float matrices: out = a + b (0x628150),
+// a - b (0x628180), v * k (0x6281b0), v / |v| (0x628220), a x b (0x628290), a matrix's inverse (0x627f50), m * v
+// (0x6280e0) and the rotation that turns (0, 0, 1) to a unit vector (0x4bf740); the Model's draw mode (0x618430), a map
+// square's corner height (MapWin_get_relative_alt 0x46fe00, thiscall on the Console) and the unit of a stack that is drawn
+// (0x5593e0).
+extern void (*game_vec_add)(const float *a, const float *b, float *out);
+extern void (*game_vec_sub)(const float *a, const float *b, float *out);
+extern void (*game_vec_scale)(const float *v, float k, float *out);
+extern void (*game_vec_normalize)(const float *v, float *out);
+extern void (*game_vec_cross)(const float *a, const float *b, float *out);
+extern void (*game_mat_inverse)(const float *m, float *out);
+extern void (*game_mat_apply)(const float *m, const float *v, float *out);
+extern void (*game_mat_from_up)(const float *up, float *m);
+extern void(__attribute__((thiscall)) * game_model_set_mode)(void *m, const void *data);
+extern int(__attribute__((thiscall)) * game_mapwin_relative_alt)(void *mw, int x, int y, int corner);
+extern int (*game_veh_draw_pick)(int veh);
