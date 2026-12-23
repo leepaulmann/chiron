@@ -873,6 +873,36 @@ static void test_airdrop(void) {
     current_faction = 7;
 }
 
+// A former's work a turn (contribution, 0x4c9a50): 2, or 4 with the super
+// former ability; doubled on fungus with the Xenoempathy Dome, half as much
+// again elsewhere with the Weather Paradigm, held by the unit's faction.
+static void test_contribution(void) {
+    struct veh saved_v = vehs[0];
+    struct unit_proto saved_p = protos[60];
+    struct base saved_b = bases[2];
+    int32_t saved_count = base_count;
+    vehs[0].proto = 60, vehs[0].faction = 2, protos[60].abilities = 0;
+    bases[2].faction = 2, base_count = 3;
+    EXPECT(contribution(0, 10), 2);
+    EXPECT(contribution(0, 3), 2);
+    protos[60].abilities = 1;
+    EXPECT(contribution(0, 3), 4);
+    projects[8] = 2;  // the Xenoempathy Dome
+    EXPECT(contribution(0, 10), 8);
+    EXPECT(contribution(0, 11), 8);
+    EXPECT(contribution(0, 12), 4);
+    projects[2] = 2;  // the Weather Paradigm
+    EXPECT(contribution(0, 12), 6);
+    EXPECT(contribution(0, 10), 8);
+    protos[60].abilities = 0;
+    EXPECT(contribution(0, 0), 3);
+    bases[2].faction = 3;  // another faction's
+    EXPECT(contribution(0, 0), 2);
+    EXPECT(contribution(0, 11), 2);
+    projects[2] = projects[8] = -1;
+    vehs[0] = saved_v, protos[60] = saved_p, bases[2] = saved_b, base_count = saved_count;
+}
+
 int main(void) {
     static uint8_t image[0x600000];  // the game's strings and globals, all empty
     game_test_image = image;
@@ -951,6 +981,7 @@ int main(void) {
     test_give();
     game_console_update_data = update_data_, game_add_goal = add_goal_, game_encounter = encounter_;
     test_airdrop();
+    test_contribution();
     if (failures) return 1;
     printf("engine_move: ok\n");
     return 0;

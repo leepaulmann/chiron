@@ -64,6 +64,7 @@ void base_production(void);
 void base_energy_costs(void);
 void base_research(void);
 int fac_maint(int facility, int faction);
+void energy_compute(int faction, int recompute);
 void base_maint(void);
 void base_drones(void);
 // A riot's turn: warnings, a facility lost, or a human's base defecting.

@@ -34,5 +34,28 @@ int main(void) {
     EXPECT(o.first_half_a.bottom, 36);
     EXPECT(o.second_half_a.left, 201);
     EXPECT(o.second_half_a.right, 296);
+    // The report's numbers (0x421b50).
+    EXPECT(battlewin_hp(0, 1, 0), 10);
+    EXPECT(battlewin_hp(0, 1, 10), 0);
+    EXPECT(battlewin_hp(0, 1, 20), 0);     // kept to 0
+    EXPECT(battlewin_hp(1, 5, 0), 1);      // an artifact
+    EXPECT(battlewin_hp(0, 0, 3), 7);      // the reactor kept to 1..100
+    EXPECT(battlewin_hp(0, 200, 0), 1000);
+    EXPECT(battlewin_morale_pct(2), 0);
+    EXPECT(battlewin_morale_pct(0), -25);
+    EXPECT(battlewin_morale_pct(1), -12);  // -12.5 toward zero
+    EXPECT(battlewin_morale_pct(5), 37);
+    EXPECT(battlewin_odds_whole(384), 1);
+    EXPECT(battlewin_odds_whole(-1), -1);  // shifted: rounds down
+    EXPECT(battlewin_odds_hundredths(128), 50);
+    EXPECT(battlewin_odds_hundredths(261), 1);
+    EXPECT(battlewin_odds_hundredths(-1), 99);
+    EXPECT(battlewin_native_sprite(9), 0x76dc30);
+    EXPECT(battlewin_native_sprite(10), 0x78a4a0);
+    EXPECT(battlewin_native_sprite(14), 0x779570);
+    EXPECT(battlewin_native_sprite(15), 0x7ac000);
+    EXPECT(battlewin_native_sprite(19), 0x787e70);
+    EXPECT(battlewin_native_sprite(8), 0x779200);
+    EXPECT(battlewin_native_sprite(0), 0x779200);
     return failures ? 1 : 0;
 }

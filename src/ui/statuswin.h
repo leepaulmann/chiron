@@ -31,6 +31,11 @@ int statuswin_strip_capacity(int width, int icon);
 // The width an icon takes once `count` of them fill `width` (the strip's own width, less 5 for the gap).
 int statuswin_strip_icon(int width, int capacity);
 
+struct rules_ability;
+// The string id the stats line shows for an ability: its abbreviation (the original's loop at 0x4b50a8 walks the table
+// from +8), so the Scout Chopper's Air Superiority shows as "SAM".
+const char *statuswin_ability_word(const struct rules_ability *ability);
+
 // The moves a unit has left (its speed less what it has spent), held between 0 and 999.
 int statuswin_moves_left(int speed, int spent);
 // A unit's hit points as the original counts them: 10 a point of the reactor held to 1 to 100, or just 1 for a plan

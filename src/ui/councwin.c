@@ -1215,7 +1215,7 @@ static void UI_THIS councwin_init(struct game_councwin *cw, int prop, int target
     int hid_overlay = 0, hid_other = 0;
     if (win_is_visible(win_object(OVERLAY_WIN))) {
         hid_overlay = 1;
-        game_overlay_open(win_object(OVERLAY_WIN));
+        game_overlay_close(win_object(OVERLAY_WIN));
     }
     if (win_is_visible(win_object(OTHER_WIN))) {
         hid_other = 1;
@@ -1226,7 +1226,7 @@ static void UI_THIS councwin_init(struct game_councwin *cw, int prop, int target
     UI_VCALL(void(UI_THIS *)(void *, int, int, int), cw, VT_SET_MODAL, 0, (int)(intptr_t)game_pop_wait, (int)(intptr_t)iface_win());
     game_release_iface_mode(iface);
     if (hid_other) game_window_closing(win_object(OTHER_WIN));
-    if (hid_overlay) game_overlay_close(win_object(OVERLAY_WIN));
+    if (hid_overlay) game_overlay_open(win_object(OVERLAY_WIN));
     buffer_dtor(&scratch);
 }
 

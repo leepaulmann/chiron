@@ -11,6 +11,7 @@
 # opens) and Escape; another tab (the panel closed by close_ops); and
 # Close. The working numbers, the box sizes, the scroll words and ReportIf's working numbers and box are part of the
 # state compared.
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 mask 505 333 552 356      # the line under Alpha Prime's name on the map (garbage for the poked production)
 mask 130 625 310 715      # the base screen's leader portrait (the double click opens the base window), as the base-screen scenes do
 25 load

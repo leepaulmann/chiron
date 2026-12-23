@@ -3,6 +3,7 @@
 # and satellites poked for the player and the Pirates; the table view, the orbit view (the dots' places and speeds are
 # part of the state compared), the panel's kinds of satellite for the player's faction picked by a poke of its group,
 # a kind picked (the attack button shows), another tab (the panel closed), the table again, and Close.
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 25 load
 40 state rw_work 0x876e8c 0x24
 40 state rw_sat 0x884714 0x24

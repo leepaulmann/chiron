@@ -89,40 +89,40 @@ mask 266 580 701 660   # the info panel's two boxes: they type their text out a 
 196 host menu 0x200  # and in (set_move)
 197.5 snap unit_on
 200.5 host veh_init 1 1 -2 0   # nine Formers two squares west
-201.1 host veh_init 1 1 -2 0
-201.7 host veh_init 1 1 -2 0
-202.3 host veh_init 1 1 -2 0
-202.9 host veh_init 1 1 -2 0
+201.5 host veh_init 1 1 -2 0
+202.5 host veh_init 1 1 -2 0
 203.5 host veh_init 1 1 -2 0
-204.1 host veh_init 1 1 -2 0
-204.7 host veh_init 1 1 -2 0
-205.3 host veh_init 1 1 -2 0
-207 host menu 0x31c  # ACTION: wait: a former is the next unit
-208.5 snap wait
-211.5 host menu 0x902  # terraform item 2 by id
-213 snap tf_mine
-216 host menu 0x30a  # use_ability (none)
-217.5 snap ability
-220.5 host menu 0x9f1  # road_to a magtube
-222 snap magtube
-225 host menu 0x321  # sentry
-226.5 snap sentry
-229.5 host menu 0x9f2  # the automations
-231 snap auto0
-234 host menu 0x9f3
-235.5 snap auto1
-238.5 click 510 330  # the message's OK
-240 snap auto1_ok
-243 host menu 0x9f4
-244.5 snap auto2
-247.5 host menu 0x9f5
-249 snap auto7
-252 host menu 0x9f6
-253.5 snap auto6
-256.5 host menu 0x314
-258 snap auto314
-261 host menu 0x322  # sentry ten turns
-262.5 snap sentry10
-265.5 host menu 0x315  # hold
-267 snap hold
-271 close
+204.5 host veh_init 1 1 -2 0
+205.5 host veh_init 1 1 -2 0
+206.5 host veh_init 1 1 -2 0
+207.5 host veh_init 1 1 -2 0
+208.5 host veh_init 1 1 -2 0
+211 host menu 0x31c  # ACTION: wait: a former is the next unit
+212.5 snap wait
+215.5 host menu 0x902  # terraform item 2 by id
+217 snap tf_mine
+220 host menu 0x30a  # use_ability (none)
+221.5 snap ability
+224.5 host menu 0x9f1  # road_to a magtube
+226 snap magtube
+229 host menu 0x321  # sentry
+230.5 snap sentry
+233.5 host menu 0x9f2  # the automations
+235 snap auto0
+238 host menu 0x9f3
+239.5 snap auto1
+242.5 click 510 330  # the message's OK
+244 snap auto1_ok
+247 host menu 0x9f4
+248.5 snap auto2
+251.5 host menu 0x9f5
+253 snap auto7
+256 host menu 0x9f6
+257.5 snap auto6
+260.5 host menu 0x314
+262 snap auto314
+265 host menu 0x322  # sentry ten turns
+266.5 snap sentry10
+269.5 host menu 0x315  # hold
+271 snap hold
+275 close

@@ -4,6 +4,7 @@
 # to the non-combat ones (3) and back to all (4), rows 0 and 2 marked (the window's set of marked rows), each drawn again by
 # the scroll bar's callback, the list scrolled down a row, and Close. The panel under it (ReportIf's half) is drawn as the
 # report opens.
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 25 load
 40 state rw_work 0x876e8c 0x24
 40 state rw_marks 0x87be6c 0x10

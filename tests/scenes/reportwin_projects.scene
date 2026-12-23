@@ -5,6 +5,7 @@
 # by the scroll bar's callback: the window's own redraw clears the word), the report scrolled down a row, and Close. The
 # panel under it (ReportIf's half) is drawn as the report opens.
 # The working numbers, the box size and the scroll words are part of the state compared.
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 mask 505 333 552 356      # the line under Alpha Prime's name on the map, which prints garbage for the poked project
                           # (it differs between two runs of the original's code too)
 25 load

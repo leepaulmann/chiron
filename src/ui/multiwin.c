@@ -29,8 +29,8 @@
 // refusal and war notices under sunspots (the AI's answer is its own), renouncing a pact with a human faction or under sunspots,
 // the lock's give-up popup (network only in practice), and the 800-pixel screen's place.
 //
-// The game's names of 0x479970 and 0x479c00 in game.c (game_overlay_close and game_overlay_open) are the wrong way round: 0x479970
-// slides the panel up and shows it (`show` here), 0x479c00, in the vtable's hide slot, slides it away and hides it (`hide`).
+// 0x479970 slides the panel up and shows it (`show` here; game.c's game_overlay_open), 0x479c00, in the vtable's hide slot, slides
+// it away and hides it (`hide`; game_overlay_close).
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the names are our own.
 #include "multiwin.h"

@@ -40,3 +40,6 @@ int datalink_social_effects_off(int group, int item);   // the choice's eleven e
 int datalink_social_effects_y(int top, int bottom, int line_h, int count);
 // A font's line height as the pages figure it: the height plus the first glyph when a font is set, else the ascent.
 int datalink_font_line_height(int32_t first, int32_t ascent, int32_t height);
+// The terraforming page: how far right of the text box's corner its texts start, past the picture (the kinds 16-18, which
+// have none, start at the corner).
+int datalink_terraform_shift(int kind);
