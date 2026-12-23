@@ -1040,6 +1040,81 @@ static int set_word(int addr, int value, int c, int d) {
     *(int32_t *)game_at((uint32_t)addr) = value;
     return 0;
 }
+// ---- Steps for the unit renderer (src/engine/vehdraw.c) ----
+// `vd_byte off value`: byte `off` of the newest unit set (its facing is byte 0x29, -1 for none).
+static int vd_byte(int off, int value, int c, int d) {
+    (void)c, (void)d;
+    if (*game_veh_count < 1 || off < 0 || off >= (int)sizeof(struct veh)) return -1;
+    ((uint8_t *)&game_vehs[*game_veh_count - 1])[off] = (uint8_t)value;
+    return 0;
+}
+static uint32_t vd_fnv(uint32_t h, const void *p, size_t n) {
+    for (size_t i = 0; i < n; i++) h = (h ^ ((const uint8_t *)p)[i]) * 16777619u;
+    return h;
+}
+// The Console's Buffer, where the vd_ draws go (at (200, 200)).
+static struct game_buffer *vd_buffer(void) {
+    uint8_t *mw = game_at(0x9156b0);
+    return (struct game_buffer *)(mw + *(int32_t *)(*(uint8_t **)mw + 4) + 0x444);
+}
+// A hash of what a draw leaves: the pixels of the Buffer from (100, 100) to (360, 360), the map's Model (0x8cc828; its fields
+// apart from its heap pointers, and the blocks of the part slots in use), the camera's and the light's globals and the clock.
+// The parts are printed too.
+static int vd_hash(const char *what) {
+    struct game_buffer *b = vd_buffer();
+    uint8_t *px = b->bits ? b->bits : b->base;
+    uint32_t hp = 2166136261u, hm = 2166136261u, hg = 2166136261u;
+    int h = b->neg_height < 0 ? -b->neg_height : b->neg_height;
+    if (px && b->pitch > 0)
+        for (int y = 100; y < 360 && y < h; y++) hp = vd_fnv(hp, px + (size_t)y * (size_t)b->pitch + 100, b->width > 360 ? 260 : 0);
+    uint8_t *m = game_at(0x8cc828);
+    for (int off = 0; off < 0x13d0; off += 4) {
+        // Heap pointers, which differ between the modes' heaps: the second word of each of 200 pairs from 0x10c, the part
+        // slots' and 200 more from 0x10ac.
+        if ((off >= 0x110 && off < 0x74c && !(off & 7)) || (off >= 0x74c && off < 0x74c + 200 * 12) ||
+            (off >= 0x10ac && off < 0x13cc))
+            continue;
+        hm = vd_fnv(hm, m + off, 4);
+    }
+    void *const *slots = (void *const *)(m + 0x74c);
+    static const size_t sizes[3] = {1, 12, 36};
+    int parts = *(int32_t *)(m + 0x13cc);  // the slots past the parts in use hold stale heap bytes
+    for (int i = 0; i < 600 && i < 3 * parts; i++)
+        if (slots[i]) hm = vd_fnv(hm, slots[i], sizes[i % 3]);
+    static const uint32_t globals[][2] = {{0x8cc820, 4}, {0x8cc25c, 4}, {0x8cdcf8, 4}, {0x8cc268, 0x2c}, {0x8cdd00, 12},
+                                          {0x8cc888, 24}, {0x8cdbf4, 4}, {0x8e9f50, 4}};
+    for (size_t i = 0; i < sizeof globals / sizeof globals[0]; i++) hg = vd_fnv(hg, game_at(globals[i][0]), globals[i][1]);
+    fprintf(stderr, "chiron: script: %s: pixels %08x model %08x globals %08x\n", what, hp, hm, hg);
+    return (int)(hp ^ hm * 3 ^ hg * 7);
+}
+// The hashed square of the Buffer cleared to colour 0 before a draw, so that only the unit is in it.
+static void vd_clear(void) {
+    struct game_buffer *b = vd_buffer();
+    uint8_t *px = b->bits ? b->bits : b->base;
+    int h = b->neg_height < 0 ? -b->neg_height : b->neg_height;
+    if (px && b->width > 360 && b->pitch > 0)
+        for (int y = 100; y < 360 && y < h; y++) memset(px + (size_t)y * (size_t)b->pitch + 100, 0, 260);
+}
+// `vd_move facing steps step zoom`: the move animation's camera (0x4bfe00, flags 2) for the newest unit around its square, then
+// its mid-move draw (0x4c0f50) at `step` into the Console's Buffer at (200, 200). It answers vd_hash's hash: the map is drawn
+// over before a snap would see it, so the modes' logs are compared.
+static int vd_move(int facing, int steps, int step, int zoom) {
+    int veh = *game_veh_count - 1;
+    *game_veh_lift_x = game_vehs[veh].x, *game_veh_lift_y = game_vehs[veh].y;
+    ((void (*)(int, int, int, int))game_at(0x4bfe00))(veh, facing, steps, 2);
+    vd_clear();
+    ((void (*)(void *, int, int, int, int))game_at(0x4c0f50))(vd_buffer(), 200, 200, step, zoom);
+    return vd_hash("vd_move");
+}
+// `vd_stand flags zoom tilt`: the newest unit's standing draw (0x4c12a0) into the Console's Buffer at (200, 200), answered as
+// vd_move's.
+static int vd_stand(int flags, int zoom, int tilt, int d) {
+    (void)d;
+    vd_clear();
+    ((void (*)(void *, int, int, int, int, int, int))game_at(0x4c12a0))(vd_buffer(), *game_veh_count - 1, 200, 200, flags, zoom,
+                                                                       tilt);
+    return vd_hash("vd_stand");
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
@@ -1060,7 +1135,9 @@ static const struct {
     {"plan_line", plan_line}, {"plan_draw", plan_draw}, {"plan_mono", plan_mono}, {"plan_drawn", plan_drawn}, {"plan_view", plan_view},
     {"plan_opti", plan_opti}, {"plan_optif", plan_optif},
     // BaseWin's expenses
-    {"set_word", set_word}};
+    {"set_word", set_word},
+    // vehdraw
+    {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {
