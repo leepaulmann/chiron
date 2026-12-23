@@ -20,10 +20,14 @@
 // - The two small helpers 0x47a6f0 (a spot rectangle from a RECT) and 0x47a720 (a centred text) are reached only from the network
 //   game's drawing.
 //
-// The check is tests/scenes/multiwin.scene (each hooked function changed a snap when planted). Paths inside hooked functions that it
-// does not reach: the notice for a faction no longer in the game (only living factions have rows, so a click finds one only if the
-// faction dies while the panel is up), the menu's other choices (call, withdrawal or renouncing the pact, the Council; the scene
-// picks Faction Profile), and the 800-pixel screen's place.
+// The menu's two treaty choices, demand withdrawal (0x53e4c0) and renounce the pact (0x53e5c0), are free functions the game calls
+// only from the menu; they are here, in the same module, as the menu's actions (the network game's paths, again, the original's).
+//
+// The checks are tests/scenes/multiwin.scene and multiwin_treaty.scene (each hooked function changed a snap when planted). Paths
+// inside hooked functions that they do not reach: the notice for a faction no longer in the game (only living factions have rows,
+// so a click finds one only if the faction dies while the panel is up), the menu's call and Council choices, demand withdrawal's
+// refusal and war notices under sunspots (the AI's answer is its own), renouncing a pact with a human faction or under sunspots,
+// the lock's give-up popup (network only in practice), and the 800-pixel screen's place.
 //
 // The game's names of 0x479970 and 0x479c00 in game.c (game_overlay_close and game_overlay_open) are the wrong way round: 0x479970
 // slides the panel up and shows it (`show` here), 0x479c00, in the vtable's hide slot, slides it away and hides it (`hide`).
@@ -44,6 +48,7 @@
 #include "../engine/bufimg.h"
 #include "../engine/bufobj.h"
 #include "../engine/button.h"
+#include "../engine/faction.h"
 #include "../engine/game.h"
 #include "../engine/menu.h"
 #include "../engine/screen.h"
@@ -137,6 +142,13 @@ enum {
     NO_CONTACT_COLOR_B = 0x68a5b0,
     STR_BUFFER = 0x9b86a0,      // the game's scratch string
     MENU_CALLBACK = 0x539920,
+    S_WITHDRAWAL_COMPLY = 0x68d68c,  // the notices for demand withdrawal's answer under sunspots: 0, 1 and 2
+    S_WITHDRAWAL_REFUSE = 0x68d680,
+    S_WITHDRAWAL_WAR = 0x68d674,
+    S_LOG_LOCK = 0x68d554,      // the network log's lines for the talks' lock and its end
+    S_LOG_UNLOCK = 0x68d578,
+    S_LOCK_GIVE_UP = 0x68d56c,  // the popup offering to stop waiting for the other players
+    S_PACT_RENOUNCED = 0x68d698,
 };
 // Labels (labels.txt).
 enum {
@@ -173,8 +185,9 @@ typedef void(UI_THIS *method_fn)(void *);
 static void infowin_reset(void) { ((method_fn)(uintptr_t)game_va(0x459280))(at(INFO_WIN)); }
 static void communicate(int f) { ((void (*)(int))(uintptr_t)game_va(0x558c60))(f); }
 static void console_chat(int f) { ((void(UI_THIS *)(void *, int))(uintptr_t)game_va(0x515770))(at(CONSOLE), f); }
-static void break_pact(int a, int b) { ((void (*)(int, int))(uintptr_t)game_va(0x53e5c0))(a, b); }
-static void withdraw(int a, int b) { ((void (*)(int, int))(uintptr_t)game_va(0x53e4c0))(a, b); }
+static void multiwin_break_pact(int faction, int other);
+static void multiwin_demand_withdrawal(int faction, int other);
+static int comm_cut(int faction, int other) { return ((int (*)(int, int))(uintptr_t)game_va(0x5589e0))(faction, other); }
 static void wave_set_flag(int v) { ((void(UI_THIS *)(void *, int))(uintptr_t)game_va(0x4c66b0))(at(WAVE), v); }
 static void pump(void) { ((int (*)(void))(uintptr_t)game_va(0x5fd2b0))(); }
 static void window_init_rect(struct game_multiwin *m, const struct ui_rect *r, int a, uint32_t flags, void *owner, int b, int c) {
@@ -183,7 +196,8 @@ static void window_init_rect(struct game_multiwin *m, const struct ui_rect *r, i
 }
 
 // The originals, kept for a network game.
-static void *orig_setup, *orig_show, *orig_hide, *orig_draw, *orig_row, *orig_left_click, *orig_right_click;
+static void *orig_setup, *orig_show, *orig_hide, *orig_draw, *orig_row, *orig_left_click, *orig_right_click, *orig_break_pact,
+    *orig_withdrawal;
 
 // ---- Pure parts --------------------------------------------------------------------------------------------
 
@@ -587,14 +601,76 @@ static void UI_THIS multiwin_on_right_click(struct game_multiwin *m, int x, int 
                     case MENU_CALL: communicate(f); break;
                     case MENU_INTEL: game_report_intel(f); break;
                     case MENU_COUNCIL: game_call_council(view()); break;
-                    case MENU_BREAK_PACT: break_pact(view(), f); break;
-                    case MENU_WITHDRAW: withdraw(view(), f); break;
+                    case MENU_BREAK_PACT: multiwin_break_pact(view(), f); break;
+                    case MENU_WITHDRAW: multiwin_demand_withdrawal(view(), f); break;
                     default: break;
                     }
             }
         }
     }
     pulldown_dtor(&menu);
+}
+
+// ---- The menu's treaty choices --------------------------------------------------------------------------------
+
+// The menu's "demand withdrawal" (0x53e4c0): unless the commlink to the other faction is cut (0x5589e0, which says why), the
+// player's demand that its units leave the player's territory (demand_withdrawal()); while sunspots cut the talk short, the answer
+// comes as a notice instead (the faction's noun given to the parser): war, a refusal or compliance. In a network game, the
+// original's code (a human faction is not asked there).
+static void multiwin_demand_withdrawal(int faction, int other) {
+    if (net_game()) {
+        ((void (*)(int, int))orig_withdrawal)(faction, other);
+        return;
+    }
+    *game_diplo_second = other;
+    if (comm_cut(faction, other)) return;
+    int answer = game_demand_withdrawal(faction, other);
+    if (*game_sunspot_duration <= 0) return;
+    set_gender(def(other)->noun_gender, def(other)->noun_plural);
+    game_parse_says(0, def(other)->noun, -1, -1);
+    if (answer == 0) game_netmsg_pop(game_netmsg, text(S_WITHDRAWAL_COMPLY), 5000, 0, NULL);
+    else if (answer == 1) game_netmsg_pop(game_netmsg, text(S_WITHDRAWAL_REFUSE), 5000, 0, NULL);
+    else if (answer == 2) game_netmsg_pop(game_netmsg, text(S_WITHDRAWAL_WAR), 5000, 0, NULL);
+}
+
+// The menu's "renounce the pact" (0x53e5c0): unless the commlink is cut, the talks are locked (in a network game, until the other
+// players are in step; after ten seconds or 10,000 tries the player may give up), the player's count of broken pacts goes up, the
+// pact is ended on the other faction's side (treaty_off), and an AI's leader answers with its portrait (the moods weighed first;
+// the player's pact name, title and name given to the parser) unless sunspots are cutting the talk short; then the pact ends
+// (pact_ends()) and the lock is let go. In a network game, the original's code (the steps are sent to the other players).
+static void multiwin_break_pact(int faction, int other) {
+    if (net_game()) {
+        ((void (*)(int, int))orig_break_pact)(faction, other);
+        return;
+    }
+    *game_diplo_second = other;
+    if (comm_cut(faction, other)) return;
+    int tries = 0;
+    game_log_say(text(S_LOG_LOCK), 0, 0, 0);
+    uint32_t start = game_time_get_time();
+    while (!*game_control_turn_a && game_net_daemon_add_global(game_net_daemon)) {
+        game_net_pump();
+        if (game_time_get_time() - start >= 10000 || ++tries >= 10000) {
+            if (game_x_pop(text(S_LOCK_GIVE_UP), 0)) return;
+            tries = 0;
+            start = game_time_get_time();
+        }
+    }
+    game_factions[faction].integrity_blemishes++;
+    treaty_off(other, faction, TREATY_PACT);
+    if (*game_sunspot_duration <= 0 && !human(other)) {
+        diplomacy_check(faction, other, 0);
+        game_diplomacy_caption(faction, other);
+        game_parse_says(0, game_get_pact(faction), -1, -1);
+        set_gender(def(faction)->leader_female, 0);
+        game_parse_says(1, def(faction)->leader_title, -1, -1);
+        set_gender(def(faction)->leader_female, 0);
+        game_parse_says(2, def(faction)->leader_name, -1, -1);
+        game_x_pops_11(text(S_PACT_RENOUNCED), 0x100000, game_faction_portraits[other], game_pop_wait);
+    }
+    pact_ends(faction, other);
+    game_log_say(text(S_LOG_UNLOCK), 0, 0, 0);
+    game_net_daemon_unlock(game_net_daemon);
 }
 
 // ---- Hooks -------------------------------------------------------------------------------------------------
@@ -621,6 +697,12 @@ static const struct hook multiwin_hooks[] = {
     UI_HOOK_CALL(0x4798f0, multiwin_on_redraw, 0x6a, 0x00, 0xe8, 0x39, 0xfa, 0xff, 0xff),         // push 0; call draw
     UI_HOOK(0x477e70, multiwin_on_mouse_move, 0x55, 0x8b, 0xec, 0x8b, 0x55, 0x0c, 0x56, 0x8b, 0xf1),  // ...; mov edx, [ebp+12]; push esi; mov esi, ecx
     UI_HOOK(0x477ee0, multiwin_on_mouse_leave, 0x8b, 0x81, 0x68, 0x11, 0x00, 0x00),               // mov eax, [ecx+0x1168]
+    // push ebp; mov ebp, esp; push esi; mov esi, [ebp+12]; push edi
+    {0x53e4c0, (const uint8_t[]){0x55, 0x8b, 0xec, 0x56, 0x8b, 0x75, 0x0c, 0x57}, 8, (void *)multiwin_demand_withdrawal,
+     (void *)multiwin_demand_withdrawal, &orig_withdrawal, &(struct hook_stats){"multiwin_demand_withdrawal"}},
+    // push ebp; mov ebp, esp; push ebx; mov ebx, [ebp+12]; push esi
+    {0x53e5c0, (const uint8_t[]){0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x0c, 0x56}, 8, (void *)multiwin_break_pact,
+     (void *)multiwin_break_pact, &orig_break_pact, &(struct hook_stats){"multiwin_break_pact"}},
     UI_HOOK(0x477f00, multiwin_on_button_clicked, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x83, 0xe8, 0x00),  // ...; mov eax, [ebp+8]; sub eax, 0
 };
 
