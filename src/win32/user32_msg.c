@@ -439,7 +439,7 @@ void user32_present_if_due(void) {
 // ';'), "snap FILE" (save the frame on screen as a BMP, and the game's state
 // beside it as FILE.state), "state NAME ADDR SIZE" (add a region to the
 // state), "open NAME" (call a screen's entry point, see scene.c), "rclick X Y" (a right
-// click), "wheel N" (notches of the mouse wheel), "poke ADDR VALUE [or]" (set a word of the game's memory from the game thread, to put
+// click), "hold NAME" and "release NAME" (a key kept down across steps, such as Left Shift), "wheel N" (notches of the mouse wheel), "poke ADDR VALUE [or]" (set a word of the game's memory from the game thread, to put
 // the game in a state a scene cannot reach by playing) or "close" (the window's close button).
 // "<seconds> every <interval> <action>" repeats an action from then on:
 //   CHIRON_SCRIPT="25 click 835 362; 40 every 0.5 key Return; 600 close"
@@ -521,6 +521,13 @@ static void run_action(const char *step) {
         for (char *t = name + strlen(name); t > name && t[-1] == ' ';) *--t = 0;
         snprintf(e.text.text, sizeof(e.text.text), "%.31s", !strcmp(name, "Space") ? " " : name);
         handle_sdl_event(&e);
+    } else if (sscanf(step, " hold %63[^;]", name) == 1 || sscanf(step, " release %63[^;]", name) == 1) {
+        // A key (an SDL key name: Left Shift, Left Ctrl) pressed and kept down until its "release" step, for a click
+        // with a modifier held.
+        int down = !strncmp(step + strspn(step, " "), "hold", 4);
+        for (char *e = name + strlen(name); e > name && e[-1] == ' ';) *--e = 0;
+        SDL_Keycode k = SDL_GetKeyFromName(name);
+        if (k != SDLK_UNKNOWN) push_key(k, down);
     } else if (sscanf(step, " key %63[^;]", name) == 1) {
         int ctrl = !strncasecmp(name, "Ctrl+", 5);
         int shift = !strncasecmp(name + (ctrl ? 5 : 0), "Shift+", 6);

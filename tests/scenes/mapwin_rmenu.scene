@@ -1,0 +1,102 @@
+# The main map's right-click menu (MapWin's right_menu, src/ui/mapwin.c), loaded from the game's autosave (the game's
+# option 0x100 sends a plain right click to the menu): the base's menu (the base square with the scout inside) and each
+# of its lines: move the cursor here, info, zoom to the base (its OK), change production (the picker's CANCEL), hurry
+# (Return on the hurry popup, then the base's OK), the governor's EXPLORE and BUILD, activate; the menu of the square
+# next to the base with the scout active and its lines: destroy an enhancement, centre on the unit, the action menu
+# (Designate Defender), disband (Never mind), move the unit here; and the base's menu again with game option 0x400 (the
+# patrol, delivery route and landmark lines), its patrol line and its delivery route (the triad's popup, Land, the list
+# of bases and its CANCEL). A second scout keeps the turn from ending when the first one moves. "map_center dx dy" (a
+# host step) centres the map on the square (dx, dy) from the scout's, so the right click at (523, 291) lands on a known
+# square. Menus are closed with a line (Escape on the main map brings up the quit dialog). The Console's map words,
+# selection and pick are state.
+mask 266 625 310 678     # the base screen's leader portraits
+mask 702 624 760 680
+mask 255 575 770 680     # the info panel (its text cycles on a clock)
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state mw_mouse 0x93342c 0xbc
+44 state map_cursor 0x9345fc 8
+44 state con_sel 0x939278 0x1c
+44 state con_pick 0x9393c0 0x18
+44 state mainmap 0x933420 0x40
+45 host veh_init 2 1 -1 1         # a second scout south-west of the base
+46 host map_center 0 0
+47.5 rclick 523 291
+50.5 snap rmenu-base
+52.5 click 600 302               # Move cursor to here
+55.5 snap r-cursor
+57.5 host map_center 0 0
+59 rclick 523 291
+61.5 click 600 568               # Info on this square
+64.5 snap r-info
+66.5 host map_center 0 0
+68 rclick 523 291
+70.5 click 600 359               # Zoom to BASE
+73.5 snap r-zoom
+76 click 648 523
+79 host map_center 0 0
+80.5 rclick 523 291
+83 click 600 378                 # Change production
+86 snap r-prod
+88.5 click 662 514               # the picker's CANCEL
+91.5 snap r-prod-cancel
+93.5 host map_center 0 0
+95 rclick 523 291
+97.5 click 600 397               # Hurry
+100.5 snap r-hurry
+103 key Return
+106 snap r-hurry-return
+108.5 click 648 523
+111.5 host map_center 0 0
+113 rclick 523 291
+115.5 click 600 416              # Set to EXPLORE
+118.5 snap r-explore
+124 host map_center 0 0
+125.5 rclick 523 291
+128 click 600 454                # Set to BUILD
+131 snap r-build
+136.5 host map_center 0 0
+138 rclick 523 291
+140.5 click 600 321              # Activate unit here
+143.5 snap r-activate
+145.5 host map_center 1 1       # the square south-east of the base
+147 rclick 523 291
+150 snap rmenu-unit
+152 click 600 397                # Destroy Enhancement
+155 snap r-destroy
+157 host map_center 1 1
+158.5 rclick 523 291
+161 click 600 435                # Center on active unit
+164 snap r-centre
+166 host map_center 1 1
+167.5 rclick 523 291
+170 click 600 359                # Action...
+173 snap r-action
+175.5 click 700 314              # its Designate Defender
+178.5 snap r-action-closed
+180.5 host map_center 1 1
+182 rclick 523 291
+184.5 click 600 378              # Disband/Destruct
+187.5 snap r-disband
+190 dblclick 500 430             # Never mind (a double click picks the line and closes the popup)
+194 snap r-disband-closed
+195 host map_center 1 1
+196.5 rclick 523 291
+199 click 600 340                # Move unit to here
+202 snap r-move
+204.5 poke 0x9a6494 0x400 or      # game option 0x400: the extra lines
+205.5 host map_center -1 -1     # the base (the scout has left it)
+207 rclick 523 291
+210 snap rmenu-base-400
+212 click 600 530                # Patrol to here (the second scout, the active unit)
+215 snap r-patrol
+217 host map_center -1 -1
+218.5 rclick 523 291
+221 click 600 473                # Set delivery route: the triad's popup
+224 snap r-delivery
+226 dblclick 500 326             # Land: the list of bases to forward to
+229 snap r-delivery-land
+231 click 800 352                # its CANCEL
+234 snap r-delivery-cancel
+236 close
