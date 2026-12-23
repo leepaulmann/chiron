@@ -1587,8 +1587,8 @@ void game_bind(struct pe_image *exe) {
     game_say_tech = (void *)code_at(exe, 0x5b9c40);
     game_net_talk = (void *)code_at(exe, 0x5304a0);
     game_window_closing = (void *)code_at(exe, 0x403680);
-    game_overlay_open = (void *)code_at(exe, 0x479c00);
-    game_overlay_close = (void *)code_at(exe, 0x479970);
+    game_overlay_open = (void *)code_at(exe, 0x479970);  // shows the panel
+    game_overlay_close = (void *)code_at(exe, 0x479c00);  // hides it
     game_diplo_lock = (void *)code_at(exe, 0x539820);
     game_diplo_unlock = (void *)code_at(exe, 0x5398c0);
     game_wait_loop = (void *)code_at(exe, 0x51f200);
