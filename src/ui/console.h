@@ -75,3 +75,40 @@ int console_upgrade_fits(const struct console_design *o, const struct console_de
 // defensive) + wealth - power + bases (its AI weights and base count).
 int console_upgrade_ai_price(int cost, int difficulty, int top_ranking, int credits, int rival_credits, int defensive, int wealth,
                              int power, int bases);
+
+// give_hints (0x511bb0), the tutorial's notes about the unit whose turn it is: its chain of conditions, over the game's tables
+// (game_vehs, game_protos, the rules, the bases, the factions and the map through the game_* pointers) and what it reads and calls
+// besides, which the game's entry gathers here (the unit test supplies its own). Labels and pictures are game addresses.
+struct base;
+struct console_hints_io {
+    int32_t *veh, *player;   // the Console's selected unit (0x23bdc) and player (0x23bd4)
+    int32_t *turn, *net_game, *note_shown, *tour, *base_find_dist, *current_faction, *gender, *plural;
+    uint32_t *seen, *answered, *state;  // 0x9a64ac (the notes shown), 0x9a64bc (the notes answered), 0x9a64c0 (the game's state)
+    struct base **current_base;
+    char *buf;                      // the game's text buffer at 0x9b86a0
+    const int32_t *view;            // the main map window's words from 0x1dda4 (left and top square, then 0x1ddcc..0x1ddd8 at 10..13)
+    const int32_t *near_dx, *near_dy;  // the eight squares round one
+    const int32_t *base_dx, *base_dy;  // the radius table: a base's 21 squares first, and from entry 49 the colony-site search's 240
+    int (*win_visible)(uint32_t win);
+    int (*tut_check)(int bit);
+    int (*tut_check2)(int bit);
+    void (*tut_map)(uint32_t label, int x, int y, int veh, uint32_t picture, int mode, int x2, int y2);
+    void (*focus)(int x, int y, int faction);
+    int (*whose_territory)(int faction, int x, int y);
+    int (*world_site)(int x, int y);
+    void (*site_set)(int x, int y, int site);
+    int (*veh_at)(int x, int y);
+    int (*can_arty)(int proto);
+    int (*enemy_move)(int veh);
+    int (*base_at)(int x, int y);
+    int (*goody_at)(int x, int y);
+    int (*bonus_at)(int x, int y);
+    int (*base_find2)(int x, int y, int faction);
+    int (*at_goal)(int faction, int goal, int x, int y);
+    int (*can_terraform)(int faction, int x, int y, int base);
+    int (*good_sensor)(int faction, int x, int y);
+    void (*say_base)(char *buf, int base);
+    void (*say_stats)(char *buf, int proto);
+    void (*parse_says)(int slot, const char *text);
+};
+void console_hints(const struct console_hints_io *io);

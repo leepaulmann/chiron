@@ -90,6 +90,17 @@
 // - name_landmark (0x5162a0, 0x211: a new landmark made two columns east, the named snap's landmarks state; a renamed
 //   landmark's name with an x added, the renamed snap), erase_landmark (0x516490, 0x212: the landmark kept, the erased
 //   snap), show_scen_objectives (0x516c50, 0x115: the second number one more, the objectives snap's text).
+// Proven by console_hints.scene (the tutorial's notes about the unit whose turn it is; units made by the scene's host steps):
+// - give_hints (0x511bb0; the chain is console_hints, which tests/ui_console.c checks branch by branch on a made-up world). Each
+//   of these plants changed a snap: the worms' design 9 for 8 (the worms snap's frame and the notes' state from there on), the
+//   damaged unit's label swapped for the worms' (the damage frame), the fungus note's land and shallow-water labels swapped
+//   (the fungus frame), the resource's picture one back and the pod's picture by (5x + 7y) % 3 (the resource and pod frames),
+//   the other faction's adjective for its noun (the base frame's text), the formers' label for the solar collector's (the
+//   formers frame), the pod note's seen bit 0x4000 for 0x2000 (the notes' state from the pod snap on). Plants that changed
+//   nothing, as the scene cannot show them: the colony-site search keeping the first of equal sites (no two candidates tie),
+//   the map not centred on the pod first (it already shows it), the note-up guard dropped (no call with a note up would have
+//   shown one), and the search's filters (the window's bounds, the continent, rockiness) each left out: every candidate the
+//   pod's revealed corner of the map offers passes them; the unit test covers them.
 // See the notes in each order for what the original does that OpenSMACX does not say.
 // Written but NOT hooked (kept compiled in console_unhooked):
 // - the MAP menu's toggles, base labels, prev_cursor and centre (toggle_flatten, toggle_grid, toggle_base_grid, toggle_dest,
@@ -108,9 +119,7 @@
 //   scene yet (several have no static caller).
 // Not written yet: chat (0x515770), time_controls (0x515900) and use_time_bonus (0x517060) act only in a network game
 // (in a single game they return at once, so no scene can see them); governor_directives (0x516da0) has no caller and
-// needs the network turn's words; give_hints (0x511bb0, 8 KB, the tutorial's hints for the ready unit: a chain of some
-// 28 hints over the map, the base and the unit's kind, through ~20 game helpers) and the rest of the timers and turn
-// flow (C5); show_movies; quit_game, new_game, retire_game, load_proc and end_my_turn (not run unattended); on_key_click
+// needs the network turn's words; the rest of the timers and turn flow (C5); show_movies; quit_game, new_game, retire_game, load_proc and end_my_turn (not run unattended); on_key_click
 // and the scenario editor (C8).
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the field names are Thinker's where it has one (cOwner,
@@ -4099,6 +4108,466 @@ static void UI_THIS console_menu_proc(struct game_console *c, int id) {
     }
 }
 
+// ---- give_hints ---------------------------------------------------------------------------------------------------
+
+// The tutorial's notes about the unit whose turn it is (give_hints, 0x511bb0; veh_turn calls it when the tutorial is on, bit 0x20
+// of 0x9a6490, and the unit has no order). A chain of conditions: the first that holds shows its note (TutWin's tut_map, with a
+// label, the square the note points at, a unit or -1, a picture or none, the answer bits the note's buttons add to 0x9a64bc and a
+// second square or -1) and ends the chain, with three exceptions: the note about a base left empty goes on down the chain (so a
+// second note can follow it in the same call), the notes about formers' work (and the formers' first one) add bit 0x400 to the
+// game's state word, which ends the chain at that point in later calls, and the formers' note for goal 0x29 shows only on a solar
+// collector but adds the bit either way. tut_check and tut_check2 both mark the note they let through as shown, so the order of
+// their calls matters: where a condition is tested after one (the turn number after tut_check(8)), a false one still marks the
+// note. The sea and air units' first notes (0x68a674, 0x68a67c) sit in the land units' part of the chain, which only land units
+// reach: no unit can see them.
+
+static struct map_tile *hint_square(int x, int y) { return &(*game_map)[(x >> 1) + y * *game_map_half_width]; }
+static int hint_flat(void) { return *game_map_flat & 1; }
+static int hint_on_map(int x, int y) { return y >= 0 && y < *game_map_height && x >= 0 && x < *game_map_width; }
+static int hint_wrap(int x) {
+    if (hint_flat()) return x;
+    if (x < 0) return x + *game_map_width;
+    if (x >= *game_map_width) return x - *game_map_width;
+    return x;
+}
+static int hint_altitude(int x, int y) { return hint_square(x, y)->climate & 0xe0; }
+
+// Whether the square shows well inside the main map window: two squares in from each edge (the window's column count
+// wrapped round a map that is not flat), and for a square above altitude 3 its raised picture still two rows under the top.
+static int hint_in_view(const struct console_hints_io *io, int x, int y) {
+    const int32_t *v = io->view;
+    if (hint_on_map(x, y)) {
+        unsigned c = hint_square(x, y)->climate;
+        if ((c & 0xe0) > 0x60 && y - (int)(c >> 5) + 3 < v[1] + 2) return 0;
+    }
+    if (y < v[1] + 2 || y >= v[13] + v[11] + v[1] - 2) return 0;
+    if (!hint_flat()) {
+        if (x < v[0] + 2) x += *game_map_width;
+        if (x >= v[12] + v[10] + v[0] - 2) x -= *game_map_width;
+    }
+    return x >= v[0] + 2 && x < v[12] + v[10] + v[0] - 2;
+}
+
+// How good a base site the square is: 0 inside a base's radius, else the site value the square keeps, worked out (world_site)
+// and kept (site_set) when it has none yet.
+static int hint_site(const struct console_hints_io *io, int x, int y) {
+    const struct map_tile *t = hint_square(x, y);
+    if (t->bits & MAP_BASE_RADIUS) return 0;
+    int s = t->owner_site >> 4;
+    if (s) return s;
+    s = io->world_site(x, y);
+    io->site_set(x, y, s);
+    return s;
+}
+
+// A base or a unit of a faction (0 to 7) on the square, as the map's bits and its owner nibble tell (`bits` 1: a base only).
+static int hint_occupied(int x, int y, uint32_t bits) {
+    const struct map_tile *t = hint_square(x, y);
+    return (t->bits & bits) && (t->owner_site & 0xf) < 8;
+}
+
+// The faction's leader and name for a note's text: its title, the leader's name and the faction's noun as parse_says' slots 1 to
+// 3, each with its grammar.
+static void hint_say_faction(const struct console_hints_io *io, int f) {
+    const struct faction_def *d = &game_faction_defs[f];
+    *io->plural = 0;
+    *io->gender = d->leader_female;
+    io->parse_says(1, d->leader_title);
+    *io->plural = 0;
+    *io->gender = d->leader_female;
+    io->parse_says(2, d->leader_name);
+    *io->gender = d->noun_gender;
+    *io->plural = d->noun_plural;
+    io->parse_says(3, d->noun);
+}
+
+static void hint_say_unit(const struct console_hints_io *io, int proto, int stats_slot, int name_slot) {
+    io->buf[0] = 0;
+    io->say_stats(io->buf, proto);
+    io->parse_says(stats_slot, io->buf);
+    io->parse_says(name_slot, game_protos[proto].name);
+}
+
+static void hint_say_home(const struct console_hints_io *io, const struct veh *V) {
+    io->buf[0] = 0;
+    io->say_base(io->buf, V->home_base);
+    io->parse_says(0, io->buf);
+}
+
+_Static_assert(offsetof(struct faction_data, units_active) == 0x858, "units_active");
+_Static_assert(offsetof(struct faction_data, total_combat_units) == 0x1058, "total_combat_units");
+_Static_assert(offsetof(struct faction_data, region_best_site) == 0x187c, "region_best_site");
+_Static_assert(offsetof(struct faction_def, leader_title) == 0x4c, "leader_title");
+_Static_assert(offsetof(struct faction_def, leader_name) == 0x34, "leader_name");
+_Static_assert(offsetof(struct faction_def, noun_gender) == 0x2fc, "noun_gender");
+
+void console_hints(const struct console_hints_io *io) {
+    int veh = *io->veh, me;
+    const struct veh *V = &game_vehs[veh];
+    if (V->state & 0x4200) return;
+    if (*io->net_game) return;
+    if (io->win_visible(0x6a7628) || io->win_visible(0x8a6270)) return;  // the base screen, or 0x8a6270
+    int x = V->x, y = V->y;
+    const struct unit_proto *P = &game_protos[V->proto];
+    int triad = game_chassis[P->chassis].triad;
+
+    if (V->state & 0x2000) {
+        // A unit that has just been built.
+        if (P->plan <= 3 && V->home_base >= 0 && io->tut_check(8) && *io->turn < 25) {
+            hint_say_home(io, V);
+            io->parse_says(1, P->name);
+            io->tut_map(0x68a610, x, y, veh, 0, 0, -1, -1);
+            return;
+        }
+        if (P->plan <= 3 && io->tut_check(0x10) && *io->turn >= 40) {
+            io->tut_map(0x68a618, x, y, veh, 0, 0, -1, -1);
+            return;
+        }
+        me = *io->player;
+        if (P->plan == 9 && game_factions[me].units_active[V->proto] == 1 && io->tut_check(0x10000) && triad != TRIAD_SEA) {
+            hint_say_home(io, V);
+            io->parse_says(1, P->name);
+            *io->tour = 2;
+            io->tut_map(0x68a624, x, y, veh, 0, 0x100, -1, -1);
+            *io->state |= 0x400;
+            return;
+        }
+        if (P->plan == 8 && triad == TRIAD_LAND && !(*io->answered & 0x1000000)) {
+            // A colony pod: the best base site among the radius table's squares 49 to 288 that show in the main map window, on
+            // the pod's continent, in the player's territory, seen, neither fungus on land nor rocky (the last of equal ones).
+            int best_x = -1, best_y = -1, best = 0;
+            io->focus(x, y, *io->current_faction);
+            for (int i = 49; i < 49 + 240; i++) {
+                int sx = io->base_dx[i] + x;
+                if (!hint_flat()) sx = hint_wrap(sx);
+                int sy = io->base_dy[i] + y;
+                if (!hint_on_map(sx, sy) || !hint_in_view(io, sx, sy)) continue;
+                const struct map_tile *t = hint_square(sx, sy);
+                if (t->region != hint_square(x, y)->region) continue;
+                me = *io->player;
+                if (io->whose_territory(me, sx, sy) != me) continue;
+                if (!(game_factions[me].flags & 0x200) && !(t->visibility & (1u << me))) continue;
+                if ((t->bits & MAP_FUNGUS) && (t->climate & 0xe0) >= 0x40) continue;
+                if ((t->rocky_lock & 0xc0) > 0x40) continue;
+                int s = hint_site(io, sx, sy);
+                if (s >= best) best = s, best_x = sx, best_y = sy;
+            }
+            veh = *io->veh;
+            hint_say_home(io, &game_vehs[veh]);
+            if (game_faction_defs[*io->current_faction].rule_flags & 0x100) return;  // an aquatic faction
+            io->tut_map(0x68a634, x, y, *io->veh, 0, 0x1000000, best_x, best_y);
+            return;
+        }
+    }
+
+    if (*io->note_shown) return;
+    int air = triad == TRIAD_AIR;
+    if (V->damage && io->tut_check(0x200000)) {
+        io->tut_map(0x68a640, x, y, veh, 0, 0, -1, -1);
+        return;
+    }
+    if (triad == TRIAD_LAND && hint_altitude(x, y) >= 0x60) {
+        // A land unit on land. Mind worms next to it first.
+        for (int d = 0; d < 8; d++) {
+            int nx = hint_wrap(io->near_dx[d] + x), ny = io->near_dy[d] + y;
+            if (!hint_on_map(nx, ny)) continue;
+            int u = io->veh_at(nx, ny);
+            if (u >= 0 && !game_vehs[u].faction && game_vehs[u].proto == 8 && io->tut_check(0x4000000)) {
+                io->tut_map(0x68a648, nx, ny, u, 0, 0, -1, -1);
+                return;
+            }
+        }
+        const struct rules_chassis *C = &game_chassis[P->chassis];
+        int offense = game_weapons[P->weapon].offense;
+        if (C->triad == TRIAD_LAND && C->speed == 2 && offense && io->tut_check(0x2000000)) {
+            hint_say_unit(io, V->proto, 1, 0);
+            io->tut_map(0x68a654, x, y, veh, 0, 0, -1, -1);
+            return;
+        }
+        if (C->triad == TRIAD_LAND && C->speed == 1 && offense > 1 && !io->can_arty(V->proto) && io->tut_check(0x40000000)) {
+            hint_say_unit(io, V->proto, 1, 0);
+            io->tut_map(0x68a660, x, y, veh, 0, 0, -1, -1);
+            return;
+        }
+        if (C->triad == TRIAD_LAND && io->can_arty(V->proto) && io->tut_check((int)0x80000000)) {
+            io->buf[0] = 0;
+            io->parse_says(0, P->name);
+            io->tut_map(0x68a668, x, y, veh, 0, 0, -1, -1);
+            return;
+        }
+        if (C->triad == TRIAD_SEA) {
+            if (!(*io->seen & 0x20)) {
+                io->tut_map(0x68a674, x, y, veh, 0, 0, -1, -1);
+                *io->seen |= 0x20;
+                return;
+            }
+            *io->seen |= 0x20;
+        }
+        if (C->triad == TRIAD_AIR) {
+            if (!(*io->seen & 0x40)) {
+                io->tut_map(0x68a67c, x, y, veh, 0, 0, -1, -1);
+                *io->seen |= 0x40;
+                return;
+            }
+            *io->seen |= 0x40;
+        }
+        // In one of the player's bases: what the AI would do with the unit, for a base with more than two citizens, a player with
+        // more than three combat units or more than one unit of the design.
+        int b = io->base_at(x, y);
+        me = *io->player;
+        if (b >= 0 && game_bases[b].faction == me
+            && (game_bases[b].pop_size > 2 || game_factions[me].total_combat_units > 3 || game_factions[me].units_active[V->proto] > 1)
+            && io->enemy_move(-1 - veh) && !(*io->answered & 0x800000)) {
+            io->buf[0] = 0;
+            io->say_stats(io->buf, V->proto);
+            io->parse_says(2, io->buf);
+            io->parse_says(0, game_bases[b].name);
+            io->parse_says(1, P->name);
+            uint32_t label = 0x68a690;
+            if (P->plan == 2) {
+                int off = game_weapons[P->weapon].offense;
+                if (game_armor[P->armor].defense > off && off == 1) label = 0x68a684;
+            }
+            io->tut_map(label, x, y, veh, 0, 0x800000, -1, -1);
+            return;
+        }
+        // From turn 20, for an armed unit: a base of the player's with no unit in it and more than one citizen, shown in the map
+        // window, once (tut_check2(0x100)) and again every 20 turns. The chain goes on after this note.
+        if (*io->turn >= 20 && !(*io->answered & 0x4000000) && game_weapons[P->weapon].offense) {
+            for (int i = 0; i < *game_base_count; i++) {
+                const struct base *B = &game_bases[i];
+                if (B->faction != *io->player || io->veh_at(B->x, B->y) >= 0 || B->pop_size == 1) continue;
+                if (!hint_in_view(io, B->x, B->y)) continue;
+                if (io->tut_check2(0x100) || *io->turn % 20 == 0) {
+                    io->parse_says(0, B->name);
+                    io->tut_map(0x68a69c, B->x, B->y, -1, 0, 0x4000000, -1, -1);
+                    break;
+                }
+            }
+        }
+    }
+
+    // Every unit not in a base. A supply crawler; the three ships that come with the game's first designs (16 to 18).
+    if (hint_occupied(x, y, MAP_BASE)) return;
+    if (P->plan == 12 && io->tut_check(0x1000000)) {
+        io->tut_map(0x68a6a8, x, y, veh, 0, 0, -1, -1);
+        return;
+    }
+    if (io->tut_check2(0x20000) && (V->proto == 16 || V->proto == 17 || V->proto == 18)) {
+        io->tut_map(0x68a6b4, x, y, veh, 0, 0, -1, -1);
+        return;
+    }
+    // Native life next to it: Isles of the Deep (15) and Sealurks (14).
+    for (int d = 0; d < 8; d++) {
+        int nx = hint_wrap(io->near_dx[d] + x), ny = io->near_dy[d] + y;
+        if (!hint_on_map(nx, ny)) continue;
+        int u = io->veh_at(nx, ny);
+        if (u < 0 || game_vehs[u].faction) continue;
+        if (game_vehs[u].proto == 15 && io->tut_check2(0x80000)) {
+            io->tut_map(0x68a6bc, nx, ny, u, 0, 0, -1, -1);
+            return;
+        }
+        if (game_vehs[u].proto == 14 && io->tut_check2(0x40000)) {
+            io->tut_map(0x68a6cc, nx, ny, u, 0, 0, -1, -1);
+            return;
+        }
+    }
+    // A resource next to it, on a square free of bases, units, pods and improvements: its kind's note, with its picture.
+    for (int d = 0; d < 8; d++) {
+        int nx = hint_wrap(io->near_dx[d] + x), ny = io->near_dy[d] + y;
+        if (!hint_on_map(nx, ny) || hint_occupied(nx, ny, MAP_BASE | MAP_UNIT)) continue;
+        if (hint_square(nx, ny)->bits & 0x81e02850) continue;
+        if (io->goody_at(nx, ny)) continue;
+        int kind = io->bonus_at(nx, ny);
+        static const uint32_t labels[3] = {0x68a6d4, 0x68a6e4, 0x68a6f4};
+        static const int bits[3] = {0x20000, 0x40000, 0x80000};
+        if (kind < 1 || kind > 3 || !io->tut_check(bits[kind - 1])) continue;
+        int k = io->bonus_at(nx, ny);
+        io->tut_map(labels[kind - 1], nx, ny, -1, 0x75b230 + 88 * (uint32_t)(air + 2 * k - 2), 0, -1, -1);
+        return;
+    }
+    // Fungus under it, on land or (altitude 2) in shallow water.
+    const struct map_tile *here = hint_square(x, y);
+    if ((here->bits & MAP_FUNGUS) && (here->climate & 0xe0) >= 0x40) {
+        if ((here->climate & 0xe0) >= 0x60) {
+            if (io->tut_check(0x100)) {
+                io->tut_map(0x68a700, x, y, -1, 0, 0, -1, -1);
+                return;
+            }
+        } else if (io->tut_check(0x8000)) {
+            io->tut_map(0x68a710, x, y, -1, 0, 0, -1, -1);
+            return;
+        }
+    }
+    if (*io->state & 0x400) return;
+
+    if (P->plan == 8 && !(*io->answered & 0x10000)) {
+        // A colony pod on a good site: one of 4 or more or at least as good as the best site the player knows of on the
+        // continent (reset_territory's count), and no square of its radius outside other factions' land better.
+        int s = hint_site(io, x, y);
+        me = *io->player;
+        if (s < 4 && s < game_factions[me].region_best_site[hint_square(x, y)->region]) return;
+        for (int i = 0; i < 21; i++) {
+            int sx = hint_wrap(io->base_dx[i] + x), sy = io->base_dy[i] + y;
+            if (!hint_on_map(sx, sy)) continue;
+            int o = io->whose_territory(*io->player, sx, sy);
+            if (o >= 0 && o != *io->player) continue;
+            if (hint_site(io, sx, sy) > s) return;
+        }
+        io->tut_map(0x68a71c, x, y, *io->veh, 0, 0x10000, -1, -1);
+        return;
+    }
+    if (P->plan == 9 && !air) {
+        // Formers near one of the player's bases (within two squares): what to build where they stand.
+        int b = io->base_find2(x, y, *io->player);
+        if (b < 0) return;
+        if (*io->base_find_dist <= 2) {
+            me = *io->player;
+            if (io->at_goal(me, 0x29, x, y) && !(*io->answered & 0x200000)) {
+                io->parse_says(0, (*io->current_base)->name);
+                if (hint_square(x, y)->bits & MAP_SOLAR) io->tut_map(0x68a728, x, y, -1, 0, 0x200000, -1, -1);
+                *io->state |= 0x400;
+                return;
+            }
+            int t = io->can_terraform(*io->player, x, y, b);
+            if (t == 4) {
+                if (!(*io->answered & 0x100000) && !(hint_square(x, y)->bits & MAP_FARM)) {
+                    *io->state |= 0x400;
+                    io->parse_says(0, game_bases[b].name);
+                    io->tut_map(0x68a734, x, y, -1, 0x79204c, 0x100000, -1, -1);
+                    return;
+                }
+            } else if (t == 6 && !(*io->answered & 0x40000)) {
+                io->tut_map(0x68a740, x, y, -1, 0x776a50, 0x40000, -1, -1);
+                *io->state |= 0x400;
+                return;
+            } else if (t == 7 && !(*io->answered & 0x20000)) {
+                io->tut_map(0x68a74c, x, y, -1, 0x7991f8, 0x20000, -1, -1);
+                *io->state |= 0x400;
+                return;
+            } else if (t == 8 && !(*io->answered & 0x400000)) {
+                io->tut_map(0x68a758, x, y, -1, 0, 0x400000, -1, -1);
+                *io->state |= 0x400;
+                return;
+            }
+            if ((io->at_goal(*io->player, 0x79, x, y) || io->good_sensor(*io->current_faction, x, y))
+                && !(*io->answered & 0x2000000)) {
+                io->tut_map(0x68a764, x, y, -1, 0, 0x2000000, -1, -1);
+                *io->state |= 0x400;
+                return;
+            }
+            uint32_t bits = hint_square(x, y)->bits;
+            if (!(bits & MAP_ROAD) && !(*io->answered & 0x80000) && ((bits & MAP_MINE) || io->at_goal(*io->player, 9, x, y))) {
+                io->tut_map(0x68a770, x, y, -1, 0, 0x80000, -1, -1);
+                *io->state |= 0x400;
+                return;
+            }
+        }
+    }
+
+    // A pod next to it (on land for a unit not of the air, at sea for an air unit), with its picture.
+    if (!(*io->seen & 0x2000)) {
+        for (int d = 0; d < 8; d++) {
+            int nx = hint_wrap(io->near_dx[d] + x), ny = io->near_dy[d] + y;
+            if (!hint_on_map(nx, ny) || !io->goody_at(nx, ny)) continue;
+            if ((hint_altitude(nx, ny) < 0x60) != air) continue;
+            if (!io->tut_check(0x2000)) return;
+            io->tut_map(0x68a77c, nx, ny, -1, 0x77aff8 + 44 * (uint32_t)(air + 2 * ((7 * nx + 5 * ny) % 3)), 0, -1, -1);
+            return;
+        }
+    }
+    // Another faction's base next to it.
+    if (!(*io->seen & 0x8000000)) {
+        for (int d = 0; d < 8; d++) {
+            int nx = hint_wrap(io->near_dx[d] + x), ny = io->near_dy[d] + y;
+            if (!hint_on_map(nx, ny)) continue;
+            int b = io->base_at(nx, ny);
+            if (b < 0 || game_bases[b].faction == *io->player) continue;
+            if (!io->tut_check(0x8000000)) return;
+            io->parse_says(0, game_bases[b].name);
+            hint_say_faction(io, game_bases[b].faction);
+            io->tut_map(0x68a788, nx, ny, -1, 0, 0, -1, -1);
+            return;
+        }
+    }
+    // Another faction's unit next to it, not in a base.
+    if (!(*io->seen & 0x10000000)) {
+        for (int d = 0; d < 8; d++) {
+            int nx = hint_wrap(io->near_dx[d] + x), ny = io->near_dy[d] + y;
+            if (!hint_on_map(nx, ny) || hint_occupied(nx, ny, MAP_BASE)) continue;
+            int u = io->veh_at(nx, ny);
+            if (u < 0 || game_vehs[u].faction == *io->player || !game_vehs[u].faction) continue;
+            if (!io->tut_check(0x10000000)) return;
+            hint_say_faction(io, game_vehs[u].faction);
+            io->tut_map(0x68a794, nx, ny, u, 0, 0, -1, -1);
+            return;
+        }
+    }
+    // Another faction's territory next to it, on a free square, the unit's own square not in it.
+    if (*io->seen & 0x20000000) return;
+    for (int d = 0; d < 8; d++) {
+        int nx = hint_wrap(io->near_dx[d] + x), ny = io->near_dy[d] + y;
+        if (!hint_on_map(nx, ny) || hint_occupied(nx, ny, MAP_BASE | MAP_UNIT)) continue;
+        int o = io->whose_territory(*io->player, nx, ny);
+        if (o == *io->player || o < 0) continue;
+        if (io->whose_territory(*io->player, x, y) == o) continue;
+        if (!io->tut_check(0x20000000)) return;
+        hint_say_faction(io, o);
+        io->tut_map(0x68a7a0, nx, ny, -1, 0, 0, -1, -1);
+        return;
+    }
+}
+
+// The game's side of give_hints: its words by address and its functions called at their game addresses (so quiet.c's shadow-only
+// hooks stay in front of the ones Chiron has rebuilt).
+typedef int(UI_CDECL *hint_int2_fn)(int a, int b);
+typedef int(UI_CDECL *hint_int3_fn)(int a, int b, int c);
+typedef void(UI_CDECL *hint_say_fn)(char *buf, int id);
+typedef int(UI_THIS *hint_visible_fn)(void *w);
+typedef void(UI_THIS *hint_focus_fn)(void *c, int x, int y, int faction);
+static int hint_win_visible(uint32_t win) { return ((hint_visible_fn)game_at(0x5f7e90))(game_at(win)); }
+static int hint_tut_check(int bit) { return game_tut_check(bit); }
+static int hint_tut_check2(int bit) { return game_tut_check2(bit); }
+static void hint_tut_map(uint32_t label, int x, int y, int veh, uint32_t picture, int mode, int x2, int y2) {
+    game_tut_map(game_at(TUTWIN), (char *)game_at(label), x, y, veh, picture ? game_at(picture) : NULL, mode, x2, y2);
+}
+static void hint_focus(int x, int y, int faction) { ((hint_focus_fn)game_at(0x5108a0))(game_at(CONSOLE_BASE), x, y, faction); }
+static int hint_whose_territory(int faction, int x, int y) { return game_whose_territory(faction, x, y, 0, 0); }
+static int hint_world_site(int x, int y) { return game_world_site(x, y, 0); }
+static void hint_site_set(int x, int y, int site) { ((hint_int3_fn)game_at(0x591b50))(x, y, site); }
+static int hint_veh_at(int x, int y) { return game_veh_at(x, y); }
+static int hint_can_arty(int proto) { return ((hint_int2_fn)game_at(0x5c0db0))(proto, 1); }
+static int hint_enemy_move(int veh) { return game_enemy_move(veh); }
+static int hint_base_at(int x, int y) { return game_base_at(x, y); }
+static int hint_goody_at(int x, int y) { return ((hint_int2_fn)game_at(0x592140))(x, y); }
+static int hint_bonus_at(int x, int y) { return ((hint_int3_fn)game_at(0x592030))(x, y, 0); }
+static int hint_base_find2(int x, int y, int faction) { return game_base_find2(x, y, faction); }
+static int hint_at_goal(int faction, int goal, int x, int y) { return game_at_goal(faction, goal, x, y); }
+static int hint_can_terraform(int faction, int x, int y, int base) { return game_can_terraform(faction, x, y, 0, base); }
+static int hint_good_sensor(int faction, int x, int y) { return ((hint_int3_fn)game_at(0x564eb0))(faction, x, y); }
+static void hint_say_base_fn(char *buf, int base) { ((hint_say_fn)game_at(0x4e3a00))(buf, base); }
+static void hint_say_stats(char *buf, int proto) { game_say_stats_3(buf, proto); }
+static void hint_parse_says(int slot, const char *text) { game_parse_says(slot, (char *)text, -1, -1); }
+
+static void UI_THIS console_give_hints(struct game_console *c) {
+    struct console_hints_io io = {
+        .veh = &c->veh, .player = &c->player,
+        .turn = game_turn, .net_game = game_net_multiplayer, .note_shown = game_tutorial_moves_seen, .tour = word_at(0x8cc228),
+        .base_find_dist = game_base_find_dist, .current_faction = game_current_faction, .gender = game_parse_gender,
+        .plural = game_parse_plural, .seen = (uint32_t *)word_at(0x9a64ac), .answered = (uint32_t *)word_at(0x9a64bc),
+        .state = game_state, .current_base = game_current_base, .buf = game_at(0x9b86a0),
+        .view = mw_word(console_map(), 0x1dda4), .near_dx = game_radius_near_x, .near_dy = game_radius_near_y,
+        .base_dx = game_radius_x, .base_dy = game_radius_y,
+        .win_visible = hint_win_visible, .tut_check = hint_tut_check, .tut_check2 = hint_tut_check2, .tut_map = hint_tut_map,
+        .focus = hint_focus, .whose_territory = hint_whose_territory, .world_site = hint_world_site, .site_set = hint_site_set,
+        .veh_at = hint_veh_at, .can_arty = hint_can_arty, .enemy_move = hint_enemy_move, .base_at = hint_base_at,
+        .goody_at = hint_goody_at, .bonus_at = hint_bonus_at, .base_find2 = hint_base_find2, .at_goal = hint_at_goal,
+        .can_terraform = hint_can_terraform, .good_sensor = hint_good_sensor, .say_base = hint_say_base_fn,
+        .say_stats = hint_say_stats, .parse_says = hint_parse_says,
+    };
+    console_hints(&io);
+}
+
 // ---- Hooks ----------------------------------------------------------------------------------------------------
 
 static const struct hook console_hooks[] = {
@@ -4136,6 +4605,7 @@ static const struct hook console_hooks[] = {
     UI_HOOK(0x4cf7c0, console_new_base, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x7c, 0x01, 0x00, 0x00),  // ...; sub esp, 0x17c
     UI_HOOK(0x4d52a0, console_destroy, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
     UI_HOOK(0x4d3470, console_terraform, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
+    UI_HOOK(0x511bb0, console_give_hints, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x24, 0x53, 0x56, 0x57, 0x8b, 0xf9),  // ...; sub esp, 36; push ebx..edi; mov edi, ecx
     UI_HOOK(0x4d7f60, console_use_ability, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
     UI_HOOK(0x5162a0, console_name_landmark, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x0c),  // ...; push ebx; mov ebx, [ebp+12]
     UI_HOOK(0x516490, console_erase_landmark, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x0c),  // ...; push ebx; mov ebx, [ebp+12]
