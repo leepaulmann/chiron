@@ -1,0 +1,59 @@
+# The main screen's window and its bottom panel (MainInterface, see maininterface.c): the end-turn button lit and put out
+# by the mouse (and by the mouse leaving the window, which the host only reports through an open step), its help bubble, the
+# panel's two modes (I: the info boxes, M: the message box), clicks in the info boxes and the status strip, the two globe
+# buttons, the MENU and COMMLINK buttons, a window opened and closed over the panel (the main screen's sub interface goes behind and comes back,
+# and the panel's background is put back), and last the end-turn button pressed. The window's own fields (the end-turn
+# button's hover and the alert word, the groups' selections) are state.
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state mi_hover 0x7cff0c 8          # 0x216ec: hover, 0x216f0: the alert's blink count
+44 state mi_groups 0x7cd098 0x250     # 0x1e878: the four groups
+46 snap start
+49 move 900 583          # over TURN COMPLETE
+51 snap hover
+55 snap bubble
+56 open iface_leave         # the mouse leaves the window: the button is put out
+58 snap left
+62 move 500 300          # off it again
+64 snap off
+67 click 743 663         # I: the info boxes
+70 snap info
+73 click 400 640         # a click in the info boxes
+76 snap info-click
+79 rclick 400 640        # the info boxes' menu
+82 snap info-menu
+85 click 200 200        # on the map, outside the menu: it closes
+88 click 743 596         # M: the message box
+91 snap status
+94 click 100 650         # a click in the status strip (its unit box, empty)
+97 snap status-click
+100 rclick 100 650        # and a right click: its menu
+103 snap status-menu
+106 click 200 200
+109 dblclick 100 650     # a double click
+112 snap status-double
+115 click 200 200
+118 click 930 740        # the first globe button
+121 snap globe-1
+124 click 930 740
+127 snap globe-1-again
+130 click 988 740        # the second
+133 snap globe-2
+136 click 988 740
+139 snap globe-2-again
+142 click 62 538          # MENU: the menu bar's popup
+145 snap menu
+148 click 62 538          # MENU again: it closes
+151 snap menu-closed
+154 click 960 538         # COMMLINK
+157 snap commlink
+160 click 960 538         # and again
+163 snap commlink-closed
+166 key F2               # a window over the panel
+170 snap lab
+173 click 636 520        # its Close
+177 snap lab-closed
+180 click 900 583        # TURN COMPLETE: the turn ends
+185 snap turn-ended
+188 close
