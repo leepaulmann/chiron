@@ -116,6 +116,8 @@ add_executable(chiron
   src/ui/statuswin.c
   src/ui/councwin.c
   src/ui/credits.c
+  src/ui/interlude.c
+  src/ui/winmain.c
   src/ui/diplopop.c
   src/ui/socialwin.c
   src/ui/ratingwin.c

@@ -404,6 +404,12 @@ static const struct open_entry open_table[] = {
     {"council_p5", 0x428350, {1, 5, 0, 0}, .discard = 1},
     {"council_p8", 0x428350, {1, 8, 0, 0}, .discard = 1},
     {"council_call", 0x428350, {2, 2, 0, 0}, .discard = 1},  // faction 2 calls the Council (the popup that says so, then the window)
+    // game_interlude(id, text, voice, unk) (0x5230e0), which shows a chapter of the story through the interlude player (src/ui/interlude.c)
+    // when it is due: once a game for each id, ids below 0x20 for a faction that is not alien (the text INTERLUDE<id> of the script),
+    // 0x20 and up for an alien one (INTERLUDE<id - 0x20> of INTERLUDEA). 21 is one of the two whose text stands lower.
+    {"interlude_0", 0x5230e0, {0, 0, 0, 0}, .discard = 1},
+    {"interlude_21", 0x5230e0, {21, 0, 0, 0}, .discard = 1},
+    {"interlude_a1", 0x5230e0, {0x21, 0, 0, 0}, .discard = 1},
     {"votes_all", 0, {1111111, 0, 0, 0}, .host = give_votes},     // everyone equal: all seven may stand
     {"votes_two", 0, {7654321, 0, 0, 0}, .host = give_votes},     // distinct: the two with the most may stand
     {"votes_three", 0, {7665432, 0, 0, 0}, .host = give_votes},   // a tie for second: three may stand
