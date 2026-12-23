@@ -73,6 +73,11 @@ void delete_landmark(int x, int y);
 void alt_put_detail(int x, int y, int contour);
 void owner_set(int x, int y, int faction);
 void site_set(int x, int y, int site);
+int site_at(int x, int y, int sea);  // the square's site value, worked out and stored once
+int rand_below(int n);               // rand() % n, or 0 for n of 1 or less
+void fixup_landmarks(void);          // the landmarks' code tables made over
+void set_dirty(void);                // every square marked for redrawing
+void set_dirty_quiet(void);
 void region_set(int x, int y, int region);
 void using_set(int x, int y, int faction);
 void lock_set(int x, int y, int faction);

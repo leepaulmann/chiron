@@ -57,6 +57,13 @@ int vector_dist_offset(int dx, int dy) {
 
 int vector_dist(int x1, int y1, int x2, int y2) { return vector_dist_offset(x_dist(x1, x2), y1 - y2); }
 
+// A random number from 0 to n - 1 from the C runtime's generator, or 0 for
+// n of 1 or less without drawing one (0x579770; Thinker's rnd).
+int rand_below(int n) {
+    if ((int)((uint32_t)n - 1) <= 0) return 0;
+    return game_rand() % n;
+}
+
 // The index of the offset in the radius table, among its first `range`
 // entries, or -1.
 int radius_move_offset(int dx, int dy, int range) {
@@ -728,6 +735,59 @@ void delete_landmark(int x, int y) {
     }
 }
 
+// The landmarks' code tables, each 0x71 bytes, and the pristine copies
+// fixup_landmarks() makes them over from.
+static const struct { uint32_t table, pristine; } landmark_tables[] = {
+    {0x7f64e8, 0x6859b0}, {0x7d3a78, 0x685864}, {0x7f655c, 0x68593c}, {0x7d3b74, 0x68577c}, {0x7f65d0, 0x6857f0},
+};
+enum { LANDMARK_TABLE_SIZE = 0x71 };
+
+// Makes the landmarks' code tables over from their pristine copies, then
+// clears again the codes of every deleted landmark (its sequence stored
+// inverted) of the two kinds 0x1 and 0x2; unlike delete_landmark(), the
+// kinds 0x100, 0x200 and 0x800 get their codes back (0x592940).
+void fixup_landmarks(void) {
+    for (unsigned i = 0; i < sizeof landmark_tables / sizeof landmark_tables[0]; i++)
+        memcpy(game_at(landmark_tables[i].table), game_at(landmark_tables[i].pristine), LANDMARK_TABLE_SIZE);
+    for (int y = 0; y < *game_map_height; y++)
+        for (int x = y & 1; x < *game_map_width; x += 2) {
+            uint32_t b2 = tile(x, y)->bits2;
+            if (!b2 || (int32_t)b2 >> 24 >= 0) continue;
+            const uint8_t *row = (const uint8_t *)game_at(0x685684) + (-1 - ((int32_t)b2 >> 24)) * 5;
+            if (b2 & 0x2)
+                for (int k = 0; k < 5; k++) *(uint8_t *)game_at(0x7d3b74 + row[k]) = 0;
+            if (b2 & 0x1)
+                for (int k = 0; k < 5; k++) *(uint8_t *)game_at(0x7f65d0 + row[k]) = 0;
+        }
+}
+
+// Marks every square for redrawing (bits2 0x400000); set_dirty also the
+// redraw flag 4 (0x592a80, 0x592af0). The originals step one square at a
+// time from the map's start, a row's worth of steps a row (half the width,
+// rounded up from the row's first x), as here.
+static void mark_dirty(void) {
+    struct map_tile *t = *game_map;
+    for (int y = 0; y < *game_map_height; y++)
+        for (int x = y & 1; x < *game_map_width; x += 2) t++->bits2 |= 0x400000;
+}
+void set_dirty(void) {
+    mark_dirty();
+    *game_draw_state |= 4;
+}
+void set_dirty_quiet(void) { mark_dirty(); }
+
+// The site value of the square (world_site), read from the square once
+// worked out and stored there; 0 on a base square (0x5797d0).
+int site_at(int x, int y, int sea) {
+    struct map_tile *t = tile(x, y);
+    if (t->bits & 0x1000) return 0;
+    int s = t->owner_site >> 4;
+    if (s) return s;
+    s = world_site(x, y, sea);
+    site_set(x, y, s);
+    return s;
+}
+
 // Removes the first landmark on or next to the square.
 void kill_landmark(int x, int y) {
     int l = find_landmark(x, y, 1);
@@ -1019,6 +1079,31 @@ SHADOW_WRITER(MAP, void, rain_up, (int a, int b), (a, b), WRITES_SQUARE_DRAW(a, 
 // The tables of the landmarks' codes and the windows' flags are the game's.
 SHADOW_WRITER(MAP, void, delete_landmark, (int a, int b), (a, b), hooks_writes_game(&w_); WRITES_SQUARE_DRAW(a, b), "%d, %d", a, b)
 SET3(void, alt_put_detail, int, WRITES_SQUARE(a, b))
+// fixup_landmarks writes the five code tables; set_dirty the map and the
+// redraw flags; site_at its square; rand_below the generator's state.
+static void writes_landmark_tables(struct hook_writes *w) {
+    for (unsigned i = 0; i < sizeof landmark_tables / sizeof landmark_tables[0]; i++)
+        hooks_writes_add(w, game_at(landmark_tables[i].table), LANDMARK_TABLE_SIZE);
+}
+#define WRITES_ALL_SQUARES WRITES(*game_map, (size_t)*game_map_half_width * *game_map_height * sizeof(struct map_tile))
+// The game calls these three while it sets a game up, before the path finder's tables are made: their calls don't
+// start the module's sweep (whose mapgen part runs the path finder), as other calls do.
+#define ENTRY_NO_SWEEP(name)                       \
+    static void shadow_##name(void) {              \
+        if (hooks_nested) SHADOW_TAIL_void(orig_##name()); \
+        if (shadow_bypass()) SHADOW_TAIL_void(name());     \
+        stats_##name.calls++;                      \
+        check_##name();                            \
+    }
+SHADOW_WRITER_CHECK(void, fixup_landmarks, (void), (), orig_fixup_landmarks(), writes_landmark_tables(&w_), "%s", "")
+SHADOW_WRITER_CHECK(void, set_dirty, (void), (), orig_set_dirty(), (WRITES_ALL_SQUARES, WRITES(game_draw_state, 4)),
+                    "%s", "")
+SHADOW_WRITER_CHECK(void, set_dirty_quiet, (void), (), orig_set_dirty_quiet(), WRITES_ALL_SQUARES, "%s", "")
+ENTRY_NO_SWEEP(fixup_landmarks)
+ENTRY_NO_SWEEP(set_dirty)
+ENTRY_NO_SWEEP(set_dirty_quiet)
+SET3(int, site_at, int, WRITES_SQUARE(a, b))
+SHADOW_WRITER(MAP, int, rand_below, (int a), (a), WRITES(game_rand_state(), 4), "%d", a)
 SET3(void, owner_set, int, WRITES_SQUARE(a, b))
 SET3(void, site_set, int, WRITES_SQUARE(a, b))
 SET3(void, region_set, int, WRITES_SQUARE(a, b))
@@ -1229,6 +1314,48 @@ static void sweep_setters(void) {
     }
     check_rebuild_vehicle_bits();
     check_reset_territory();
+    // The landmarks' tables made over, as they are and with some squares'
+    // landmarks deleted; the tables and the squares put back after.
+    {
+        static uint8_t tables[5][LANDMARK_TABLE_SIZE];
+        for (int i = 0; i < 5; i++) memcpy(tables[i], game_at(landmark_tables[i].table), LANDMARK_TABLE_SIZE);
+        check_fixup_landmarks();
+        struct hook_writes pw = {.protect_only = 1};
+        hooks_writes_add(&pw, *game_map, map_bytes());
+        hooks_writes_add(&pw, game_draw_state, 4);
+        hooks_writes_begin(&pw);
+        for (int i = 0; i < (int)(map_bytes() / sizeof(struct map_tile)); i += 7 + slice % 5) {
+            struct map_tile *t = &(*game_map)[i];
+            t->bits2 = (t->bits2 & 0xffffff) | (uint32_t)(-1 - (i + slice) % 12) << 24 | (uint32_t)(i & 3);
+        }
+        check_fixup_landmarks();
+        // The squares' redraw marks cleared first, so that setting them changes them.
+        struct map_tile *all = *game_map;
+        for (size_t i = 0; i < map_bytes() / sizeof(struct map_tile); i++) all[i].bits2 &= ~0x400000u;
+        check_set_dirty_quiet();
+        for (size_t i = 0; i < map_bytes() / sizeof(struct map_tile); i++) all[i].bits2 &= ~0x400000u;
+        *game_draw_state &= ~4u;
+        check_set_dirty();
+        hooks_writes_abandon(&pw);
+        for (int i = 0; i < 5; i++) memcpy(game_at(landmark_tables[i].table), tables[i], LANDMARK_TABLE_SIZE);
+    }
+    // site_at on a few squares a turn, as they are and with the site
+    // cleared (worked out and stored again).
+    for (int i = 0; i < 16; i++) {
+        int y = (slice * 3 + i * 13) % h, x = ((slice * 7 + i * 31) % w & ~1) | (y & 1);
+        if (x >= w) continue;
+        uint8_t keep = tile(x, y)->owner_site;
+        check_site_at(x, y, i & 1);
+        tile(x, y)->owner_site &= 0xf;
+        check_site_at(x, y, i & 1);
+        tile(x, y)->owner_site = keep;
+    }
+    {
+        uint32_t state = *game_rand_state();
+        static const int ns[] = {-5, 0, 1, 2, 3, 7, 100, 0x7fff, 0x10000};
+        for (unsigned i = 0; i < sizeof ns / sizeof ns[0]; i++) check_rand_below(ns[i]);
+        *game_rand_state() = state;
+    }
     check_rebuild_base_bits();
     // On the landmark itself, or diagonally off it, which it still reaches.
     for (int l = 0; l < *game_landmark_count; l++)
@@ -1313,6 +1440,11 @@ static const struct hook map_hooks[] = {
     HOOK(0x591ad0, temp_set, PUSH_EBP_MOV_EBP_ESP, LOAD_HALF_WIDTH),
     HOOK(0x591a80, climate_set, PUSH_EBP_MOV_EBP_ESP, LOAD_HALF_WIDTH),
     HOOK(0x5c4410, rain_up, PUSH_EBP_MOV_EBP_ESP, LOAD_HALF_WIDTH),
+    HOOK(0x592940, fixup_landmarks, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x08),  // sub esp, 8
+    HOOK(0x592a80, set_dirty, 0xa1, 0x74, 0x98, 0x94, 0x00),               // mov eax, [0x949874]
+    HOOK(0x592af0, set_dirty_quiet, 0xa1, 0x74, 0x98, 0x94, 0x00),
+    HOOK(0x5797d0, site_at, PUSH_EBP_MOV_EBP_ESP, LOAD_HALF_WIDTH),
+    HOOK(0x579770, rand_below, PUSH_EBP_MOV_EBP_ESP, 0x56, 0x8b, 0x75, 0x08),  // push esi; mov esi, [ebp+8]
     HOOK(0x5927d0, delete_landmark, PUSH_EBP_MOV_EBP_ESP, 0x51, 0xa1, 0xf0, 0xfa, 0x68, 0x00),  // push ecx; mov eax, [half_width]
     HOOK(0x591260, alt_put_detail, PUSH_EBP_MOV_EBP_ESP, LOAD_HALF_WIDTH),
     HOOK(0x591b10, owner_set, PUSH_EBP_MOV_EBP_ESP, LOAD_HALF_WIDTH),
