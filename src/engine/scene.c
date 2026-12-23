@@ -808,6 +808,14 @@ static int veh_goto(int x, int y, int u1, int u2) {
     v->waypoint_y[0] = (int16_t)y;
     return *game_veh_count - 1;
 }
+// `map_center dx dy`: the main map centred on the square that far from the first unit's (MapWin_set_center, no scrolling),
+// so that a later click at the map's middle lands on that square whatever an earlier click did to the view.
+static int map_center(int dx, int dy, int u1, int u2) {
+    (void)u1, (void)u2;
+    typedef void(__attribute__((thiscall)) * center_call)(void *, int, int, int);
+    ((center_call)game_at(0x46b1f0))(game_at(0x9156b0), game_vehs[0].x + dx, game_vehs[0].y + dy, 0);
+    return 0;
+}
 // ---- Steps for the battle window (src/ui/battlewin.c) ----
 // The window's methods called by hand, each with the arguments its own number of stack bytes wants (an open entry passes three):
 // `bw_status open`, `bw_button id`, `bw_group group a b`, `bw_down x y`, `bw_noop which a b` (which: 0 left_click, 1 right_click, 2
@@ -976,7 +984,7 @@ static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
 } host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
-    {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
+    {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto}, {"map_center", map_center},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain},
     // MessageWin
     {"mw_message", mw_message},
