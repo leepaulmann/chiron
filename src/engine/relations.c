@@ -19,9 +19,11 @@
 
 #include <string.h>
 
+#include "base.h"
 #include "diplomacy.h"
 #include "faction.h"
 #include "game.h"
+#include "map.h"
 #include "path.h"
 #include "quiet.h"
 #include "shadow.h"
@@ -226,6 +228,165 @@ int checksum(const uint8_t *p, int n, int seed) {
     return (int)(((uint32_t)n & 0xffff0000u) | (uint32_t)sum << 8 | sum);
 }
 
+// ---- Agendas, spying and broken pacts --------------------------------------------------------------------------
+//
+// has_agenda (0x5591e0) and set_agenda (0x55bba0) read and set bits of a faction's agenda towards another; spying
+// (0x55bc00) is whether the current faction sees into a faction's affairs (it has an infiltrator there, it owns the
+// Empath Guild, or it is the Council's governor and the faction is not alien). pact_unpact (0x55cca0) announces that
+// a faction breaks its pact with another, to a player in a pact with the first; enemies_unpact (0x55ce20) ends the
+// pact between two factions (announced to the player in a pact with either, or who sees into either, or in a game
+// where all is seen); enemies_team_up (0x55d2a0) has a faction join another against a human player, or plan to.
+// dont_withdrawal (0x548dd0) finds a third faction whose base a faction's units are on the way to attack through the
+// first's territory, and attack_from (0x54afa0) the base of a faction nearest a base (in its region first). my_srand
+// (0x538fb0) logs a seed and seeds the C runtime's generator.
+
+enum {
+    S_PACT_UNPACT = 0x68e604, S_ENEMIES_UNPACT = 0x68e610, S_TEAM_UP = 0x68e638,  // the NetMsg labels
+    S_SRAND = 0x68d430,
+    NETMSG_DELAY = 5000,
+    TREATY_INFILTRATOR = 0x1000, TREATY_WITHDRAW = 0x800000,
+    TREATY_UNPACT = TREATY_PACT | 0x100000 | 0x1000000,  // what enemies_unpact clears both ways
+    STATE_OMNISCIENT_ = 0x80,
+    PLAN_ALIEN_ = 11, ORDER_MOVE_TO = 0x18,
+    BASE_NEAR_FAR = 1000,  // attack_from: added for a base in another region
+};
+
+// phrase.c's words (phrase.h's say_noun would clash with this file's own).
+char *get_pact_hood(int faction, int other);
+char *get_his_her(int faction, int cap);
+char *get_he_she(int faction, int cap);
+
+static struct faction_data *fac(int f) { return &game_factions[f]; }
+static int pact(int f, int o) { return (fac(f)->diplo_status[o] & TREATY_PACT) != 0; }
+static void netmsg(uint32_t label) { game_netmsg_pop(game_netmsg, text(label), NETMSG_DELAY, 0, NULL); }
+
+int has_agenda(int faction, int other, uint32_t agenda) { return (int)(fac(faction)->diplo_agenda[other] & agenda); }
+
+void set_agenda(int faction, int other, uint32_t agenda, int on) {
+    if (on) fac(faction)->diplo_agenda[other] |= agenda;
+    else fac(faction)->diplo_agenda[other] &= ~agenda;
+}
+
+int spying(int faction) {
+    int cur = *game_current_faction;
+    if (fac(cur)->diplo_status[faction] & TREATY_INFILTRATOR) return 1;
+    int guild = game_secret_projects[SP_EMPATH_GUILD];
+    if (guild >= 0 && game_bases[guild].faction == cur) return 1;
+    return cur == *game_governor_faction && !(game_faction_defs[faction].rule_flags & RULE_FLAG_ALIEN);
+}
+
+void pact_unpact(int faction, int other) {
+    int f = faction;
+    for (int k = 0; k < 2; k++, f = other) {
+        struct faction_def *D = &game_faction_defs[f];
+        *game_parse_plural = 0, *game_parse_gender = D->leader_female;
+        game_parse_says(k * 6, D->leader_title, -1, -1);
+        *game_parse_gender = D->leader_female, *game_parse_plural = 0;
+        game_parse_says(k * 6 + 1, D->leader_name, -1, -1);
+        say_noun(k * 6 + 2, f);
+        if (k) break;
+        game_parse_says(3, get_he_she(f, 0), -1, -1);
+        game_parse_says(4, get_his_her(f, 0), -1, -1);
+        game_parse_says(5, get_pact_hood(f, other), -1, -1);
+    }
+    netmsg(S_PACT_UNPACT);
+}
+
+void enemies_unpact(int faction, int other) {
+    if (!pact(faction, other)) return;
+    int cur = *game_current_faction;
+    if (pact(faction, cur)) pact_unpact(faction, other);
+    else if (pact(other, cur)) pact_unpact(other, faction);
+    if (spying(faction) || spying(other) || (*game_state & STATE_OMNISCIENT_)) {
+        say_noun(0, faction);
+        say_noun(1, other);
+        game_parse_says(2, get_pact_hood(faction, other), -1, -1);
+        netmsg(S_ENEMIES_UNPACT);
+    }
+    fac(faction)->diplo_status[other] &= ~(uint32_t)TREATY_UNPACT;
+    fac(other)->diplo_status[faction] &= ~(uint32_t)TREATY_UNPACT;
+}
+
+// `faction`, asked by `other` to join it against `target` (a human player): with `other` at war with the target, it
+// declares war too (unless the target is no great satan and it wants no revenge, when it only wants to talk), and the
+// target hears of it; otherwise, unless the target is no great satan and neither wants revenge, it plans a betrayal.
+void enemies_team_up(int faction, int other, int target) {
+    uint32_t *mine = &fac(faction)->diplo_status[target];
+    if (*mine & TREATY_VENDETTA) return;
+    if (!(*game_human_factions >> target & 1)) return;
+    uint32_t theirs = fac(other)->diplo_status[target];
+    if (theirs & TREATY_VENDETTA) {
+        if (!great_satan(target, 0) && !(*mine & TREATY_WANT_REVENGE)) {
+            treaty_on(faction, target, TREATY_WANT_TO_TALK);
+            return;
+        }
+        if (target == *game_current_faction) {
+            say_noun(0, faction);
+            netmsg(S_TEAM_UP);
+        }
+        fac(target)->diplo_spoke[other] = *game_turn;
+        fac(target)->diplo_spoke[faction] = *game_turn;
+        treaty_on(faction, target, TREATY_VENDETTA);
+        return;
+    }
+    if (!great_satan(target, 0) && !(*mine & TREATY_WANT_REVENGE) && !(theirs & TREATY_WANT_REVENGE)) {
+        treaty_on(faction, target, TREATY_WANT_TO_TALK);
+        return;
+    }
+    *mine |= TREATY_SHALL_BETRAY;
+}
+
+// While `faction` has asked `other` to withdraw (TREATY_WITHDRAW): the first faction, not either of them nor the
+// natives, at war with `other` and allied with `faction` (a pact, or a treaty while the talks' fear is up), whose
+// base one of `other`'s land units (not an alien) in `faction`'s territory is moving to; 0 for none. The talks' rival
+// is set to `other` first. Like the original, it works out the unit's distance to `faction`'s nearest base and does
+// nothing with it (base_find_2 still leaves the distance in its global).
+int dont_withdrawal(int faction, int other) {
+    *game_diplo_second = other;
+    if (!(fac(faction)->diplo_status[other] & TREATY_WITHDRAW)) return 0;
+    for (int v = 0; v < *game_veh_count; v++) {
+        const struct veh *V = &game_vehs[v];
+        if (V->faction != other || game_protos[V->proto].plan == PLAN_ALIEN_) continue;
+        int x = V->x, y = V->y;
+        if ((tile(x, y)->climate & 0xe0) < 0x60) continue;
+        if (base_find_2(x, y, faction) < 0) continue;
+        if (whose_territory(faction, x, y, NULL, 0) != other) continue;
+        if (V->order != ORDER_MOVE_TO) continue;
+        int b = base_at(V->waypoint_x[0], V->waypoint_y[0]);
+        if (b < 0) continue;
+        int third = game_bases[b].faction;
+        if (third == faction || third == other || !third) continue;
+        if (!(fac(other)->diplo_status[third] & TREATY_VENDETTA)) continue;
+        uint32_t s = fac(faction)->diplo_status[third];
+        if ((s & TREATY_PACT) || ((s & TREATY_TREATY) && *game_diplo_alter_fear > 0)) return third;
+    }
+    return 0;
+}
+
+// The base of `faction` nearest `base` (by the map's distance, the faction's target square counting as 0 away), a
+// base in another region a thousand further; the last of equals, and 0 when the faction has none.
+int attack_from(int base, int faction) {
+    const struct base *B = &game_bases[base];
+    int region = tile(B->x, B->y)->region, best = 9999, found = 0;
+    for (int i = 0; i < *game_base_count; i++) {
+        const struct base *C = &game_bases[i];
+        if (C->faction != faction) continue;
+        int dx = C->x - B->x;
+        dx = dx < 0 ? -dx : dx;
+        if (!(*game_map_flat & 1) && dx > *game_map_half_width) dx = *game_map_width - dx;
+        int d = vector_dist_offset(dx, C->y - B->y);
+        if (C->x == fac(faction)->target_x && C->y == fac(faction)->target_y) d = 0;
+        if (tile(C->x, C->y)->region != region) d += BASE_NEAR_FAR;
+        if (d <= best) best = d, found = i;
+    }
+    return found;
+}
+
+void my_srand(int seed) {
+    game_log_say(text(S_SRAND), seed, 0, 0);
+    ((void (*)(unsigned))game_at(0x646010))((unsigned)seed);
+}
+
 // ---- Shadow mode ---------------------------------------------------------------------------------------------------
 //
 // climactic_battle(), auto_contact() and checksum() only read. contiguous()
@@ -249,6 +410,22 @@ SHADOW_WRITER(REL, int, contiguous, (int a, int b, int c, int d), (a, b, c, d), 
               "%d, %d, %d, %d", a, b, c, d)
 SHADOW_WRITER(REL, void, danger, (char *a, char *b, int c, int d, int e), (a, b, c, d, e), hooks_writes_game(&w_),
               "%.20s, %.20s, %d, %d, %d", a ? a : "", b ? b : "", c, d, e)
+
+// The agendas and spying: has_agenda and spying only read, set_agenda writes the one word. The pacts' messages and
+// the teaming up write the factions (and treaty_on more), and their messages are held and compared: checked over
+// the whole game. dont_withdrawal sets the talks' rival and, through base_find_2, the distance global: the whole game
+// too (it is seldom called). attack_from only reads; my_srand logs (held) and seeds the generator of the thread.
+SHADOW3(REL, int, has_agenda, int, int, uint32_t)
+SHADOW1(REL, int, spying, int)
+SHADOW2(REL, int, attack_from, int, int)
+SHADOW_WRITER(REL, void, set_agenda, (int a, int b, uint32_t c, int d), (a, b, c, d),
+              WRITES(&game_factions[a].diplo_agenda[b], 4), "%d, %d, %#x, %d", a, b, c, d)
+SHADOW_WRITER(REL, void, pact_unpact, (int a, int b), (a, b), hooks_writes_game(&w_), "%d, %d", a, b)
+SHADOW_WRITER(REL, void, enemies_unpact, (int a, int b), (a, b), hooks_writes_game(&w_), "%d, %d", a, b)
+SHADOW_WRITER(REL, void, enemies_team_up, (int a, int b, int c), (a, b, c), hooks_writes_game(&w_), "%d, %d, %d", a, b,
+              c)
+SHADOW_WRITER(REL, int, dont_withdrawal, (int a, int b), (a, b), hooks_writes_game(&w_), "%d, %d", a, b)
+SHADOW_WRITER(REL, void, my_srand, (int a), (a), WRITES(game_rand_state(), 4), "%d", a)
 
 static int diplo_open(void) { return win_is_visible(game_diplo_pop); }
 
@@ -453,6 +630,108 @@ static void sweep_pop_wait(void) {
     *game_control_turn_a = quit, *game_state = state;
 }
 
+// has_agenda over every pair and a spread of bits; set_agenda setting and clearing a bit, put back after.
+static void sweep_agenda(void) {
+    for (int f = 0; f < FACTION_COUNT; f++)
+        for (int o = 0; o < FACTION_COUNT; o++) {
+            uint32_t bit = 1u << rnd(16), keep = game_factions[f].diplo_agenda[o];
+            check_has_agenda(f, o, bit);
+            check_has_agenda(f, o, 0xffffffffu);
+            check_set_agenda(f, o, bit, rnd(2));
+            check_set_agenda(f, o, bit | 1u << rnd(16), rnd(3) - 1);
+            game_factions[f].diplo_agenda[o] = keep;
+        }
+}
+
+// spying of every faction, with each faction made the current one, the governor or not, with an infiltrator or not.
+static void sweep_spying(void) {
+    int32_t cur = *game_current_faction, gov = *game_governor_faction;
+    for (int c = 1; c < FACTION_COUNT; c++) {
+        *game_current_faction = c;
+        *game_governor_faction = rnd(2) ? c : gov;
+        for (int f = 0; f < FACTION_COUNT; f++) {
+            uint32_t keep = game_factions[c].diplo_status[f];
+            check_spying(f);
+            game_factions[c].diplo_status[f] ^= TREATY_INFILTRATOR;
+            check_spying(f);
+            game_factions[c].diplo_status[f] = keep;
+        }
+    }
+    *game_current_faction = cur, *game_governor_faction = gov;
+}
+
+// attack_from for every base and each faction, and with a faction's target put on one of its bases.
+static void sweep_attack_from(void) {
+    if (!*game_map) return;
+    for (int b = 0; b < *game_base_count; b++)
+        for (int f = 1; f < FACTION_COUNT; f++) check_attack_from(b, f);
+    for (int k = 0; k < 4 && *game_base_count > 0; k++) {
+        const struct base *B = &game_bases[rnd(*game_base_count)];
+        struct faction_data *F = &game_factions[B->faction];
+        int32_t tx = F->target_x, ty = F->target_y;
+        F->target_x = B->x, F->target_y = B->y;
+        check_attack_from(rnd(*game_base_count), B->faction);
+        F->target_x = tx, F->target_y = ty;
+    }
+}
+
+// The pacts broken and the teaming up, on protected copies of the game: pairs (and a third, made human) of factions
+// alive, with pacts, treaties, wars and the wish for revenge made up between them and the current faction, and
+// sometimes all seen; dont_withdrawal with the withdrawal asked for, and a unit of the second moving to a base of a
+// third on land the first owns. The messages are held and dropped.
+static void sweep_pacts(void) {
+    if (!*game_map || diplo_open()) return;
+    for (int k = 0; k < 8; k++) {
+        int a = 1 + rnd(FACTION_COUNT - 1), b = 1 + rnd(FACTION_COUNT - 1), c = 1 + rnd(FACTION_COUNT - 1);
+        if (!alive(a) || !alive(b) || a == b) continue;
+        struct hook_writes w = {.protect_only = 1};
+        hooks_writes_game(&w);
+        hooks_writes_begin(&w);
+        static const uint32_t kinds[] = {0, TREATY_PACT, TREATY_TREATY, TREATY_VENDETTA, TREATY_VENDETTA | TREATY_WANT_REVENGE,
+                                         TREATY_PACT | TREATY_INFILTRATOR, TREATY_WANT_REVENGE};
+        int cur = *game_current_faction;
+        int ids[4] = {a, b, c, cur};
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++)
+                if (ids[i] != ids[j] && rnd(2)) {
+                    uint32_t *s = &game_factions[ids[i]].diplo_status[ids[j]];
+                    *s = (*s & ~(uint32_t)(TREATY_PACT | TREATY_TREATY | TREATY_VENDETTA | TREATY_WANT_REVENGE |
+                                           TREATY_INFILTRATOR)) | kinds[rnd(7)];
+                    if (rnd(3) == 0) *s |= TREATY_UNPACT & ~(uint32_t)TREATY_PACT;  // the pact's break-up flags
+                }
+        if (rnd(4) == 0) *game_state ^= STATE_OMNISCIENT_;
+        if (rnd(3) == 0) *game_human_factions |= (uint8_t)(1 << c);
+        check_pact_unpact(a, b);
+        check_enemies_unpact(a, b);
+        check_enemies_team_up(a, b, c);
+        check_enemies_team_up(b, a, cur);
+        // dont_withdrawal: a unit of b's on a square a owns, moving to a base of c's.
+        game_factions[a].diplo_status[b] |= TREATY_WITHDRAW;
+        *game_diplo_alter_fear = rnd(2);
+        for (int v = 0; v < *game_veh_count; v++) {
+            struct veh *V = &game_vehs[v];
+            if (V->faction != b || !on_map(V->x, V->y)) continue;
+            for (int i = 0; i < *game_base_count; i++)
+                if (game_bases[i].faction == c && c != a && c != b) {
+                    V->order = ORDER_MOVE_TO, V->waypoint_x[0] = game_bases[i].x, V->waypoint_y[0] = game_bases[i].y;
+                    tile(V->x, V->y)->territory = (int8_t)a;
+                    break;
+                }
+            if (rnd(2)) break;
+        }
+        check_dont_withdrawal(a, b);
+        check_dont_withdrawal(b, a);
+        hooks_writes_abandon(&w);
+    }
+}
+
+// my_srand with a few seeds, the generator's state put back after.
+static void sweep_srand(void) {
+    uint32_t state = *game_rand_state();
+    for (int k = 0; k < 3; k++) check_my_srand(rnd(0x10000) - (k == 2 ? 0x20000 : 0));
+    *game_rand_state() = state;
+}
+
 static void relations_sweep(void) {
     int sweeping = hooks_sweeping;
     hooks_sweeping = 1;
@@ -464,6 +743,11 @@ static void relations_sweep(void) {
     sweep_danger();
     sweep_talks();
     sweep_pop_wait();
+    sweep_agenda();
+    sweep_spying();
+    sweep_attack_from();
+    sweep_pacts();
+    sweep_srand();
     hooks_sweeping = sweeping;
 }
 
@@ -478,5 +762,14 @@ static const struct hook relations_hooks[] = {
     HOOK(0x5398e0, pop_wait, 0xa1, 0x60, 0xf6, 0x93, 0x00),
     HOOK(0x539920, pop_wait_state, 0xa1, 0x60, 0xf6, 0x93, 0x00),
     HOOK(0x539090, checksum, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x0c),  // mov eax, [ebp+12]
+    HOOK(0x5591e0, has_agenda, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x08),       // mov eax, [ebp+8]
+    HOOK(0x55bba0, set_agenda, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x14),       // mov eax, [ebp+20]
+    HOOK(0x55bc00, spying, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x0d, 0x84, 0x92, 0x93, 0x00),  // mov ecx, [current_faction]
+    HOOK(0x55cca0, pact_unpact, PUSH_EBP_MOV_EBP_ESP, 0x53, 0x56, 0x57),      // push ebx; push esi; push edi
+    HOOK(0x55ce20, enemies_unpact, PUSH_EBP_MOV_EBP_ESP, 0x56, 0x57, 0x8b, 0x7d, 0x08),  // push esi; push edi; mov edi, [ebp+8]
+    HOOK(0x55d2a0, enemies_team_up, PUSH_EBP_MOV_EBP_ESP, 0x53, 0x56, 0x57),
+    HOOK(0x548dd0, dont_withdrawal, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x0c),  // sub esp, 12
+    HOOK(0x54afa0, attack_from, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x14),      // sub esp, 20
+    HOOK(0x538fb0, my_srand, PUSH_EBP_MOV_EBP_ESP, 0x56, 0x8b, 0x75, 0x08),   // push esi; mov esi, [ebp+8]
 };
 struct hook_module relations_module = {"relations", relations_hooks, HOOK_COUNT(relations_hooks), relations_sweep, NULL, -1};
