@@ -14,6 +14,7 @@
 # design and calls upgrade for it (the state shows the unit, its design and the credits paid).
 mask 266 625 310 678
 mask 702 624 760 680
+mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
 25 load
 42 click 362 734
 43 open tut_off

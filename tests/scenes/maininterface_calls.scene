@@ -4,6 +4,8 @@
 # message box, the group handler's world windows, the main screen going behind and coming back,
 # and the panel's three modes, the scenario editor's (its box and brush groups) among them. The window's fields (the words
 # after the fonts, the groups, the ticker's window flags) and the editor's brush words are state.
+mask 275 588 595 651   # the ticker strip, which scrolls on the clock
+mask 556 594 661 667   # the editor's Scroll Lock line, which differs between runs of one mode
 25 load
 42 click 362 734
 43 open tut_off

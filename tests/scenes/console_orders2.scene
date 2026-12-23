@@ -12,6 +12,9 @@
 # a key press and its character (the `type` step a moment later), as Windows gives it; Ctrl+D comes as the key press
 # alone. The Console's fields (but the words its timers write), the main map's cursor words, the scout, the word convoy
 # sets and the attack-mode word are state.
+mask 266 625 310 678
+mask 702 624 760 680
+mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
 25 load
 42 click 362 734         # the note's Close
 43 open tut_off
