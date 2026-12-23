@@ -37,6 +37,13 @@ uint32_t console_ai_bits(const int32_t words[4]);
 // has bit 0x80000.
 int console_destroy_lists(int item, uint32_t square_bits, uint32_t item_bit);
 
+// Whether assemble's check boxes (`mask`, bits 0 to 10) leave a unit out of the group: 1 farther than 4 from the map
+// cursor (`dist`, the game's measure with its low bit dropped), 2 on sentry or hold (orders 1 and 2), 4 automated with
+// a goal (state 0x1000200 both) or exploring or on its own orders (0x4200), 8, 0x10, 0x20 a land, sea or air unit, 0x40
+// a combat unit (plans 0, 1, 5, 6), 0x80 a defensive one (2, 4), 0x100 a former (9), 0x200 plan 0xb, 0x400 the
+// non-combat plans 7, 8, 0xa and 0xc.
+int console_assemble_excludes(int mask, int dist, int order, uint32_t state, int triad, int plan);
+
 // How many squares a tectonic payload's use_ability (0x4d7f60) or terraform's raising of land (0x4d3470) reaches, from the
 // square's climate byte: its altitude plus one, and above 3 the count from the game's table (0x66f8b8, indexed by that number,
 // which stops at 6); else one.
