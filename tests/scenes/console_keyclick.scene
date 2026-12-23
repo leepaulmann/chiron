@@ -12,7 +12,7 @@
 # techs are state.
 mask 266 625 310 678
 mask 702 624 760 680
-mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
+mask 266 580 701 665   # the info panel's two boxes: they type their text out a letter at a time on the clock
 25 load
 48 click 362 734         # the note's Close
 49 state con_sel 0x939278 0x1c       # 0x23bc8..0x23be3: the screen size, the player, unit mode, the unit, the ready unit
