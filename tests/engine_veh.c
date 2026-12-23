@@ -1,6 +1,7 @@
 // Unit test for the reimplemented unit queries, on made-up tables and a
 // small map of land: no game files needed.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../src/engine/game.h"
@@ -1084,6 +1085,64 @@ int main(void) {
         }
         EXPECT(upgraded, 1);
         EXPECT(defender, 0);
+        memset(protos, 0, sizeof protos);
+    }
+    // sort: stable, ascending by key, the ids moved along.
+    {
+        int32_t ids[6] = {0, 1, 2, 3, 4, 5}, keys[6] = {5, -2, 5, 0, -2, 9};
+        sort(6, ids, keys);
+        EXPECT(ids[0] * 100000 + ids[1] * 10000 + ids[2] * 1000 + ids[3] * 100 + ids[4] * 10 + ids[5], 143025);
+        EXPECT(keys[0] == -2 && keys[1] == -2 && keys[2] == 0 && keys[3] == 5 && keys[4] == 5 && keys[5] == 9, 1);
+        sort(0, ids, keys);
+        sort(1, ids, keys);
+        EXPECT(ids[0], 1);
+    }
+    // The bunglist: emptied entries match nothing, a design's parts go in the next slot (wrapping at 64), and only a
+    // human faction's are remembered.
+    {
+        static struct bung bungs[FACTION_COUNT * 64];
+        uint8_t humans = 0;
+        game_bunglist = bungs, game_human_factions = &humans;
+        memset(protos, 0, sizeof protos);
+        protos[70] = (struct unit_proto){.chassis = 2, .weapon = 3, .armor = 1, .reactor = 2, .abilities = 0x40};
+        factions[1].bung_next = 63;
+        clear_bunglist(1);
+        EXPECT(bungs[64].abilities == 0xffffffffu && bungs[64].chassis == 0xff && bungs[127].reactor == 0xff, 1);
+        bung(1, 70);
+        EXPECT(factions[1].bung_next, 0);
+        EXPECT(bungs[127].weapon * 10 + bungs[127].armor, 31);
+        EXPECT(is_bunged(1, 2, 3, 1, 0x40, 2), 0);  // the AI's never count
+        humans = 1 << 1;
+        EXPECT(is_bunged(1, 2, 3, 1, 0x40, 2), 1);
+        EXPECT(is_bunged(1, 2, 3, 1, 0x41, 2), 0);
+        EXPECT(is_bunged(2, 2, 3, 1, 0x40, 2), 0);
+        bung_init(&bungs[127]);
+        EXPECT(is_bunged(1, 2, 3, 1, 0x40, 2), 0);
+        humans = 0;
+    }
+    // proto_sort_2: the faction's designs first by slot, then obsolete ones, inactive slots of its own, and the basic
+    // designs it can't use last; the count is of those it lists.
+    {
+        uint8_t *image = calloc(0x5ca000, 1);
+        uint8_t humans = 0;
+        game_test_image = image, game_human_factions = &humans;
+        memset(protos, 0, sizeof protos);
+        memset(achieved, 0, sizeof achieved);
+        protos[0] = (struct unit_proto){.flags = PROTO_FLAG_ACTIVE, .preq_tech = TECH_NONE};
+        protos[1] = (struct unit_proto){.flags = PROTO_FLAG_ACTIVE, .preq_tech = TECH_NONE, .obsolete_factions = 1 << 1};
+        protos[3] = (struct unit_proto){.flags = PROTO_FLAG_ACTIVE, .preq_tech = 40};  // the tech not had
+        protos[64] = (struct unit_proto){.flags = PROTO_FLAG_ACTIVE};
+        protos[66] = (struct unit_proto){.flags = PROTO_FLAG_ACTIVE, .obsolete_factions = 1 << 1};
+        int32_t *count = (int32_t *)(image + 0x945b40 - 0x400000), *ids = count + 1;
+        proto_sort_2(1);
+        EXPECT(*count, 64 + 2);  // 0, 1 and the faction's 64 slots
+        EXPECT(ids[0] * 100 + ids[1], 64);  // 0, then the faction's 64
+        EXPECT(ids[2] * 100 + ids[3], 6567);  // its empty slots (+ 0x400), skipping 66
+        EXPECT(ids[64], 66);                  // its obsolete design (+ 0x1000)
+        EXPECT(ids[65], 1);                   // an obsolete basic one (+ 0x2000)
+        EXPECT(ids[66] * 100 + ids[67], 203); // the basic designs it can't use (3 lacks its tech), in order
+        game_test_image = NULL;
+        free(image);
         memset(protos, 0, sizeof protos);
     }
     if (failures) return 1;
