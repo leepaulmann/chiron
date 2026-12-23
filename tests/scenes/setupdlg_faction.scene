@@ -1,0 +1,44 @@
+# The Start Game faction choice (setupdlg.c's config_game with the faction picker, pickwin.c) and the game it starts. Steps: the
+# picker as it opens; its change name button (the leader's name popup) and Escape (back to the picker); the info button twice
+# (the picker's own: the quote and the faction's facts); the change name popup taken; the random choice and OK (the name popup
+# of a faction picked at random) and Escape (back to the picker); the chosen faction and OK (the leader's name popup), its
+# gender button (the popup of the faction's names) and Escape; OK and the leader's name taken: the AI's factions are chosen,
+# the world built and the game set up (the snap at the landing message compares the factions, the map, bases and units).
+0 state flags 0x945818 0x8
+0 state build 0x945820 0x4
+0 state prefs 0x94b350 0x140
+0 state setup 0x94a2a0 0x20
+28 click 835 287
+34 key Return
+40 key Return
+46 key Return
+52 key Return
+59 snap pickwin
+62 click 299 287
+68 snap changename
+71 key Escape
+77 snap changename-escape
+80 click 105 287
+86 snap info
+89 click 105 287
+95 snap info2
+98 click 299 287
+104 key Return
+110 snap changename-ok
+113 click 118 173
+117 snap random
+120 click 493 287
+126 snap random-name
+129 key Escape
+135 snap random-name-escape
+138 click 118 148
+141 click 493 287
+147 snap name
+150 click 455 739
+156 snap customnames
+159 key Escape
+165 snap customnames-escape
+168 click 493 287
+174 key Return
+194 snap started
+197 close

@@ -427,6 +427,7 @@ static const struct open_entry open_table[] = {
     {"cw_iface_s10", 0x427120, {0, 0, 0, 0}, 0x6ff694},
     {"cw_close", 0x427160, {0}, 0x6fec80},
     {"hall_of_fame", 0x44ae50, {0}},  // void hall_of_fame(int final): 0 only shows the list
+    {"purge_rivals", 0x588f90, {0}, 0, 0, 0, 1},  // purge_rivals() (src/ui/setupdlg.c): config_game's last step, which no scene reaches with a turn 0 and a faction to purge (a scene pokes both)
     // Console_give_veh(veh): the one order whose key (Ctrl+Shift+U) the script host cannot send without the game
     // taking it for the quit question.
     {"console_give_veh", 0x4d26a0, {0}, 0x9156b0, 0, 0, 1},

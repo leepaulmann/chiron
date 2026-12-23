@@ -1,0 +1,55 @@
+# The Start Game map dialogs (setupdlg.c): the map menu (map_menu), the world size (size_of_planet) with its custom size popup,
+# and the planet's settings (custom_planet), each list with its pictures on the title screen. Steps: the map menu as it opens,
+# a line chosen with Down, Escape (back to the title screen); the customized map's world size, Down, the custom size line
+# clicked (its popup of two numbers), a side typed over 128 and Return (the warning), "Never mind" (back to the map menu); the
+# map file line (the file dialog) and Escape (back to the map menu); the world size taken as it stands, then the four planet lists (ocean, erosion with the
+# moons, life, clouds), the mouse over a line (its picture shown), Escape in the last (back to the world size) and in the world
+# size (back to the map menu). A list opens over a second or more: clicks wait seven seconds after one opens. (In the custom
+# size popup's second showing in a run typed digits do not reach the box, in the original as well.)
+0 state setup 0x94a2a0 0x20
+0 state prefs 0x94b350 0x140
+0 state mapsize 0x949870 0x10
+0 state flags 0x945818 0x8
+0 state build 0x945820 0x4
+28 click 835 287
+34 snap mapmenu
+37 key Down
+41 snap mapmenu-down
+44 key Escape
+50 snap mapmenu-escape
+53 click 835 287
+60 click 835 512
+67 snap worldsize
+70 key Down
+74 snap worldsize-down
+77 click 835 737
+83 snap custommap
+85 type 200
+88 snap custommap-typed
+90 key Return
+96 snap verylarge
+99 key Down
+103 snap verylarge-down
+106 key Return
+112 snap verylarge-nevermind
+115 click 835 737
+121 snap loadmap
+124 key Escape
+130 snap loadmap-escape
+133 click 835 512
+140 key Return
+146 snap ocean
+149 move 835 662
+153 snap ocean-hover
+156 key Return
+162 snap erosion
+165 key Return
+171 snap life
+174 key Return
+180 snap clouds
+183 key Escape
+189 snap clouds-escape
+192 key Escape
+198 snap worldsize-escape
+201 key Escape
+205 close
