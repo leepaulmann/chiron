@@ -785,6 +785,7 @@ static const struct open_entry open_table[] = {
     {"diplo_redraw", 0, {0}, .host = diplo_redraw},
     // MultiWin (the Commlink panel): the mouse left the panel (the host sends no such event).
     {"multiwin_leave", 0x477ee0, {0, 0}, 0x7fd648, .discard = 1},
+    {"tech_selection", 0x5be380, {1, 0, 0, 0}},  // int tech_selection(faction): faction 1 chooses its next research (after the tutorial note and the research priorities; blind research has no picker), the choice in open_result and the faction's record
 };
 
 // ---- Steps for the status panel (src/ui/statuswin.c) ----
