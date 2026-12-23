@@ -187,7 +187,7 @@ static void test_planetfall(void) {
 
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
-    static uint8_t image[0x300000];  // the game's strings, from 0x400000
+    static uint8_t image[0x310000];  // the game's strings and globals, from 0x400000
     game_test_image = image;
     strcpy((char *)image + 0x691500 - 0x400000, "-");
     strcpy((char *)image + 0x68f56c - 0x400000, "PF");
@@ -249,6 +249,15 @@ int main(void) {
     test_out();
     test_duplicates();
     test_planetfall();
+    // The council's notice lists emptied: eight words at 0x703dec and eight at 0x703e0c, and nothing round them.
+    {
+        int32_t *w = (int32_t *)game_at(0x703de8);
+        for (int i = 0; i < 18; i++) w[i] = i + 1;
+        clear_council_notify();
+        EXPECT(w[0], 1);
+        for (int i = 1; i < 17; i++) EXPECT(w[i], 0);
+        EXPECT(w[17], 18);
+    }
     if (failures) return 1;
     printf("engine_setup: ok\n");
     return 0;

@@ -719,11 +719,11 @@ int can_terraform(int faction, int x, int y, int keen, int base) {
     return result;
 }
 
-// A former's work a turn on a terraform: twice as much with the super
-// former ability, and twice that again on fungus with the Xenoempathy
-// Dome, half as much again elsewhere with the Weather Paradigm (as the
-// game's contribution(), which the original has inline).
-static int work_rate(int veh, int terraform) {
+// A former's work a turn on a terraform (the game's contribution(),
+// 0x4c9a50, which veh_wake calls through game_contribution): twice as much with the super former ability, and
+// twice that again on fungus with the Xenoempathy Dome, half as much again
+// elsewhere with the Weather Paradigm (rounded toward zero).
+int contribution(int veh, int terraform) {
     const struct veh *V = &game_vehs[veh];
     int rate = has_abil(V->proto, ABL_SUPER_TERRAFORMER) ? 4 : 2;
     if (terraform == TF_REMOVE_FUNGUS || terraform == TF_PLANT_FUNGUS) {
@@ -830,7 +830,7 @@ int action_terraform(int veh, int terraform, int toggle) {
         for (int c = stack_top(veh); c >= 0; c = game_vehs[c].next_in_stack) {
             if (c == veh || (int8_t)game_vehs[c].order != order) continue;
             if (!toggle) {
-                rate += work_rate(c, terraform);
+                rate += contribution(c, terraform);
                 done += game_vehs[c].movement_turns;
             } else {
                 V->movement_turns = (uint8_t)(V->movement_turns + game_vehs[c].movement_turns);
@@ -838,7 +838,7 @@ int action_terraform(int veh, int terraform, int toggle) {
             }
         }
     }
-    rate += work_rate(veh, terraform);
+    rate += contribution(veh, terraform);
     done += V->movement_turns;
     if (!toggle) {
         if (veh_speed(veh, 0) - V->moves_spent > 0) done += rate;
@@ -3439,6 +3439,7 @@ SHADOW_WRITER(MOVE, void, assemble_passengers, (int a, int b, int c), (a, b, c),
               "%d, %d, %d", a, b, c)
 SHADOW_WRITER(MOVE, int, action_home, (int a, int b), (a, b), WRITES_VEH(a), "%d, %d", a, b)
 SHADOW3(MOVE, int, valid_patrol, int, int, int)
+SHADOW2(MOVE, int, contribution, int, int)
 SHADOW_WRITER(MOVE, void, action_patrol, (int a, int b, int c), (a, b, c), WRITES_VEH(a), "%d, %d, %d", a, b, c)
 
 // action_go_to and action_road_to end in the game's order_veh() (the step
@@ -4858,6 +4859,26 @@ static void sweep_supply(int turn) {
 // Once a turn, on a protected copy of the game: courses for units of
 // every kind, transports' passengers, the way home, patrols, and the go to
 // and road to orders.
+// A former's work rate: units of every faction (natives too), each
+// terraform and a few past the fungus pair, with the Weather Paradigm and
+// the Xenoempathy Dome held now by the unit's faction, now by another, now
+// by none.
+static void sweep_contribution(int turn) {
+    int32_t weather = game_secret_projects[SP_WEATHER_PARADIGM], xeno = game_secret_projects[SP_XENOEMPATHY_DOME];
+    int n = *game_veh_count < 64 ? *game_veh_count : 64;
+    for (int k = 0; k < 3; k++) {
+        for (int i = 0; i < n; i++) {
+            int v = (i * 37 + turn * 11 + k) % *game_veh_count;
+            if (*game_base_count > 0) {
+                int b = (v + k) % *game_base_count;
+                game_secret_projects[SP_WEATHER_PARADIGM] = k == 2 ? -1 : b;
+                game_secret_projects[SP_XENOEMPATHY_DOME] = k == 1 ? -1 : (b + 1) % *game_base_count;
+            }
+            for (int t = 0; t < 22; t++) check_contribution(v, t);
+        }
+    }
+    game_secret_projects[SP_WEATHER_PARADIGM] = weather, game_secret_projects[SP_XENOEMPATHY_DOME] = xeno;
+}
 static void move_sweep(void) {
     if (!*game_map || !game_path->x || !game_path->map) return;
     int sweeping = hooks_sweeping, turn = *game_turn;
@@ -4874,6 +4895,7 @@ static void move_sweep(void) {
     sweep_supply(turn);
     hooks_writes_abandon(&outer);
     sweep_found(turn);
+    sweep_contribution(turn);
     hooks_sweeping = sweeping;
 }
 
@@ -4885,6 +4907,7 @@ static const struct hook move_hooks[] = {
     HOOK(0x4cb580, action_road_to, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x18),        // sub esp, 24
     HOOK(0x4cbaa0, action_home, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x2c),           // sub esp, 44
     HOOK(0x4cd6a0, valid_patrol, PUSH_EBP_MOV_EBP_ESP, 0x51, 0x53),                // push ecx; push ebx
+    HOOK(0x4c9a50, contribution, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x08, 0x33, 0xd2),  // mov eax, [ebp+8]; xor edx, edx
     HOOK(0x4cda30, action_patrol, PUSH_EBP_MOV_EBP_ESP, 0x53, 0x8b, 0x5d, 0x0c),   // push ebx; mov ebx, [ebp+12]
     HOOK(0x4c9b00, action_terraform, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x34),     // sub esp, 52
     HOOK(0x4c9420, terraform_cost, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x08),       // sub esp, 8

@@ -1,0 +1,115 @@
+# The Datalinks' part pages, every entry: the Chassis, Reactor, Weapons and Armor categories are chosen in turn and
+# the Down key steps through the whole list, with a snap of each page (the part's preview, drawn once, its title and
+# its lines of facts or its description, and the footnote). The weapons include the first (no model of its own), the
+# small-scale entries 16 and 23 and the modes past 2; the armour the first (no preview), 5 (special colours) and 8.
+25 load
+42 key F1
+47 snap open
+50 click 120 677            # chassis
+54 snap chassis-0
+57 key Down
+58 snap chassis-1
+60.5 key Down
+61.5 snap chassis-2
+64 key Down
+65 snap chassis-3
+67.5 key Down
+68.5 snap chassis-4
+71 key Down
+72 snap chassis-5
+74.5 key Down
+75.5 snap chassis-6
+78 key Down
+79 snap chassis-7
+81.5 key Down
+82.5 snap chassis-8
+85 click 120 701            # reactor
+89 snap reactor-0
+92 key Down
+93 snap reactor-1
+95.5 key Down
+96.5 snap reactor-2
+99 key Down
+100 snap reactor-3
+102.5 click 120 725            # weapon
+106.5 snap weapon-0
+109.5 key Down
+110.5 snap weapon-1
+113 key Down
+114 snap weapon-2
+116.5 key Down
+117.5 snap weapon-3
+120 key Down
+121 snap weapon-4
+123.5 key Down
+124.5 snap weapon-5
+127 key Down
+128 snap weapon-6
+130.5 key Down
+131.5 snap weapon-7
+134 key Down
+135 snap weapon-8
+137.5 key Down
+138.5 snap weapon-9
+141 key Down
+142 snap weapon-10
+144.5 key Down
+145.5 snap weapon-11
+148 key Down
+149 snap weapon-12
+151.5 key Down
+152.5 snap weapon-13
+155 key Down
+156 snap weapon-14
+158.5 key Down
+159.5 snap weapon-15
+162 key Down
+163 snap weapon-16
+165.5 key Down
+166.5 snap weapon-17
+169 key Down
+170 snap weapon-18
+172.5 key Down
+173.5 snap weapon-19
+176 key Down
+177 snap weapon-20
+179.5 key Down
+180.5 snap weapon-21
+183 key Down
+184 snap weapon-22
+186.5 key Down
+187.5 snap weapon-23
+190 key Down
+191 snap weapon-24
+193.5 key Down
+194.5 snap weapon-25
+197 click 120 749            # armor
+201 snap armor-0
+204 key Down
+205 snap armor-1
+207.5 key Down
+208.5 snap armor-2
+211 key Down
+212 snap armor-3
+214.5 key Down
+215.5 snap armor-4
+218 key Down
+219 snap armor-5
+221.5 key Down
+222.5 snap armor-6
+225 key Down
+226 snap armor-7
+228.5 key Down
+229.5 snap armor-8
+232 key Down
+233 snap armor-9
+235.5 key Down
+236.5 snap armor-10
+239 key Down
+240 snap armor-11
+242.5 key Down
+243.5 snap armor-12
+246 key Down
+247 snap armor-13
+249.5 key Escape
+255.5 close

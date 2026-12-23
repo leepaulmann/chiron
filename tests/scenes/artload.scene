@@ -1,0 +1,20 @@
+# The art loader (src/ui/artload.c): everything it fills, hashed through the pixel pointers (src/engine/artstate.c),
+# after the start's loads and a game's load (which loads the faction art and the flags again); the map and the lab
+# summary drawn with it; then the interface rebuilt (0x58f450), which runs the second driver (units, textures, icons,
+# cursors) over the loaded art again, and the hash taken once more.
+mask 266 625 310 678     # the base screen's leader portraits
+mask 702 624 760 680
+mask 255 575 770 680     # the info panel (its text cycles on a clock)
+25 load
+42 host art_hash 0
+43 snap loaded
+45 click 362 734         # the note's Close
+46 open tut_off
+48 snap map
+50 key F2
+54 snap lab
+57 click 636 520         # the lab summary's Close
+60 open interface_rebuild
+67 host art_hash 0
+68 snap rebuilt
+71 close

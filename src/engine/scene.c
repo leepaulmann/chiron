@@ -24,6 +24,7 @@
 #include "hooks.h"
 #include "screen.h"
 #include "sound.h"
+#include "strlist.h"
 
 enum { CHUNK = 64, MAX_EXTRA = 64, PREF_BASE = 0x400000 };
 
@@ -403,6 +404,13 @@ static const struct open_entry open_table[] = {
     {"council_p3", 0x428350, {1, 3, 0, 0}, .discard = 1},
     {"council_p5", 0x428350, {1, 5, 0, 0}, .discard = 1},
     {"council_p8", 0x428350, {1, 8, 0, 0}, .discard = 1},
+    {"council_call", 0x428350, {2, 2, 0, 0}, .discard = 1},  // faction 2 calls the Council (the popup that says so, then the window)
+    // game_interlude(id, text, voice, unk) (0x5230e0), which shows a chapter of the story through the interlude player (src/ui/interlude.c)
+    // when it is due: once a game for each id, ids below 0x20 for a faction that is not alien (the text INTERLUDE<id> of the script),
+    // 0x20 and up for an alien one (INTERLUDE<id - 0x20> of INTERLUDEA). 21 is one of the two whose text stands lower.
+    {"interlude_0", 0x5230e0, {0, 0, 0, 0}, .discard = 1},
+    {"interlude_21", 0x5230e0, {21, 0, 0, 0}, .discard = 1},
+    {"interlude_a1", 0x5230e0, {0x21, 0, 0, 0}, .discard = 1},
     {"votes_all", 0, {1111111, 0, 0, 0}, .host = give_votes},     // everyone equal: all seven may stand
     {"votes_two", 0, {7654321, 0, 0, 0}, .host = give_votes},     // distinct: the two with the most may stand
     {"votes_three", 0, {7665432, 0, 0, 0}, .host = give_votes},   // a tie for second: three may stand
@@ -483,6 +491,7 @@ static const struct open_entry open_table[] = {
     {"info_state_a", 0x458f10, {3, 1, 0, 0}, 0x7ad2a0},  // InfoWin_set_state(3, 1)
     {"info_state_b", 0x458f10, {5, 0, 0, 0}, 0x7ad2a0},  // InfoWin_set_state(5, 0)
     {"info_state_c", 0x458f10, {-1, 1, 0, 0}, 0x7ad2a0},  // InfoWin_set_state(-1, 1)
+    {"info_state_0", 0x458f10, {0, 0, 0, 0}, 0x7ad2a0},  // InfoWin_set_state(0, 0): the shown box (`page`, 0x7ad320) drawn afresh in mode 0 with nothing typed yet (the redraw clears the scrolls set_state set)
     {"info_unk2", 0x4588b0, {0}, 0x7ad2a0},  // an InfoWin function nothing calls: the box redrawn from the start
     {"info_unk4", 0x458d60, {0}, 0, 0, 0, 1},  // another that nothing calls: registers the panel's strip
     {"tech_pick", 0x5beb70, {1, 1, -1, 0}},  // int tech_pick(faction, unk, other, label): the research picker for faction 1 (the player in the scenes' save); unk is set because the save plays blind research, which has no picker
@@ -1016,6 +1025,28 @@ static int bw_plain(int which, int u1, int u2, int u3) {
     else if (which == 4) ((void(__attribute__((cdecl)) *)(void))game_at(0x422eb0))();
     return 0;
 }
+// `bw_report a b odds_a odds_b`: the battle report (0x421b50) for units a and b (a negative number counts back from the newest
+// unit, -1 being the newest), with the battle window's mode set on top first as the combat code does (the report draws only
+// then) and the frame cleared; its flags argument and a narrow screen come from `bw_report_flags flags narrow` (narrow: the
+// screen width word reads 800 during the call, for the report's 800x600 layout).
+static int bw_report_flags_value, bw_report_narrow;
+static int bw_report_flags(int flags, int narrow, int u1, int u2) {
+    (void)u1, (void)u2;
+    bw_report_flags_value = flags, bw_report_narrow = narrow;
+    return 0;
+}
+static int bw_report(int a, int b, int odds_a, int odds_b) {
+    typedef void(__attribute__((thiscall)) * report_call)(void *, int, int, int, int, int);
+    if (a < 0) a += *game_veh_count;
+    if (b < 0) b += *game_veh_count;
+    game_set_iface_mode(game_at(0x6eeed8));
+    ((bw_call0)game_at(0x422c50))(game_at(0x6eeed8));
+    int32_t *width = game_at(0x9b7b1c), held = *width;
+    if (bw_report_narrow) *width = 800;
+    ((report_call)game_at(0x421b50))(game_at(0x6eeed8), a, b, odds_a, odds_b, bw_report_flags_value);
+    *width = held;
+    return 0;
+}
 // MessageWin (src/ui/messagewin.c): steps that put lines in the message list and take them out, calling the game's own functions at
 // their original addresses (so both modes run their own code). The texts are the host's: `text` picks one of a few made-up lines.
 static const char *mw_text(int i) {
@@ -1247,7 +1278,7 @@ static int vd_hash(const char *what) {
     int parts = *(int32_t *)(m + 0x13cc);  // the slots past the parts in use hold stale heap bytes
     for (int i = 0; i < 600 && i < 3 * parts; i++)
         if (slots[i]) hm = vd_fnv(hm, slots[i], sizes[i % 3]);
-    static const uint32_t globals[][2] = {{0x8cc820, 4}, {0x8cc25c, 4}, {0x8cdcf8, 4}, {0x8cc268, 0x2c}, {0x8cdd00, 12},
+    static const uint32_t globals[][2] = {{0x8cc820, 4}, {0x8cc258, 12}, {0x8cdcf8, 4}, {0x8cc268, 0x2c}, {0x8cdd00, 12},
                                           {0x8cc888, 24}, {0x8cdbf4, 4}, {0x8e9f50, 4}};
     for (size_t i = 0; i < sizeof globals / sizeof globals[0]; i++) hg = vd_fnv(hg, game_at(globals[i][0]), globals[i][1]);
     fprintf(stderr, "chiron: script: %s: pixels %08x model %08x globals %08x\n", what, hp, hm, hg);
@@ -1272,6 +1303,17 @@ static int vd_move(int facing, int steps, int step, int zoom) {
     ((void (*)(void *, int, int, int, int))game_at(0x4c0f50))(vd_buffer(), 200, 200, step, zoom);
     return vd_hash("vd_move");
 }
+// `vd_turn facing speed step zoom`: the turn before a move (0x4bf8d0, flags 2) of the newest unit on its square to `facing`, at
+// `speed`, then a frame of it (0x4bfc70) at `step`, answered as vd_move's (the frame count the turn answers is logged).
+static int vd_turn(int facing, int speed, int step, int zoom) {
+    int veh = *game_veh_count - 1;
+    *game_veh_lift_x = game_vehs[veh].x, *game_veh_lift_y = game_vehs[veh].y;
+    int frames = ((int (*)(int, int, int, int))game_at(0x4bf8d0))(veh, facing, speed, 2);
+    fprintf(stderr, "chiron: script: vd_turn: %d frames\n", frames);
+    vd_clear();
+    ((void (*)(void *, int, int, int, int))game_at(0x4bfc70))(vd_buffer(), 200, 200, step, zoom);
+    return vd_hash("vd_turn");
+}
 // `vd_stand flags zoom tilt`: the newest unit's standing draw (0x4c12a0) into the Console's Buffer at (200, 200), answered as
 // vd_move's.
 static int vd_stand(int flags, int zoom, int tilt, int d) {
@@ -1283,6 +1325,32 @@ static int vd_stand(int flags, int zoom, int tilt, int d) {
 }
 // `menu ID`: a menu command given as the menu bar gives it, through the main menu's callback (Console menu_daemon,
 // 0x51d720, which passes it to menu_proc), for the commands whose menu lines a scene cannot easily reach.
+// `menu_state`: the Console's menu bar (0x9380dc) as it is now, put in a region `menu_state` written at every later snap: for
+// each title its id, flags, text and key, and its PullDown's counts, width and selection and each line's id, flags, text, tail
+// and key (strings by a hash, so that heap addresses don't count). Run it before each snap that should compare the bar's lines.
+enum { MS_TITLES = 15, MS_LINES = 64, MS_TITLE_WORDS = 8 + 5 * MS_LINES };
+static uint32_t menu_state[MS_TITLES][MS_TITLE_WORDS];
+static uint32_t str_hash(const char *s) { return s ? fnv((const uint8_t *)s, strlen(s), 2166136261u) : 0; }
+static int host_menu_state(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    const struct game_menu *m = game_at(0x9380dc);
+    memset(menu_state, 0, sizeof(menu_state));
+    for (int i = 0; i < MS_TITLES; i++) {
+        const struct game_menu_entry *e = &m->entries[i];
+        uint32_t *o = menu_state[i];
+        o[0] = (uint32_t)e->id, o[1] = e->flags, o[2] = str_hash(e->text), o[3] = str_hash(e->hotkey);
+        if (e->id == -1 || !e->pd) continue;
+        const struct game_pulldown *p = e->pd;
+        o[4] = (uint32_t)p->count, o[5] = (uint32_t)p->shown, o[6] = (uint32_t)p->width, o[7] = (uint32_t)p->sel;
+        for (int j = 0; j < MS_LINES; j++) {
+            const struct game_pd_item *it = &p->items[j];
+            uint32_t *l = o + 8 + 5 * j;
+            l[0] = (uint32_t)it->id, l[1] = it->flags, l[2] = str_hash(it->text), l[3] = str_hash(it->tail), l[4] = str_hash(it->hotkey);
+        }
+    }
+    scene_live_state("menu_state", menu_state, sizeof(menu_state));
+    return 0;
+}
 static int host_menu(int id, int b, int c, int d) {
     (void)b, (void)c, (void)d;
     ((void (*)(int))game_at(0x51d720))(id);
@@ -1299,6 +1367,72 @@ static int host_netmsg_close(int which, int b, int c, int d) {
     (void)b, (void)c, (void)d;
     game_netmsg_close(game_at(which ? 0x7fff80 : 0x805338));
     return which;
+}
+// `art_hash`: hashes of everything the art loader fills, through the pixel pointers, as regions art_* of every later
+// snap (src/engine/artstate.c). Answers the number of objects hashed.
+int artstate_hash(void);
+static int host_art_hash(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    return artstate_hash();
+}
+// `credits_at POS`: the credits screen (src/ui/credits.c) held still at a step of its scroll: its Time (the one the game lets
+// alone post while the screen is up, 0x9b90d0) stopped, the scroll set to POS - 1 and one step made through the Time's
+// function (0x428dd0), so that the text stands where POS steps put it whatever the clock did before; a POS past the end of
+// the text closes the screen. Answers -1 when the credits are not up.
+static int credits_at(int pos, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    struct game_time *t = *(struct game_time **)game_at(0x9b90d0);
+    if (!t || (uint32_t)(uintptr_t)t->cb != game_va(0x428dd0)) return -1;
+    void *credits = t->arg;
+    time_stop(t);
+    *(int32_t *)((uint8_t *)credits + 0xa14) = pos - 1;
+    ((void (*)(void *))game_at(0x428dd0))(credits);
+    return pos;
+}
+// The popup front ends (src/ui/popups.c), called at their game addresses with the game's own labels and pictures (addresses of
+// its strings). `pf_popp label picture flags alien`: a message from the game's script; `alien` 1 makes the player an alien
+// faction in an Alien Crossfire game for the call (its own script file), 2 the rival in the talks (faction 2). `pf_popb label
+// flags sound picture`: a base message about the first base (made the current one). `pf_popt label` the tutorial's style,
+// `pf_parse_it label` a label's text into the message buffer, `pf_pick small` the PICKUNIT list of the first unit's stack and
+// `pf_unit label` a message with the first unit's picture.
+static int pf_popp(int label, int picture, int flags, int alien) {
+    int me = *game_current_faction, rival = *game_diplo_second, exp = *game_expansion;
+    int who = alien == 1 ? me : 2;
+    uint32_t rules = game_faction_defs[who].rule_flags;
+    if (alien) {
+        *game_expansion = 1;
+        game_faction_defs[who].rule_flags |= RULE_FLAG_ALIEN;
+        if (alien == 2) *game_diplo_second = 2;
+    }
+    int r = game_popp(*game_script_file, game_at(label), flags, picture ? game_at(picture) : NULL, 0);
+    if (alien) {
+        *game_expansion = exp;
+        game_faction_defs[who].rule_flags = rules;
+        *game_diplo_second = rival;
+    }
+    return r;
+}
+static int pf_popb(int label, int flags, int sound, int picture) {
+    *game_current_base_id = 0;
+    *game_current_base = &game_bases[0];
+    return game_popb(game_at(label), flags, sound, picture ? game_at(picture) : NULL, NULL);
+}
+static int pf_popt(int label, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    game_popt(*(char **)game_at(0x691b14), game_at(label), -1, 0, 0);  // the pop-up script, as the tech picker's
+    return 0;
+}
+static int pf_parse_it(int label, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    return game_parse_it(*game_script_file, game_at(label));
+}
+static int pf_pick(int small, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    return ((int (*)(int, char *, int))game_at(0x48d0d0))(0, game_at(0x68894c), small);
+}
+static int pf_unit(int label, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    return ((int (*)(char *, char *, int, int))game_at(0x48c360))(*game_script_file, game_at(label), 0, 0);
 }
 // `snd WHICH a b c`: a call into the sound front end by its game address (sound_log_call's list in sound.c), with the
 // calls it makes into the sound engine logged into a state region `sound` (their count and a hash of each call's
@@ -1323,10 +1457,12 @@ static int host_snd_time(int t, int b, int c, int d) {
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"snd", host_snd}, {"snd_time", host_snd_time}, {"menu", host_menu}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"snd", host_snd}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
-    {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain},
+    {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},
+    // The popup front ends (popups.c)
+    {"pf_popp", pf_popp}, {"pf_popb", pf_popb}, {"pf_popt", pf_popt}, {"pf_parse_it", pf_parse_it}, {"pf_pick", pf_pick}, {"pf_unit", pf_unit},
     // MessageWin
     {"mw_message", mw_message},
     {"mw_many", mw_many},
@@ -1342,9 +1478,11 @@ static const struct {
     // BaseWin's expenses
     {"set_word", set_word},
     // vehdraw
-    {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand},
+    {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand}, {"vd_turn", vd_turn},
     // NetMsg
-    {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close}};
+    {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close},
+    // the credits
+    {"credits_at", credits_at}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {

@@ -1,0 +1,39 @@
+# The credits screen (src/ui/credits.c), opened from the Console's menu (`menu 0x750`, show_credits) on the loaded first turn.
+# The text scrolls on a 30 ms Time, so each snap first holds it with the host's `credits_at POS` (the Time stopped, the scroll
+# put at a step and drawn once): the text starting at the window's foot, part way up (the fade at the top edge), further up,
+# and past its end, which ends the screen by itself. Opened again: the mouse moved, the right button and the left button's
+# press over it (handlers that do nothing), then the button let go, a click, which closes it; opened a third time and closed by
+# a key (`type a`: the key reaches the window as a character; Escape and Space do nothing, and Return closes it but goes on to
+# open the base screen, whose portrait animates). The main screen behind shows between the showings (its ticker strip is
+# masked: it scrolls on the clock).
+# Leave time after each step; the snaps take 2 s each.
+mask 275 588 595 651
+25 load
+44 click 362 735
+45 open tut_off
+46 snap map
+48 host menu 0x750
+52 host credits_at 1
+54 snap foot
+57 host credits_at 210
+59 snap part
+62 host credits_at 777
+64 snap up
+67 host credits_at 1500
+69 snap later
+72 host credits_at 99999
+75 snap ended
+78 host menu 0x750
+82 host credits_at 120
+84 move 500 400
+85 move 520 420
+86 rclick 300 300
+87 down 520 420
+89 snap still
+91 up 520 420
+93 snap clicked
+96 host menu 0x750
+100 host credits_at 60
+102 snap third
+104 type a
+107 snap closed_key

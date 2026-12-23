@@ -141,6 +141,31 @@ int infowin_planet_name(int state) {
 
 int infowin_planet_table_offset(int state) { return (state - 6) * 32; }
 
+static int stale_slot(struct infowin_stale *t, uint32_t frame) {
+    int oldest = 0;
+    for (int k = 0; k < INFOWIN_STALE_SLOTS; k++) {
+        if (t->used[k] != 0 && t->frame[k] == frame) return k;
+        if (t->used[k] < t->used[oldest]) oldest = k;
+    }
+    t->frame[oldest] = frame;
+    t->x[oldest] = t->last;
+    t->used[oldest] = 0;
+    return oldest;
+}
+
+int infowin_stale_get(struct infowin_stale *t, uint32_t frame) {
+    int k = stale_slot(t, frame);
+    t->used[k] = ++t->clock;
+    return t->x[k];
+}
+
+void infowin_stale_set(struct infowin_stale *t, uint32_t frame, int x) {
+    int k = stale_slot(t, frame);
+    t->used[k] = ++t->clock;
+    t->x[k] = x;
+    t->last = x;
+}
+
 // ---- The object -----------------------------------------------------------------------------------------------
 
 enum { INFOWIN_BASE = 0x7ad2a0, LINES = 12, LINE_LEN = 0x50, PAGES = 2 };
@@ -758,14 +783,18 @@ static void UI_THIS infowin_setup_text(struct game_infowin *iw) {
 // of the EBX its caller had (a register that held a pointer in the caller, so a character, usually backspace, drawn as an empty box),
 // and the x is the word of the frame that held where the last part ended, which the next call at the same depth finds
 // still there. `stale_byte` is that byte (the top of EBX when the clock's tick, a click or the reset entered; the other callers
-// hold zero in EBX when they draw) and `stale_x` the last x.
-static int stale_x;
+// hold zero in EBX when they draw) and `frame` the depth of the original's frame (infowin_entry_frame: the original's EBP
+// for the draw, worked out from the stack pointer at the entry), which picks the x out of `stale` (see infowin.h). The tick
+// inside a menu's own message pump runs deeper in the stack than the main pump's, so when a menu opens or closes just
+// before a line starts, the original finds the x its last tick at that depth left, perhaps in the other box (and the box
+// is drawn there, or clipped away).
+static struct infowin_stale stale;
 
 // Writes the boxes' text, a letter further each time: page 0 or 1, or -1 for both. Each line is shown while
 // characters of the box's scroll are left: whole when the scroll is past it, else its first scroll - 1 characters
 // and the one at the front in the flash colour. (The original carries the line number from the first box into the
 // second.)
-static void draw_text_b(struct game_infowin *iw, int arg, uint8_t stale_byte) {
+static void draw_text_b(struct game_infowin *iw, int arg, uint8_t stale_byte, uint32_t frame) {
     struct game_buffer *buf = main_buffer();
     buffer_set_font(buf, &iw->font, 0, 0, 0);
     int first_page = arg == -1 ? 0 : arg, end_page = arg == -1 ? 2 : arg + 1;
@@ -807,7 +836,7 @@ static void draw_text_b(struct game_infowin *iw, int arg, uint8_t stale_byte) {
                     char scratch[1 + 0x88];
                     char *tmp = scratch + 1;
                     scratch[0] = (char)stale_byte;
-                    int next_x = stale_x;
+                    int next_x = infowin_stale_get(&stale, frame);
                     if (action == INFOWIN_LINE_PARTIAL) {
                         strcpy(tmp, line);
                         tmp[s - 1] = 0;
@@ -828,7 +857,7 @@ static void draw_text_b(struct game_infowin *iw, int arg, uint8_t stale_byte) {
                             buffer_set_text_color2(buf, word(TEXT_COLORS + 0x18), word(TEXT_COLORS + 0x1c), 1, 1);
                         }
                     }
-                    stale_x = next_x;
+                    if (action == INFOWIN_LINE_PARTIAL) infowin_stale_set(&stale, frame, next_x);
                     buffer_write_l_3(buf, tmp + s - 1, next_x, y, (int)strlen(tmp + s - 1));
                     for (int k = 0; k < 4; k++) *(int32_t *)text(DIRTY + 4 * k) = 0;
                     break;
@@ -843,10 +872,12 @@ static void draw_text_b(struct game_infowin *iw, int arg, uint8_t stale_byte) {
     graphic_win_update_2(main_win(), (int32_t *)(arg == -1 ? &iw->bounds : &iw->box[arg]), 0);
     tutwin_draw_arrow(text(TUT_WIN));
 }
-static void UI_THIS infowin_draw_text(struct game_infowin *iw, int arg) { draw_text_b(iw, arg, 0); }
+static void UI_THIS infowin_draw_text(struct game_infowin *iw, int arg) { draw_text_b(iw, arg, 0, 0); }
 
-// The top byte of EBX as the clock's tick, a click or the reset was entered (see draw_text_b), kept by the entry stubs below.
+// The top byte of EBX as the clock's tick, a click or the reset was entered (see draw_text_b), and where the original's
+// draw would have its frame, kept by the entry stubs below.
 uint8_t infowin_entry_byte;
+uint32_t infowin_entry_frame;
 
 // ---- Changing what a box shows ------------------------------------------------------------------------------
 
@@ -857,7 +888,7 @@ static void redraw_box(struct game_infowin *iw) {
     iw->scroll[0] = 0;
     iw->scroll[1] = 0;
     infowin_setup_text(iw);
-    draw_text_b(iw, iw->page, 0);
+    draw_text_b(iw, iw->page, 0, 0);
 }
 
 static void UI_THIS infowin_set_state(struct game_infowin *iw, int mode, int flag) {
@@ -918,11 +949,11 @@ void UI_THIS infowin_timer_proc_c(struct game_infowin *iw, int arg) {
         }
         iw->scroll[page] = iw->length[page] + 0x28;
         iw->flash = iw->flash == 0;
-        draw_text_b(iw, -1, infowin_entry_byte);
+        draw_text_b(iw, -1, infowin_entry_byte, infowin_entry_frame);
         return;
     }
     case INFOWIN_TICK_DRAW:
-        draw_text_b(iw, page, infowin_entry_byte);
+        draw_text_b(iw, page, infowin_entry_byte, infowin_entry_frame);
         return;
     default:
         return;
@@ -955,11 +986,11 @@ void UI_THIS infowin_on_left_click_c(struct game_infowin *iw, int x, int y) {
         infowin_timer_change(iw, 1);
         iw->scroll[0] = iw->length[0] + 1;
         iw->scroll[1] = iw->length[1] + 1;
-        draw_text_b(iw, -1, infowin_entry_byte);
+        draw_text_b(iw, -1, infowin_entry_byte, infowin_entry_frame);
         return;
     }
     iw->scroll[i] = iw->length[i] + 1;
-    draw_text_b(iw, i, infowin_entry_byte);
+    draw_text_b(iw, i, infowin_entry_byte, infowin_entry_frame);
     iw->advance_from = 0;
 }
 
@@ -998,18 +1029,22 @@ static void UI_THIS infowin_right_menu(struct game_infowin *iw, int x, int y) {
 static void UI_THIS infowin_on_right_click(struct game_infowin *iw, int x, int y) { infowin_right_menu(iw, x, y); }
 
 // The entries of the functions whose draw reads what the caller left (see draw_text_b): they keep the top byte of EBX, which the
-// original's own code passes on untouched, and go on to the function. (The daemon is cdecl, the rest thiscall.)
-#define ENTRY(name, to)                                                  \
+// original's own code passes on untouched, and where the original's draw would have its frame: the stack pointer at the entry
+// less what the original pushes on the way to the draw (timer_proc 0x1c; the daemon 0xc more, as it calls timer_proc; the
+// reset 8 more; the left click 0x14), and go on to the function. (The daemon is cdecl, the rest thiscall.)
+#define ENTRY(name, to, depth)                                           \
     __asm__(".text\n"                                                    \
             ".globl " #name "\n" #name ":\n"                              \
             "    movl %ebx, %eax\n"                                        \
             "    shrl $24, %eax\n"                                         \
             "    movb %al, infowin_entry_byte\n"                           \
+            "    leal -" #depth "(%esp), %eax\n"                            \
+            "    movl %eax, infowin_entry_frame\n"                         \
             "    jmp " #to "\n")
-ENTRY(infowin_timer_proc, infowin_timer_proc_c);
-ENTRY(infowin_timer_daemon, infowin_timer_daemon_c);
-ENTRY(infowin_reset, infowin_reset_c);
-ENTRY(infowin_on_left_click, infowin_on_left_click_c);
+ENTRY(infowin_timer_proc, infowin_timer_proc_c, 0x1c);
+ENTRY(infowin_timer_daemon, infowin_timer_daemon_c, 0x28);
+ENTRY(infowin_reset, infowin_reset_c, 0x24);
+ENTRY(infowin_on_left_click, infowin_on_left_click_c, 0x14);
 void UI_THIS infowin_timer_proc(struct game_infowin *iw, int arg);
 void UI_CDECL infowin_timer_daemon(int arg);
 void UI_THIS infowin_reset(struct game_infowin *iw);

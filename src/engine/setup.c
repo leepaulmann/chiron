@@ -807,6 +807,14 @@ static void random_rivals(void) {
     }
 }
 
+// The council's two notice lists emptied (0x4243f0): eight words each, at
+// 0x703e0c and then at 0x703dec. A new game calls it.
+enum { COUNCIL_NOTIFY_A = 0x703dec, COUNCIL_NOTIFY_B = 0x703e0c };
+void clear_council_notify(void) {
+    memset(word_at(COUNCIL_NOTIFY_B), 0, 0x20);
+    memset(word_at(COUNCIL_NOTIFY_A), 0, 0x20);
+}
+
 void setup_game(int editor) {
     *(uint8_t *)game_at(0x9a66c9) = 0;
     game_prefs_put(text(0x6915e4), text(0x945e78));
@@ -837,7 +845,7 @@ void setup_game(int editor) {
     *word_at(0x9a64d0) = 0;
     game_clear_all_offers();
     game_clear_hotseat_chat();
-    game_clear_council_notify();
+    clear_council_notify();
     game_clear_tamper();
     *word_at(0x9a64e4) = 0;
     *game_governor_faction = -1;
@@ -1004,6 +1012,7 @@ static void shadow_setup_game(int editor) {
     else orig_setup_game(editor);
 }
 
+SHADOW_WRITER(SETUP, void, clear_council_notify, (void), (), WRITES(word_at(COUNCIL_NOTIFY_A), 0x40), "%s", "")
 SHADOW_WRITER(SETUP, void, planetfall, (int a), (a), hooks_writes_game(&w_), "%d", a)
 
 // ---- Sweep -------------------------------------------------------------------------
@@ -1181,6 +1190,16 @@ static void sweep_setup_game(int turn) {
     hooks_writes_abandon(&w);
 }
 
+// The council's notice lists cleared, filled first with made-up words so
+// that a check sees what is written.
+static void sweep_council_notify(int turn) {
+    int32_t saved[16];
+    int32_t *w = word_at(COUNCIL_NOTIFY_A);
+    memcpy(saved, w, sizeof saved);
+    for (int i = 0; i < 16; i++) w[i] = turn * 31 + i * 7 + 1;
+    check_clear_council_notify();
+    memcpy(w, saved, sizeof saved);
+}
 static void setup_sweep(void) {
     if (!*game_map || *game_veh_count <= 0) return;
     int sweeping = hooks_sweeping, turn = *game_turn;
@@ -1188,6 +1207,7 @@ static void setup_sweep(void) {
     sweep_setup_player(turn);
     sweep_planetfall(turn);
     sweep_setup_game(turn);
+    sweep_council_notify(turn);
     hooks_sweeping = sweeping;
 }
 
@@ -1195,6 +1215,7 @@ static void setup_sweep(void) {
 static const struct hook setup_hooks[] = {
     HOOK(0x5b0e00, setup_player, PUSH_EBP_MOV_EBP_ESP, 0x81, 0xec, 0xdc, 0x00, 0x00, 0x00),  // sub esp, 0xdc
     HOOK(0x5b3920, setup_game, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x64),                    // sub esp, 0x64
+    HOOK(0x4243f0, clear_council_notify, 0x57, 0xb9, 0x08, 0x00, 0x00, 0x00, 0x33, 0xc0),  // push edi; mov ecx, 8; xor eax, eax
     HOOK(0x589180, planetfall, PUSH_EBP_MOV_EBP_ESP, 0x53, 0x8b, 0x5d, 0x08),              // push ebx; mov ebx, [ebp+8]
 };
 struct hook_module setup_module = {"setup", setup_hooks, HOOK_COUNT(setup_hooks), setup_sweep, NULL, -1};

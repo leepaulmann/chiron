@@ -63,3 +63,20 @@ int infowin_chart_scale(int height, int most);
 // `(state - 6) * 32` in).
 int infowin_planet_name(int state);
 int infowin_planet_table_offset(int state);
+
+// Where a line's typing left off, as the original's draw keeps it: a word of its stack frame, so each depth of the
+// stack the draw is called at (the main message pump's clock tick, the tick inside a menu's own pump, a reset from a
+// click) has its own, and the next call at that depth finds what the last one there left. `frame` names the depth (the
+// original's frame address, worked out from the entry's stack pointer). A depth not seen before starts from the value
+// last left at any depth, the closest guess to what the original finds there. The table keeps the eight depths used
+// last.
+#define INFOWIN_STALE_SLOTS 8
+struct infowin_stale {
+    uint32_t frame[INFOWIN_STALE_SLOTS];
+    int32_t x[INFOWIN_STALE_SLOTS];
+    uint32_t used[INFOWIN_STALE_SLOTS];  // when the slot was last used (0: never)
+    uint32_t clock;
+    int32_t last;  // the value last left at any depth
+};
+int infowin_stale_get(struct infowin_stale *t, uint32_t frame);
+void infowin_stale_set(struct infowin_stale *t, uint32_t frame, int x);

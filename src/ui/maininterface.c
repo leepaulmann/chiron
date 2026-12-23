@@ -979,7 +979,7 @@ static void UI_THIS maininterface_activate(void *sub, int on) {
             set_word(TIMERS_STOPPED, 1);
         }
         game_window_opening(game_at(MENU_WIN));
-        game_overlay_open(game_at(MULTI_WIN));
+        game_overlay_close(game_at(MULTI_WIN));
         game_win_hide(message_box_win());
         for (int i = 0; i < BUTTONS; i++) hide(&mi->button[i].base.win);
         if (mode_on_top() != 10) hide(mi->ticker);
@@ -1142,8 +1142,8 @@ static void UI_THIS maininterface_button_clicked(void *sub, int id) {
         }
         return;
     case 1004:
-        if (word(MULTI_WIN_ON)) game_overlay_open(game_at(MULTI_WIN));
-        else game_overlay_close(game_at(MULTI_WIN));
+        if (word(MULTI_WIN_ON)) game_overlay_close(game_at(MULTI_WIN));
+        else game_overlay_open(game_at(MULTI_WIN));
         return;
     case 1008:
     case 1009: {
