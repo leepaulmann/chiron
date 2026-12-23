@@ -23,6 +23,7 @@
 #include "game.h"
 #include "hooks.h"
 #include "screen.h"
+#include "strlist.h"
 
 enum { CHUNK = 64, MAX_EXTRA = 64, PREF_BASE = 0x400000 };
 
@@ -402,6 +403,13 @@ static const struct open_entry open_table[] = {
     {"council_p3", 0x428350, {1, 3, 0, 0}, .discard = 1},
     {"council_p5", 0x428350, {1, 5, 0, 0}, .discard = 1},
     {"council_p8", 0x428350, {1, 8, 0, 0}, .discard = 1},
+    {"council_call", 0x428350, {2, 2, 0, 0}, .discard = 1},  // faction 2 calls the Council (the popup that says so, then the window)
+    // game_interlude(id, text, voice, unk) (0x5230e0), which shows a chapter of the story through the interlude player (src/ui/interlude.c)
+    // when it is due: once a game for each id, ids below 0x20 for a faction that is not alien (the text INTERLUDE<id> of the script),
+    // 0x20 and up for an alien one (INTERLUDE<id - 0x20> of INTERLUDEA). 21 is one of the two whose text stands lower.
+    {"interlude_0", 0x5230e0, {0, 0, 0, 0}, .discard = 1},
+    {"interlude_21", 0x5230e0, {21, 0, 0, 0}, .discard = 1},
+    {"interlude_a1", 0x5230e0, {0x21, 0, 0, 0}, .discard = 1},
     {"votes_all", 0, {1111111, 0, 0, 0}, .host = give_votes},     // everyone equal: all seven may stand
     {"votes_two", 0, {7654321, 0, 0, 0}, .host = give_votes},     // distinct: the two with the most may stand
     {"votes_three", 0, {7665432, 0, 0, 0}, .host = give_votes},   // a tie for second: three may stand
@@ -1365,6 +1373,20 @@ static int host_art_hash(int a, int b, int c, int d) {
     (void)a, (void)b, (void)c, (void)d;
     return artstate_hash();
 }
+// `credits_at POS`: the credits screen (src/ui/credits.c) held still at a step of its scroll: its Time (the one the game lets
+// alone post while the screen is up, 0x9b90d0) stopped, the scroll set to POS - 1 and one step made through the Time's
+// function (0x428dd0), so that the text stands where POS steps put it whatever the clock did before; a POS past the end of
+// the text closes the screen. Answers -1 when the credits are not up.
+static int credits_at(int pos, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    struct game_time *t = *(struct game_time **)game_at(0x9b90d0);
+    if (!t || (uint32_t)(uintptr_t)t->cb != game_va(0x428dd0)) return -1;
+    void *credits = t->arg;
+    time_stop(t);
+    *(int32_t *)((uint8_t *)credits + 0xa14) = pos - 1;
+    ((void (*)(void *))game_at(0x428dd0))(credits);
+    return pos;
+}
 // The popup front ends (src/ui/popups.c), called at their game addresses with the game's own labels and pictures (addresses of
 // its strings). `pf_popp label picture flags alien`: a message from the game's script; `alien` 1 makes the player an alien
 // faction in an Alien Crossfire game for the call (its own script file), 2 the rival in the talks (faction 2). `pf_popb label
@@ -1436,7 +1458,9 @@ static const struct {
     // vehdraw
     {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand}, {"vd_turn", vd_turn},
     // NetMsg
-    {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close}};
+    {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close},
+    // the credits
+    {"credits_at", credits_at}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {

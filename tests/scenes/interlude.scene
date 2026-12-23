@@ -1,0 +1,25 @@
+# The interlude player (src/ui/interlude.c), shown by game_interlude (0x5230e0) through the script host's `open` entries on the
+# loaded first turn: chapter 0 (the text of INTERLUDE0 in the script file), closed with a key; chapter 21, one of the two whose
+# text stands 50 rows lower, closed with a click; then, with the player's faction made alien (its rules flag 0x80 poked), the
+# alien chapter 1 (INTERLUDE1 of INTERLUDEA), closed with a key. Each chapter shows once a game, so each is opened once. The main
+# screen behind shows between them (its ticker strip is masked: it scrolls on the clock).
+# Leave time after each step; the snaps take 2 s each.
+mask 275 588 595 651
+25 load
+42 state flags 0x9a64a4 4
+44 click 362 735
+45 open tut_off
+46 snap map
+48 open interlude_0
+53 snap chapter0
+55 key Left Shift
+58 snap closed_key
+60 open interlude_21
+65 snap chapter21
+67 click 700 700
+70 snap closed_click
+72 poke 0x9474f4 0x80 or
+73 open interlude_a1
+78 snap alien1
+80 key Left Shift
+83 snap closed_alien
