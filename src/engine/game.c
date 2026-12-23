@@ -701,6 +701,9 @@ int (*game_tut_check2)(int bit);
 int(__attribute__((thiscall)) * game_tut_map)(void *win, char *label, int x, int y, int a, void *sprite, int b, int x2,
                                               int y2);
 void (*game_diplomacy_caption)(int faction, int other);
+void (*game_phrase_noun)(char *buf, char *phrase, int faction);
+void (*game_pop_fonts_default)(void);
+void(__attribute__((thiscall)) * game_diplo_win_caption)(void *win);
 char *(*game_get_pact_hood)(int faction, int other);
 char *(*game_get_him_her)(int faction, int unk);
 int (*game_has_agenda)(int faction, int other, uint32_t agenda);
@@ -1463,6 +1466,9 @@ void game_bind(struct pe_image *exe) {
     game_tut_check2 = (void *)code_at(exe, 0x4ba650);
     game_tut_map = (void *)code_at(exe, 0x4be650);
     game_diplomacy_caption = (void *)code_at(exe, 0x5399a0);
+    game_phrase_noun = (void *)code_at(exe, 0x58f700);
+    game_pop_fonts_default = (void *)code_at(exe, 0x5889c0);
+    game_diplo_win_caption = (void *)code_at(exe, 0x43fa90);
     game_get_pact_hood = (void *)code_at(exe, 0x58fb00);
     game_get_him_her = (void *)code_at(exe, 0x58fc50);
     game_has_agenda = (void *)code_at(exe, 0x5591e0);

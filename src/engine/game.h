@@ -1456,6 +1456,10 @@ extern int (*game_tut_check2)(int bit);
 extern int(__attribute__((thiscall)) * game_tut_map)(void *win, char *label, int x, int y, int a, void *sprite, int b,
                                                      int x2, int y2);
 extern void (*game_diplomacy_caption)(int faction, int other);
+// The caption's phrase: a faction's noun's grammar and the phrase, through parse_string, appended to buf.
+extern void (*game_phrase_noun)(char *buf, char *phrase, int faction);
+extern void (*game_pop_fonts_default)(void);  // the popups' and dialogs' fonts back to their defaults
+extern void(__attribute__((thiscall)) * game_diplo_win_caption)(void *win);  // DiploWin draws its caption
 extern char *(*game_get_pact_hood)(int faction, int other);
 extern char *(*game_get_him_her)(int faction, int unk);
 // communicate()'s helpers: whether a faction has an agenda towards another (the bits of diplo_agenda), the player's

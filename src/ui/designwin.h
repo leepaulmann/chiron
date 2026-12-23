@@ -249,3 +249,7 @@ int designwin_blink(int frame);
 // The size of the picture drawn for a prototype with an icon: from the zoom fraction (the numerator and denominator of the game's
 // zoom), 100 and 75 pixels per unit of it, or 187 by 140 when the zoom has no numerator.
 void designwin_picture_size(int zoom_num, int zoom_denom, int *width, int *height);
+
+// design_workshop's row unit: `factor` times the 3-D pictures' zoom (zoom_num / zoom_den) when it is above 0, else the font height
+// and 16 in sixteenths (toward zero).
+int designwin_ws_unit(int zoom_num, int zoom_den, int font_h, int factor);

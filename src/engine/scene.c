@@ -143,6 +143,7 @@ void scene_write_state(const char *frame_path) {
 // the script go on running inside it. Add a screen as one line of the table:
 // its name, the game's address of its entry point (cdecl), and the integer
 // arguments to give it.
+static int fill_protos(int faction, int b, int c, int d);
 struct open_entry {
     const char *name;
     uint32_t addr;
@@ -574,6 +575,12 @@ static const struct open_entry open_table[] = {
     {"design_open_own", 0x583cb0, {1, 64, 0, 0}, 0, 0, 0, 1},
     {"design_open_own_3", 0x583cb0, {1, 67, 0, 0}, 0, 0, 0, 1},
     {"design_open_noloop", 0x583cb0, {1, -2, 0, 0}, 0, 0, 0, 1},
+    // design_workshop(1, flag) (0x583e30): the HQ's list of faction 1's designs (with flag 0, or with 1 when no slot is free for a
+    // new design; with a free slot, flag 1 opens the workshop on it), modal. `fill_protos` first fills every free slot of faction 1's
+    // with a design (copies of the basic designs 0 to 4 in turn, some built, some obsolete), so that the list has its full 64 rows.
+    {"design_workshop", 0x583e30, {1, 0, 0, 0}, 0, 0, 0, 0},
+    {"design_workshop_new", 0x583e30, {1, 1, 0, 0}, 0, 0, 0, 0},
+    {"fill_protos", 0, {1, 0, 0, 0}, .host = fill_protos},
     {"design_mouse_leave", 0x437be0, {0, 0}, 0x71f2b0},
     {"design_mouse_move", 0x437ba0, {300, 300}, 0x71f2b0},
     {"design_bubble_win", 0, {0, 300, 300, 0}, .host = design_bubble},
@@ -894,6 +901,21 @@ static int make_proto(int src, int faction, int weapon, int built) {
         return id;
     }
     return -1;
+}
+// `fill_protos faction` (an open step): every free design slot of the faction's filled, slot k with a copy of basic design k % 5 (its
+// own weapon), built when k % 3 is 0 and obsolete for the faction when k % 7 is 1. Answers how many were filled.
+static int fill_protos(int faction, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    int n = 0;
+    for (int k = 0; k < 64; k++) {
+        struct unit_proto *p = &game_protos[faction * 64 + k];
+        if (p->flags & PROTO_FLAG_ACTIVE) continue;
+        int id = make_proto(k % 5, faction, game_protos[k % 5].weapon, k % 3 == 0);
+        if (id < 0) break;
+        if (k % 7 == 1) game_protos[id].obsolete_factions |= (uint8_t)(1u << faction);
+        n++;
+    }
+    return n;
 }
 // `veh_byte offset value`: a byte of the Console's selected unit (the word at 0x93928c) set, as upgrade's refusal of a
 // unit that has moved needs (moves spent, 0x28).

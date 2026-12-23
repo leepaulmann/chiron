@@ -66,6 +66,7 @@ add_executable(chiron
   src/engine/social.c
   src/engine/faction.c
   src/engine/diplomacy.c
+  src/engine/relations.c
   src/engine/strategy.c
   src/engine/build.c
   src/engine/veh.c
