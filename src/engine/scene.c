@@ -1321,6 +1321,51 @@ static int host_netmsg_close(int which, int b, int c, int d) {
     game_netmsg_close(game_at(which ? 0x7fff80 : 0x805338));
     return which;
 }
+// The popup front ends (src/ui/popups.c), called at their game addresses with the game's own labels and pictures (addresses of
+// its strings). `pf_popp label picture flags alien`: a message from the game's script; `alien` 1 makes the player an alien
+// faction in an Alien Crossfire game for the call (its own script file), 2 the rival in the talks (faction 2). `pf_popb label
+// flags sound picture`: a base message about the first base (made the current one). `pf_popt label` the tutorial's style,
+// `pf_parse_it label` a label's text into the message buffer, `pf_pick small` the PICKUNIT list of the first unit's stack and
+// `pf_unit label` a message with the first unit's picture.
+static int pf_popp(int label, int picture, int flags, int alien) {
+    int me = *game_current_faction, rival = *game_diplo_second, exp = *game_expansion;
+    int who = alien == 1 ? me : 2;
+    uint32_t rules = game_faction_defs[who].rule_flags;
+    if (alien) {
+        *game_expansion = 1;
+        game_faction_defs[who].rule_flags |= RULE_FLAG_ALIEN;
+        if (alien == 2) *game_diplo_second = 2;
+    }
+    int r = game_popp(*game_script_file, game_at(label), flags, picture ? game_at(picture) : NULL, 0);
+    if (alien) {
+        *game_expansion = exp;
+        game_faction_defs[who].rule_flags = rules;
+        *game_diplo_second = rival;
+    }
+    return r;
+}
+static int pf_popb(int label, int flags, int sound, int picture) {
+    *game_current_base_id = 0;
+    *game_current_base = &game_bases[0];
+    return game_popb(game_at(label), flags, sound, picture ? game_at(picture) : NULL, NULL);
+}
+static int pf_popt(int label, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    game_popt(*(char **)game_at(0x691b14), game_at(label), -1, 0, 0);  // the pop-up script, as the tech picker's
+    return 0;
+}
+static int pf_parse_it(int label, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    return game_parse_it(*game_script_file, game_at(label));
+}
+static int pf_pick(int small, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    return ((int (*)(int, char *, int))game_at(0x48d0d0))(0, game_at(0x68894c), small);
+}
+static int pf_unit(int label, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    return ((int (*)(char *, char *, int, int))game_at(0x48c360))(*game_script_file, game_at(label), 0, 0);
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
@@ -1328,6 +1373,8 @@ static const struct {
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},
+    // The popup front ends (popups.c)
+    {"pf_popp", pf_popp}, {"pf_popb", pf_popb}, {"pf_popt", pf_popt}, {"pf_parse_it", pf_parse_it}, {"pf_pick", pf_pick}, {"pf_unit", pf_unit},
     // MessageWin
     {"mw_message", mw_message},
     {"mw_many", mw_many},
