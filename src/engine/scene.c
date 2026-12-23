@@ -23,6 +23,7 @@
 #include "game.h"
 #include "hooks.h"
 #include "screen.h"
+#include "strlist.h"
 
 enum { CHUNK = 64, MAX_EXTRA = 64, PREF_BASE = 0x400000 };
 
@@ -402,6 +403,7 @@ static const struct open_entry open_table[] = {
     {"council_p3", 0x428350, {1, 3, 0, 0}, .discard = 1},
     {"council_p5", 0x428350, {1, 5, 0, 0}, .discard = 1},
     {"council_p8", 0x428350, {1, 8, 0, 0}, .discard = 1},
+    {"council_call", 0x428350, {2, 2, 0, 0}, .discard = 1},  // faction 2 calls the Council (the popup that says so, then the window)
     {"votes_all", 0, {1111111, 0, 0, 0}, .host = give_votes},     // everyone equal: all seven may stand
     {"votes_two", 0, {7654321, 0, 0, 0}, .host = give_votes},     // distinct: the two with the most may stand
     {"votes_three", 0, {7665432, 0, 0, 0}, .host = give_votes},   // a tie for second: three may stand
@@ -1297,6 +1299,20 @@ static int host_netmsg_close(int which, int b, int c, int d) {
     game_netmsg_close(game_at(which ? 0x7fff80 : 0x805338));
     return which;
 }
+// `credits_at POS`: the credits screen (src/ui/credits.c) held still at a step of its scroll: its Time (the one the game lets
+// alone post while the screen is up, 0x9b90d0) stopped, the scroll set to POS - 1 and one step made through the Time's
+// function (0x428dd0), so that the text stands where POS steps put it whatever the clock did before; a POS past the end of
+// the text closes the screen. Answers -1 when the credits are not up.
+static int credits_at(int pos, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    struct game_time *t = *(struct game_time **)game_at(0x9b90d0);
+    if (!t || (uint32_t)(uintptr_t)t->cb != game_va(0x428dd0)) return -1;
+    void *credits = t->arg;
+    time_stop(t);
+    *(int32_t *)((uint8_t *)credits + 0xa14) = pos - 1;
+    ((void (*)(void *))game_at(0x428dd0))(credits);
+    return pos;
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
@@ -1321,7 +1337,9 @@ static const struct {
     // vehdraw
     {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand},
     // NetMsg
-    {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close}};
+    {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close},
+    // the credits
+    {"credits_at", credits_at}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {
