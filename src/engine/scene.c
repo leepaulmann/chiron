@@ -1341,6 +1341,13 @@ static int host_menu_state(int a, int b, int c, int d) {
     scene_live_state("menu_state", menu_state, sizeof(menu_state));
     return 0;
 }
+// `menu_update 0`: the Console's menu_update (0x51d740), the bar's lines set again for the Console's unit (or none), as the game
+// does when the unit or an option changes; for a scene that pokes the options the update reads.
+static int host_menu_update(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    ((void(__attribute__((thiscall)) *)(void *))game_at(0x51d740))(game_at(0x9156b0));
+    return 0;
+}
 static int host_menu(int id, int b, int c, int d) {
     (void)b, (void)c, (void)d;
     ((void (*)(int))game_at(0x51d720))(id);
@@ -1413,7 +1420,7 @@ static int pf_unit(int label, int b, int c, int d) {
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"art_hash", host_art_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"art_hash", host_art_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},

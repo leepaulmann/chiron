@@ -8,6 +8,7 @@
 #include "life_test.h"
 #include "../src/engine/menu.h"
 #include "../src/engine/text.h"
+#include "../src/ui/alphamenu.h"
 
 static int failures;
 static void check_(const char *what, long got, long want) {
@@ -628,6 +629,17 @@ int main(void) {
     draw_tests();
 
     test_life();
+
+    // The menu bar's PullDown line background (alphamenu.c, 0x403af0): the line's rows, from x 1 to the right edge less one,
+    // whatever the line's own left and right.
+    {
+        int32_t line[4] = {12, 40, 300, 58}, clip[4];
+        alphamenu_line_clip(line, 220, clip);
+        EXPECT(clip[0], 1);
+        EXPECT(clip[1], 40);
+        EXPECT(clip[2], 219);
+        EXPECT(clip[3], 58);
+    }
 
     if (failures) printf("%d failures\n", failures);
     else printf("ok\n");
