@@ -1,0 +1,56 @@
+# The turn a unit makes before it moves (vehdraw.c: vehdraw_turn, 0x4bf8d0, and the frame's draw, 0x4bfc70). The vd_turn steps
+# turn the newest unit on its square from the facing vd_byte gave it to another, at the three speeds veh_scoot passes (0x19,
+# 8, 0x10), the short way forward and back and half way round, then draw one frame of it into the Console's Buffer and print
+# a hash of the pixels, the map's Model and the renderer's globals (and the frame count): compare the two modes' logs
+# ("vd_turn: ..."). Units: a Scout Patrol (infantry with a gun: never leans), a Unity Rover given the probability sheath
+# (armor 5, its shimmer drawn over it), a Foil at sea, a Chopper and a Battle Ogre on the hills (leans with the ground), with
+# the zoom pair poked for the draws' other scale path. Then the base's Scout Patrol, made the active unit from the unit bar,
+# moves west, and the next ready unit (the Rover) east: the real turns run through both hooks (the units' facings are state).
+# `flips 1` sees none of their frames, since the move animation does not set the busy word it waits on, so the frames are
+# checked only through the vd_turn logs. Leave 1.5 s between host steps.
+25 load
+42 open tut_off
+44 click 362 734         # the note's Close
+46 poke 0x9a64c0 0x80
+46.5 poke 0x9abac8 0x50000 or
+48 host veh_init 2 1 6 2   # a Scout Patrol
+49.5 host vd_byte 0x29 0
+51 host vd_turn 2 25 1 0
+52.5 host vd_byte 0x29 2
+54 host vd_turn 0 8 3 0
+55.5 host vd_byte 0x29 1
+57 host vd_turn 5 16 7 -4
+58.5 host vd_byte 0x29 7
+60 host vd_turn 1 25 2 4
+61.5 host vd_byte 0x29 -1
+63 host vd_turn 3 8 0 0
+64.5 host veh_init 11 1 -2 -2   # the sheathed Rover
+66 host vd_byte 0x29 3
+67.5 host vd_turn 6 25 4 0
+69 host vd_turn 2 16 9 -6
+70.5 host veh_init 13 1 1 5   # a Foil
+72 host vd_byte 0x29 6
+73.5 host vd_turn 4 8 2 0
+75 host vd_turn 7 25 5 2
+76.5 host veh_init 12 2 12 -6   # the second faction's Chopper
+78 host vd_byte 0x29 1
+79.5 host vd_turn 3 16 6 0
+81 host veh_init 16 2 8 -6   # a Battle Ogre on the hills
+82.5 host vd_byte 0x29 4
+84 host vd_turn 0 25 8 0
+85.5 host vd_turn 6 8 1 -3
+87 poke 0x691e70 5
+87.5 poke 0x691e6c 7   # the zoom pair: 7/5
+88 host vd_turn 2 25 3 0
+89.5 host vd_turn 5 16 10 0
+91 poke 0x691e6c 0
+92 open map_redraw
+93 key Left
+94.5 key Right      # the cursor back on the base
+96 click 240 728     # the Scout Patrol in the base's unit bar: the active unit
+99 snap units
+103 key Left    # the active unit turns and moves west
+108 snap west
+110 key Right   # turns back and moves east
+115 snap east
+118 close

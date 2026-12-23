@@ -1268,7 +1268,7 @@ static int vd_hash(const char *what) {
     int parts = *(int32_t *)(m + 0x13cc);  // the slots past the parts in use hold stale heap bytes
     for (int i = 0; i < 600 && i < 3 * parts; i++)
         if (slots[i]) hm = vd_fnv(hm, slots[i], sizes[i % 3]);
-    static const uint32_t globals[][2] = {{0x8cc820, 4}, {0x8cc25c, 4}, {0x8cdcf8, 4}, {0x8cc268, 0x2c}, {0x8cdd00, 12},
+    static const uint32_t globals[][2] = {{0x8cc820, 4}, {0x8cc258, 12}, {0x8cdcf8, 4}, {0x8cc268, 0x2c}, {0x8cdd00, 12},
                                           {0x8cc888, 24}, {0x8cdbf4, 4}, {0x8e9f50, 4}};
     for (size_t i = 0; i < sizeof globals / sizeof globals[0]; i++) hg = vd_fnv(hg, game_at(globals[i][0]), globals[i][1]);
     fprintf(stderr, "chiron: script: %s: pixels %08x model %08x globals %08x\n", what, hp, hm, hg);
@@ -1292,6 +1292,17 @@ static int vd_move(int facing, int steps, int step, int zoom) {
     vd_clear();
     ((void (*)(void *, int, int, int, int))game_at(0x4c0f50))(vd_buffer(), 200, 200, step, zoom);
     return vd_hash("vd_move");
+}
+// `vd_turn facing speed step zoom`: the turn before a move (0x4bf8d0, flags 2) of the newest unit on its square to `facing`, at
+// `speed`, then a frame of it (0x4bfc70) at `step`, answered as vd_move's (the frame count the turn answers is logged).
+static int vd_turn(int facing, int speed, int step, int zoom) {
+    int veh = *game_veh_count - 1;
+    *game_veh_lift_x = game_vehs[veh].x, *game_veh_lift_y = game_vehs[veh].y;
+    int frames = ((int (*)(int, int, int, int))game_at(0x4bf8d0))(veh, facing, speed, 2);
+    fprintf(stderr, "chiron: script: vd_turn: %d frames\n", frames);
+    vd_clear();
+    ((void (*)(void *, int, int, int, int))game_at(0x4bfc70))(vd_buffer(), 200, 200, step, zoom);
+    return vd_hash("vd_turn");
 }
 // `vd_stand flags zoom tilt`: the newest unit's standing draw (0x4c12a0) into the Console's Buffer at (200, 200), answered as
 // vd_move's.
@@ -1347,6 +1358,51 @@ static int host_netmsg_close(int which, int b, int c, int d) {
     game_netmsg_close(game_at(which ? 0x7fff80 : 0x805338));
     return which;
 }
+// The popup front ends (src/ui/popups.c), called at their game addresses with the game's own labels and pictures (addresses of
+// its strings). `pf_popp label picture flags alien`: a message from the game's script; `alien` 1 makes the player an alien
+// faction in an Alien Crossfire game for the call (its own script file), 2 the rival in the talks (faction 2). `pf_popb label
+// flags sound picture`: a base message about the first base (made the current one). `pf_popt label` the tutorial's style,
+// `pf_parse_it label` a label's text into the message buffer, `pf_pick small` the PICKUNIT list of the first unit's stack and
+// `pf_unit label` a message with the first unit's picture.
+static int pf_popp(int label, int picture, int flags, int alien) {
+    int me = *game_current_faction, rival = *game_diplo_second, exp = *game_expansion;
+    int who = alien == 1 ? me : 2;
+    uint32_t rules = game_faction_defs[who].rule_flags;
+    if (alien) {
+        *game_expansion = 1;
+        game_faction_defs[who].rule_flags |= RULE_FLAG_ALIEN;
+        if (alien == 2) *game_diplo_second = 2;
+    }
+    int r = game_popp(*game_script_file, game_at(label), flags, picture ? game_at(picture) : NULL, 0);
+    if (alien) {
+        *game_expansion = exp;
+        game_faction_defs[who].rule_flags = rules;
+        *game_diplo_second = rival;
+    }
+    return r;
+}
+static int pf_popb(int label, int flags, int sound, int picture) {
+    *game_current_base_id = 0;
+    *game_current_base = &game_bases[0];
+    return game_popb(game_at(label), flags, sound, picture ? game_at(picture) : NULL, NULL);
+}
+static int pf_popt(int label, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    game_popt(*(char **)game_at(0x691b14), game_at(label), -1, 0, 0);  // the pop-up script, as the tech picker's
+    return 0;
+}
+static int pf_parse_it(int label, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    return game_parse_it(*game_script_file, game_at(label));
+}
+static int pf_pick(int small, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    return ((int (*)(int, char *, int))game_at(0x48d0d0))(0, game_at(0x68894c), small);
+}
+static int pf_unit(int label, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    return ((int (*)(char *, char *, int, int))game_at(0x48c360))(*game_script_file, game_at(label), 0, 0);
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
@@ -1354,6 +1410,8 @@ static const struct {
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},
+    // The popup front ends (popups.c)
+    {"pf_popp", pf_popp}, {"pf_popb", pf_popb}, {"pf_popt", pf_popt}, {"pf_parse_it", pf_parse_it}, {"pf_pick", pf_pick}, {"pf_unit", pf_unit},
     // MessageWin
     {"mw_message", mw_message},
     {"mw_many", mw_many},
@@ -1369,7 +1427,7 @@ static const struct {
     // BaseWin's expenses
     {"set_word", set_word},
     // vehdraw
-    {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand},
+    {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand}, {"vd_turn", vd_turn},
     // NetMsg
     {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close}};
 static int host_pending = -1, host_args[4];
