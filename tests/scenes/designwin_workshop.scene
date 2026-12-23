@@ -3,7 +3,9 @@
 # has its 64 rows of the faction's own and the basic designs it has the tech for.
 # The rows' pictures alternate between two places (the callback's flag bit 0). The buttons along y 498: Redesign (178), Rename (345),
 # Mark Obsolete (510), Upgrade All (676), OK (842); the rows are 46 pixels apart from y 130.
-# The workshop's turning vehicle is masked, as in the other designwin scenes.
+# The workshop's turning vehicle is masked (as wide as designwin_parts's mask: the Formers' drill reaches past x 600), and so is the
+# line above it: for an obsolete design (the slot design_workshop(1, 1) picks) it is a blinking OBSOLETE on the window's frame
+# count, which holds still during a snap's burst and so is caught at a different phase by each run.
 # Steps: the list opened (design_workshop(1, 0)); the selection moved down a row and a page; Escape (no button: the list goes). Then
 # design_workshop(1, 1): the workshop opened at once on the best slot for a new design (an obsolete design with no units: some of the
 # filled slots are), closed with CANCEL. The list again, and Redesign on the basic Scout Patrol (a NetMsg that it cannot be
@@ -14,7 +16,8 @@
 # design_workshop(1, 1) with no slot to offer (it then shows the list, the same code as design_workshop(1, 0)'s).
 # Leave time after each step; the snaps take 2 s each.
 mask 130 625 310 715
-mask 400 250 600 410
+mask 380 250 660 410
+mask 470 240 550 251
 25 load
 42 state protos1 0x9ac568 0xd00
 42 state words 0x93fc48 4
