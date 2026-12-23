@@ -56,7 +56,11 @@ def text_section(path):
 def hooked():
     found = set()
     for path in glob.glob(os.path.join(ROOT, 'src', '*', '*.c')):
-        for m in re.finditer(r'^\s*(?:UI_)?HOOK(?:_CALL)?\((0x[0-9a-fA-F]+)', open(path).read(), re.M):
+        src = open(path).read()
+        for m in re.finditer(r'^\s*(?:UI_)?HOOK(?:_CALL)?\((0x[0-9a-fA-F]+)', src, re.M):
+            found.add(int(m.group(1), 16))
+        # Hook table entries written out in full: {0xaddr, (const uint8_t[]){...expected bytes}, ...}
+        for m in re.finditer(r'^\s*\{\s*(0x[0-9a-fA-F]+),\s*\(const uint8_t\[\]\)', src, re.M):
             found.add(int(m.group(1), 16))
     return found
 

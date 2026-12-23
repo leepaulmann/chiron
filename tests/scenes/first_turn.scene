@@ -1,9 +1,17 @@
 # The first turn, loaded from the game's autosave: the map with the tutorial
 # note, the map, the lab summary (F2), the game menu and the quit dialog. Leave time after each
 # step: the map scrolls smoothly to the active unit, and a key that arrives
-# mid-scroll leaves the view elsewhere.
+# mid-scroll leaves the view elsewhere. The info panel's clock is stopped (its
+# `suspended` word) and both of its boxes are drawn afresh, empty (mode 0 with
+# nothing typed yet): its ticks are dropped while the message pump is busy, so its typing drifts from
+# the scene's steps by a different amount in each run.
 25 load
 42 snap note
+44.5 poke 0x7ad34c 1
+45 poke 0x7ad320 0
+45.5 open info_state_0
+46.5 poke 0x7ad320 1
+47 open info_state_0
 48 click 362 734         # the note's Close
 49 snap map
 52 key F2

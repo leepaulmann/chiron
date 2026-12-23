@@ -60,6 +60,7 @@ add_executable(chiron
   src/engine/patches.c
   src/engine/production.c
   src/engine/quiet.c
+  src/engine/sound.c
   src/engine/upkeep.c
   src/engine/soak.c
   src/engine/scene.c
@@ -118,6 +119,9 @@ add_executable(chiron
   src/ui/prefwin.c
   src/ui/statuswin.c
   src/ui/councwin.c
+  src/ui/credits.c
+  src/ui/interlude.c
+  src/ui/winmain.c
   src/ui/diplopop.c
   src/ui/socialwin.c
   src/ui/ratingwin.c
