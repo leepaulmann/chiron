@@ -1,0 +1,68 @@
+# The tutorial's social engineering tour (tour word 5; see tutwin.c), started from the main map: the tour makes the Social
+# Engineering window for the player and shows it, points at its parts (the ten social models' notes are labels made of a stem and the
+# model's number in the game's string buffer), and takes the window down after. Then the window is made and shown first (as the
+# tutorial's own note would leave it) and the tour, finding it up, leaves it up; that run is ended with End Tour (the button handler
+# with id -2) on its third note. Each note is ended with its Continue (the button handler with id 0).
+25 load
+26 state tw_fields 0x8cc1e4 0x5c
+26 state tw_flags 0x8cc244 8
+26 state strbuf 0x9b86a0 64
+30 poke 0x7ad34c 1       # the info panel's clock held still
+42 click 362 734         # the opening note's Close
+46 open tut_tour5
+52 snap s01
+55 open tut_click_0
+57 snap s02
+60 open tut_click_0
+62 snap s03
+65 open tut_click_0
+67 snap s04
+70 open tut_click_0
+72 snap s05
+75 open tut_click_0
+77 snap s06
+80 open tut_click_0
+82 snap s07
+85 open tut_click_0
+87 snap s08
+90 open tut_click_0
+92 snap s09
+95 open tut_click_0
+97 snap s10
+100 open tut_click_0
+102 snap s11
+105 open tut_click_0
+107 snap s12
+110 open tut_click_0
+112 snap s13
+115 open tut_click_0
+117 snap s14
+120 open tut_click_0
+122 snap s15
+125 open tut_click_0
+127 snap s16
+130 open tut_click_0
+132 snap s17
+135 open tut_click_0
+137 snap s18
+140 open tut_click_0
+142 snap s19
+145 open tut_click_0
+147 snap s20
+150 open tut_click_0
+152 snap s21
+155 open tut_click_0
+157 snap s22
+160 open tut_click_0
+162 snap s-end
+165 open social_build
+167 open social_show
+169 open tut_tour5
+174 snap u1
+177 open tut_click_0
+179 snap u2
+182 open tut_click_0
+184 snap u3
+187 open tut_click_m2   # End Tour
+191 snap u-end
+194 close
