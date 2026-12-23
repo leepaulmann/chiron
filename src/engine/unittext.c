@@ -38,6 +38,7 @@
 #include "base.h"
 #include "dialog.h"
 #include "game.h"
+#include "map.h"
 #include "shadow.h"
 #include "veh.h"
 
@@ -235,7 +236,11 @@ static char sweep_text[4096];
 
 // Every unit a turn: say_morale at its own morale and at a few made up (with a riot at home, the mark bit, and the
 // faction's pending morale rating set to each value the original tests), and say_orders with the orders, automatic
-// types, waypoint counts and state bits of a slice of the cases.
+// types, waypoint counts and state bits of a slice of the cases. say_orders only for a unit on the map: units set
+// aside off it (at -3, -3 or -4, -4, veh_lift and veh_clear) have no square, and the original reads the map at the
+// unit's square for its order's name, out of bounds there. The fault went to the game's exception handlers, which
+// unwound frames above the sweep (destroying a popup on a game function's stack, freeing to the heap mid-check) and
+// left the C runtime's heap corrupted. The game says a unit's orders only for units on the map.
 static void unittext_sweep(void) {
     static unsigned slice;
     unsigned s = slice++;
@@ -250,16 +255,17 @@ static void unittext_sweep(void) {
         int f = V->faction;
         int32_t pending = game_factions[f].se_pending[SE_MORALE], se = game_factions[f].se[SE_MORALE];
         uint32_t home_state = V->home_base >= 0 ? game_bases[V->home_base].state : 0;
+        int placed = on_map(V->x, V->y);
 
         strcpy(sweep_text, "x");
         check_say_morale(sweep_text, veh, (int)(s % 8));
-        check_say_orders(sweep_text, veh);
+        if (placed) check_say_orders(sweep_text, veh);
         // The front ends append to the game's shared battle text, which nothing here would otherwise empty: kept
         // growing over the units, it ran past its end into the string table and the objects after it.
         game_battle_text[0] = 0;
         check_say_morale_2(veh, 0);
         game_battle_text[0] = 0;
-        check_say_orders_2(veh);
+        if (placed) check_say_orders_2(veh);
 
         for (int k = 0; k < 4; k++) {
             unsigned r = s * 4 + (unsigned)k + (unsigned)veh;
@@ -285,7 +291,7 @@ static void unittext_sweep(void) {
         static const uint8_t orders[] = {0, 1, 2, ORDER_CONVOY, 4, 5, 6, 0x10, 0x13, ORDER_GO_TO, ORDER_GO_TO | 0x40,
                                          ORDER_COMPASS, 0x1a, ORDER_PLACE_A, ORDER_PLACE_B};
         int n_orders = (int)(sizeof orders / sizeof orders[0]);
-        for (int k = 0; k < 3; k++) {
+        for (int k = 0; k < 3 && placed; k++) {
             unsigned r = s * 3 + (unsigned)k + (unsigned)veh * 7;
             *V = keep;
             V->state = (keep.state & ~(uint32_t)(STATE_AUTO | STATE_ROUTE | STATE_PATROL | STATE_LABELLED)) |
