@@ -136,6 +136,9 @@ add_executable(chiron
   src/engine/turn.c
   src/ui/diplowin.c
   src/ui/maininterface.c
+  src/ui/netmsg.c
+  src/ui/numdlg.c
+  src/ui/multiwin.c
   src/loader/pe.c
   src/loader/teb.c
   src/loader/thunks.c

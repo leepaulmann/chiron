@@ -1,0 +1,44 @@
+# The Commlink panel's treaty choices (src/ui/multiwin.c's demand_withdrawal and break_pact, the menu's actions): the player (faction
+# 1) given a pact with faction 2 and a treaty with faction 3 by pokes (both sides), the menu of the treaty's row and its demand that
+# faction 3's units withdraw (the leader's answer), the same while sunspots cut the talk short (the answer as a notice), and the
+# menu of the pact's row and its renouncing of the pact (the leader's answer with its portrait, then pact_ends()'s notice). The state
+# regions are the player's treaties, the player's count of broken pacts, the sunspots and the rival in the talks.
+25 load
+mask 500 620 600 655      # the info panel's text, which types itself out on a clock of its own
+42 state treaties 0x96eac4 0x20
+42 state blemishes 0x96ebd0 4
+42 state sunspots 0x9a6800 4
+42 state diplo_second 0x93f7cc 4
+44 click 362 735
+45 poke 0x7ad34c 1
+46 open tut_off
+47 poke 0x96eacc 0x9        # a pact with faction 2
+48 poke 0x970b94 0x9
+49 poke 0x96ead0 0xa        # a treaty with faction 3
+50 poke 0x972c60 0xa
+51 click 960 538            # COMMLINK
+55 snap rows
+56 move 950 390
+57 rclick 950 390           # the treaty's row: the menu
+60 snap menu-treaty
+63 click 850 458            # demand withdrawal: the leader's answer
+68 snap withdraw
+71 click 510 468            # its OK
+75 snap withdraw-done
+78 poke 0x9a6800 2          # sunspots
+80 move 950 390
+81 rclick 950 390
+84 snap menu-treaty-2
+87 click 850 458            # demand withdrawal again: the answer as a notice
+88.5 snap withdraw-sunspots
+95 poke 0x9a6800 0
+96 move 950 372
+97 rclick 950 372           # the pact's row
+100 snap menu-pact
+103 click 850 440           # renounce the pact: the leader's answer
+108 snap renounce
+111 click 510 468           # its OK: the pact's end
+115 snap pact-ended
+118 click 510 348           # that notice's OK
+122 snap renounce-done
+125 close

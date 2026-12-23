@@ -1,0 +1,35 @@
+# The number dialog behind the Preferences window's Gamma Correction button (NumDlg, see src/ui/numdlg.c): opened (the bar of greys,
+# the number 1.000000, the slider, OK and CANCEL); the slider's right arrow (1.01) and its track right of the thumb twice (a page of
+# ten each: the ramp in the bar is rebuilt each time); OK, which applies the number to the palette (the whole screen changes) and
+# goes back to the Preferences window; opened again (on the new number), the track left of the thumb, then CANCEL (the number it was
+# given is applied again); opened again and closed with Escape (which closes the Preferences window too). The state region is the gamma
+# word (0x6846a8); the dialog object lives on the Preferences window's stack, so the frames tell the rest.
+25 load
+42 state gamma 0x6846a8 4
+43 click 362 735           # the interface's empty panel
+44.5 poke 0x7ad34c 1       # the info panel's clock held still
+46 click 63 538           # MENU
+50 click 27 358           # GAME
+54 click 190 410          # Preferences...
+60 snap prefs
+64 click 301 324          # Gamma Correction
+70 snap dialog
+73 click 624 419          # the slider's right arrow
+76 snap arrow
+79 click 560 419          # the track right of the thumb
+82 snap page
+85 click 600 419
+88 snap page-2
+91 click 452 444          # OK
+96 snap ok
+100 click 301 324         # Gamma Correction again
+106 snap dialog-2
+109 click 420 419         # the track left of the thumb
+112 snap page-left
+115 click 571 444         # CANCEL
+120 snap cancel
+124 click 301 324
+130 snap dialog-3
+133 key Escape
+139 snap escape
+144 close
