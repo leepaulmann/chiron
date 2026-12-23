@@ -402,6 +402,25 @@ int main(void) {
     EXPECT(at(0, 0)->climate >> 3 & 3, 0);
     EXPECT(rain_base, -1);
 
+    // The game's noise methods. With rand() counting up, the grid's cells are 0 to 15 over and over, row by row of 18.
+    struct noise noise;
+    memset(&noise, 0x55, sizeof noise);
+    rand_next = 0;
+    world_noise_fill(&noise);
+    EXPECT(rand_next, 18 * 18);
+    EXPECT(noise.cell[0x169 + 5 * 19 + 18], 10);  // the wrapped column: row 5's first cell, (5 * 18) % 16
+    EXPECT(noise.cell[16 * 19 + 3], 3);           // the copy's wrapped row
+    EXPECT(noise.cell[4 * 19 + 16], 8);           // and column
+    EXPECT(world_noise_sample(&noise, 128 + 256, 128 + 512), 128);  // on cell (1, 2): 4 * 32
+    EXPECT(world_noise_sample(&noise, 512, 128), 96);               // halfway between cells 2 and 4
+    EXPECT(world_noise_sample(&noise, 0, 0), 336);                  // wrapped below 0
+    EXPECT(world_noise_sample(&noise, 1000, -77), 192);
+    EXPECT(world_noise_sample(&noise, 5000, 3000), 41);
+    EXPECT(world_noise_octaves(&noise, 0, 0, 3), 64);
+    EXPECT(world_noise_octaves(&noise, 10, 7, 3), 25);
+    EXPECT(world_noise_octaves(&noise, 40, 25, 1), 42);
+    EXPECT(world_noise_octaves(&noise, 200, 100, 5), 71);
+
     if (failures) return 1;
     puts("PASS");
     return 0;

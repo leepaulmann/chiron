@@ -1,0 +1,55 @@
+# The window transitions (src/ui/transitions.c): the base screen slides up and back down (slide_show and slide_hide with flag
+# 0), the Datalinks slide with the interface's marker (flag 2), the production picker with more choices than it shows brings
+# its scroll bar out and back (scroll_show and scroll_hide), and each window pushes and pops the interface's mode. No snap
+# can fall inside an animation (the frames are drawn in a busy wait on the game's thread, and the script runs from the
+# message pump), so the `flips` host step hashes what every copy to the window writes while a transition runs; the
+# hash and the count are state at every snap, as are the mode stack, the scroll bar's step words and the preferences.
+# The scroll bar's first slide (its corner piece down the column, 0x9a6494's 0x80000) and the sliding windows (0x9a6490's
+# 0x8000000) are both on in a fresh user folder. The second half reopens the base screen from the map and runs the picker
+# again (scroll_hide's slide back up uses the step scroll_show left); at the end the base screen's panel is taken out of
+# the interface's per-mode table (0x45d2e0). The frames also show what lies under the sliding window: the unit cursor's
+# blink on the map is left out of the flip hash (flips_mask); the base screen's own map, whose terrain has two looks,
+# can't be (it moves with the window), so a rare difference there is left to snapcheck's rerun.
+# The leaders' portraits in the base screen animate on their own slow clock.
+mask 266 625 310 678
+mask 702 624 760 680
+mask 318 98 708 295      # the map of the base screen, whose terrain can come out in two looks
+mask 270 585 500 655      # the info panel's text after the base screen closes, drawn on the panel's own clock (in either run or neither)
+25 load
+44 host flips 1
+44.5 host flips_mask 480 283 574 336   # the unit cursor on the map, which blinks under the sliding windows
+45 state prefs 0x9a6490 8
+45 state modes 0x7ae778 0xa8
+45 state depth 0x7d392c 8
+45 state scroll_words 0x7d3924 4
+45 state scroll_side 0x7d38b0 4
+45 state slid 0x7d3930 4
+45 state busy 0x9b7ad8 4
+45 state panels 0x7ae7f0 0x30
+48 click 362 734         # the note's Close
+52 snap start
+55 key b                 # found a base where the colony pod stands
+64 key Return            # its base screen slides up
+70 snap base-open
+72 open give_techs
+74 click 175 723         # CHANGE: the picker, its scroll bar out
+80 snap picker-open
+82 click 664 515         # CANCEL: the bar back in
+88 snap picker-closed
+90 click 650 520         # its OK: the base screen slides down
+96 snap base-closed
+98 key F1                # the Datalinks, with the marker
+104 snap datalink-open
+106 click 637 512        # Exit
+112 snap datalink-closed
+116 click 530 305        # the base on the map: the base screen again
+122 snap base-open-2
+124 click 175 723        # the picker again
+130 snap picker-open-2
+132 click 664 515
+138 snap picker-closed-2
+140 click 650 520
+146 snap base-closed-2
+148 host iface_unregister 0x6a803c   # the base screen's panel taken out of the interface's table (as the diplomacy window's exit does its own)
+152 snap unregistered
+156 close

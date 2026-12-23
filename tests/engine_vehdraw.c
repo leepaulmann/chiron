@@ -235,6 +235,196 @@ static void test_construct(void) {
     if (get_scale() != want) printf("FAIL: locust scale %.9g, want %.9g\n", get_scale(), want), failures++;
 }
 
+// ---- The slope tables and the camera ------------------------------------------------------------------------
+
+static double root(double v) {
+    double r = v > 1 ? v : 1;
+    for (int i = 0; i < 60; i++) r = (r + v / r) / 2;
+    return r;
+}
+static void vcross(const float *a, const float *b, float *o) {
+    float r[3] = {a[1] * b[2] - b[1] * a[2], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - b[0] * a[1]};
+    memcpy(o, r, 12);
+}
+static void vnorm(const float *v, float *o) {
+    double l = root((double)v[0] * v[0] + (double)v[1] * v[1] + (double)v[2] * v[2]);
+    for (int i = 0; i < 3; i++) o[i] = (float)(v[i] / l);
+}
+// Names a vector by where it lies: "T<table>[<entry>]" in the slope tables, else "v".
+static void vname(const float *v, char *out) {
+    uint32_t a = va(v);
+    if (a >= 0x8cdd10 && a < 0x8cdd10 + 4 * 2401 * 12)
+        sprintf(out, "T%u[%u]", (a - 0x8cdd10) / (2401 * 12), (a - 0x8cdd10) % (2401 * 12) / 12);
+    else strcpy(out, "v");
+}
+static void vadd(const float *a, const float *b, float *o) {
+    char na[32], nb[32];
+    vname(a, na), vname(b, nb);
+    logf_("+ %s %s; ", na, nb);
+    for (int i = 0; i < 3; i++) o[i] = a[i] + b[i];
+}
+static void vsub(const float *a, const float *b, float *o) {
+    for (int i = 0; i < 3; i++) o[i] = a[i] - b[i];
+}
+static void vscale(const float *v, float k, float *o) {
+    for (int i = 0; i < 3; i++) o[i] = v[i] * k;
+}
+
+static void test_projection(void) {
+    *(int32_t *)game_at(0x93341c) = 3;
+    vehdraw_projection();
+    // Heights 60, 30, 90, 210 (a, b, c, d: entry ((1 * 7 + 0) * 7 + 2) * 7 + 6) stand 12, 4, 19 and 49 up at the
+    // west, south, east and north corners.
+    int idx = ((1 * 7 + 0) * 7 + 2) * 7 + 6;
+    const float w[3] = {-50, 0, 12}, s_[3] = {0, 50, 4}, e[3] = {50, 0, 19}, n[3] = {0, -50, 49};
+    const float *pairs[4][2] = {{s_, w}, {e, s_}, {n, e}, {w, n}};
+    for (int k = 0; k < 4; k++) {
+        float want[3];
+        vcross(pairs[k][0], pairs[k][1], want);
+        vnorm(want, want);
+        if (memcmp(vehdraw_slope(k, idx), want, 12))
+            printf("FAIL: slope table %d entry %d: %g %g %g\n", k, idx, vehdraw_slope(k, idx)[0], vehdraw_slope(k, idx)[1],
+                   vehdraw_slope(k, idx)[2]),
+                failures++;
+    }
+    // At RenderScale 7 a square with every corner at 30 is flat: up in every table.
+    *(int32_t *)game_at(0x93341c) = 7;
+    vehdraw_projection();
+    for (int k = 0; k < 4; k++)
+        if (vehdraw_slope(k, 0)[0] != 0 || vehdraw_slope(k, 0)[1] != 0 || vehdraw_slope(k, 0)[2] != 1)
+            printf("FAIL: flat entry of table %d\n", k), failures++;
+    // The tables follow each other: table 3's last entry ends where the light's turn (0x8e9f40) begins.
+    if (va(vehdraw_slope(3, 2401)) != 0x8e9f40) printf("FAIL: slope tables' end %x\n", va(vehdraw_slope(3, 2401))), failures++;
+    int h[4] = {1, 1, 1, 1}, h2[4] = {2, 1, 3, 7};
+    if (vehdraw_slope_index(h) != 0 || vehdraw_slope_index(h2) != idx) printf("FAIL: slope index\n"), failures++;
+}
+
+static struct map_tile tiles[8 * 8], *tiles_ptr = tiles;
+static int32_t map_w = 16, map_h = 8, half_w = 8, flat, lift_x, lift_y;
+// Corner heights: 1 on the map's left half, else 2 + (x + corner) % 5, so neighbours differ.
+static int TC alt_stub(void *mw, int x, int y, int corner) {
+    logf_("h%d,%d,%d; ", x, y, corner);
+    return x < 8 ? 1 : 2 + (x + corner) % 5;
+}
+
+static void test_view(void) {
+    game_map = &tiles_ptr, game_map_width = &map_w, game_map_height = &map_h, game_map_half_width = &half_w;
+    game_map_flat = (uint32_t *)&flat, game_veh_lift_x = &lift_x, game_veh_lift_y = &lift_y;
+    game_mapwin_relative_alt = alt_stub;
+    int32_t dx[9] = {1, 2, 1, 0, -1, -2, -1, 0, 0}, dy[9] = {-1, 0, 1, 2, 1, 0, -1, -2, 0};
+    memcpy(game_at(0x66ef50), dx, sizeof dx);
+    memcpy(game_at(0x66ef74), dy, sizeof dy);
+    float k = 2.0f;
+    memcpy(game_at(0x66aa34), &k, 4);
+    for (int i = 0; i < 64; i++) tiles[i].climate = 0x80;  // land
+    protos[70] = (struct unit_proto){.chassis = 1};
+    vehs[0] = (struct veh){.proto = 70};
+    // On the left edge the squares wrap: the unit at x 0 samples x 15 and 14 to the west.
+    lift_x = 0, lift_y = 3;
+    log_[0] = 0;
+    vehdraw_view(0, 2, 8, 2);
+    char want[1024] = "";
+    for (int t = 0; t < 9; t++) {
+        int x = (dx[t] + 16) % 16, y = dy[t] + 3;
+        for (int c = 1; c <= 4; c++) sprintf(want + strlen(want), "h%d,%d,%d; ", x, y, c);
+    }
+    // The middle square (x 0: all heights 1, entry 0), the square ahead (facing 2: x 1, heights 1) and the edge, from
+    // triangle 3 of the square ahead and 1 of the middle.
+    strcat(want, "+ T0[0] T1[0]; + v T2[0]; + v T3[0]; + T0[0] T1[0]; + v T2[0]; + v T3[0]; + T3[0] T1[0]; ");
+    EXPECT_LOG(want);
+    if (*(int32_t *)game_at(0x8cc25c) != 7 || *(int32_t *)game_at(0x8cdcf8) != 8 || *(int32_t *)game_at(0x8cc820) != 0 ||
+        *clock_() != 1)
+        printf("FAIL: view globals\n"), failures++;
+    // Flat ground everywhere: the edge's normal is up, so both steps are 0; the first half's step count is 8 >> 1.
+    const float *near = (const float *)game_at(0x8cc268), *far = (const float *)game_at(0x8cc278);
+    const float *edge = (const float *)game_at(0x8cc288), *middle = (const float *)game_at(0x8cdd00);
+    if (edge[2] != 1 || middle[2] != 1 || near[0] != 0 || near[2] != 0 || far[2] != 0)
+        printf("FAIL: flat view %g %g %g %g\n", edge[2], middle[2], near[2], far[2]), failures++;
+
+    // On the right half with facing 1 (a corner): eight entries in the original's order, the middle's at x 9.
+    lift_x = 9, lift_y = 3;
+    vehdraw_view(0, 1, 5, 2);
+    int hm[4], ht[3][4];
+    for (int c = 0; c < 4; c++) hm[c] = 2 + (9 + c + 1) % 5;
+    for (int t = 0; t < 3; t++)
+        for (int c = 0; c < 4; c++) ht[t][c] = 2 + (9 + dx[t] + c + 1) % 5;
+    int m = vehdraw_slope_index(hm), a = vehdraw_slope_index(ht[0]), b = vehdraw_slope_index(ht[1]), c2 = vehdraw_slope_index(ht[2]);
+    char *p = strstr(log_, "+ T0");
+    snprintf(want, sizeof want,
+             "+ T0[%d] T1[%d]; + v T2[%d]; + v T3[%d]; + T0[%d] T1[%d]; + v T2[%d]; + v T3[%d]; "
+             "+ T1[%d] T2[%d]; + v T2[%d]; + v T3[%d]; + v T3[%d]; + v T0[%d]; + v T0[%d]; + v T1[%d]; ",
+             m, m, m, m, b, b, b, b, m, m, a, a, b, b, c2, c2);
+    if (!p || strcmp(p, want)) printf("FAIL: corner edge\n  got  %s\n  want %s\n", p ? p : log_, want), failures++;
+    log_[0] = 0;
+    // The steps: (edge - middle) * 2 / 2 and (edge - ahead) * 2 / 3, rounded to floats as the original stores them.
+    float mid_n[3], edge_n[3];
+    memcpy(mid_n, middle, 12), memcpy(edge_n, edge, 12);
+    float f1 = (float)(2.0L / 2), f2 = (float)(2.0L / 3);
+    volatile float d1 = edge_n[1] - mid_n[1];
+    volatile float want1 = d1 * f1;
+    if (near[1] != want1 || far[0] == 0 || far[2] != far[2])
+        printf("FAIL: step vectors %g %g\n", near[1], far[0]), failures++;
+    (void)f2;
+
+    // Ocean, or infantry with a gun, stands straight up.
+    for (int i = 0; i < 64; i++) tiles[i].climate = 0x40;
+    vehdraw_view(0, 1, 5, 2);
+    log_[0] = 0;
+    if (middle[0] != 0 || middle[2] != 1 || edge[2] != 1) printf("FAIL: ocean view\n"), failures++;
+}
+
+// The up-vector matrix, with stand-ins for its helpers: the angles-to-matrix one puts the angles in its matrix's first
+// three entries (and 1, 2, 3 in the last row), the product keeps the first's angles and the second's lean, and the turned
+// vector is made up.
+static float turned[3];
+static int angle_calls;
+static void angles_stub(const float *a, float *m) {
+    angle_calls++;
+    for (int i = 0; i < 9; i++) m[i] = i < 3 ? a[i] : (float)(i - 5);
+}
+static void apply_stub(const float *m, const float *v, float *out) {
+    uint32_t bits;
+    memcpy(&bits, &m[2], 4);
+    if (bits != 0xbf85f92d) printf("FAIL: tilt %#x\n", (unsigned)bits), failures++;
+    memcpy(out, turned, sizeof turned);
+}
+#include <math.h>  // NAN
+static long double length_stub(const float *v) { return (long double)v[0] * v[0] + (long double)v[1] * v[1]; }  // squared: a stand-in
+static void multiply_stub(const float *a, const float *b, float *out) {
+    out[0] = a[0], out[1] = a[1], out[2] = a[2], out[3] = b[0], out[4] = b[1], out[5] = b[2];
+    out[6] = a[6], out[7] = a[7], out[8] = a[8];
+}
+static long double atan_stub(double x) { return (long double)x * 2; }  // a stand-in: only what it is given matters
+
+// What the stand-in atan makes of a quotient: rounded to a double, doubled, rounded to a float.
+static float fake_atan(long double q) { return (float)((long double)(double)q * 2); }
+
+static void mat_case(int line, float x, float y, float z, float turn, float lean) {
+    turned[0] = x, turned[1] = y, turned[2] = z;
+    float up[3] = {0, 0, 1}, out[9];
+    angle_calls = 0;
+    vehdraw_mat_from_up(up, out);
+    float *g = (float *)game_at(0x8e9f40);
+    if (angle_calls != 3 || out[0] != turn || out[1] != 0 || out[2] != 0 || out[3] != 0 || out[4] != 0 || out[5] != lean ||
+        out[6] != -1 || out[7] != -2 || out[8] != -3 || g[0] != turn || g[1] != 0 || g[2] != 0)
+        printf("FAIL line %d: turn %a lean %a (want %a %a), last row %g %g %g\n", line, (double)out[0], (double)out[5],
+               (double)turn, (double)lean, out[6], out[7], out[8]), failures++;
+}
+
+static void test_mat(void) {
+    game_matrix_from_angles = angles_stub, game_mat_apply = apply_stub, game_vector_length = length_stub;
+    game_matrix_multiply = multiply_stub, game_atan = atan_stub;
+    float quarter = 1.57f;
+    mat_case(__LINE__, 0, 5, 2, 0, fake_atan(25.0L / 2));  // x 0: no turn (the stand-in length is squared)
+    mat_case(__LINE__, 3, 0, 0, quarter, quarter);                      // y 0, z 0: a quarter each
+    mat_case(__LINE__, 0, 0, 7, 0, 0);                                  // straight up: length 0
+    mat_case(__LINE__, NAN, 1, 1, 0, 0);                                // a NaN counts as 0 (and so does its length)
+    float len = 5.0f;
+    mat_case(__LINE__, 1, 2, 4, fake_atan(1.0L / 2), fake_atan((long double)len / 4));
+    mat_case(__LINE__, -1, 3, -2, fake_atan(-1.0L / 3),
+             fake_atan((long double)10.0f / -2));
+}
+
 int main(void) {
     image = calloc(0x5ca000, 1);
     game_test_image = image;
@@ -261,6 +451,11 @@ int main(void) {
     test_weapon();
     test_armor();
     test_construct();
+    game_vec_add = vadd, game_vec_sub = vsub, game_vec_scale = vscale, game_vec_normalize = vnorm;
+    game_vec_cross = vcross;
+    test_projection();
+    test_view();
+    test_mat();
     if (failures) return 1;
     printf("engine_vehdraw: ok\n");
     return 0;

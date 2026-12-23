@@ -66,10 +66,13 @@ add_executable(chiron
   src/engine/social.c
   src/engine/faction.c
   src/engine/diplomacy.c
+  src/engine/relations.c
   src/engine/strategy.c
   src/engine/build.c
   src/engine/veh.c
   src/engine/vehdraw.c
+  src/engine/unittext.c
+  src/engine/startup.c
   src/engine/score.c
   src/engine/tech.c
   src/engine/spot.c
@@ -112,6 +115,7 @@ add_executable(chiron
   src/ui/prefwin.c
   src/ui/statuswin.c
   src/ui/councwin.c
+  src/ui/diplopop.c
   src/ui/socialwin.c
   src/ui/ratingwin.c
   src/ui/newtechwin.c
@@ -120,13 +124,24 @@ add_executable(chiron
   src/ui/reportif.c
   src/ui/battlewin.c
   src/ui/setupwin.c
+  src/ui/setupdlg.c
   src/ui/messagewin.c
   src/ui/planwin.c
   src/ui/datalink.c
+  src/ui/help.c
   src/ui/basewin.c
   src/ui/mapwin.c
   src/ui/console.c
+  src/ui/transitions.c
   src/ui/worldwin.c
+  src/engine/phrase.c
+  src/engine/monuments.c
+  src/engine/turn.c
+  src/ui/diplowin.c
+  src/ui/maininterface.c
+  src/ui/netmsg.c
+  src/ui/numdlg.c
+  src/ui/multiwin.c
   src/loader/pe.c
   src/loader/teb.c
   src/loader/thunks.c

@@ -1,0 +1,130 @@
+# The Console's unit-mode keys (veh_key), loaded from the game's autosave with the Scout Patrol in the base's unit bar made
+# the active unit: Shift+P twice (the patrol orders shown and hidden on the maps), Ctrl+T (a magtube: the scout is no
+# former, the message), Ctrl+F (terraform 11, the same), Ctrl+H (go_home) and U (unload: no cargo, nothing). Eighteen
+# Formers made two squares west by the host's veh_init are reached with w (the scout waits); the terraform keys q, B, E, F,
+# n, o, m, s, ], [, _, k, . and f and Ctrl+F each either give the former its order (the next former is then the unit) or
+# are refused for want of a tech (the message names the improvement and the tech). Then the automations Ctrl+Shift+A, F,
+# M, O, R, S and T and L, each on the next former, Space (skip), / (explore) and H (hold ten turns). A key reaches the
+# game as its press and its character a moment later (a character alone takes another path in on_key_click), and the keys
+# are 4.5 s apart so that a snap's 2 s burst ends before the next. The Console's selection and pick words, the main map's
+# words and cursor are state (units, bases and the map always are).
+mask 266 625 310 678
+mask 702 624 760 680
+mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state con_sel 0x939278 0x1c       # 0x23bc8..0x23be3: the screen size, the player, unit mode, the unit, the ready unit
+44 state con_pick 0x9393c0 0x18      # the pick: its kind and range, 0x23d18 .. 0x23d24
+44 state map_cursor 0x9345fc 8       # the main map's cursor picture and shape
+44 state mainmap 0x933420 0x40       # the main map's words (its flags: the patrol orders shown)
+46 key Left
+50 key Right
+54 click 240 728         # the Scout Patrol in the base's unit bar: unit mode
+58 key Shift+p  # P: the patrol orders shown (toggle_patrol's work)
+58.2 type P
+59.5 snap patrol_on
+62.5 key Shift+p  # and hidden
+62.7 type P
+64 snap patrol_off
+67 key Ctrl+t  # Ctrl+T: road_to a magtube (not a former: the message)
+68.5 snap magtube_scout
+71.5 key Ctrl+f  # Ctrl+F: terraform 11 (not a former)
+73 snap ctrlf_scout
+76 key Ctrl+h  # Ctrl+H: go_home
+77.5 snap ctrlh_scout
+80.5 key Shift+u  # U: unload (no cargo: nothing)
+80.7 type U
+82 snap unload
+85 host veh_init 1 1 -2 0   # eighteen Formers two squares west
+85.6 host veh_init 1 1 -2 0
+86.2 host veh_init 1 1 -2 0
+86.8 host veh_init 1 1 -2 0
+87.4 host veh_init 1 1 -2 0
+88 host veh_init 1 1 -2 0
+88.6 host veh_init 1 1 -2 0
+89.2 host veh_init 1 1 -2 0
+89.8 host veh_init 1 1 -2 0
+90.4 host veh_init 1 1 -2 0
+91 host veh_init 1 1 -2 0
+91.6 host veh_init 1 1 -2 0
+92.2 host veh_init 1 1 -2 0
+92.8 host veh_init 1 1 -2 0
+93.4 host veh_init 1 1 -2 0
+94 host veh_init 1 1 -2 0
+94.6 host veh_init 1 1 -2 0
+95.2 host veh_init 1 1 -2 0
+97 key w
+97.2 type w         # the scout waits: a former is the next unit
+98.5 snap formers
+100 key q
+100.2 type q
+101.5 snap q
+104.5 key Shift+b
+104.7 type B
+106 snap B
+109 key Shift+e
+109.2 type E
+110.5 snap E
+113.5 key Shift+f
+113.7 type F
+115 snap F
+118 key n
+118.2 type n
+119.5 snap n
+122.5 key o
+122.7 type o
+124 snap o
+127 key m
+127.2 type m
+128.5 snap m
+131.5 key s
+131.7 type s
+133 snap s
+136 key ]
+136.2 type ]
+137.5 snap rb
+140.5 key [
+140.7 type [
+142 snap lb
+145 key Shift+-
+145.2 type _
+146.5 snap us
+149.5 key k
+149.7 type k
+151 snap k
+154 key .
+154.2 type .
+155.5 snap dot
+158.5 key f
+158.7 type f
+160 snap f
+163 key Ctrl+f
+164.5 snap ctrlf
+167.5 key Ctrl+Shift+a
+169 snap csa
+172 key Ctrl+Shift+f
+173.5 snap csf
+176.5 key Ctrl+Shift+m
+178 snap csm
+181 key Ctrl+Shift+o
+182.5 snap cso
+185.5 key Ctrl+Shift+r
+187 snap csr
+190 key Ctrl+Shift+s
+191.5 snap css
+194.5 key Ctrl+Shift+t
+196 snap cst
+199 key Shift+l
+199.2 type L
+200.5 snap L
+203.5 key Space
+203.7 type Space
+205 snap skip
+208 key /
+208.2 type /
+209.5 snap explore
+212.5 key Shift+h
+212.7 type H
+214 snap H
+218 close

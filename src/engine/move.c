@@ -1,8 +1,9 @@
 // Units on the move: the orders that send a unit somewhere (go to a square,
 // build a road or tube along the way, return home, patrol) and the AI's
 // courses for its transports; and units' other actions: formers' work and
-// the AI's choice of it, founding bases, attacks on squares, missiles,
-// nerve stapling, psi gates. Reimplemented from terranx.exe 2.0's
+// the AI's choice of it, founding bases, attacks on squares, missiles and
+// the defenses that shoot them down, air drops, units given away, orbital
+// strikes, nerve stapling, psi gates. Reimplemented from terranx.exe 2.0's
 // disassembly; names follow Thinker (MIT) and OpenSMACX (Brendan Casey,
 // GPL-3.0-or-later).
 //
@@ -482,6 +483,15 @@ static void say_noun(int slot, int faction) {
     *game_parse_plural = d->noun_plural;
     game_parse_says(slot, (char *)d->noun, -1, -1);
 }
+static inline void say_adjective(int slot, int faction) {
+    game_parse_says(slot, game_faction_defs[faction].adjective, -1, -1);
+}
+static inline int ask(uint32_t label, uint32_t picture) { return game_popp(*game_script_file, text(label), 0, text(picture), 0); }
+static inline int top_of(int veh) {
+    while (game_vehs[veh].prev_in_stack >= 0) veh = game_vehs[veh].prev_in_stack;
+    return veh;
+}
+static inline int key_down(int key) { return (game_get_async_key_state(key) & 0xff00) != 0; }
 // A base's name, also for the base before the first (-1), as the
 // original reads it there.
 static char *base_name(int base) { return (char *)game_bases + base * (int)sizeof(struct base) + 0x13; }
@@ -1305,6 +1315,377 @@ void action_destruct(int veh) {
     }
 }
 
+// A missile's chance of being shot down by the faction `other`: a
+// flechette defense system at a base within two squares of (x, y) (any
+// faction's but the attacker's) and the defender's orbital defense pods.
+// Each pod not yet used this turn is tried first, half a chance each
+// (each try uses it up for the turn); then each base with a flechette
+// system in reach has half a chance. If all fail and the defender still
+// has pods, one of them is given up to destroy the missile: the player is
+// asked first (the defender at the console, not in a network game) and
+// may decline, an AI always does it. The messages go to the player as
+// defender or attacker; the fungal missile has its own texts. The count of
+// pods left that the message gives is the one from before a pod was given
+// up. Returns 1 if the missile is shot down.
+enum { FAC_FLECHETTE_DEFENSE = 39, MISSILE_REACH = 25 };
+GAME_AT(struct faction_data, satellites, 0x808);
+static int flechette_at(int faction, int x, int y, int i, int *base) {
+    int px = xrange(x + game_radius_x[i]), py = y + game_radius_y[i];
+    if (!on_map(px, py)) return 0;
+    int b = base_at(px, py);
+    if (b < 0 || game_bases[b].faction == faction || !game_has_facility(&game_bases[b], FAC_FLECHETTE_DEFENSE))
+        return 0;
+    *base = b;
+    return 1;
+}
+int shoot_it(int faction, int other, int x, int y, int fungal) {
+    struct faction_data *D = &game_factions[other];
+    int flechette = 0, base = -1, cur = cur_faction();
+    for (int i = 0; i < MISSILE_REACH && !flechette; i++) flechette = flechette_at(faction, x, y, i, &base);
+    int32_t *pods = &D->satellites[3];
+    if (!*pods && !flechette) return 0;
+    int down = 0, tries = *pods - D->odp_deployed;
+    for (int k = 0; k < tries; k++) {
+        D->odp_deployed++;
+        if (game_rand() % 100 >= 50) {
+            down = 1;
+            break;
+        }
+    }
+    int left = *pods - D->odp_deployed;
+    left = left < 0 ? 0 : left > 9999 ? 9999 : left;
+    if (!down) {
+        for (int i = 0; i < MISSILE_REACH; i++) {
+            if (!flechette_at(faction, x, y, i, &base) || game_rand() % 100 >= 50) continue;
+            // Shot down by the flechette system at `base`.
+            game_parse_says(0, game_bases[base].name, -1, -1);
+            cur = cur_faction();
+            if (other == cur) {
+                say_adjective(1, faction);
+                ask(fungal ? 0x688060 : 0x68809c, fungal ? 0x688050 : 0x68808c);
+            } else if (faction == cur) {
+                say_adjective(1, game_bases[base].faction);
+                ask(fungal ? 0x68807c : 0x6880b8, fungal ? 0x68806c : 0x6880a8);
+            }
+            return 1;
+        }
+        int give_up = 1;
+        if (!*pods) {
+            give_up = 0;
+        } else if (!*game_net_multiplayer && ((*game_human_factions >> other) & 1) && other == cur_faction()) {
+            game_parse_num(0, *pods);
+            game_parse_says(0, base_name(base_find(x, y)), -1, -1);
+            say_adjective(1, faction);
+            give_up = !ask(fungal ? 0x68812c : 0x688148, fungal ? 0x68811c : 0x688138);
+        } else if (other == cur_faction()) {
+            ask(fungal ? 0x6880d8 : 0x6880f4, fungal ? 0x6880c8 : 0x6880e4);
+        } else if (faction == cur_faction()) {
+            say_noun(0, other);
+            ask(0x688110, 0x688100);
+        }
+        if (!give_up) {
+            if (flechette) {
+                cur = cur_faction();
+                if (other == cur) {
+                    say_adjective(1, faction);
+                    ask(0x688164, 0x688154);
+                } else if (faction == cur) {
+                    say_adjective(1, other);
+                    ask(0x688188, 0x688178);
+                }
+            }
+            return 0;
+        }
+        (*pods)--;
+        if (*pods - D->odp_deployed < 0) D->odp_deployed = *pods;
+    }
+    // Shot down by an orbital defense pod.
+    int b = base_find_2(x, y, other);
+    if (b < 0) b = base_find(x, y);
+    game_parse_says(0, base_name(b), -1, -1);
+    game_parse_num(0, *pods);
+    game_parse_num(1, left);
+    cur = cur_faction();
+    if (other == cur) {
+        say_adjective(1, faction);
+        ask(fungal ? 0x6881ac : 0x6881e4, fungal ? 0x68819c : 0x6881d4);
+    } else if (faction == cur) {
+        say_adjective(1, other);
+        ask(fungal ? 0x6881c8 : 0x688200, fungal ? 0x6881b8 : 0x6881f0);
+    }
+    return 1;
+}
+
+// An orbital strike by `faction` on `target`: a satellite of a kind (0 to
+// 3: nutrient, mineral, energy, defense pod) or, for kind 4, the
+// Geosynchronous Survey Pod at `base`. Not already at war, the attacker breaks its
+// treaty (double_cross). The strike hits half the time and uses one of the
+// attacker's defense pods for the turn; a miss costs it a pod outright.
+// The player, either side, is told; the report panel is drawn again if
+// it shows the security report (6).
+enum { REPORT_SECURITY_ = 6, IFACE_REPORT = 5 };
+void action_sat_attack(int faction, int target, int kind, int base) {
+    if (!(game_factions[faction].diplo_status[target] & TREATY_VENDETTA)) double_cross(faction, target, -1);
+    int cur = cur_faction();
+    if (faction == cur || target == cur) {
+        say_title(0, faction);
+        say_leader(1, faction);
+        say_noun(2, faction);
+        say_title(3, target);
+        say_leader(4, target);
+        say_noun(5, target);
+        game_parse_say(6, (int)(intptr_t)game_facilities[kind == 4 ? FAC_GEOSYNC_SURVEY_POD : FAC_SKY_HYDRO_LAB + kind].name, -1, -1);
+        say_adjective(7, target);
+    }
+    if (game_rand() % 100 < 50) {
+        if (kind == 4) set_fac(FAC_GEOSYNC_SURVEY_POD, base, 0);
+        else game_factions[target].satellites[kind]--;
+        game_factions[faction].odp_deployed++;
+        cur = cur_faction();
+        if (faction == cur) ask(0x6882e0, 0x6882d0);
+        else if (target == cur) ask(0x6882fc, 0x6882ec);
+    } else {
+        game_factions[faction].satellites[3]--;
+        cur = cur_faction();
+        if (faction == cur) ask(0x68831c, 0x68830c);
+        else if (target == cur) ask(0x688338, 0x688328);
+    }
+    if (*(int32_t *)game_at(0x885f40) == REPORT_SECURITY_ &&
+        ((int32_t *)game_at(0x7ae778))[*(int32_t *)game_at(0x7d392c)] == IFACE_REPORT)
+        game_reportif_on_redraw(game_at(0x885f38));
+}
+
+// A unit given to another faction, with the units it carries (those
+// sentried aboard it: order 1, waypoint the transport). A unit of a basic
+// design keeps it; one of a faction's own design takes the new owner's
+// design that matches it (chassis, weapon, armor, abilities, reactor),
+// else a new design proposed for it (propose_proto), else the new owner's
+// closest (chassis, weapon and armor; the same plan; the chassis), else
+// the basic unit for its triad (3 at sea, 2 otherwise). Each loses its
+// orders and some state bits and takes the new owner's nearest base as
+// its home; the square becomes the new owner's unless a faction's base is
+// on it. The player is told as either side: as the receiver with a
+// popup (x_pop) of which there are two, for a defensive unit or one in a
+// region the receiver defends, or a NetMsg if the giver is human or the
+// word at 0x9bc054 is set.
+enum { ORDER_SENTRY_ = 1, VEH_STATE_GIVE_CLEAR = 0x3004200 };
+GAME_AT(struct rules_chassis, triad, 0x49);
+static int given_design(int proto, int faction) {
+    const struct unit_proto *P = &game_protos[proto];
+    const struct unit_proto *Q = &game_protos[faction * 64];
+    for (int i = 0; i < 64; i++)
+        if ((Q[i].flags & PROTO_FLAG_ACTIVE) && Q[i].chassis == P->chassis && Q[i].weapon == P->weapon &&
+            Q[i].armor == P->armor && Q[i].abilities == P->abilities && Q[i].reactor == P->reactor)
+            return faction * 64 + i;
+    int r = propose_proto(faction, P->chassis, P->weapon, P->armor, P->abilities, P->reactor, P->group, NULL);
+    if (r >= 0) return r;
+    for (int i = 0; i < 64; i++)
+        if ((Q[i].flags & PROTO_FLAG_ACTIVE) && Q[i].chassis == P->chassis && Q[i].weapon == P->weapon &&
+            Q[i].armor == P->armor)
+            return faction * 64 + i;
+    for (int i = 0; i < 64; i++)
+        if ((Q[i].flags & PROTO_FLAG_ACTIVE) && Q[i].plan == P->plan) return faction * 64 + i;
+    for (int i = 0; i < 64; i++)
+        if ((Q[i].flags & PROTO_FLAG_ACTIVE) && Q[i].chassis == P->chassis) return faction * 64 + i;
+    return game_chassis[P->chassis].triad == TRIAD_SEA ? 3 : 2;
+}
+void action_give(int veh, int faction) {
+    const struct veh *V = &game_vehs[veh];
+    int x = V->x, y = V->y, old = V->faction;
+    if (veh >= 0) {
+        for (int v = top_of(veh); v >= 0; v = game_vehs[v].next_in_stack) {
+            struct veh *U = &game_vehs[v];
+            if (v != veh && (U->order != ORDER_SENTRY_ || U->waypoint_x[0] != veh)) continue;
+            int proto = U->proto < 64 ? U->proto : given_design(U->proto, faction);
+            U->faction = (uint8_t)faction;
+            U->proto = (int16_t)proto;
+            U->order = 0;
+            U->state &= ~(uint32_t)VEH_STATE_GIVE_CLEAR;
+            int b = base_find_2(x, y, faction);
+            U->home_base = (int16_t)(b < 0 ? -1 : b);
+            if (!faction_on(tile(x, y), MAP_BASE)) owner_set(x, y, faction);
+        }
+    }
+    game_draw_radius(x, y, 3, 2);
+    int cur = cur_faction();
+    if (faction == cur) {
+        game_parse_says(0, game_protos[V->proto].name, -1, -1);
+        say_title(1, old);
+        say_leader(2, old);
+        say_noun(3, old);
+        game_console_focus(game_console, x, y, old);
+        int b = base_find(x, y);
+        if (b < 0) return;
+        game_parse_says(4, game_bases[b].name, -1, -1);
+        if (*game_language || ((*game_human_factions >> old) & 1))
+            game_netmsg_pop(game_netmsg, text(0x6882ac), 5000, 0, NULL);
+        else if (game_factions[faction].region_base_plan[tile(x, y)->region] == PLAN_DEFENSIVE ||
+                 game_protos[V->proto].plan == PLAN_DEFENSIVE)
+            game_x_pop(text(0x68828c), 0);
+        else
+            game_x_pop(text(0x68829c), 0);
+    } else if (old == cur) {
+        say_noun(3, faction);
+        game_netmsg_pop(game_netmsg, text(faction ? 0x6882b4 : 0x6882c0), 5000, 0, NULL);
+    }
+}
+
+// A unit's air drop at (x, y). `flags` (kept in veh_attack_flags) has bit
+// 1 for the player's order, whom the refusals are told to, and bit 2 for
+// the drop itself (without it the call only asks whether it may be made,
+// 1 if so). Refused: beyond the faction's drop range; at sea; on a square
+// with another faction's units (a pact partner's allowed); a unit without
+// a weapon into an enemy's zone of control or onto a foreign base; an
+// armed unit onto a foreign base, if the player won't break the treaty
+// for it; within two squares of an enemy's base (a faction at war, not
+// native life) that has an Aerospace Complex, whose faction holds the
+// Cloudbase Academy, or that has air superiority units on its square.
+// The drop comes down on the best of the eight squares around the target
+// (a random score, the diagonal and side squares a little better, those
+// with another faction's units or base much worse): with none on the map
+// it fails. The player is told of others' drops they can see (on their
+// territory or next to it, or with the map revealed), shown sliding in if
+// their preferences say so. The unit then lands on the target itself:
+// it uses up its moves if unarmed, captures a foreign base there (an AI's
+// unit spends its moves; the captor heals), or else takes damage (twice
+// its reactor, never enough to kill it), and opens a supply pod there;
+// the game pauses for the player watching unless they hold Shift or play
+// at a quick pace or on the network. Returns 1 once dropped, 0 if refused.
+enum { DROP_ORDER = 1, DROP_DO = 2, FAC_AEROSPACE = 29, STATE_DROPPED = 0x20, OV_VK_SHIFT_ = 0x10 };
+static int drop_refused(int faction, uint32_t alien_label, uint32_t alien_sound, uint32_t label, uint32_t sound) {
+    if ((*game_veh_attack_flags & DROP_ORDER) && faction == cur_faction()) {
+        int alien = (game_faction_defs[faction].rule_flags & RULE_FLAG_ALIEN) != 0;
+        game_netmsg_pop(game_netmsg, text(alien ? alien_label : label), -5000, 0, text(alien ? alien_sound : sound));
+    }
+    return 0;
+}
+// A faction's base or units (`bits`) on the square, or -1.
+static int square_owner(const struct map_tile *t, uint32_t bits) { return (t->bits & bits) && owner_of(t) < 8 ? owner_of(t) : -1; }
+static int foreign_unpacted(int faction, const struct map_tile *t, uint32_t bits) {
+    int owner = square_owner(t, bits);
+    return owner >= 0 && owner != faction && !(game_factions[faction].diplo_status[owner] & TREATY_PACT);
+}
+int action_airdrop(int veh, int x, int y, int flags) {
+    *game_veh_attack_flags = flags;
+    struct veh *V = &game_vehs[veh];
+    int faction = V->faction;
+    int dx = abs(V->x - x);
+    if (!(*game_map_flat & 1) && dx > *game_map_half_width) dx = *game_map_width - dx;
+    int dist = (abs(V->y - y) + dx) >> 1;
+    if (dist > drop_range(faction)) {
+        if ((flags & DROP_ORDER) && faction == cur_faction()) game_parse_num(0, game_rules_basic->max_airdrop_range);
+        return drop_refused(faction, 0x687e48, 0x687e38, 0x687e64, 0x687e54);
+    }
+    const struct map_tile *t = tile(x, y);
+    if (alt_of(t) < ALT_SHORE) return drop_refused(faction, 0x687e80, 0x687e70, 0x687e98, 0x687e88);
+    if (foreign_unpacted(faction, t, MAP_UNIT)) return drop_refused(faction, 0x687eb0, 0x687ea0, 0x687ecc, 0x687ebc);
+    int armed = game_weapons[game_protos[V->proto].weapon].offense != 0;
+    if (!armed && zoc_move(x, y, faction)) return drop_refused(faction, 0x687ee8, 0x687ed8, 0x687f04, 0x687ef4);
+    t = tile(x, y);
+    if (foreign_unpacted(faction, t, MAP_BASE)) {
+        if (!armed) return drop_refused(faction, 0x687f20, 0x687f10, 0x687f3c, 0x687f2c);
+        if ((flags & DROP_ORDER) && faction == cur_faction() && break_treaty(faction, owner_of(t), 7)) return 0;
+    }
+    for (int i = 0; i < MISSILE_REACH; i++) {
+        int px = xrange(x + game_radius_x[i]), py = y + game_radius_y[i];
+        if (!on_map(px, py)) continue;
+        const struct map_tile *u = tile(px, py);
+        if (!(u->bits & MAP_BASE)) continue;
+        int owner = owner_of(u);
+        if (owner >= 8 || owner <= 0 || owner == faction || !(game_factions[faction].diplo_status[owner] & TREATY_VENDETTA))
+            continue;
+        int b = base_at(px, py);
+        if (b < 0) continue;
+        int cloudbase = game_secret_projects[SP_CLOUDBASE_ACADEMY];
+        if (!game_has_facility(&game_bases[b], FAC_AEROSPACE) &&
+            !(cloudbase >= 0 && game_bases[cloudbase].faction == owner) && !stack_check(veh_at(px, py), 2, 4, -1, -1))
+            continue;
+        if ((*game_veh_attack_flags & DROP_ORDER) && faction == cur_faction()) game_parse_says(0, game_bases[b].name, -1, -1);
+        return drop_refused(faction, 0x687f58, 0x687f48, 0x687f70, 0x687f64);
+    }
+    if (!(*game_veh_attack_flags & DROP_DO)) return 1;
+    int goody = goody_at(x, y), cur = cur_faction(), seen = 1, pause = 0;
+    if (faction != cur && square_owner(tile(x, y), MAP_BASE | MAP_UNIT) != cur && !(*game_state & 0x80)) {
+        seen = 0;
+        for (int i = 0; i < 8 && !seen; i++) {
+            int px = xrange(x + game_radius_near_x[i]), py = y + game_radius_near_y[i];
+            if (on_map(px, py) && square_owner(tile(px, py), MAP_BASE | MAP_UNIT) == cur_faction()) seen = 1;
+        }
+        cur = cur_faction();
+    }
+    if (seen) {
+        if (faction == cur) pause = 1;
+        else if (game_factions[faction].diplo_status[cur] & TREATY_PACT) pause = (*game_preferences & 0x8000) != 0;
+        else pause = (*game_preferences & 0x4) != 0;
+    }
+    int best = 999999, dir = -1;
+    for (int i = 0; i < 8; i++) {
+        int px = xrange(x + game_radius_near_x[i]), py = y + game_radius_near_y[i];
+        if (!on_map(px, py)) continue;
+        int score = game_rand() % 10 + 50;
+        if (i >= 6 || i <= 0) score -= 25;
+        if (i == 5 || i == 1) score -= 10;
+        int owner = square_owner(tile(px, py), MAP_BASE | MAP_UNIT);
+        if (owner >= 0) {
+            score += 100;
+            if (owner != faction) {
+                score += 1000;
+                if (!(game_factions[faction].diplo_status[owner] & TREATY_PACT)) score += 10000;
+            }
+        }
+        if (score < best) best = score, dir = i;
+    }
+    if (dir < 0) return 0;
+    if (seen && faction != cur_faction()) {
+        game_parse_says(0, base_name(base_find_3(x, y, -1, -1, -1, 1)), -1, -1);
+        say_noun(1, faction);
+        int far = drop_range(faction) > game_rules_basic->max_airdrop_range;
+        if (game_faction_defs[faction].rule_flags & RULE_FLAG_ALIEN) ask(far ? 0x687f9c : 0x687fa8, 0x687f8c);
+        else ask(far ? 0x687fc4 : 0x687fd0, 0x687fb4);
+    }
+    V->state |= STATE_DROPPED;
+    if (game_weapons[game_protos[V->proto].weapon].offense == 0) veh_skip(veh);
+    int vx = V->x, vy = V->y;
+    int fx = xrange(x + game_radius_near_x[dir]), fy = y + game_radius_near_y[dir];
+    stack_veh(veh, 1);
+    game_draw_tile(vx, vy, 2);
+    if (seen && pause) game_veh_scoot(veh, fx, fy, dir ^ 4, 0);
+    unspot_stack(veh);
+    if (veh >= 0)
+        for (int v = top_of(veh); v >= 0; v = game_vehs[v].next_in_stack)
+            if (v != veh) veh_skip(v);
+    if (veh == *game_veh_ref_map_1 && *game_console_veh_mode) game_console_cursor_next(game_console, x, y);
+    stack_put(veh, x, y);
+    int b = base_at(x, y);
+    if (b >= 0) {
+        int owner = game_bases[b].faction;
+        if (owner != faction && !(game_factions[faction].diplo_status[owner] & TREATY_PACT)) {
+            if (!((*game_human_factions >> faction) & 1)) veh_skip(veh);
+            *game_current_veh = veh;
+            V->damage = 0;
+            act_of_aggression(faction, game_bases[b].faction);
+            game_capture_base(b, faction, 0);
+            veh = *game_current_veh;
+        }
+    } else {
+        const struct unit_proto *P = &game_protos[V->proto];
+        V->damage = (uint8_t)(V->damage + P->reactor * 2);
+        for (;;) {
+            int hp = P->plan == PLAN_ARTIFACT ? 1 : 10 * (P->reactor < 1 ? 1 : P->reactor > 100 ? 100 : P->reactor);
+            if (hp - V->damage > 0) break;
+            V->damage--;
+        }
+    }
+    spot_all(veh, 1);
+    game_console_update_data(game_console, 0);
+    if (goody) game_goody_box(veh, goody);
+    if (faction == cur_faction() || (*game_state & 0x80) || !seen || *game_moved_quickly ||
+        key_down(OV_VK_SHIFT_) || *game_net_multiplayer)
+        return 1;
+    game_clock_wait(pause && !*game_moved_quickly ? 200 : 50);
+    return 1;
+}
+
 // A missile's strike at (x, y): factions with units in its reach (by its
 // reactor, or a square for the fungal missile) and the territory's owner
 // each have a chance to shoot it down (shoot_it), and the player is shown
@@ -1321,12 +1702,12 @@ static int missile_shot_down(int faction, int x, int y, int squares, int fungal)
         if (s < 0) continue;
         int other = game_vehs[s].faction;
         if (other == faction || (game_factions[faction].diplo_status[other] & TREATY_PACT) || shot[other]) continue;
-        down = game_shoot_it(faction, other, x, y, fungal);
+        down = shoot_it(faction, other, x, y, fungal);
         if (down) break;
         shot[other] = 1;
     }
     int owner = whose_territory(faction, x, y, NULL, 0);
-    if (owner >= 0 && owner != faction && !shot[owner]) down = game_shoot_it(faction, owner, x, y, fungal);
+    if (owner >= 0 && owner != faction && !shot[owner]) down = shoot_it(faction, owner, x, y, fungal);
     return down;
 }
 
@@ -1512,15 +1893,7 @@ static inline const struct unit_proto *veh_design(int veh) { return &game_protos
 static inline int veh_offense(int veh) { return game_weapons[veh_design(veh)->weapon].offense; }
 static inline int veh_plan(int veh) { return veh_design(veh)->plan; }
 static inline int veh_range(int veh) { return game_chassis[veh_design(veh)->chassis].range; }
-static inline int key_down(int key) { return (game_get_async_key_state(key) & 0xff00) != 0; }
-static inline int top_of(int veh) {
-    while (game_vehs[veh].prev_in_stack >= 0) veh = game_vehs[veh].prev_in_stack;
-    return veh;
-}
 static inline void say_name(int slot, int veh) { game_parse_says(slot, game_protos[game_vehs[veh].proto].name, -1, -1); }
-static inline void say_adjective(int slot, int faction) {
-    game_parse_says(slot, game_faction_defs[faction].adjective, -1, -1);
-}
 static inline void say_ability(uint32_t ability) {
     game_parse_say(0, (int)(intptr_t)game_abilities[abil_index(ability)].name, -1, -1);
 }
@@ -1529,7 +1902,6 @@ static inline void step_synch(int veh) {
     game_net_await_synch(game_net_daemon);
 }
 static inline int ask_x(uint32_t label) { return ((int (*)(char *, int))game_x_pop)(text(label), 0); }
-static inline int ask(uint32_t label, uint32_t picture) { return game_popp(*game_script_file, text(label), 0, text(picture), 0); }
 static inline char *next_line(void) { return ((char *(*)(void))game_text_get)(); }
 // A line of a menu, put together in the battle text.
 static void menu_item(struct step *s, char *line, int id) {
@@ -3440,6 +3812,65 @@ static int shadow_action_terraform(int veh, int terraform, int toggle) {
     return check_action_terraform(veh, terraform, toggle);
 }
 
+// A missile's chance of being shot down: checked on all of the game,
+// except where the player is asked whether to give up a defense pod (a
+// held popup's answer would stand in for theirs): the original runs.
+SHADOW_WRITER_CHECK(int, shoot_it, (int a, int b, int c, int d, int e), (a, b, c, d, e), orig_shoot_it(a, b, c, d, e),
+                    hooks_writes_game(&w_), "%d, %d, %d, %d, %d", a, b, c, d, e)
+static int shadow_shoot_it(int faction, int other, int x, int y, int fungal) {
+    if (hooks_nested) return orig_shoot_it(faction, other, x, y, fungal);
+    if (shadow_bypass()) return shoot_it(faction, other, x, y, fungal);
+    stats_shoot_it.calls++;
+    shadow_tick(MOVE);
+    if (!*game_net_multiplayer && ((*game_human_factions >> other) & 1) && other == cur_faction())
+        return orig_shoot_it(faction, other, x, y, fungal);
+    return check_shoot_it(faction, other, x, y, fungal);
+}
+
+// An orbital strike: checked on all of the game, but for the player's own
+// order (the treaty it breaks may ask them about it).
+SHADOW_WRITER_CHECK(void, action_sat_attack, (int a, int b, int c, int d), (a, b, c, d), orig_action_sat_attack(a, b, c, d),
+                    hooks_writes_game(&w_), "%d, %d, %d, %d", a, b, c, d)
+static void shadow_action_sat_attack(int faction, int target, int kind, int base) {
+    if (hooks_nested) {
+        orig_action_sat_attack(faction, target, kind, base);
+    } else if (shadow_bypass()) {
+        action_sat_attack(faction, target, kind, base);
+    } else {
+        stats_action_sat_attack.calls++;
+        shadow_tick(MOVE);
+        if ((*game_human_factions >> faction) & 1) orig_action_sat_attack(faction, target, kind, base);
+        else check_action_sat_attack(faction, target, kind, base);
+    }
+}
+// A unit given away: checked on all of the game (the popups only tell).
+SHADOW_WRITER(MOVE, void, action_give, (int a, int b), (a, b), hooks_writes_game(&w_), "%d, %d", a, b)
+
+// An air drop: checked on all of the game, but the original runs where
+// the drop would capture a base or open a supply pod (whose own checks
+// have conditions of their own: capture_base's, goody_box's) or where
+// the player is asked whether to break a treaty for it.
+static int airdrop_checkable(int veh, int x, int y, int flags) {
+    int faction = game_vehs[veh].faction;
+    if (!on_map(x, y)) return 0;
+    if ((flags & DROP_ORDER) && faction == cur_faction() && ((*game_human_factions >> faction) & 1)) return 0;
+    if (!(flags & DROP_DO)) return 1;
+    if (goody_at(x, y)) return 0;
+    int b = base_at(x, y);
+    return b < 0 || game_bases[b].faction == faction ||
+           (game_factions[faction].diplo_status[game_bases[b].faction] & TREATY_PACT);
+}
+SHADOW_WRITER_CHECK(int, action_airdrop, (int a, int b, int c, int d), (a, b, c, d), orig_action_airdrop(a, b, c, d),
+                    hooks_writes_game(&w_), "%d, %d, %d, %d", a, b, c, d)
+static int shadow_action_airdrop(int veh, int x, int y, int flags) {
+    if (hooks_nested) return orig_action_airdrop(veh, x, y, flags);
+    if (shadow_bypass()) return action_airdrop(veh, x, y, flags);
+    stats_action_airdrop.calls++;
+    shadow_tick(MOVE);
+    if (!airdrop_checkable(veh, x, y, flags)) return orig_action_airdrop(veh, x, y, flags);
+    return check_action_airdrop(veh, x, y, flags);
+}
+
 // ---- Sweep ------------------------------------------------------------------------
 
 static uint32_t mix(uint32_t a) {
@@ -4214,11 +4645,150 @@ static void sweep_steps(int turn) {
     *game_preferences = prefs, *game_more_preferences = more;
 }
 
+// Missiles against defenses (shoot_it): the defender's orbital defense
+// pods (none to three, some used this turn) and flechette systems at
+// bases near the target (the attacker's own included, which don't
+// count), the target a base's square or near one, the player either side
+// or neither, a human defender (whose question a held popup answers no
+// to: the same in both runs), and the fungal missile.
+static void sweep_shoot_it(int turn) {
+    int bases = *game_base_count;
+    for (int k = 0; k < 12 && bases > 0; k++) {
+        uint32_t h = mix((uint32_t)turn * 2246822519u + (uint32_t)k);
+        const struct base *B = &game_bases[h % (uint32_t)bases];
+        int other = B->faction, faction = pick_faction(h >> 8);
+        if (faction == other) faction = faction % (FACTION_COUNT - 1) + 1;
+        int x = B->x, y = B->y;
+        if ((h >> 11) % 2) {
+            int i = (int)((h >> 12) % 21);
+            int xx = xrange(x + game_radius_x[i]), yy = y + game_radius_y[i];
+            if (on_map(xx, yy)) x = xx, y = yy;
+        }
+        struct faction_data *D = &game_factions[other];
+        D->satellites[3] = (int32_t)((h >> 17) % 4);
+        D->odp_deployed = (int32_t)((h >> 19) % 3);
+        uint32_t g = mix(h);
+        for (int j = 0; j < 3; j++) {
+            if ((g >> (j * 3)) % 3) continue;
+            struct base *F = &game_bases[(g >> (10 + j * 6)) % (uint32_t)bases];
+            F->facilities_built[FAC_FLECHETTE_DEFENSE / 8] |= (uint8_t)(1u << (FAC_FLECHETTE_DEFENSE % 8));
+        }
+        switch ((g >> 28) % 4) {
+        case 0: *game_current_faction = other; break;
+        case 1: *game_current_faction = faction; break;
+        default: break;
+        }
+        if ((h >> 22) % 3 == 0) *game_human_factions ^= (uint8_t)(1u << other);
+        check_shoot_it(faction, other, x, y, (int)((h >> 25) % 2));
+    }
+}
+
+// Orbital strikes: an AI attacker (at war with the target or not) on each
+// kind of satellite and a base's survey pod, the counts of pods on both
+// sides varied, the player either side or neither.
+static void sweep_sat_attack(int turn) {
+    int bases = *game_base_count;
+    for (int k = 0; k < 8 && bases > 0; k++) {
+        uint32_t h = mix((uint32_t)turn * 3735928559u + (uint32_t)k);
+        int base = (int)(h % (uint32_t)bases), target = game_bases[base].faction, faction = pick_faction(h >> 8);
+        if (faction == target) faction = faction % (FACTION_COUNT - 1) + 1;
+        *game_human_factions &= (uint8_t)~(1u << faction);
+        int kind = (int)((h >> 11) % 5);
+        struct faction_data *A = &game_factions[faction], *T = &game_factions[target];
+        A->satellites[3] = (int32_t)((h >> 14) % 4) + 1;
+        A->odp_deployed = (int32_t)((h >> 16) % 2);
+        if (kind < 4) T->satellites[kind] = (int32_t)((h >> 17) % 3) + 1;
+        else game_bases[base].facilities_built[FAC_GEOSYNC_SURVEY_POD / 8] |= (uint8_t)(1u << (FAC_GEOSYNC_SURVEY_POD % 8));
+        if ((h >> 19) % 2) A->diplo_status[target] |= TREATY_VENDETTA;
+        switch ((h >> 20) % 4) {
+        case 0: *game_current_faction = target; break;
+        case 1: *game_current_faction = faction; break;
+        default: break;
+        }
+        check_action_sat_attack(faction, target, kind, base);
+    }
+}
+
+// Units given away: any unit (a transport with its passengers, some of
+// them sentried aboard and some not), of a basic design or the faction's
+// own (whose match in the receiver's designs is found, proposed, or the
+// closest taken; some of the receiver's designs switched off), on a base's
+// square or not, the player either side, the giver human or not.
+static void sweep_give(int turn) {
+    for (int k = 0; k < 8; k++) {
+        uint32_t h = mix((uint32_t)turn * 2654435761u + (uint32_t)k);
+        int v = pick_unit(h, (h >> 3) % 3 ? -1 : TRIAD_SEA);
+        if (v < 0) break;
+        struct veh *V = &game_vehs[v];
+        int faction = pick_faction(h >> 6);
+        if (faction == V->faction) faction = (h >> 9) % 4 ? faction % (FACTION_COUNT - 1) + 1 : 0;
+        uint32_t g = mix(h);
+        int n = 0;
+        for (int u = top_of(v); u >= 0 && n < 6; u = game_vehs[u].next_in_stack, n++) {
+            if (u == v || (g >> n) % 2) continue;
+            game_vehs[u].order = ORDER_SENTRY_;
+            game_vehs[u].waypoint_x[0] = (int16_t)v;
+        }
+        if ((g >> 8) % 3 == 0) {  // the receiver's matching designs switched off
+            for (int i = 0; i < 64; i++)
+                if ((g >> (10 + i % 16)) & 1) game_protos[faction * 64 + i].flags &= (uint16_t)~PROTO_FLAG_ACTIVE;
+        }
+        switch ((g >> 27) % 4) {
+        case 0: *game_current_faction = faction; break;
+        case 1: *game_current_faction = V->faction; break;
+        default: break;
+        }
+        if ((g >> 29) % 2) *game_human_factions ^= (uint8_t)(1u << V->faction);
+        check_action_give(v, faction);
+    }
+}
+
+// Air drops: any unit, onto a square near it, near a base or anywhere
+// (so out of range too), as a question or the drop itself, the player's
+// order or the AI's; the faction at the console, the map revealed, the
+// quick-move preferences and pace varied; an enemy base near the target
+// given an Aerospace Complex, its faction at war with the unit's. Drops
+// that would capture a base or open a pod are left out (see
+// airdrop_checkable).
+static void sweep_airdrop(int turn) {
+    for (int k = 0; k < 10; k++) {
+        uint32_t h = mix((uint32_t)turn * 1103515245u + (uint32_t)k);
+        int v = pick_unit(h, (h >> 2) % 2 ? TRIAD_AIR : -1);
+        if (v < 0) break;
+        struct veh *V = &game_vehs[v];
+        int x, y;
+        pick_square(h >> 4, V->x, V->y, &x, &y);
+        int flags = (int)((h >> 9) % 4);
+        uint32_t g = mix(h + 1);
+        switch (g % 4) {
+        case 0: *game_current_faction = V->faction; break;
+        case 1: if (on_map(x, y) && base_find(x, y) >= 0) *game_current_faction = game_bases[base_find(x, y)].faction; break;
+        default: break;
+        }
+        if ((g >> 2) % 4 == 0) *game_state ^= 0x80;
+        if ((g >> 4) % 3 == 0) *game_preferences ^= (g >> 6) % 2 ? 0x8000 : 0x4;
+        if ((g >> 7) % 4 == 0) *game_moved_quickly = !*game_moved_quickly;
+        if ((g >> 9) % 3 == 0 && *game_base_count > 0) {
+            int b = on_map(x, y) ? base_find(x, y) : -1;
+            if (b >= 0 && game_bases[b].faction != V->faction) {
+                game_bases[b].facilities_built[FAC_AEROSPACE / 8] |= (uint8_t)(1u << (FAC_AEROSPACE % 8));
+                game_factions[V->faction].diplo_status[game_bases[b].faction] |= TREATY_VENDETTA;
+            }
+        }
+        if (!airdrop_checkable(v, x, y, flags)) continue;
+        check_action_airdrop(v, x, y, flags);
+    }
+}
+
 static void sweep_actions(int turn) {
     sweep_terraform_choice(turn);
     sweep_terraform_work(turn);
     sweep_unit_actions(turn);
     sweep_other_actions(turn);
+    sweep_shoot_it(turn);
+    sweep_sat_attack(turn);
+    sweep_give(turn);
+    sweep_airdrop(turn);
 }
 
 // A crawler's menu at a base. The unit is a supply crawler (its design
@@ -4329,6 +4899,10 @@ static const struct hook move_hooks[] = {
     HOOK(0x4ce790, action_fungal, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x34),        // sub esp, 52
     HOOK(0x4cf380, action_gate, PUSH_EBP_MOV_EBP_ESP, 0x53, 0x8b, 0x5d, 0x08),    // push ebx; mov ebx, [ebp+8]
     HOOK(0x4cf740, action, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x4d, 0x08),               // mov ecx, [ebp+8]
+    HOOK(0x4cdaf0, shoot_it, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x1c),             // sub esp, 28
+    HOOK(0x4cf480, action_sat_attack, PUSH_EBP_MOV_EBP_ESP, 0x53, 0x57, 0x8b, 0x7d, 0x08),  // push ebx; push edi; mov edi, [ebp+8]
+    HOOK(0x4cede0, action_give, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x24),          // sub esp, 36
+    HOOK(0x4cc360, action_airdrop, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x1c),       // sub esp, 28
     HOOK(0x593a00, supply_options, PUSH_EBP_MOV_EBP_ESP, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // mov eax, fs:[0]
     HOOK(0x5947c0, order_veh, PUSH_EBP_MOV_EBP_ESP, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // mov eax, fs:[0]
 };

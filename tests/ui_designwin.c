@@ -16,6 +16,11 @@ static void check_(int line, const char *what, long got, long want) {
 #define EXPECT(expr, want) check_(__LINE__, #expr, (long)(expr), (long)(want))
 
 int main(void) {
+    // design_workshop's row unit: with a zoom, factor * num / den; without, (font height + 16) * factor / 16 toward zero.
+    EXPECT(designwin_ws_unit(3, 4, 12, 132), 99);
+    EXPECT(designwin_ws_unit(0, 4, 12, 132), 231);   // 28 * 132 / 16 = 231
+    EXPECT(designwin_ws_unit(-1, 4, 13, 75), 135);   // 29 * 75 / 16 = 135.9
+    EXPECT(designwin_ws_unit(0, 1, -20, 75), -18);  // -4 * 75 / 16 = -18.75, toward zero
     struct unit_proto proto;
     memset(&proto, 0, sizeof proto);
     proto.chassis = 3, proto.weapon = 7, proto.armor = 2, proto.reactor = 1, proto.abilities = 0x80000010u;

@@ -14,8 +14,8 @@
 //
 // The records a monument is written in, and the kind the window last showed, are the faction's table (0x94ca08, 0x4f4 bytes
 // each): the window writes one word of it, the kind shown, which a click on an icon sets (the game keeps it with the table, so
-// it is saved with the game). The mon_* functions are not rebuilt here: they are the writers of the table, held in shadow mode
-// by quiet.c (the window they end with allocates), and are kept as they are; this module opens the window for them.
+// it is saved with the game). The mon_* functions, the writers of the table, are rebuilt in src/engine/monuments.c (held in
+// shadow mode by quiet.c, as monument() is while their checks run: the window allocates); this module opens the window for them.
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): all its functions are here and
 // CHIRON_SKIP=monuwin gives them all back. The object keeps the original's layout, the toolkit is called directly, and what it

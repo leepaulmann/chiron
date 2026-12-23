@@ -1,0 +1,29 @@
+# A square's height changed on the main map (MapWin's clear_alt, src/ui/mapwin.c), loaded from the game's autosave: the
+# host's `alt_set dx dy delta` changes the altitude of the square (dx, dy) from the first unit's through the game's alt_set,
+# as terraforming does; alt_set calls delete_landmark, which has each map window that is on forget the corner heights within
+# one square of it (clear_alt), and the map, drawn again (`map_center`, no scrolling), works them out anew. The square's
+# landmark word is set first (`status_tile`), since delete_landmark does nothing for a square whose word is 0. A square
+# raised, a second one lowered, then both put back.
+# The main map's words and the map squares are state.
+mask 266 625 310 678     # the base screen's leader portraits
+mask 702 624 760 680
+mask 255 575 770 680     # the info panel (its text cycles on a clock)
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state mainmap 0x933420 0x40      # the main map's flags, centre and zoom
+44.5 host map_center 0 0
+47 snap start
+48 host status_tile 2 0 12 1
+49 host alt_set 2 0 2               # raised two steps
+50 host map_center 0 0
+53 snap raised
+54 host status_tile -1 1 12 1
+55 host alt_set -1 1 -1             # lowered a step
+56 host map_center 0 0
+59 snap lowered
+60 host alt_set 2 0 -2
+61 host alt_set -1 1 1
+62 host map_center 0 0
+65 snap back
+67 close

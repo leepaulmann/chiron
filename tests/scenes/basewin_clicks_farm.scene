@@ -1,0 +1,46 @@
+# BaseWin's farm_click (0x40a1d0), the resource map's clicks and drops: the base is grown to size 3, then a click on a worked
+# square (the worker becomes a specialist), a click on a free square (a specialist goes to work there), a click on a free
+# square with no specialist left (the least useful worked square is given up for it), a drag of a citizen from the citizens'
+# row onto a square, a worked square dragged to a free one, a drop onto a worked square (nothing), a click on the base square
+# (the citizens are put back to the governor's choice), and a drag from the base square.
+mask 130 625 620 715
+mask 702 624 760 680
+25 load
+48 click 362 734
+55 key b
+59 poke 0x97d044 0x00030000 or
+64 key Return
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+70 snap open
+72 click 472 172
+76 snap to-specialist
+78 click 560 172
+82 snap to-worker
+84 click 420 195
+88 snap least
+90 click 474 221
+94 snap specialist-2
+96 down 330 650
+97 move 340 600
+98 move 470 245
+100 up 470 245
+104 snap citizen-dropped
+106 down 420 195
+107 move 430 185
+108 move 560 220
+110 up 560 220
+114 snap square-moved
+116 down 560 220
+117 move 550 210
+118 move 520 150
+120 up 520 150
+124 snap onto-worked
+126 click 515 195
+130 snap centre
+132 down 515 195
+133 move 500 185
+134 move 430 240
+136 up 430 240
+140 snap from-centre
+143 close

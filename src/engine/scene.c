@@ -143,6 +143,7 @@ void scene_write_state(const char *frame_path) {
 // the script go on running inside it. Add a screen as one line of the table:
 // its name, the game's address of its entry point (cdecl), and the integer
 // arguments to give it.
+static int fill_protos(int faction, int b, int c, int d);
 struct open_entry {
     const char *name;
     uint32_t addr;
@@ -167,6 +168,21 @@ static int social_bubble(int which, int x, int y, int unused) {
     (void)unused;
     typedef void(__attribute__((thiscall)) * bubble_call)(void *, const char *, int, int);
     ((bubble_call)game_at(which ? 0x4b1b70 : 0x4b1b30))(game_at(0x8a6270), game_at(0x6874bc), x, y);
+    return which;
+}
+// MainInterface (src/ui/maininterface.c): a scene's own steps. iface_ticker puts one of the game's own texts (the tutorial note's
+// label) in the message ticker, as `kind` (0x45c0b0), or for five seconds (`kind` -1, 0x45c0f0); iface_clock runs one of the two
+// clocks' callback (0x45c200: `which` 0 the four-second one, 1 the alert's blink) on the window.
+static int iface_ticker(int kind, int unused, int unused2, int unused3) {
+    (void)unused, (void)unused2, (void)unused3;
+    if (kind < 0)
+        ((void(__attribute__((thiscall)) *)(void *, const char *, int, int, int, int))game_at(0x45c0f0))(game_at(0x7ae820), game_at(0x6874bc), 0, 0, 0, 0);
+    else ((void(__attribute__((thiscall)) *)(void *, const char *, int))game_at(0x45c0b0))(game_at(0x7ae820), game_at(0x6874bc), kind);
+    return kind;
+}
+static int iface_clock(int which, int unused, int unused2, int unused3) {
+    (void)unused, (void)unused2, (void)unused3;
+    ((void (*)(int, void *))game_at(0x45c200))(which, game_at(0x7ae820));
     return which;
 }
 // DesignWin control (group B): a scene's own step for the workshop's two help-bubble helpers (src/ui/designwin.c), which take a text and a
@@ -272,6 +288,15 @@ static int tut_set_win(int on, int unused, int unused2, int unused3) {
     ((set_call)game_at(0x4bddd0))(game_tut_win, on ? (uint8_t *)map + ((int32_t *)*(void **)map)[1] : NULL);  // (its Win part)
     return on;
 }
+// The tutorial's tours (src/ui/tutwin.c), as a note that offers one starts them: the tour word (0x8cc228) set to `tour` and TutWin's
+// tour called (0 the first turn's map tour, 1 the base screen's, 2 to 4 the map tour's squares, 3 with the terraformer's note when the
+// selected unit is one, 5 social engineering, 6 drones, 7 the design workshop). Each note is modal; the call returns when the tour ends.
+static int tut_tour(int tour, int unused, int unused2, int unused3) {
+    (void)unused, (void)unused2, (void)unused3;
+    *(int32_t *)game_at(0x8cc228) = tour;
+    game_tutwin_tour(game_tut_win);
+    return 0;
+}
 // A scene's own step: the votes the factions have in the Council (src/ui/councwin.c). The pop size of the first base of faction n
 // (1 to 7) is the n-th digit of `digits` counted from the left, so that who may stand for governor (fewer than two others have more
 // votes) and how many votes each leader shows can be chosen. (Both modes do the same; the bases are part of the state compared.)
@@ -329,6 +354,13 @@ static int mw_nc_hit(int where, int unused, int unused2, int unused3) {
     return ((int(__attribute__((thiscall)) *)(void *, int, int))game_at(0x46f660))(game_at(MW_CONSOLE_WIN_PART), x, y);
 }
 // end of MapWin's mouse handlers
+// The trade window (src/ui/diplowin.c, the object at 0x73acd8) drawn again by its vtable's redraw (slot 0xf8), as its handlers do.
+static int diplo_redraw(int unused, int unused2, int unused3, int unused4) {
+    (void)unused, (void)unused2, (void)unused3, (void)unused4;
+    void *w = game_at(0x73acd8);
+    ((void(__attribute__((thiscall)) *)(void *))((*(void ***)w)[0xf8 / 4]))(w);
+    return 0;
+}
 static const struct open_entry open_table[] = {
     {"mw_zoom_in", 0, {1}, 0, 0, 0, 0, mw_button},
     {"mw_zoom_out", 0, {2}, 0, 0, 0, 0, mw_button},
@@ -427,6 +459,7 @@ static const struct open_entry open_table[] = {
     {"cw_iface_s10", 0x427120, {0, 0, 0, 0}, 0x6ff694},
     {"cw_close", 0x427160, {0}, 0x6fec80},
     {"hall_of_fame", 0x44ae50, {0}},  // void hall_of_fame(int final): 0 only shows the list
+    {"purge_rivals", 0x588f90, {0}, 0, 0, 0, 1},  // purge_rivals() (src/ui/setupdlg.c): config_game's last step, which no scene reaches with a turn 0 and a faction to purge (a scene pokes both)
     // Console_give_veh(veh): the one order whose key (Ctrl+Shift+U) the script host cannot send without the game
     // taking it for the quit question.
     {"console_give_veh", 0x4d26a0, {0}, 0x9156b0, 0, 0, 1},
@@ -456,6 +489,9 @@ static const struct open_entry open_table[] = {
     {"prefs_redraw_volume", 0x491860, {0}, 0x8578d8},  // and another (the sliders' frame, when the audio page is shown)
     {"prefs_key_up", 0x48fcd0, {0, 0x26}, 0x8578d8},  // PrefWin_on_key_click(0, VK_UP): the Preferences window's Up key (an arrow key of the host goes to the focused box, so the call is made here)
     {"prefs_key_down", 0x48fcd0, {0, 0x28}, 0x8578d8},  // and its Down key
+    // The main screen's interface rebuilt as after a change of screen size (0x58f450 with 1: its windows closed, MapWin's
+    // system shut down, the screen set up again and the desktop laid out anew, MapWin's system set up with its reset).
+    {"interface_rebuild", 0x58f450, {1, 0}},
     // The plan window (src/ui/planwin.c): methods of the object at 0x834d70 (its GraphicWin base, which the redraw and show take, is at 0x856dc0)
     {"plan_init", 0x48bc60, {0}, 0x834d70, 0, 0, 1},
     {"plan_show", 0x5ed9d0, {0}, 0x856dc0, 0, 0, 1},
@@ -467,6 +503,15 @@ static const struct open_entry open_table[] = {
     {"plan_close", 0x48bc50, {0}, 0x834d70, 0, 0, 1},
     {"plan_unk1", 0x48b3c0, {0}, 0x834d70, 0, 0, 1},
     {"plan_back", 0x48b3f0, {0}, 0x834d70, 0, 0, 1},
+    // The comm window (src/ui/diplopop.c): DiploPop_start(faction) on the object at 0x733990, as diplomacy opens it when a faction
+    // talks to the player (it is not modal: the window stays up, the main loop running, until stop takes it down, as diplomacy_ends
+    // does), and its methods called by hand (on the window, or on its interface part, 0xa14 into it).
+    {"diplo_pop_2", 0x43f2b0, {2}, 0x733990, 0, 0, 1},
+    {"diplo_pop_3", 0x43f2b0, {3}, 0x733990, 0, 0, 1},
+    {"diplo_pop_stop", 0x43f5c0, {0}, 0x733990, 0, 0, 1},
+    {"diplo_pop_pair", 0x43fa90, {0}, 0x733990, 0, 0, 1},       // draw_pair, as diplomacy_caption calls it (into the interface's Buffer only)
+    {"dp_iface_code1", 0x440620, {0, 0, 0x3e9}, 0x7343a4, 0, 0, 1},  // the interface's group call with a code other than the world's and the map's
+    {"dp_iface_btn2", 0x440550, {2}, 0x7343a4, 0, 0, 1},  // the interface's button call: the map button
     {"social_open", 0x5b5620, {1}, 0, 0, 0, 1},  // social_select(1): the Social Engineering window (src/ui/socialwin.c), modal
     {"social_open_2", 0x5b5620, {2}, 0, 0, 0, 1},  // for faction 2: another faction's models and effects
     // The new-technology window (src/ui/newtechwin.c): exec(tech, flag) is modal, and the handlers are called by hand for what no click reaches
@@ -539,6 +584,12 @@ static const struct open_entry open_table[] = {
     {"design_open_own", 0x583cb0, {1, 64, 0, 0}, 0, 0, 0, 1},
     {"design_open_own_3", 0x583cb0, {1, 67, 0, 0}, 0, 0, 0, 1},
     {"design_open_noloop", 0x583cb0, {1, -2, 0, 0}, 0, 0, 0, 1},
+    // design_workshop(1, flag) (0x583e30): the HQ's list of faction 1's designs (with flag 0, or with 1 when no slot is free for a
+    // new design; with a free slot, flag 1 opens the workshop on it), modal. `fill_protos` first fills every free slot of faction 1's
+    // with a design (copies of the basic designs 0 to 4 in turn, some built, some obsolete), so that the list has its full 64 rows.
+    {"design_workshop", 0x583e30, {1, 0, 0, 0}, 0, 0, 0, 0},
+    {"design_workshop_new", 0x583e30, {1, 1, 0, 0}, 0, 0, 0, 0},
+    {"fill_protos", 0, {1, 0, 0, 0}, .host = fill_protos},
     {"design_mouse_leave", 0x437be0, {0, 0}, 0x71f2b0},
     {"design_mouse_move", 0x437ba0, {300, 300}, 0x71f2b0},
     {"design_bubble_win", 0, {0, 300, 300, 0}, .host = design_bubble},
@@ -596,6 +647,29 @@ static const struct open_entry open_table[] = {
     {"social_immune_a", 0x4b0fa0, {3, 1, 0}, 0x8a6270},  // SocialWin_immune(category, model, effect)
     {"social_immune_b", 0x4b0fa0, {2, 1, 0}, 0x8a6270},
     {"social_immune_c", 0x4b0fa0, {3, 3, 0}, 0x8a6270},
+    // MainInterface (maininterface.c): its methods on the window (0x7ae820) or on the main screen's sub interface (0x7af234)
+    {"iface_redraw", 0x45bc50, {0}, 0x7ae820, 0, 0, 1},           // the window's redraw (the panel by its mode)
+    {"iface_editor_draw", 0x45b550, {0}, 0x7ae820, 0, 0, 1},      // the scenario editor's box
+    {"iface_redraw_complete", 0x45c3a0, {0}, 0x7ae820, 0, 0, 1},  // the end-turn button
+    {"iface_set_date", 0x45be80, {0}, 0x7ae820, 0, 0, 1},         // the date box
+    {"iface_restore_back", 0x45c290, {1}, 0x7ae820, 0, 0, 1},     // the panel's background
+    {"iface_btn_1003", 0x45d170, {1003}, 0x7af234, 0, 0, 1},      // the panel's button handler: the menu bar's popup
+    {"iface_btn_1004", 0x45d170, {1004}, 0x7af234, 0, 0, 1},      // the multiplayer window
+    {"iface_btn_1008", 0x45d170, {1008}, 0x7af234, 0, 0, 1},      // the status strip's unit down its stack
+    {"iface_btn_1010", 0x45d170, {1010}, 0x7af234, 0, 0, 1},      // the stack's last unit to the top
+    {"iface_group_size", 0x45ccb0, {3, 0, 1038, 0}, 0x7af234, 0, 0, 1},   // the group handler: the editor's brush size 2
+    {"iface_group_brush", 0x45ccb0, {2, 0, 1013, 0}, 0x7af234, 0, 0, 1},  // an editor brush below 0x11
+    {"iface_group_brush2", 0x45ccb0, {2, 0, 1020, 0}, 0x7af234, 0, 0, 1}, // and one counted over the editor's entries
+    {"iface_group_world_on", 0x45ccb0, {1, 0, 1006, 0}, 0x7af234, 0, 0, 1},  // the world windows shown
+    {"iface_group_world_off", 0x45ccb0, {1, 0, 1005, 0}, 0x7af234, 0, 0, 1}, // and hidden
+    {"iface_leave", 0x45c9c0, {0, 0}, 0x7ae820, 0, 0, 1},         // the window's mouse-leave handler (the host sends no such event)
+    {"iface_off", 0x45ca40, {0}, 0x7af234, 0, 0, 1},              // the main screen's sub interface goes behind
+    {"iface_on", 0x45ca40, {1}, 0x7af234, 0, 0, 1},               // and comes back
+    {"iface_ticker", 0, {0, 0, 0, 0}, .host = iface_ticker},      // a line in the ticker
+    {"iface_ticker_1", 0, {1, 0, 0, 0}, .host = iface_ticker},
+    {"iface_ticker_short", 0, {-1, 0, 0, 0}, .host = iface_ticker},
+    {"iface_clock_0", 0, {0, 0, 0, 0}, .host = iface_clock},      // the clocks' callback
+    {"iface_clock_1", 0, {1, 0, 0, 0}, .host = iface_clock},
     {"give_techs", 0, {1, 40}, .host = give_techs},  // the techs 0 to 39 for faction 1: more than a screenful to build
     {"give_techs_2", 0, {2, 20}, .host = give_techs},  // the techs 0 to 19 for faction 2 (an AI that then has techs to offer the player), and for faction 3
     {"give_techs_3", 0, {3, 20}, .host = give_techs},
@@ -637,6 +711,13 @@ static const struct open_entry open_table[] = {
     {"mon_win_5", 0, {0xf8001, 0, 0, 19}, .host = give_monuments},
     {"mon_win_6", 0, {0x1f8001, 0, 0, 20}, .host = give_monuments},
     {"mon_win_gap", 0, {0x28001, 0, 0, 17}, .host = give_monuments},  // wins 15 and 17 with 16 unused
+    {"tut_tour0", 0, {0}, .host = tut_tour},  // the tutorial's tours by the tour word (see tut_tour)
+    {"tut_tour1", 0, {1}, .host = tut_tour},
+    {"tut_tour2", 0, {2}, .host = tut_tour},
+    {"tut_tour3", 0, {3}, .host = tut_tour},
+    {"tut_tour5", 0, {5}, .host = tut_tour},
+    {"tut_tour6", 0, {6}, .host = tut_tour},
+    {"tut_tour7", 0, {7}, .host = tut_tour},
     {"tut_terrain", 0, {0, 0}, .host = tut_note},   // the tutorial's note on the first unit's square, mode 0
     {"tut_terrain_m2", 0, {0, 2}, .host = tut_note},  // the modes that place it to one side or the other and high or low, and ask for a Cancel button
     {"tut_terrain_m3", 0, {0, 3}, .host = tut_note},
@@ -697,6 +778,13 @@ static const struct open_entry open_table[] = {
     {"report_intel", 0x4a3950, {0, 1, 2}, 0x885f38, .discard = 1},
     // report_intel(2): the intelligence report on faction 2 opened as the Commlink and the diplomacy popup open it.
     {"intel_open", 0x4acbd0, {2}, .discard = 1},
+    // The trade window (src/ui/diplowin.c): diplo_win_open(us, them), the cdecl entry the comm code calls. Modal; outside a network
+    // game it opens with a few offers made up with rand().
+    {"diplo_open", 0x444d90, {1, 2}, .discard = 1},
+    {"diplo_open_3", 0x444d90, {1, 3}, .discard = 1},
+    {"diplo_redraw", 0, {0}, .host = diplo_redraw},
+    // MultiWin (the Commlink panel): the mouse left the panel (the host sends no such event).
+    {"multiwin_leave", 0x477ee0, {0, 0}, 0x7fd648, .discard = 1},
 };
 
 // ---- Steps for the status panel (src/ui/statuswin.c) ----
@@ -832,6 +920,21 @@ static int make_proto(int src, int faction, int weapon, int built) {
     }
     return -1;
 }
+// `fill_protos faction` (an open step): every free design slot of the faction's filled, slot k with a copy of basic design k % 5 (its
+// own weapon), built when k % 3 is 0 and obsolete for the faction when k % 7 is 1. Answers how many were filled.
+static int fill_protos(int faction, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    int n = 0;
+    for (int k = 0; k < 64; k++) {
+        struct unit_proto *p = &game_protos[faction * 64 + k];
+        if (p->flags & PROTO_FLAG_ACTIVE) continue;
+        int id = make_proto(k % 5, faction, game_protos[k % 5].weapon, k % 3 == 0);
+        if (id < 0) break;
+        if (k % 7 == 1) game_protos[id].obsolete_factions |= (uint8_t)(1u << faction);
+        n++;
+    }
+    return n;
+}
 // `veh_byte offset value`: a byte of the Console's selected unit (the word at 0x93928c) set, as upgrade's refusal of a
 // unit that has moved needs (moves spent, 0x28).
 static int veh_byte(int off, int value, int c, int d) {
@@ -851,6 +954,24 @@ static int ai_upgrade(int proto, int faction, int credits, int d) {
     if (v < 0) return -1;
     game_factions[faction].energy_credits = credits;
     return game_console_upgrade(game_console, v);
+}
+// `map_center dx dy`: the main map centred on the square that far from the first unit's (MapWin_set_center, no scrolling),
+// so that a later click at the map's middle lands on that square whatever an earlier click did to the view.
+static int map_center(int dx, int dy, int u1, int u2) {
+    (void)u1, (void)u2;
+    typedef void(__attribute__((thiscall)) * center_call)(void *, int, int, int);
+    ((center_call)game_at(0x46b1f0))(game_at(0x9156b0), game_vehs[0].x + dx, game_vehs[0].y + dy, 0);
+    return 0;
+}
+// `alt_set dx dy delta`: the altitude of the square that far from the first unit's raised (or lowered) by `delta` through the
+// game's alt_set (0x591290), as terraforming does: a change calls delete_landmark, which has each map window that is on
+// forget the corner heights round the square (MapWin's clear_alt), so that the next drawing works them out again.
+static int alt_change(int dx, int dy, int delta, int u) {
+    (void)u;
+    int x = game_vehs[0].x + dx, y = game_vehs[0].y + dy;
+    int alt = (*(uint8_t *)status_tile_at(dx, dy) >> 5) + delta;
+    ((void (*)(int, int, int))game_at(0x591290))(x, y, alt);
+    return alt;
 }
 // ---- Steps for the battle window (src/ui/battlewin.c) ----
 // The window's methods called by hand, each with the arguments its own number of stack bytes wants (an open entry passes three):
@@ -1042,10 +1163,146 @@ static int set_word(int addr, int value, int c, int d) {
     *(int32_t *)game_at((uint32_t)addr) = value;
     return 0;
 }
+// `flips 1`: from now on, each copy to the window while a transition runs (the busy word 0x9b7ad8 set) adds what it
+// wrote (the rectangle's pixels, row by row) to a hash, written at every snap as the region flips (the hash and the
+// number of rows). The window transitions (src/ui/transitions.c) draw their frames in a busy wait that no scene step can
+// fall inside; the hash compares every frame of them all the same. A frame also shows what lies under the sliding
+// window, the map with its blinking unit cursor: `flips_mask X0 Y0 X1 Y1` leaves a rectangle of the screen (corners
+// included, as a scene's mask line) out of the hash.
+extern void (*gdi_window_drawn)(int x, int y, const uint8_t *row, int pixels, int size);
+static struct {
+    uint32_t hash, rows;
+} flips = {2166136261u, 0};
+static struct {
+    int x0, y0, x1, y1;
+} flip_masks[8];
+static int nflip_masks;
+static void flip_drawn(int x, int y, const uint8_t *row, int pixels, int size) {
+    if (!*(int32_t *)game_at(0x9b7ad8)) return;
+    for (int i = 0; i < pixels; i++) {
+        int masked = 0;
+        for (int m = 0; m < nflip_masks && !masked; m++)
+            masked = x + i >= flip_masks[m].x0 && x + i <= flip_masks[m].x1 && y >= flip_masks[m].y0 && y <= flip_masks[m].y1;
+        if (!masked) flips.hash = fnv(row + i * size, (size_t)size, flips.hash);
+    }
+    flips.rows++;
+}
+static int host_flips(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    gdi_window_drawn = flip_drawn;
+    scene_live_state("flips", &flips, sizeof(flips));
+    return 0;
+}
+static int host_flips_mask(int x0, int y0, int x1, int y1) {
+    if (nflip_masks == 8) return -1;
+    flip_masks[nflip_masks].x0 = x0, flip_masks[nflip_masks].y0 = y0, flip_masks[nflip_masks].x1 = x1, flip_masks[nflip_masks].y1 = y1;
+    return ++nflip_masks;
+}
+// `iface_unregister ADDR`: the interface's panel removal (0x45d2e0, a thiscall method of no arguments, which only the
+// diplomacy window's exit calls) made on the object at ADDR, which takes it out of the per-mode panel table (0x7ae7f0).
+static int host_iface_unregister(int addr, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    ((void(__attribute__((thiscall)) *)(void *))game_at(0x45d2e0))(game_at((uint32_t)addr));
+    return 0;
+}
+// ---- Steps for the unit renderer (src/engine/vehdraw.c) ----
+// `vd_byte off value`: byte `off` of the newest unit set (its facing is byte 0x29, -1 for none).
+static int vd_byte(int off, int value, int c, int d) {
+    (void)c, (void)d;
+    if (*game_veh_count < 1 || off < 0 || off >= (int)sizeof(struct veh)) return -1;
+    ((uint8_t *)&game_vehs[*game_veh_count - 1])[off] = (uint8_t)value;
+    return 0;
+}
+static uint32_t vd_fnv(uint32_t h, const void *p, size_t n) {
+    for (size_t i = 0; i < n; i++) h = (h ^ ((const uint8_t *)p)[i]) * 16777619u;
+    return h;
+}
+// The Console's Buffer, where the vd_ draws go (at (200, 200)).
+static struct game_buffer *vd_buffer(void) {
+    uint8_t *mw = game_at(0x9156b0);
+    return (struct game_buffer *)(mw + *(int32_t *)(*(uint8_t **)mw + 4) + 0x444);
+}
+// A hash of what a draw leaves: the pixels of the Buffer from (100, 100) to (360, 360), the map's Model (0x8cc828; its fields
+// apart from its heap pointers, and the blocks of the part slots in use), the camera's and the light's globals and the clock.
+// The parts are printed too.
+static int vd_hash(const char *what) {
+    struct game_buffer *b = vd_buffer();
+    uint8_t *px = b->bits ? b->bits : b->base;
+    uint32_t hp = 2166136261u, hm = 2166136261u, hg = 2166136261u;
+    int h = b->neg_height < 0 ? -b->neg_height : b->neg_height;
+    if (px && b->pitch > 0)
+        for (int y = 100; y < 360 && y < h; y++) hp = vd_fnv(hp, px + (size_t)y * (size_t)b->pitch + 100, b->width > 360 ? 260 : 0);
+    uint8_t *m = game_at(0x8cc828);
+    for (int off = 0; off < 0x13d0; off += 4) {
+        // Heap pointers, which differ between the modes' heaps: the second word of each of 200 pairs from 0x10c, the part
+        // slots' and 200 more from 0x10ac.
+        if ((off >= 0x110 && off < 0x74c && !(off & 7)) || (off >= 0x74c && off < 0x74c + 200 * 12) ||
+            (off >= 0x10ac && off < 0x13cc))
+            continue;
+        hm = vd_fnv(hm, m + off, 4);
+    }
+    void *const *slots = (void *const *)(m + 0x74c);
+    static const size_t sizes[3] = {1, 12, 36};
+    int parts = *(int32_t *)(m + 0x13cc);  // the slots past the parts in use hold stale heap bytes
+    for (int i = 0; i < 600 && i < 3 * parts; i++)
+        if (slots[i]) hm = vd_fnv(hm, slots[i], sizes[i % 3]);
+    static const uint32_t globals[][2] = {{0x8cc820, 4}, {0x8cc25c, 4}, {0x8cdcf8, 4}, {0x8cc268, 0x2c}, {0x8cdd00, 12},
+                                          {0x8cc888, 24}, {0x8cdbf4, 4}, {0x8e9f50, 4}};
+    for (size_t i = 0; i < sizeof globals / sizeof globals[0]; i++) hg = vd_fnv(hg, game_at(globals[i][0]), globals[i][1]);
+    fprintf(stderr, "chiron: script: %s: pixels %08x model %08x globals %08x\n", what, hp, hm, hg);
+    return (int)(hp ^ hm * 3 ^ hg * 7);
+}
+// The hashed square of the Buffer cleared to colour 0 before a draw, so that only the unit is in it.
+static void vd_clear(void) {
+    struct game_buffer *b = vd_buffer();
+    uint8_t *px = b->bits ? b->bits : b->base;
+    int h = b->neg_height < 0 ? -b->neg_height : b->neg_height;
+    if (px && b->width > 360 && b->pitch > 0)
+        for (int y = 100; y < 360 && y < h; y++) memset(px + (size_t)y * (size_t)b->pitch + 100, 0, 260);
+}
+// `vd_move facing steps step zoom`: the move animation's camera (0x4bfe00, flags 2) for the newest unit around its square, then
+// its mid-move draw (0x4c0f50) at `step` into the Console's Buffer at (200, 200). It answers vd_hash's hash: the map is drawn
+// over before a snap would see it, so the modes' logs are compared.
+static int vd_move(int facing, int steps, int step, int zoom) {
+    int veh = *game_veh_count - 1;
+    *game_veh_lift_x = game_vehs[veh].x, *game_veh_lift_y = game_vehs[veh].y;
+    ((void (*)(int, int, int, int))game_at(0x4bfe00))(veh, facing, steps, 2);
+    vd_clear();
+    ((void (*)(void *, int, int, int, int))game_at(0x4c0f50))(vd_buffer(), 200, 200, step, zoom);
+    return vd_hash("vd_move");
+}
+// `vd_stand flags zoom tilt`: the newest unit's standing draw (0x4c12a0) into the Console's Buffer at (200, 200), answered as
+// vd_move's.
+static int vd_stand(int flags, int zoom, int tilt, int d) {
+    (void)d;
+    vd_clear();
+    ((void (*)(void *, int, int, int, int, int, int))game_at(0x4c12a0))(vd_buffer(), *game_veh_count - 1, 200, 200, flags, zoom,
+                                                                       tilt);
+    return vd_hash("vd_stand");
+}
+// `menu ID`: a menu command given as the menu bar gives it, through the main menu's callback (Console menu_daemon,
+// 0x51d720, which passes it to menu_proc), for the commands whose menu lines a scene cannot easily reach.
+static int host_menu(int id, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    ((void (*)(int))game_at(0x51d720))(id);
+    return 0;
+}
+// `netmsg WHICH KIND DELAY PIC`: a notice ("ELIMINATED", the comms window's own) put up by netmsg_pop in the main NetMsg (WHICH 0,
+// 0x805338) or the other one (1, 0x7fff80), of KIND (0 waits for the player in a single player game; 1 does not) and DELAY (ms), with
+// a picture (an event's) when PIC is set. `netmsg_close WHICH` takes the notice down with netmsg_close.
+static int host_netmsg(int which, int kind, int delay, int pic) {
+    game_netmsg_pop(game_at(which ? 0x7fff80 : 0x805338), game_at(0x686770), delay, kind, pic ? game_at(0x68eb64) : NULL);
+    return which;
+}
+static int host_netmsg_close(int which, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    game_netmsg_close(game_at(which ? 0x7fff80 : 0x805338));
+    return which;
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"menu", host_menu}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain},
@@ -1062,7 +1319,11 @@ static const struct {
     {"plan_line", plan_line}, {"plan_draw", plan_draw}, {"plan_mono", plan_mono}, {"plan_drawn", plan_drawn}, {"plan_view", plan_view},
     {"plan_opti", plan_opti}, {"plan_optif", plan_optif},
     // BaseWin's expenses
-    {"set_word", set_word}};
+    {"set_word", set_word},
+    // vehdraw
+    {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand},
+    // NetMsg
+    {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {

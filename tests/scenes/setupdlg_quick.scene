@@ -1,0 +1,8 @@
+# Quick Start (setupdlg.c: map_menu, size_of_planet and config_game in their quick modes, taking the choices saved in the
+# preferences without a dialog): the game it sets up, compared at the first base's name popup (factions, map, bases, units).
+0 state setup 0x94a2a0 0x20
+0 state prefs 0x94b350 0x140
+0 state mapsize 0x949870 0x10
+28 click 835 362
+50 snap started
+53 close

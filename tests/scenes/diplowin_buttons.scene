@@ -1,0 +1,43 @@
+# The trade window's buttons that ask the player (DiploWin, see src/ui/diplowin.c), opened with diplo_win_open(1, 2) after
+# give_techs (faction 1 has techs 0 to 39, so it has techs to share): Share Tech's list and a tech taken from it, Give Energy's
+# question answered, Attack My Enemy with no faction to name (a notice), End Pact with no pact (a popup), and with a pact poked in
+# (faction 1's standing towards 2, 0x96eacc) the question answered No and then Yes; End Transmission closes the window.
+# The popups are closed with their OK buttons: Return in one goes on to the window and closes it too.
+mask 268 627 307 676     # the base screen's leader portrait
+25 load
+41 poke 0x7ad34c 1       # the info panel's clock held still
+42 state dw_offers 0x73b6f4 0xa0
+42 state dw_talk 0x7492cc 8
+42 state standing 0x96eacc 4
+44 click 362 735
+45 open tut_off
+46 open give_techs
+47 open diplo_open
+53 snap open
+56 click 232 466         # Share Tech
+60 snap tech-list
+63 click 340 520         # its OK: the first tech
+67 snap tech-taken
+70 click 416 466         # Give Energy
+74 snap energy-ask
+77 type 5
+79 click 344 420         # its OK
+83 snap energy-given
+86 click 416 488         # Attack My Enemy: no faction to name
+87.5 snap no-enemy
+92 click 790 488         # End Pact: no pact
+96 snap no-pact
+99 click 510 415        # its OK
+103 snap no-pact-ok
+105 poke 0x96eacc 1
+106 click 790 488        # End Pact, with a pact
+110 snap end-pact-ask
+113 click 510 439        # its OK, with No chosen
+117 snap end-pact-kept
+120 click 790 488
+124 click 510 408        # Yes
+125 click 510 439        # OK
+129 snap end-pact-done
+132 click 690 518        # End Transmission
+137 snap closed
+139 close

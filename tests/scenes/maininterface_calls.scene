@@ -1,0 +1,89 @@
+# The main screen's window (MainInterface, see maininterface.c) through its methods, for the states no click reaches: the date
+# box, the message ticker, the alert's blink clock, the status strip's stack buttons (two units put on the first unit's stack),
+# the menu bar's popup and multiplayer window buttons, clicks on the strip with the stack in it, a message chosen in the
+# message box, the group handler's world windows, the main screen going behind and coming back,
+# and the panel's three modes, the scenario editor's (its box and brush groups) among them. The window's fields (the words
+# after the fonts, the groups, the ticker's window flags) and the editor's brush words are state.
+mask 275 588 595 651   # the ticker strip, which scrolls on the clock
+mask 556 594 661 667   # the editor's Scroll Lock line, which differs between runs of one mode
+25 load
+42 click 362 734
+43 open tut_off
+44 state mi_fields 0x7cff04 0x10      # 0x216e4: two words, the end-turn button's hover, the alert's blink count
+44 state mi_groups 0x7cd098 0x250     # 0x1e878: the four groups (the first's selection is the panel's mode)
+44 state mi_brush 0x945ae0 8          # the editor's brush kind and size
+44 state mi_ticker 0x7cd388 4        # the ticker's window flags (shown or hidden)
+46 open iface_set_date
+48 snap date
+50 open iface_ticker
+52 snap ticker
+55 open iface_ticker_1
+57 snap ticker-1
+60 open iface_ticker_short
+62 snap ticker-short
+65 poke 0x7cff10 0                    # an alert: its blink counts from 0
+66 open iface_clock_1
+68 snap blink
+70 poke 0x7cff10 0xffffffff
+71 open iface_clock_1                 # no alert: the blink stops
+72 open iface_clock_0
+74 snap clocks
+83 host make_veh 5 1                 # two units on top of the first unit's stack
+83.5 host make_veh 0 1
+84.5 host status_look 0 0
+85 open status_redraw
+88 snap stack
+90 open iface_btn_1008
+93 snap demoted
+95 open iface_btn_1010
+98 snap promoted
+100 open iface_btn_1003
+103 snap menu
+105 open iface_btn_1003
+108 snap menu-again
+110 open iface_btn_1004
+113 snap multi
+115 open iface_btn_1004
+118 snap multi-again
+120 open iface_group_world_off
+122 snap world-off
+124 open iface_group_world_on
+126 snap world-on
+128 open iface_off
+131 snap off
+133 open iface_on
+136 snap on
+139 poke 0x7cd11c 1002                # the editor's panel
+140 open iface_redraw
+143 snap editor
+145 open iface_group_size
+148 snap editor-size
+150 open iface_group_brush
+153 snap editor-brush
+155 open iface_group_brush2
+158 snap editor-brush2
+160 poke 0x945ae0 27
+161 open iface_editor_draw
+164 snap editor-kind
+166 poke 0x945ae0 3
+167 open iface_editor_draw
+170 snap editor-kind-3
+172 poke 0x7cd11c 1001                # the info boxes
+173 open iface_redraw
+176 snap info-mode
+178 poke 0x7cd11c 1000                # the message box
+179 open iface_redraw
+182 snap status-mode
+185 click 240 690                     # the tile box
+188 snap strip-click
+191 rclick 70 620                     # the strip's unit box: its menu
+196 snap strip-menu
+199 click 500 100                     # outside the menu: it closes
+202 dblclick 240 735                  # a double click on a unit in the stack box
+205 snap strip-double
+208 rclick 240 735                    # the stack box: its menu
+213 snap stack-menu
+216 click 500 100
+219 click 310 595                     # the message box's first line
+223 snap message
+227 close

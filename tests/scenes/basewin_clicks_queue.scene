@@ -1,0 +1,58 @@
+# BaseWin's queue_click (0x409200), the queue's lines: the queue is given three items (poked), then a left click on a line
+# opens the production picker for it (cancelled); a right click brings up the line's menu: Delete (the line removed), Select
+# (the picker again, cancelled), "Save current list to template" (the template menu, the name typed, the overwrite question
+# answered Yes), Delete on the first line, "Load template into list" (the saved queue back), and "Delete ALL Items" (asked,
+# answered Yes); OK closes the screen. The base's record is compared at each snap.
+mask 130 625 310 715
+mask 702 624 760 680
+25 load
+48 click 362 734
+55 key b
+58 poke 0x97d08c 3
+59 poke 0x97d094 0xfffffffd
+60 poke 0x97d098 0xfffffffc
+61 poke 0x97d09c 0xfffffffa
+64 key Return
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+70 snap open
+72 click 190 631
+76 snap picker
+78 click 766 515
+82 snap picker-cancel
+84 rclick 190 618
+87 click 230 649
+91 snap deleted
+93 rclick 190 605
+96 click 230 617
+100 snap select
+102 click 766 515
+106 snap select-cancel
+108 rclick 190 605
+111 click 280 674
+115 snap template-list
+117 click 240 617
+121 snap template-name
+123 type Plan
+126 snap overwrite
+128 click 510 408
+129 click 510 439
+133 snap saved
+135 rclick 190 605
+138 click 230 636
+142 snap deleted-2
+144 rclick 190 605
+147 click 280 693
+151 snap load-list
+153 click 240 617
+157 snap loaded
+159 rclick 190 605
+162 click 260 655
+166 snap delete-all-ask
+168 click 510 408
+169 click 510 439
+173 snap delete-all
+175 poke 0x7ad34c 1
+176 click 650 523
+182 snap closed
+184 close

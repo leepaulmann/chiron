@@ -1,0 +1,114 @@
+# The tutorial's base screen tour (tour word 1) and drone tour (6) (see tutwin.c). The base tour is started from the main map: it
+# opens the base screen on the player's first base (Alpha Prime, the opening note says) and points at its parts one by one, the
+# resource panel, the support, psych and energy views switched as it goes (draw_farm, draw_expenses and draw_energy_alloc with the
+# view to show), its last notes through the do_* helpers; the base screen is left up. The drone tour then finds the screen up and
+# points at the drones and the psych allocation (two of its notes 5 pixels inside a rectangle's left edge). Each note is ended with
+# its Continue (the button handler with id 0). The state regions are the note's fields, the base screen's own numbers and the
+# first base.
+mask 266 625 310 678     # the base screen's leader portraits animate on their own slow clock
+mask 702 624 760 680
+mask 318 98 708 295      # the map of the base screen, whose terrain can come out in two looks
+25 load
+26 state tw_fields 0x8cc1e4 0x5c
+26 state tw_flags 0x8cc244 8
+26 state bw_fields 0x6e811c 0x398
+26 state base0 0x97d040 0x134
+30 poke 0x7ad34c 1       # the info panel's clock held still
+42 click 362 734         # the opening note's Close
+46 open tut_tour1
+52 snap b01
+55 open tut_click_0
+57 snap b02
+60 open tut_click_0
+62 snap b03
+65 open tut_click_0
+67 snap b04
+70 open tut_click_0
+72 snap b05
+75 open tut_click_0
+77 snap b06
+80 open tut_click_0
+82 snap b07
+85 open tut_click_0
+87 snap b08
+90 open tut_click_0
+92 snap b09
+95 open tut_click_0
+97 snap b10
+100 open tut_click_0
+102 snap b11
+105 open tut_click_0
+107 snap b12
+110 open tut_click_0
+112 snap b13
+115 open tut_click_0
+117 snap b14
+120 open tut_click_0
+122 snap b15
+125 open tut_click_0
+127 snap b16
+130 open tut_click_0
+132 snap b17
+135 open tut_click_0
+137 snap b18
+140 open tut_click_0
+142 snap b19
+145 open tut_click_0
+147 snap b20
+150 open tut_click_0
+152 snap b21
+155 open tut_click_0
+157 snap b22
+160 open tut_click_0
+162 snap b23
+165 open tut_click_0
+167 snap b24
+170 open tut_click_0
+172 snap b25
+175 open tut_click_0
+177 snap b26
+180 open tut_click_0
+182 snap b27
+185 open tut_click_0
+187 snap b28
+190 open tut_click_0
+192 snap b29
+195 open tut_click_0
+197 snap b30
+200 open tut_click_0
+202 snap b31
+205 open tut_click_0
+207 snap b32
+210 open tut_click_0
+212 snap b33
+215 open tut_click_0
+217 snap b34
+220 open tut_click_0
+222 snap b35
+225 open tut_click_0
+227 snap b36
+230 open tut_click_0
+232 snap b37
+235 open tut_click_0
+237 snap b-end
+240 open tut_tour6
+245 snap d1
+248 open tut_click_0
+250 snap d2
+253 open tut_click_0
+255 snap d3
+258 open tut_click_0
+260 snap d4
+263 open tut_click_0
+265 snap d5
+268 open tut_click_0
+270 snap d6
+273 open tut_click_0
+275 snap d7
+278 open tut_click_0
+280 snap d8
+283 open tut_click_0
+285 snap d9
+288 open tut_click_0
+290 snap d-end
+293 close

@@ -1,0 +1,35 @@
+# The notices (NetMsg, see src/ui/netmsg.c), put up by hand with the host's netmsg step: a notice that does not wait (kind 1) in the
+# main NetMsg, shown and then taken down by its timer after five seconds; one in the other NetMsg (placed elsewhere); one with no
+# delay, which stays; a second notice over it (the first is taken down first); netmsg_close; a notice that waits for the player (kind
+# 0: a line over the interface in a single player game), put away with a click on the interface's empty panel; one with a picture (a
+# negative delay), a popup with an OK button; and a notice that stays, clicked on. The state regions are the two
+# NetMsgs' fields past their Popups (place, flag, number and timer). The info panel's clock is held still (its text types itself out).
+# Leave time after each step; the snaps take 2 s each.
+25 load
+42 state nm_main 0x80a6b4 0x34
+42 state nm_alert 0x8052fc 0x34
+44 click 362 735
+45.5 poke 0x7ad34c 1
+46 host netmsg 0 1 5000 0
+47.5 snap shown
+53 snap expired
+55 host netmsg 1 1 5000 0
+56.5 snap alert
+62 host netmsg 0 1 0 0
+63.5 snap stays
+66 host netmsg 0 1 0 1
+67.5 snap replaced
+70 host netmsg_close 0
+72 snap closed
+74 host netmsg 0 0 5000 0
+78 snap modal
+80 click 450 735
+83 snap modal-closed
+85 host netmsg 0 0 -5000 1
+89 snap modal-pic
+91 click 510 432          # its OK
+94 snap modal-pic-closed
+96 host netmsg 0 1 0 0
+98 click 512 60
+100 snap clicked
+103 close

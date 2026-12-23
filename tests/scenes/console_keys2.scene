@@ -1,0 +1,128 @@
+# The Console's menu commands (menu_proc), loaded from the game's autosave and each sent by the host's `menu ID` step (the
+# menu daemon, as the menu bar's lines and on_key_click send them): the MAP menu's cursor ring back and on, centre, the four
+# survey modes, the patrol orders, the four toggles on and off, the three base label modes and zoom in and out; the GAME
+# menu's detailed and simple menus (each message closed by its OK), the first tutorial lesson (closed by End Tour) and the
+# design workshop (closed by Cancel; snapped only once closed: its unit picture turns). Then the scout in the unit bar is made
+# the unit, unit mode is left and entered again by its ids, nine Formers are made two squares west and the ACTION menu's
+# wait, terraform item 2 by its id, use_ability (none), a magtube, sentry, the automations (the roads one's message closed),
+# automate 0, sentry ten turns and hold go to the next former in turn. The Console's selection, move words, survey mode,
+# cursor ring and pick, the main map's cursor and words and the preference words are state.
+mask 266 625 310 678
+mask 702 624 760 680
+mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state con_sel 0x939278 0x1c       # 0x23bc8..0x23be3: the screen size, the player, unit mode, the unit, the ready unit
+44 state con_move 0x9392a0 8         # 0x23bf0, 0x23bf4 (set_move)
+44 state con_survey 0x9392b0 4       # 0x23c00
+44 state con_ring 0x9392b8 0x108     # the cursor ring
+44 state con_pick 0x9393c0 0x18      # the pick: its kind and range
+44 state map_cursor 0x9345fc 8       # the main map's cursor picture and shape
+44 state prefs 0x9a6490 8            # the preference words
+44 state mainmap 0x933420 0x40       # the main map's words
+46 key Left
+50 key Right
+52 host menu 0x216  # MAP: the cursor ring back (prev_cursor's work)
+53.5 snap prev
+56.5 host menu 0x217  # and on (next_cursor)
+58 snap next
+61 host menu 0x214  # centre
+62.5 snap center
+65.5 host menu 0x20f  # survey
+67 snap survey1
+70 host menu 0x20f
+71.5 snap survey2
+74.5 host menu 0x20f
+76 snap survey3
+79 host menu 0x20f
+80.5 snap survey0
+83.5 host menu 0x215  # the patrol orders
+85 snap patrol_on
+88 host menu 0x215
+89.5 snap patrol_off
+92.5 host menu 0x209  # the toggles
+94 snap flat_on
+97 host menu 0x209
+98.5 snap flat_off
+101.5 host menu 0x20a
+103 snap grid_on
+106 host menu 0x20a
+107.5 snap grid_off
+110.5 host menu 0x20b
+112 snap bgrid_on
+115 host menu 0x20b
+116.5 snap bgrid_off
+119.5 host menu 0x20c
+121 snap dest_on
+124 host menu 0x20c
+125.5 snap dest_off
+128.5 host menu 0x210  # the base labels
+130 snap names1
+133 host menu 0x210
+134.5 snap names2
+137.5 host menu 0x210
+139 snap names0
+142 host menu 0x203  # zoom
+143.5 snap zoom_in
+146.5 host menu 0x204
+148 snap zoom_out
+151 host menu 0x51  # GAME: detailed menus (the message)
+152.5 snap detail
+155.5 click 510 330  # its OK
+157 snap detail_closed
+160 host menu 0x52  # simple menus
+161.5 snap simple
+164.5 click 510 330  # its OK
+166 snap simple_closed
+169 host menu 0x720  # a tutorial lesson
+170.5 snap lesson0
+173.5 click 474 734  # its End Tour
+175 snap lesson0_closed
+178 host menu 0x103  # the design workshop
+182.5 click 726 524  # its Cancel
+184 snap workshop_closed
+187 click 240 728  # the scout: unit mode
+188.5 snap scout
+191.5 host menu 0x201  # out of unit mode
+193 snap unit_off
+196 host menu 0x200  # and in (set_move)
+197.5 snap unit_on
+200.5 host veh_init 1 1 -2 0   # nine Formers two squares west
+201.1 host veh_init 1 1 -2 0
+201.7 host veh_init 1 1 -2 0
+202.3 host veh_init 1 1 -2 0
+202.9 host veh_init 1 1 -2 0
+203.5 host veh_init 1 1 -2 0
+204.1 host veh_init 1 1 -2 0
+204.7 host veh_init 1 1 -2 0
+205.3 host veh_init 1 1 -2 0
+207 host menu 0x31c  # ACTION: wait: a former is the next unit
+208.5 snap wait
+211.5 host menu 0x902  # terraform item 2 by id
+213 snap tf_mine
+216 host menu 0x30a  # use_ability (none)
+217.5 snap ability
+220.5 host menu 0x9f1  # road_to a magtube
+222 snap magtube
+225 host menu 0x321  # sentry
+226.5 snap sentry
+229.5 host menu 0x9f2  # the automations
+231 snap auto0
+234 host menu 0x9f3
+235.5 snap auto1
+238.5 click 510 330  # the message's OK
+240 snap auto1_ok
+243 host menu 0x9f4
+244.5 snap auto2
+247.5 host menu 0x9f5
+249 snap auto7
+252 host menu 0x9f6
+253.5 snap auto6
+256.5 host menu 0x314
+258 snap auto314
+261 host menu 0x322  # sentry ten turns
+262.5 snap sentry10
+265.5 host menu 0x315  # hold
+267 snap hold
+271 close

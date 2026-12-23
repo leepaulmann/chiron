@@ -1,0 +1,57 @@
+# The tutorial's design workshop tour (tour word 7; see tutwin.c), started from the main map: the tour opens the design workshop
+# without its modal loop, points at its parts (some by the interface's rectangles), and shuts the workshop down after. Then the
+# workshop is opened first, without its loop (as the tutorial's own note would leave it), and the tour, finding it up, leaves it
+# up; that run is ended with End Tour (the button handler with id -2) on its second note. Each note is ended with its Continue (the
+# button handler with id 0).
+mask 400 250 600 410     # the model viewer, masked as the design workshop's own scenes mask it
+25 load
+26 state tw_fields 0x8cc1e4 0x5c
+26 state tw_flags 0x8cc244 8
+30 poke 0x7ad34c 1       # the info panel's clock held still
+42 click 362 734         # the opening note's Close
+46 open tut_tour7
+52 snap g01
+55 open tut_click_0
+57 snap g02
+60 open tut_click_0
+62 snap g03
+65 open tut_click_0
+67 snap g04
+70 open tut_click_0
+72 snap g05
+75 open tut_click_0
+77 snap g06
+80 open tut_click_0
+82 snap g07
+85 open tut_click_0
+87 snap g08
+90 open tut_click_0
+92 snap g09
+95 open tut_click_0
+97 snap g10
+100 open tut_click_0
+102 snap g11
+105 open tut_click_0
+107 snap g12
+110 open tut_click_0
+112 snap g13
+115 open tut_click_0
+117 snap g14
+120 open tut_click_0
+122 snap g15
+125 open tut_click_0
+127 snap g16
+130 open tut_click_0
+132 snap g17
+135 open tut_click_0
+137 snap g18
+140 open tut_click_0
+142 snap g-end
+145 open design_open_noloop
+149 open tut_tour7
+154 snap h1
+157 open tut_click_0
+159 snap h2
+162 open tut_click_m2   # End Tour
+166 snap h-end
+169 close

@@ -44,27 +44,83 @@
 //   the line's end four squares east: the plan window in the list1, list2 and gates snaps). 0x4d7040, once listed as
 //   the list's callback, is not a function: it is an address inside go_to (its bytes are the middle of an
 //   instruction), near go_to's inline copies of the two sorts (0x4d7058-0x4d7126).
+// Proven by console_keys1.scene (unit-mode keys on the scout and on Formers made by veh_init) and console_orders.scene:
+// - veh_key (0x5171d0, from on_key_click in unit mode; its three switches each planted: q's item 13 for 15, the q snap's
+//   message; ]'s item 17 for 16, the rb snap's message and the pick state after; Ctrl+Shift+R's automation 2 for 1, every
+//   snap from csr on; Shift+P not showing the patrol orders, the patrol snaps' main map state; h giving sentry in place of
+//   hold, console_orders.scene's hold snap). Through it Chiron's own toggle_patrol (P), unload (U), skip (Space) and
+//   explore (/) run where the original inlines the toggle or calls the others at their addresses. Not walked by a scene:
+//   a (activate), b's air and armed paths (oblit; a pod's b is console_orders3's), g/G/I (console_orders4 and _orders
+//   walk g, Shift+G, I), the convoy of o for a supply unit, Ctrl+D (console_orders2), Ctrl+R (console_orders), Ctrl+U
+//   (console_orders4) and Ctrl+Shift+U (the game takes it for the quit question), and the network game's guard.
+// Proven by console_keys2.scene (menu commands sent by the host's `menu ID` step, as the menus and on_key_click send them):
+// - menu_proc (0x51bc70, from menu_daemon and on_key_click; plants in each region of its switch: 0x51 calling the simple
+//   menus' work, the detail snap's message; 0x20a toggling the base grid in place of the grid, grid_on; 0x216 moving the
+//   ring on in place of back, prev's ring state; 0x9f3 automation 2 for 1, every snap from auto1 on; 0x321 sentry for one
+//   turn, the units state from the sentry snap on; 0x720 the next lesson, the lesson0 snap; the terraform ids' item one
+//   more, from tf_mine on). The preamble's inlined cursor_off (the pick's kind set to 1 in place of 0) changed nothing: the
+//   pick is cleared again before any snap. Through it Chiron's toggles, survey, base names, centre, patrol orders and cursor
+//   ring run in place of the original's inlined copies.
+// - survey (0x515450, also on_key_click's T; the mode 3 after 1, the survey2 to patrol_on snaps) and next_cursor (0x510b70,
+//   also Shift+Backspace; the ring left where it is, every snap from next on).
+//   Not walked by a scene: the network game's filter and log, the scenario editor's lock and its commands (0x600..0x61b,
+//   0xa00..0xa54), the preference pages (0x53..0x58), save, load, retire and quit (0x59..0x5d), 0x105..0x115 (the reports,
+//   help, datalinks, the hall of fame), the landmarks (0x211, 0x212), 0x213, the ACTION ids other than 0x30a, 0x314, 0x315,
+//   0x31c, 0x321, 0x322 and 0x9f1..0x9f6 (found a base, obliterate, artillery, convoy, destroy, disband, activate, go_home,
+//   go_to, assemble, explore, unload, upgrade, give, designate, skip, patrol, 0x9f0 and 0x9f7..0x9f9), the help pages, the
+//   lessons past 0x720, the movies, chat, custom faction, time controls and the end of the turn (0x750..0x808). 0x103 (the
+//   design workshop) is walked, its window snapped only once closed (its unit picture turns).
+// Proven by console_orders2.scene (commit c3843ac): designate, automate, convoy, arty, disband, disband_2, oblit, give_veh.
+// Proven by console_orders5.scene (the scout, a Transport Foil, a Supply Crawler, Formers and a Unity Scout Chopper made by
+// the host's steps; each plant changed the snaps or state from its own snap on):
+// - activate (0x4d2f00, a in unit mode: the lone scout's early return skipped, the PICKUNIT popup in the activate1 snap;
+//   the picked unit's faction test turned round, the scout not made the unit in the picked snap),
+// - unload (0x4d04e0, U on the foil with the scout sentried aboard: the scout's order 1 left, the unload snap),
+// - skip (0x4d0450, Space: the network order's direction 2 in place of none, the scout walks off in the skip snap),
+// - explore (0x4d8f40, /: the explore bit left unset, the foil stays in the explore snap),
+// - set_road_to (0x4d8dc0, the map's click in Ctrl+R's pick: the road's end two columns east, the road-set snap),
+// - set_bombing_run (0x4d8cd0, the map's click in b's pick for an armed air unit: NOTINOCEAN in place of NOBOMB, the
+//   bomb-set snap's message),
+// - assemble (0x4d95f0, menu 0x31a: group_count 2, the assembled snap; Cancel Group Orders giving order 1 in place of 0,
+//   the cancelled snap), group (0x4d92d0, from assemble's Assemble At Cursor and the map's click in the group move: the
+//   copied order one more, the assembled and group snaps).
+// The scene found that Chiron's automate began kind 10's pick as kind 0xa (artillery's) where the original's is 0xb (the
+// bombing run's); fixed.
+// Proven by console_dialogs.scene (menu commands sent by the host's `menu` step):
+// - name_landmark (0x5162a0, 0x211: a new landmark made two columns east, the named snap's landmarks state; a renamed
+//   landmark's name with an x added, the renamed snap), erase_landmark (0x516490, 0x212: the landmark kept, the erased
+//   snap), show_scen_objectives (0x516c50, 0x115: the second number one more, the objectives snap's text).
+// Proven by console_hints.scene (the tutorial's notes about the unit whose turn it is; units made by the scene's host steps):
+// - give_hints (0x511bb0; the chain is console_hints, which tests/ui_console.c checks branch by branch on a made-up world). Each
+//   of these plants changed a snap: the worms' design 9 for 8 (the worms snap's frame and the notes' state from there on), the
+//   damaged unit's label swapped for the worms' (the damage frame), the fungus note's land and shallow-water labels swapped
+//   (the fungus frame), the resource's picture one back and the pod's picture by (5x + 7y) % 3 (the resource and pod frames),
+//   the other faction's adjective for its noun (the base frame's text), the formers' label for the solar collector's (the
+//   formers frame), the pod note's seen bit 0x4000 for 0x2000 (the notes' state from the pod snap on). Plants that changed
+//   nothing, as the scene cannot show them: the colony-site search keeping the first of equal sites (no two candidates tie),
+//   the map not centred on the pod first (it already shows it), the note-up guard dropped (no call with a note up would have
+//   shown one), and the search's filters (the window's bounds, the continent, rockiness) each left out: every candidate the
+//   pod's revealed corner of the map offers passes them; the unit test covers them.
 // See the notes in each order for what the original does that OpenSMACX does not say.
 // Written but NOT hooked (kept compiled in console_unhooked):
-// - the MAP menu's toggles, survey, base labels, cursor ring and centre (toggle_flatten, toggle_grid, toggle_base_grid,
-//   toggle_dest, toggle_patrol, survey, base_names, prev_cursor, next_cursor, center): console_map_menu.scene and
-//   console_cursor.scene pick every one of these lines and the original's frames show each take effect, but no plant in these
-//   functions changed anything: the menu's commands do the same work inline in menu_proc (the toggles have no caller at all;
-//   veh_key's Shift+P also inlines the patrol toggle). They need a path that reaches them (keys through on_key_click) first.
-// - unload (0x4d04e0; the scout has no cargo and no carrier ability, so the early return runs and nothing a snap
-//   could see happens — a transport made by a scene's host step would carry units, but the order's own path needs the
-//   carrier selected and its cargo woken, more machine than the order is worth),
+// - the MAP menu's toggles, base labels, prev_cursor and centre (toggle_flatten, toggle_grid, toggle_base_grid, toggle_dest,
+//   toggle_patrol, base_names, prev_cursor, center): Chiron's menu_proc and veh_key call them (console_keys1 and 2), but the
+//   game's own code has no caller of their addresses (its menu_proc and veh_key inline them), so a hook would change nothing
+//   until on_key_click is rebuilt (it calls none of them either).
 // - cursor_on (0x510400; no caller in the game's code), cursor_off (0x510520; a second p does not reach it, the pick stays),
 //   move_cursor (0x5148b0; reached only through a table, not by the arrow keys outside unit mode), set_view (0x511480),
-//   set_cursor (0x5147e0), cursor_to (0x510c90), skip (0x4d0450; space cannot be sent as a character from a scene), explore
-//   (0x4d8f40; reached by /, but the scout then wanders off and nothing after it in the scene can use it, so it is left out):
-//   the others' plants changed nothing in console_orders.scene.
+//   set_cursor (0x5147e0), cursor_to (0x510c90): their plants changed nothing in console_orders.scene.
 // - the go_to list's sorts (0x4d5f70 by key, 0x4d5ff0 by base name): the game's code has no caller of either (go_to
 //   inlines its own copies at 0x4d7058), so nothing can reach them; console_sort_by_key and console_sort_by_name are
 //   their tested pure parts, which Chiron's go_to calls.
 // - on_sys_close (slot 0x38): a scene's `close` ends the process in DefWindowProc, so nothing can see it.
-// - set_*preferences, set_ai, survey2, menu_detail/simple, base_me, menu_update, 0x51d760, 0x515430, clear_group: not reached by
-//   any scene yet (several have no static caller).
+// - set_*preferences (on_key_click's and menu_proc's 0x53..0x58), set_ai, survey2, menu_detail/simple (menu_proc's 0x51
+//   and 0x52, which inline them in the game's code), base_me, menu_update, 0x51d760, 0x515430, clear_group: not reached by any
+//   scene yet (several have no static caller).
+// Not written yet: chat (0x515770), time_controls (0x515900) and use_time_bonus (0x517060) act only in a network game
+// (in a single game they return at once, so no scene can see them); governor_directives (0x516da0) has no caller and
+// needs the network turn's words; the rest of the timers and turn flow (C5); show_movies; quit_game, new_game, retire_game, load_proc and end_my_turn (not run unattended); on_key_click
+// and the scenario editor (C8).
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the field names are Thinker's where it has one (cOwner,
 // InVehMode, VehID, the cursor ring), our own elsewhere.
@@ -1214,6 +1270,8 @@ static int veh_triad(int veh) { return game_chassis[game_protos[game_vehs[veh].p
 // The network daemon's lock on a unit (0 when it is taken), and its release.
 static int lock_veh(int *veh) { return game_net_lock_veh(game_at(NET_DAEMON), veh, 0, -1, -1, 0); }
 static void unlock_veh(void) { game_net_unlock_veh(game_at(NET_DAEMON)); }
+// A network message (NetMsg_pop on the game's message object) shown for `ms` milliseconds.
+static void netmsg_for(uint32_t label, int ms) { game_netmsg_pop(game_at(0x805338), (char *)game_at(label), ms, 0, NULL); }
 
 // hold (0x4d24c0, h with `turns` 0, H with 10; its `this` is not used): the unit put on hold (order 2) for `turns` turns, once the
 // network daemon lets go of it. A land unit at sea may hold only in a base; an air unit with a range only in a base or at an
@@ -1312,6 +1370,195 @@ static void UI_THIS console_explore(struct game_console *c, int veh) {
     unlock_veh();
 }
 
+// set_bombing_run (0x4d8cd0, the map's click in the pick that automate's kind 0xa begins, and its right menu; `this` not
+// used): an air unit sent on a bombing run against the base on the square, if there is one of a faction its own is at
+// war with (vendetta, 0x10); otherwise the message that says no. The run is an automation (state 0x200, the two goal
+// bits cleared, the automation byte 10) with the target in the second waypoint, as go_to's mode 0x80 sets it.
+static void UI_THIS console_set_bombing_run(struct game_console *c, int veh, int x, int y) {
+    (void)c;
+    int base = game_base_at(x, y);
+    if (base < 0 || !(game_factions[game_vehs[veh].faction].diplo_status[game_bases[base].faction] & 0x10)) {
+        netmsg_for(0x688ec0, 5000);
+        return;
+    }
+    if (lock_veh(&veh)) return;
+    struct veh *v = &game_vehs[veh];
+    v->state = (v->state & ~0x3000000u) | 0x200;
+    v->order_auto_type = 10;
+    v->waypoint_x[1] = (int16_t)x;
+    v->waypoint_y[1] = (int16_t)y;
+    game_synch_veh(veh);
+    game_net_await_synch(game_at(NET_DAEMON));
+    unlock_veh();
+}
+
+// set_road_to (0x4d8dc0, the map's click in road_to's pick, kind 2 with order 0x1b, 3 with 0x1c; `this` not used): the
+// former given the order to build a road (or magtube) to the square, which must be on the map, two or more apart by the
+// game's measure (the columns the short way round plus the rows, its low bit dropped), and in the former's own region.
+// A square at sea gets the message that says so; any other refusal is silent.
+static void UI_THIS console_set_road_to(struct game_console *c, int veh, int x, int y, int order) {
+    (void)c;
+    if (y < 0 || y >= *game_map_height || x < 0 || x >= *game_map_width) return;
+    struct veh *v = &game_vehs[veh];
+    struct console_map m = {*game_map_width, *game_map_height, *word_at(0x68faf0), *(uint8_t *)game_at(0x94988c) & 1};
+    int span = x - v->x < 0 ? v->x - x : x - v->x;
+    if (!m.flat && span > m.half) span = m.width - span;
+    int dy = y - v->y < 0 ? v->y - y : y - v->y;
+    if (((span + dy) & ~1) < 2) return;
+    struct map_tile *to = &(*game_map)[*word_at(0x68faf0) * y + (x >> 1)];
+    if ((to->climate & 0xe0) < 0x60) {
+        netmsg_for(0x688ec8, 5000);
+        return;
+    }
+    if (to->region != veh_square(veh)->region) return;
+    if (lock_veh(&veh)) return;
+    v = &game_vehs[veh];
+    v->order = (uint8_t)order;
+    v->waypoint_x[0] = (int16_t)x;
+    v->waypoint_y[0] = (int16_t)y;
+    game_synch_veh(veh);
+    game_net_await_synch(game_at(NET_DAEMON));
+    unlock_veh();
+}
+
+// group (0x4d92d0, from the map's click in a group move, go_to's go-now and assemble): the units of the group take the
+// unit's orders. The unit joins the group (state 0x08000000); then every other unit of its faction that is in the group
+// (when a group move is on: group_count) or on its square (when not) copies its order, waypoints and patrol point, its
+// own goal and explore bits cleared and the unit's automation bits (0x2000200) and the group bit set. A unit whose square
+// is in another region than the first waypoint's copies only when it is an air unit, or a sea unit when one of the two
+// regions is land and the other sea (a sea unit in a port) and, when both squares are bases, the two bases' ports are
+// joined (0x50e160); a land unit, or a unit whose region is of the same kind, keeps its orders. Then on each map window
+// that is on (the Console always) the route lines of the player's group units are drawn (dest_line with the window's
+// "drawing routes" word set), and the Console's window drawn (its virtual slot 0xfc) after each; the group move is on and
+// the map drawn again.
+static void UI_THIS console_group(struct game_console *c, int veh) {
+    struct veh *v = &game_vehs[veh];
+    int x = v->x, y = v->y, faction = v->faction;
+    int dest = (*game_map)[*word_at(0x68faf0) * v->waypoint_y[0] + (v->waypoint_x[0] >> 1)].region;
+    v->state |= 0x8000000;
+    int total = *word_at(VEH_TOTAL);
+    for (int i = 0; i < total; i++) {
+        struct veh *u = &game_vehs[i];
+        if (i == veh || u->faction != faction) continue;
+        if (c->group_count) {
+            if (!(u->state & 0x8000000)) continue;
+        } else if (u->x != x || u->y != y) {
+            continue;
+        }
+        int region = (*game_map)[*word_at(0x68faf0) * u->y + (u->x >> 1)].region;
+        if (region != dest) {
+            int triad = game_chassis[game_protos[u->proto].chassis].triad;
+            if (triad != 2) {
+                if ((region < 0x40) == (dest < 0x40) || triad == 0) continue;
+                if (triad == 1) {
+                    int b1 = game_base_at(v->waypoint_x[0], v->waypoint_y[0]);
+                    int b2 = game_base_at(u->x, u->y);
+                    if (b1 >= 0 && b2 >= 0 && !((int (*)(int, int))game_at(0x50e160))(b1, b2)) continue;
+                }
+            }
+        }
+        u->state &= 0xfcffbdffu;
+        u->order = v->order;
+        u->waypoint_count = v->waypoint_count;
+        u->patrol_point = v->patrol_point;
+        for (int k = 0; k < 4; k++) {
+            u->waypoint_x[k] = v->waypoint_x[k];
+            u->waypoint_y[k] = v->waypoint_y[k];
+        }
+        u->state |= (v->state & 0x2000200) | 0x8000000;
+    }
+    typedef void(UI_THIS * dest_line_fn)(uint8_t *, int, int, int, int, int, int, int, int, int, int, int);
+    for (int w = 0; w < 8; w++) {
+        uint8_t *mw = map_win(w);
+        if (!mw || (w && !*mw_word(mw, MAPWIN_ON))) continue;
+        *mw_word(mw, 0x1dd84) = 1;
+        for (int i = 0; i < *word_at(VEH_TOTAL); i++) {
+            struct veh *u = &game_vehs[i];
+            if (u->faction != *word_at(0x939284) || !(u->state & 0x8000000)) continue;
+            int triad = game_chassis[game_protos[u->proto].chassis].triad;
+            ((dest_line_fn)game_at(0x467430))(map_win(w), u->x, u->y, u->waypoint_x[0], u->waypoint_y[0], u->proto, u->faction,
+                                              triad, 0, 2, 2, 0);
+        }
+        UI_VCALL(void(UI_THIS *)(void *), &c->win, 0xfc);
+        *mw_word(map_win(w), 0x1dd84) = 0;
+    }
+    c->group_count = 1;
+    draw_map_all();
+}
+
+int console_assemble_excludes(int mask, int dist, int order, uint32_t state, int triad, int plan) {
+    if ((mask & 1) && dist > 4) return 1;
+    if ((mask & 2) && (order == 1 || order == 2)) return 1;
+    if ((mask & 4) && ((state & 0x1000200) == 0x1000200 || (state & 0x4200))) return 1;
+    if ((mask & 8) && triad == 0) return 1;
+    if ((mask & 0x10) && triad == 1) return 1;
+    if ((mask & 0x20) && triad == 2) return 1;
+    if ((mask & 0x40) && (plan == 0 || plan == 1 || plan == 5 || plan == 6)) return 1;
+    if ((mask & 0x80) && (plan == 2 || plan == 4)) return 1;
+    if ((mask & 0x100) && plan == 9) return 1;
+    if ((mask & 0x200) && plan == 0xb) return 1;
+    if ((mask & 0x400) && (plan == 8 || plan == 0xa || plan == 7 || plan == 0xc)) return 1;
+    return 0;
+}
+
+// assemble (0x4d95f0, the ACTION menu's 0x31a): a group move put together. The popup's twelve check boxes (the word at
+// 0x9bc06c) start from the preference (default 7) and say which units to leave out (console_assemble_excludes); a cancel
+// leaves everything. Otherwise the group is emptied (clear_group) and begun, and every unit of the player's that passes
+// joins it (the last one is remembered). The popup's choice (0x9bc070) then says what the group does: 1, the last unit
+// sent to the map cursor (order 0x18, its goal and explore bits cleared) and the group given its orders (group); 2, every
+// group unit's orders cleared. The map is drawn again and the boxes kept as the preference (bits 0 to 11 only).
+static void UI_THIS console_assemble(struct game_console *c) {
+    int pref = game_prefs_get_2((char *)game_at(0x688f0c), 7, 0);
+    uint32_t *boxes = (uint32_t *)game_at(0x9bc06c);
+    for (int i = 0; i < 12; i++) {
+        if (pref & (1 << i)) *boxes |= 1u << i;
+        else *boxes &= ~(1u << i);
+    }
+    if (((int (*)(char *, int, int))game_at(0x5bf3f0))((char *)game_at(0x688f1c), 0x41, 0) < 0) return;
+    console_clear_group(c);
+    int mask = (int)(*boxes & 0xfff);
+    c->group_count = 1;
+    int last = -1;
+    struct console_map m = {*game_map_width, *game_map_height, *word_at(0x68faf0), *(uint8_t *)game_at(0x94988c) & 1};
+    for (int i = 0; i < *word_at(VEH_TOTAL); i++) {
+        struct veh *u = &game_vehs[i];
+        if (u->faction != c->player) continue;
+        int dist = 0;
+        if (mask & 1) {
+            int span = u->x - cursor_x(console());
+            span = span < 0 ? -span : span;
+            if (!m.flat && span > m.half) span = m.width - span;
+            int dy = u->y - cursor_y(console());
+            dist = (span + (dy < 0 ? -dy : dy)) & ~1;
+        }
+        const struct unit_proto *p = &game_protos[u->proto];
+        if (console_assemble_excludes(mask, dist, u->order, u->state, game_chassis[p->chassis].triad, p->plan)) continue;
+        u->state |= 0x8000000;
+        last = i;
+    }
+    int choice = *word_at(0x9bc070);
+    if (choice == 1) {
+        if (last < 0) goto done;
+        struct veh *u = &game_vehs[last];
+        u->order = 0x18;
+        u->waypoint_x[0] = (int16_t)cursor_x(console());
+        u->waypoint_y[0] = (int16_t)cursor_y(console());
+        u->state &= 0xfcffbdffu;
+        console_group(c, last);
+    }
+    if (*word_at(0x9bc070) == 2) {
+        for (int i = 0; i < *word_at(VEH_TOTAL); i++) {
+            struct veh *u = &game_vehs[i];
+            if (u->faction != c->player || !(u->state & 0x8000000)) continue;
+            u->order = 0;
+            u->state &= 0xfcffbdffu;
+        }
+    }
+done:
+    draw_map_all();
+    game_prefs_put_2((char *)game_at(0x688f2c), mask, 0);
+}
+
 // go_home (0x4d7de0, Shift+G): in a base of its own faction the unit takes the base as its home (the base screen told about its
 // old home, if it had one, and the new, and the panels updated: update_data); in another faction's base nothing; out of a base
 // it is sent home (action_home). Each change is synchronised through the network daemon.
@@ -1402,7 +1649,7 @@ static void UI_THIS console_automate(struct game_console *c, int veh, int type) 
     if (type == 0xa) {
         if (game_chassis[p->chassis].triad != 2 || !game_weapons[p->weapon].offense) return;
         game_vehs[veh].order = 0;
-        console_cursor_on_2(console(), 0xa, -1);
+        console_cursor_on_2(console(), 0xb, -1);
         return;
     }
     if (lock_veh(&veh)) return;
@@ -2787,7 +3034,6 @@ typedef void(UI_THIS *plan_opti_fn)(void *w, int x1, int y1, int x2, int y2, int
 typedef int(UI_THIS *pop_text_fn)(void *pop, char *text);
 typedef void(UI_THIS *pop_loc_fn)(void *pop, int x, int y);
 typedef int(UI_THIS *dialog_sel_fn)(void *dialogs);
-typedef void(UI_THIS *console_veh_fn)(void *c, int veh);
 
 static int goto_color(void) { return ((int32_t *)game_at(FACTION_COLORS_GOTO))[console()->player]; }
 
@@ -3154,7 +3400,7 @@ static void UI_THIS console_go_to(struct game_console *c, int veh, int mode, int
                 v->waypoint_y[0] = P->y;
                 if (mode == 0x18) {
                     v->state &= ~0x10000u;
-                    if (now) ((console_veh_fn)game_at(0x4d92d0))(c, veh);
+                    if (now) console_group(c, veh);
                 }
             }
             game_synch_veh(veh);
@@ -3183,6 +3429,1144 @@ restore:
 static const char *base_name(int id) { return game_bases[id].name; }
 static void UI_CDECL console_sort_by_key_entry(int32_t *items, int32_t *keys, int n) { console_sort_by_key(items, keys, n); }
 static void UI_CDECL console_sort_bases(int32_t *ids) { console_sort_by_name(ids, *game_base_count, base_name); }
+
+// ---- Key dispatch -------------------------------------------------------------------------------------------------
+
+// The PICKUNIT popup (0x48d0d0): the player picks a unit of the stack under `veh`; the unit, or below 0 for none.
+static int pick_unit(int veh, uint32_t label) { return ((int (*)(int, const char *, int))game_at(0x48d0d0))(veh, game_at(label), 1); }
+static int veh_stack_one(int veh, int faction) { return game_stack_check(veh, 1, faction, -1, -1); }
+
+// activate (0x4d2f00; a in unit mode with `flag` 1, the map's clicks, the right menu, cursor_key and menu_proc's 0x31c):
+// the unit at (x, y) woken and made the one to move.
+// - In a network game where another player moves (0x93e93c or 0x93e944 set: nothing), or where the faction's turn is done
+//   or the game is a watched one, the unit (one, or the one picked from the stack) is only selected and a message says
+//   whether it has moved (ALREADYDONE, when it is a ready unit of a faction whose turn bit is set) or not (FIRSTMOVE).
+// - In unit mode with `flag`, the selected unit: when it is the only one of the player's on its square and can move, it
+//   stays (0x23bec set); else the player picks one of the stack. Otherwise the top unit on the square (none, or none of the
+//   player's: only the turn's state word cleared); a stack of more than one is picked from, and a lone unit that cannot
+//   move, has no order and neither explores nor is automated is picked from too. A lone unit on an order (above 2, unless
+//   the preference 0x40000 says not to ask) asks first, with its orders (and for a terraform order the turns left): a no
+//   leaves it, the "don't ask again" answer (2) sets the preference and saves it.
+// - The picked unit must be the player's; one in jail (0x5c1c40) gets the message INJAIL. In a network game a free unit
+//   with no orders is selected at once. Else, under the network daemon's lock, it is woken (0x5c1d70); one that cannot move
+//   is drawn and, outside unit mode and the editor's view, the player is told it has moved (ALREADYMOVED2 with the unit,
+//   unit mode on a yes; in a network game a message; ALREADYMOVED with the unit when another player watches), and the turn's
+//   state word is cleared when it can. It is then the selected unit, synchronised, and unit mode is on (set_move with 1)
+//   with 0x23bec set.
+static void UI_THIS console_activate(struct game_console *c, int x, int y, int flag) {
+    game_log_say((char *)game_at(0x688938), x, y, 0);
+    int veh;
+    if (*word_at(NET_GAME)) {
+        if (*word_at(0x93e93c) || *word_at(0x93e944)) return;
+        int bit = 1 << *word_at(0x939284);
+        if (((*word_at(0x93e8ec) & bit) && !(*word_at(0x9a681c) & 0x10)) || *word_at(FOCUS_ANYWAY)) {
+            veh = game_veh_at(x, y);
+            if (game_stack_check(veh, 1, -1, -1, -1) != 1) {
+                veh = pick_unit(veh, 0x68894c);
+                if (veh < 0) goto watched;
+            }
+            c->veh = veh;
+            if (veh >= 0) c->ready_veh = veh;
+        watched:
+            bit = 1 << *word_at(0x939284);
+            if ((*word_at(0x93e8ec) & bit) && call_veh_ready(veh)) netmsg_for(0x688958, 2000);
+            else netmsg_for(0x688964, 2000);
+            return;
+        }
+    }
+    if (*word_at(0x939288) && flag) {
+        c->turn_state = 0;
+        veh = c->veh;
+        if (veh_stack_one(veh, *word_at(0x939284)) == 1 && call_veh_selectable(veh)) {
+            c->word_23bec = 1;
+            return;
+        }
+        goto pick;
+    }
+    veh = game_veh_at(x, y);
+    if (veh < 0 || !veh_stack_one(veh, *word_at(0x939284))) {
+        c->turn_state = 0;
+        return;
+    }
+    if (game_stack_check(veh, 1, -1, -1, -1) != 1) goto pick;
+    if (!call_veh_selectable(veh) && !game_vehs[veh].order && !(game_vehs[veh].state & 0x4200)) goto pick;
+    game_log_say((char *)game_at(0x688970), veh, 0, 0);
+    if ((int8_t)game_vehs[veh].order > 2 && !(*word_at(GAME_PREFS) & 0x40000)) {
+        game_parse_says(0, game_protos[game_vehs[veh].proto].name, -1, -1);
+        game_battle_text[0] = 0;
+        game_say_orders_2(veh);
+        game_parse_says(1, game_battle_text, -1, -1);
+        game_battle_text[0] = 0;
+        cat_text(game_battle_text, 0x68897c);
+        int order = (int8_t)game_vehs[veh].order;
+        if (order >= 4 && order < 0x18) {
+            game_parse_num(0, game_action_terraform(veh, order - 4, 0) + 1);
+            cat_text(game_battle_text, 0x688988);
+        }
+        int r = game_x_pop(game_battle_text, 0);
+        if (!r) return;
+        if (r == 2) {
+            *word_at(GAME_PREFS) |= 0x40000;
+            prefs_save();
+        }
+    }
+    goto picked;
+pick:
+    veh = pick_unit(veh, 0x68898c);
+    if (veh < 0) return;
+picked:
+    if (game_vehs[veh].faction != c->player) return;
+    game_log_say((char *)game_at(0x688998), veh, game_vehs[veh].x, game_vehs[veh].y);
+    if (((int_ret_fn)game_at(0x5c1c40))(veh)) {
+        netmsg_for(0x6889a8, 5000);
+        return;
+    }
+    if (*word_at(NET_GAME) && call_veh_selectable(veh) && !game_vehs[veh].order && !(game_vehs[veh].state & 0x8004200)) {
+        c->veh = veh;
+        goto move;
+    }
+    if (lock_veh(&veh)) return;
+    game_log_say((char *)game_at(0x6889b0), veh, game_vehs[veh].x, game_vehs[veh].y);
+    ((int_ret_fn)game_at(0x5c1d70))(veh);
+    if (!call_veh_selectable(veh)) {
+        game_draw_tile(game_vehs[veh].x, game_vehs[veh].y, 1);
+        int net = *word_at(NET_GAME);
+        typedef int (*popv_fn)(char *, const char *, int, int);
+        if (!*word_at(0x939288) && !(*word_at(VIEW_FLAGS) & 2) && (!net || (!*word_at(FOCUS_ANYWAY) && !*word_at(0x93e944)))) {
+            if (((popv_fn)game_at(0x48c360))(*game_script_file, game_at(0x6889e4), veh, 0)) console_set_move(c, 0);
+        } else if (net) {
+            netmsg_for(0x6889c4, 5000);
+        } else {
+            ((popv_fn)game_at(0x48c360))(*game_script_file, game_at(0x6889d4), veh, 0);
+        }
+    } else {
+        c->turn_state = 0;
+    }
+    c->veh = veh;
+    game_synch_veh(veh);
+    game_net_await_synch(game_at(NET_DAEMON));
+    unlock_veh();
+move:
+    console_set_move(c, 1);
+    c->word_23bec = 1;
+}
+static void call_activate(struct game_console *c, int x, int y, int flag) { console_activate(c, x, y, flag); }
+
+static const struct rules_weapon *veh_weapon(int veh) { return &game_weapons[game_protos[game_vehs[veh].proto].weapon]; }
+static int veh_plan(int veh) { return game_protos[game_vehs[veh].proto].plan; }
+
+// veh_key (0x5171d0, from on_key_click in unit mode): a key's orders for the selected unit. `ch` is the character (letters
+// by case), `lower` the character in lower case and `key` the key code with the modifier bits (0x10000 Shift, 0x20000 Ctrl).
+// In a network game nothing is ordered while another player moves (0x93a938, 0x93e944, the faction's bit of 0x93e8ec), but
+// for a: activate. The original then goes through three switches in turn, one on each argument, so one press can give an
+// order by its character, another by its lower-case character and a third by its key code (each reads the selected unit
+// afresh: an order can change it). Not covered by OpenSMACX/Thinker. The terraform orders are by their item number in the
+// terraforming table:
+// - by the character: a activate (the network's busy word read before the switch: set, nothing), b by the unit (an air
+//   unit with a weapon but no colony plan automates a bombing run, 10; any other unit with a weapon obliterates; a former
+//   builds a bunker, 14; else a base is founded or joined), q 15, B 14, E 13, f artillery for a unit that can (can_arty at
+//   sea) else a farm (0), F 4, g go_to a base (0x18), G go_home, h hold, H hold ten turns, i use_ability, I go_to (-3),
+//   n 12, o a convoy for a supply unit else 9, L automate (11), l sentry, p set_patrol, P the patrol orders shown or hidden
+//   on every map (the original inlines toggle_patrol), U unload, r 5;
+// - by the lower-case character: m 2, s 3, / explore, space skip, ] 16, [ 17, _ 18, d destroy, k 7, . 8;
+// - by the key code, each returning at once: Ctrl+D designate, Ctrl+F 11, Ctrl+H go_home, Ctrl+R and Ctrl+T road_to (0x1b
+//   and 0x1c), Ctrl+U upgrade, and with Ctrl+Shift the automations: A (an air unit with a weapon 12, else 3), F 6, M 5,
+//   O 7, R 1, S 4, T 2, and U give_veh.
+static void UI_THIS console_veh_key(struct game_console *c, int ch, int lower, int key) {
+    int32_t busy = *word_at(0x93e944);
+    if (*word_at(NET_GAME) && lower != 'a') {
+        if (*word_at(FOCUS_ANYWAY) || busy || (*word_at(0x93e8ec) & (1 << c->player))) return;
+    }
+    int veh = c->veh;
+    switch (ch) {
+    case 'a':
+        if (busy) break;
+        call_activate(c, game_vehs[veh].x, game_vehs[veh].y, 1);
+        break;
+    case 'b': {
+        int triad = veh_triad(veh), plan = veh_plan(veh);
+        int armed = veh_weapon(veh)->offense != 0;
+        if (triad == 2 && plan != 8 && armed) console_automate(c, veh, 10);
+        else if (armed && triad != 2) console_oblit(c, veh);
+        else if (plan == 9) console_terraform(c, veh, 0xe);
+        else console_new_base(c, veh);
+        break;
+    }
+    case 'q': console_terraform(c, veh, 0xf); break;
+    case 'B': console_terraform(c, veh, 0xe); break;
+    case 'E': console_terraform(c, veh, 0xd); break;
+    case 'f':
+        if (can_arty(game_vehs[veh].proto, 1)) console_arty(c, c->veh);
+        else console_terraform(c, c->veh, 0);
+        break;
+    case 'F': console_terraform(c, veh, 4); break;
+    case 'g': console_go_to(c, veh, 0x18, 0); break;
+    case 'G': console_go_home(c, veh); break;
+    case 'h': console_hold(c, veh, 0); break;
+    case 'H': console_hold(c, veh, 10); break;
+    case 'i': console_use_ability(c, veh); break;
+    case 'I': console_go_to(c, veh, -3, 0); break;
+    case 'n': console_terraform(c, veh, 0xc); break;
+    case 'o':
+        if (veh_plan(veh) == 10) console_convoy(c, veh);
+        else console_terraform(c, veh, 9);
+        break;
+    case 'L': console_automate(c, veh, 0xb); break;
+    case 'l': console_sentry(c, veh, 0); break;
+    case 'p': console_set_patrol(c, veh); break;
+    case 'P': console_toggle_patrol(); break;
+    case 'U': console_unload(c, veh); break;
+    case 'r': console_terraform(c, veh, 5); break;
+    default: break;
+    }
+    veh = c->veh;
+    switch (lower) {
+    case 'm': console_terraform(c, veh, 2); break;
+    case 's': console_terraform(c, veh, 3); break;
+    case '/': console_explore(c, veh); break;
+    case ' ': console_skip(c, veh); break;
+    case ']': console_terraform(c, veh, 0x10); break;
+    case '[': console_terraform(c, veh, 0x11); break;
+    case '_': console_terraform(c, veh, 0x12); break;
+    case 'd': console_destroy(c, veh); break;
+    case 'k': console_terraform(c, veh, 7); break;
+    case '.': console_terraform(c, veh, 8); break;
+    default: break;
+    }
+    veh = c->veh;
+    switch (key) {
+    case 0x20044: console_designate(c, veh); break;
+    case 0x20046: console_terraform(c, veh, 0xb); break;
+    case 0x20048: console_go_home(c, veh); break;
+    case 0x20052: console_road_to(c, veh, 0x1b); break;
+    case 0x20054: console_road_to(c, veh, 0x1c); break;
+    case 0x20055: console_upgrade(c, veh); break;
+    case 0x30041:
+        console_automate(c, veh, veh_triad(veh) == 2 && veh_weapon(veh)->offense ? 0xc : 3);
+        break;
+    case 0x30046: console_automate(c, veh, 6); break;
+    case 0x3004d: console_automate(c, veh, 5); break;
+    case 0x3004f: console_automate(c, veh, 7); break;
+    case 0x30052: console_automate(c, veh, 1); break;
+    case 0x30053: console_automate(c, veh, 4); break;
+    case 0x30054: console_automate(c, veh, 2); break;
+    case 0x30055: console_give_veh(c, veh); break;
+    default: break;
+    }
+}
+
+// ---- The menu commands --------------------------------------------------------------------------------------------
+
+typedef void(UI_THIS *this2_fn)(void *self, int a, int b);
+typedef void(UI_CDECL *int2_fn)(int a, int b);
+typedef void(UI_THIS *mw_xyf_fn)(uint8_t *mw, int x, int y, int flag);
+
+// The game functions menu_proc calls that Chiron has not rebuilt, at their addresses: with `this` (and up to two words),
+// and cdecl with none to two words.
+static void call_this(uint32_t addr, void *self) { ((this_fn)game_at(addr))(self); }
+static void call_this1(uint32_t addr, void *self, int a) { ((win_int_fn)game_at(addr))(self, a); }
+static void call_this2(uint32_t addr, void *self, int a, int b) { ((this2_fn)game_at(addr))(self, a, b); }
+static void call_cdecl(uint32_t addr) { ((void_fn)game_at(addr))(); }
+static void call_cdecl1(uint32_t addr, int a) { ((int_fn)game_at(addr))(a); }
+static void call_cdecl2(uint32_t addr, int a, int b) { ((int2_fn)game_at(addr))(a, b); }
+
+enum { GAME_FLAGS = 0x9a649c, HOTSEAT = 0x93a95c, HUMANS = 0x9a64e8, NET_QUIT = 0x93a948 };
+
+// The two ways out (0x5c Quit, 0x5d its other entry): the question (when humans share the machine and more than one is left,
+// the one that says the others play on), and on a yes the player's bit taken out of the humans' and the game saved for them
+// (0x5a9eb0), the scenario's score kept (0x5abd20) when the game flags ask and no one else plays, a network game closed down,
+// and the game told to quit (0x6262f0, the debug log's line). 0x5c asks the long question only in a hotseat game, 0x5d also
+// in a network game (`net_counts`). Answers whether the player said yes.
+static int quit_question(int net_counts) {
+    uint32_t label = 0x68a7e4;
+    if ((net_counts && *word_at(NET_GAME)) || *word_at(HOTSEAT)) {
+        if (((int_ret_fn)game_at(0x50ba30))(*(uint8_t *)game_at(HUMANS)) > 1) label = 0x68a7d4;
+    }
+    if (!game_x_pop((char *)game_at(label), 0)) return 0;
+    if (*word_at(HOTSEAT)) {
+        *(uint8_t *)game_at(HUMANS) &= (uint8_t)~(1u << console()->player);
+        call_cdecl1(0x5a9eb0, 0);
+    }
+    if ((*word_at(GAME_FLAGS) & 0x400) && !*word_at(HOTSEAT)) call_cdecl(0x5abd20);
+    if (*word_at(NET_GAME)) {
+        call_this(0x52e050, game_at(NET_DAEMON));
+        call_this(0x51dd00, game_at(NET_DAEMON));
+        *word_at(NET_GAME) = 0;
+    }
+    *word_at(QUITTING) = 1;
+    ((void (*)(const char *, int, int, int))game_at(0x6262f0))((const char *)game_at(0x68a7f0), 0, 0, 0);
+    return 1;
+}
+
+// Governor directives (0x106, when the game flags have 0x200): the faction's four directive words (0x3e0..0x3ec of its
+// faction record) shown as the list popup's checked lines (the bits of 0x9bc06c), and on an answer set from them and the
+// faction's bases told (0x593310).
+static void governor_directives(int faction) {
+    int32_t *w = word_at(FACTION_FLAGS + FACTION_SIZE * (uint32_t)faction + 0x3e0);
+    uint32_t bits = 0;
+    for (int i = 0; i < 4; i++)
+        if (w[i]) bits |= 1u << i;
+    *word_at(0x9bc06c) = (int32_t)bits;
+    if (((int (*)(char *, int, int))game_at(0x5bf3f0))((char *)game_at(0x68a8c8), 1, 0) < 0) return;
+    int8_t b = *(int8_t *)game_at(0x9bc06c);
+    for (int i = 0; i < 4; i++) w[i] = (b & (1 << i)) >> i;
+    call_cdecl1(0x593310, faction);
+}
+
+// ---- Dialog commands ------------------------------------------------------------------------------------------------
+
+typedef int (*square_fn)(int x, int y, int a);
+// The landmark on the square (0x592550, with 1), or below 0; whether `faction` may name or erase one there (0x592650).
+static int landmark_at(int x, int y) { return ((square_fn)game_at(0x592550))(x, y, 1); }
+static int landmark_allowed(int x, int y, int faction) { return ((square_fn)game_at(0x592650))(x, y, faction); }
+// The square given, or the map cursor's when it is off the map.
+static void landmark_square(int *x, int *y) {
+    if (*y < 0 || *y >= *game_map_height || *x < 0 || *x >= *game_map_width) {
+        *x = cursor_x(console());
+        *y = cursor_y(console());
+    }
+}
+// The player's text from the ask popup, trimmed (0x6007b0) in the game's parse buffer: whether there is any.
+static int asked_text(void) {
+    ((void (*)(char *))game_at(0x6007b0))(game_parse_text);
+    return strlen(game_parse_text) != 0;
+}
+
+// name_landmark (0x5162a0, menu_proc's 0x211 with (-1, -1), the map's right menu with the square): the landmark on the
+// square (or the cursor's) renamed, or a new one named there. Out of the editor's view (0x9a64c0 bit 0x80) the player must
+// be allowed (0x592650, at the landmark's own square when there is one), else a message. The name is asked (31 letters at
+// most; the landmark's name, or the last name given (0x939fec), to start from); a cancel or an empty name does nothing. In
+// a network game the change is sent as a message (0x2e03 renaming, 0x2e01 a new one) and nothing else; otherwise the name
+// is copied in, or the landmark made (0x592600; with none free, the message with 64, the most there may be), and the map
+// drawn again.
+static void UI_THIS console_name_landmark(struct game_console *c, int x, int y) {
+    (void)c;
+    landmark_square(&x, &y);
+    int id = landmark_at(x, y);
+    if (!(*word_at(VIEW_FLAGS) & 0x80)) {
+        int ok = id >= 0 ? landmark_allowed(game_landmarks[id].x, game_landmarks[id].y, *word_at(0x939284))
+                         : landmark_allowed(x, y, *word_at(0x939284));
+        if (!ok) {
+            netmsg_for(0x68a960, 5000);
+            return;
+        }
+    }
+    typedef void (*net_text_fn)(int, int, char *, int, int, int, int);
+    if (id >= 0) {
+        struct landmark *lm = &game_landmarks[id];
+        if (game_x_pop_ask((char *)game_at(0x68a96c), 0x1f, lm->name, 0, 0)) return;
+        if (!asked_text()) return;
+        if (*word_at(NET_GAME)) {
+            ((net_text_fn)game_at(0x593110))(0x2e03, 0, game_parse_text, lm->x, lm->y, 0, 0);
+            return;
+        }
+        strcpy(lm->name, game_parse_text);
+        draw_map_all();
+        return;
+    }
+    if (game_x_pop_ask((char *)game_at(0x68a978), 0x1f, (char *)game_at(0x939fec), 0, 0)) return;
+    if (!asked_text()) return;
+    if (*word_at(NET_GAME)) {
+        ((net_text_fn)game_at(0x593110))(0x2e01, 0, game_parse_text, x, y, 0, 0);
+        return;
+    }
+    if (((int (*)(int, int, char *))game_at(0x592600))(x, y, game_parse_text) < 0) {
+        game_parse_num(0, 0x40);
+        netmsg_for(0x68a984, 5000);
+    }
+    draw_map_all();
+}
+
+// erase_landmark (0x516490, menu_proc's 0x212 with (-1, -1), the map's right menu): the landmark on the square (or the
+// cursor's) erased once the player says yes to the question that names it. No landmark there, or (out of the editor's view)
+// one the player may not touch at that square: a message. In a network game the erasure is sent as a message (0x2e02);
+// otherwise it is erased (0x5926f0) and the map drawn again.
+static void UI_THIS console_erase_landmark(struct game_console *c, int x, int y) {
+    (void)c;
+    landmark_square(&x, &y);
+    int id = landmark_at(x, y);
+    if (id < 0) {
+        netmsg_for(0x68a994, 5000);
+        return;
+    }
+    if (!(*word_at(VIEW_FLAGS) & 0x80) && !landmark_allowed(x, y, *word_at(0x939284))) {
+        netmsg_for(0x68a9a4, 5000);
+        return;
+    }
+    game_parse_says(0, game_landmarks[id].name, -1, -1);
+    if (!game_x_pop((char *)game_at(0x68a9b0), 0)) return;
+    if (*word_at(NET_GAME)) {
+        game_message_data(0x2e02, 0, x, y, 0, 0);
+        return;
+    }
+    ((void (*)(int, int))game_at(0x5926f0))(game_landmarks[id].x, game_landmarks[id].y);
+    draw_map_all();
+}
+
+// show_scen_objectives (0x516c50, menu_proc's 0x115; no `this` used): the scenario's objectives in a popup: the numbers
+// (0x94b4c0, 0x94b4c4, the player's score (0x5ac110, with the scenario rule 0x1000) and 0x94b4d4) and the player's
+// faction's names, each with its grammar words (the noun's gender, and for the third its plural), then the victory
+// conditions (0x5c89b0) put in the game's text buffer as both string 4 and string 0.
+static void UI_THIS console_show_scen_objectives(struct game_console *c) {
+    (void)c;
+    int p = *word_at(0x939284);
+    game_parse_num(0, *word_at(0x94b4c0));
+    game_parse_num(1, *word_at(0x94b4c4));
+    game_parse_num(2, ((int (*)(int, int))game_at(0x5ac110))(p, *word_at(0x9a649c) & 0x1000));
+    game_parse_num(3, *word_at(0x94b4d4));
+    uint8_t *def = (uint8_t *)&game_faction_defs[p];
+    *game_parse_plural = 0;
+    *game_parse_gender = *(int32_t *)def;
+    game_parse_says(1, (char *)def + 0x4c, -1, -1);
+    *game_parse_plural = 0;
+    *game_parse_gender = *(int32_t *)def;
+    game_parse_says(2, (char *)def + 0x34, -1, -1);
+    *game_parse_gender = *(int32_t *)(def + 0x2fc);
+    *game_parse_plural = *(int32_t *)(def + 0x300);
+    game_parse_says(3, (char *)def + 0x2e4, -1, -1);
+    game_battle_text[0] = 0;
+    ((void (*)(char *))game_at(0x5c89b0))(game_battle_text);
+    game_parse_says(4, game_battle_text, -1, -1);
+    game_parse_says(0, game_battle_text, -1, -1);
+    game_x_pop2((char *)game_at(0x68aa18), (char *)game_at(0x68aa0c), 0);
+}
+
+// menu_proc (0x51bc70, from menu_daemon and on_key_click): a menu command by its id. Until the game is set up (0x93a940) the
+// command only marks that one came (0x93a944); while the game quits, nothing. Any command first ends a go-to's arming
+// (go_reset, after the tutorial's check 0x4bdde0) and a pick (cursor_off, inlined: the pick's kind cleared and the map windows'
+// cursors back to the arrow). In a network game, while another player moves only the commands of the menus 0, 7 and 8
+// (the id's high byte) go on, each written to the debug log. In unit mode the scenario editor's lock (edit_lock) takes the
+// Console out of unit mode (set_view's work, inlined) and ends the command; with no unit selected only 0x5d goes on.
+// The ids 0x900..0x912 are terraform orders by their item (id - 0x900). Then by the id (the original's inlined work done by
+// calling the matching Console function here, where it is the same code; see the header for what this means for those):
+// - GAME: 0x51 detailed and 0x52 simple menus, 0x53..0x58 the preference pages (0, 2, 1, 3, 4, 5), 0x59 save, 0x5a load,
+//   0x5b retire, 0x5c and 0x5d quit, 0x103 the design workshop (0x583cb0), 0x105 0x5b5620, 0x106 governor directives,
+//   0x107 the research picker (set_tech) unless the game flags have 0x200, 0x108 and 0x701 help (0x44cb60 page 2), 0x109..0x10f
+//   the reports (0x4ac9a0.. 0x4acb80), 0x110 0x476a50, 0x111 the hall of fame, 0x113 the datalinks (0x479c00 open or
+//   0x479970), 0x114 corner the market, 0x115 the scenario's objectives, 0x200 unit mode (set_move) unless edit_lock (then
+//   the message 0x68ad70);
+// - MAP: 0x201 out of unit mode, 0x203..0x208 zoom (pfncProcZoomKey), 0x209..0x20c the toggles, 0x20d the desktop again,
+//   0x20f survey, 0x210 base names, 0x211 and 0x212 name and erase a landmark, 0x213 go_to with no unit (-1, -2), 0x214
+//   centre, 0x215 the patrol orders, 0x216 and 0x217 the cursor ring;
+// - ACTION: 0x300 and 0x301 found a base, 0x302 obliterate, 0x304 automate (12 for an air unit with a weapon, else 3), 0x305
+//   artillery, 0x306 a bombing run (10), 0x307 11, 0x308 convoy, 0x309 and 0x30a use_ability, 0x310 go_to (-3), 0x311
+//   destroy, 0x312 disband (out of unit mode disband_2 at the cursor), 0x313 activate at the cursor unless edit_lock (the
+//   message 0x68ad7c), 0x314 automate 0, 0x315 hold, 0x316 and 0x317 go_home, 0x318 and 0x319 go_to a base (0x18; 0 and 1),
+//   0x31a assemble, 0x31b explore, 0x31c wait, 0x31d unload, 0x31e upgrade, 0x31f give_veh, 0x320 designate, 0x321 sentry,
+//   0x322 sentry ten turns, 0x323 skip, 0x324 set_patrol, 0x9f0 and 0x9f1 road_to (0x1b, 0x1c), 0x9f2..0x9f9 the
+//   automations 0, 1, 2, 7, 6, 3, 4, 5;
+// - HELP and the rest: 0x600 the scenario editor on, 0x702..0x70e help pages, 0x720..0x725 the tutorial's lessons (the
+//   lesson word 0x8cc228, then 0x4bc6e0), 0x750 0x428df0, 0x751 the credits' movie (0x48c0a0), 0x800 chat, 0x801 a message
+//   with a callback, 0x802 0x477f00, 0x803 custom faction, 0x804 time controls, 0x805 the upkeep base, 0x806 the time bonus,
+//   0x807 and 0x808 end the turn.
+// In the scenario editor (0x9a64c0 & 0x40) the editor's own commands follow: 0x601 (the view's 0x80 switched and the
+// editor's pane shown or hidden, everything drawn again), 0x602..0x61b and 0xa00..0xa54 the editor's functions.
+static void UI_THIS console_menu_proc(struct game_console *c, int id) {
+    if (!*word_at(0x93a940)) {
+        *word_at(0x93a944) = 1;
+        return;
+    }
+    if (*word_at(QUITTING)) return;
+    call_this(0x4bdde0, game_at(TUTWIN));
+    call_cdecl(0x50ef50);
+    c->cursor_type = 0;
+    clear_map_cursors();
+    if (*word_at(NET_GAME)) {
+        if (*word_at(FOCUS_ANYWAY) || *word_at(0x93e944) || *word_at(0x93e8c8)) {
+            int menu = (id >> 8) & 0xff;
+            if (menu && menu != 7 && menu != 8) return;
+        }
+        ((void (*)(const char *, int, int, int))game_at(0x6263f0))((const char *)game_at(0x68ad54), id, 0, 0);
+    }
+    if (c->veh_mode) {
+        if (((this_fn)game_at(0x4e1f40))(c)) {
+            console_set_view(c, 1);
+            return;
+        }
+        if (c->veh_mode && c->veh < 0 && id != 0x5d) return;
+    }
+    if (id >= 0x900 && id < 0x913) console_terraform(c, c->veh, id - 0x900);
+
+    switch (id) {
+    case 0x51: console_menu_detail(c); break;
+    case 0x52: console_menu_simple(c); break;
+    case 0x53: console_set_preferences(); break;
+    case 0x54: console_set_base_preferences(); break;
+    case 0x55: console_set_adv_preferences(); break;
+    case 0x56: console_set_auto_preferences(); break;
+    case 0x57: console_set_av_preferences(); break;
+    case 0x58: console_set_map_preferences(); break;
+    case 0x59: call_cdecl1(0x5a9eb0, 0); break;
+    case 0x5a: call_this2(0x51bba0, c, 0, 0); break;
+    case 0x5b: call_this(0x514b30, c); break;
+    case 0x5c:
+        if (*word_at(NET_GAME)) break;
+        quit_question(0);
+        if (*word_at(QUITTING)) *word_at(NET_QUIT) = 1;
+        break;
+    case 0x5d: quit_question(1); break;
+    case 0x103: call_cdecl2(0x583cb0, c->player, -1); break;
+    case 0x105: call_cdecl1(0x5b5620, c->player); break;
+    case 0x106:
+        if (*word_at(GAME_FLAGS) & 0x200) governor_directives(c->player);
+        break;
+    case 0x107:
+        if (!(*word_at(GAME_FLAGS) & 0x200)) call_this1(0x515010, c, c->player);
+        break;
+    case 0x108: case 0x701: call_cdecl2(0x44cb60, 2, 0); break;
+    case 0x109: call_cdecl(0x4ac9a0); break;
+    case 0x10a: call_cdecl(0x4ac9f0); break;
+    case 0x10b: call_cdecl(0x4aca40); break;
+    case 0x10c: call_cdecl(0x4aca90); break;
+    case 0x10d: call_cdecl(0x4acae0); break;
+    case 0x10e: call_cdecl(0x4acb30); break;
+    case 0x10f: call_cdecl1(0x4acb80, 0); break;
+    case 0x110: call_cdecl1(0x476a50, 0); break;
+    case 0x111: call_cdecl1(0x44ae50, 0); break;
+    case 0x113:
+        if (*word_at(0x7fe06c)) call_this(0x479c00, game_at(0x7fd648));
+        else call_this(0x479970, game_at(0x7fd648));
+        break;
+    case 0x114: call_this(0x4e2000, c); break;
+    case 0x115: console_show_scen_objectives(c); break;
+    case 0x200:
+        if (((this_fn)game_at(0x4e1f40))(c)) netmsg(0x68ad70);
+        else console_set_move(c, 0);
+        break;
+    case 0x201: console_set_view(c, 0); break;
+    case 0x203: case 0x204: case 0x205: case 0x206: case 0x207: case 0x208: console_proc_zoom_key(c, id, 0); break;
+    case 0x209: console_toggle_flatten(c); break;
+    case 0x20a: console_toggle_grid(c); break;
+    case 0x20b: console_toggle_base_grid(c); break;
+    case 0x20c: console_toggle_dest(); break;
+    case 0x20d: console_desktop_again(); break;
+    case 0x20f: console_survey(c); break;
+    case 0x210: console_base_names(); break;
+    case 0x211: console_name_landmark(c, -1, -1); break;
+    case 0x212: console_erase_landmark(c, -1, -1); break;
+    case 0x213: console_go_to(c, -1, -2, 0); break;
+    case 0x214: console_center(); break;
+    case 0x215: console_toggle_patrol(); break;
+    case 0x216: console_prev_cursor(c); break;
+    case 0x217: console_next_cursor(c); break;
+    case 0x300: case 0x301: console_new_base(c, c->veh); break;
+    case 0x302: console_oblit(c, c->veh); break;
+    case 0x304: {
+        int veh = c->veh;
+        console_automate(c, veh, veh_triad(veh) == 2 && veh_weapon(veh)->offense ? 0xc : 3);
+        break;
+    }
+    case 0x305: console_arty(c, c->veh); break;
+    case 0x306: console_automate(c, c->veh, 10); break;
+    case 0x307: console_automate(c, c->veh, 0xb); break;
+    case 0x308: console_convoy(c, c->veh); break;
+    case 0x309: case 0x30a: console_use_ability(c, c->veh); break;
+    case 0x310: console_go_to(c, c->veh, -3, 0); break;
+    case 0x311: console_destroy(c, c->veh); break;
+    case 0x312:
+        if (!c->veh_mode) console_disband_2(c, cursor_x(c), cursor_y(c));
+        else console_disband(c, c->veh);
+        break;
+    case 0x313:
+        if (((this_fn)game_at(0x4e1f40))(c)) netmsg(0x68ad7c);
+        else call_activate(c, cursor_x(c), cursor_y(c), 1);
+        break;
+    case 0x314: console_automate(c, c->veh, 0); break;
+    case 0x315: console_hold(c, c->veh, 0); break;
+    case 0x316: case 0x317: console_go_home(c, c->veh); break;
+    case 0x318: console_go_to(c, c->veh, 0x18, 0); break;
+    case 0x319: console_go_to(c, c->veh, 0x18, 1); break;
+    case 0x31a: console_assemble(c); break;
+    case 0x31b: console_explore(c, c->veh); break;
+    case 0x31c: console_wait(c, c->veh); break;
+    case 0x31d: console_unload(c, c->veh); break;
+    case 0x31e: console_upgrade(c, c->veh); break;
+    case 0x31f: console_give_veh(c, c->veh); break;
+    case 0x320: console_designate(c, c->veh); break;
+    case 0x321: console_sentry(c, c->veh, 0); break;
+    case 0x322: console_sentry(c, c->veh, 10); break;
+    case 0x323: console_skip(c, c->veh); break;
+    case 0x324: console_set_patrol(c, c->veh); break;
+    case 0x600: call_this(0x4d9970, c); break;
+    case 0x702: call_cdecl2(0x44cb60, 0, 0); break;
+    case 0x703: call_cdecl2(0x44cb60, 1, 0); break;
+    case 0x704: call_cdecl2(0x44cb60, 0xe, 0); break;
+    case 0x705: call_cdecl2(0x44cb60, 4, 0); break;
+    case 0x706: call_cdecl2(0x44cb60, 6, 0); break;
+    case 0x707: call_cdecl2(0x44cb60, 7, 0); break;
+    case 0x708: call_cdecl2(0x44cb60, 5, 0); break;
+    case 0x709: call_cdecl2(0x44cb60, 8, 0); break;
+    case 0x70a: call_cdecl2(0x44cb60, 3, 0); break;
+    case 0x70b: call_cdecl2(0x44cb60, 0xa, 0); break;
+    case 0x70c: call_cdecl2(0x44cb60, 0xb, 0); break;
+    case 0x70d: call_cdecl2(0x44cb60, 0xc, 0); break;
+    case 0x70e: call_cdecl2(0x44cb60, 0xf, 0); break;
+    case 0x720: case 0x721: case 0x722: case 0x723: case 0x724: case 0x725: {
+        static const int8_t lesson[6] = {0, 3, 1, 5, 7, 6};
+        *word_at(0x8cc228) = lesson[id - 0x720];
+        call_this(0x4bc6e0, game_at(TUTWIN));
+        break;
+    }
+    case 0x750: call_cdecl(0x428df0); break;
+    case 0x751: {
+        typedef void(UI_CDECL * str_fn)(int slot, int s, int a, int b);
+        ((str_fn)game_at(0x625ec0))(0, *word_at(0x691870), -1, -1);
+        ((str_fn)game_at(0x625ec0))(1, *word_at(0x691874), -1, -1);
+        ((void(UI_CDECL *)(int, const char *, int, const char *, int))game_at(0x48c0a0))(
+            *word_at(0x691b0c), (const char *)game_at(0x68aa8c), 0, (const char *)game_at(0x68aa7c), 0);
+        break;
+    }
+    case 0x800: call_this1(0x515770, c, 0); break;
+    case 0x801: game_x_pop((char *)game_at(0x68ad60), (int)game_va(0x5398e0)); break;
+    case 0x802: call_this1(0x477f00, game_at(0x7fd648), 2); break;
+    case 0x803: call_this(0x4dd1b0, c); break;
+    case 0x804: call_this(0x515900, c); break;
+    case 0x805: call_this(0x5165b0, c); break;
+    case 0x806: call_this(0x517060, c); break;
+    case 0x807: case 0x808: call_this(0x5169f0, c); break;
+    case 0x9f0: console_road_to(c, c->veh, 0x1b); break;
+    case 0x9f1: console_road_to(c, c->veh, 0x1c); break;
+    case 0x9f2: console_automate(c, c->veh, 0); break;
+    case 0x9f3: console_automate(c, c->veh, 1); break;
+    case 0x9f4: console_automate(c, c->veh, 2); break;
+    case 0x9f5: console_automate(c, c->veh, 7); break;
+    case 0x9f6: console_automate(c, c->veh, 6); break;
+    case 0x9f7: console_automate(c, c->veh, 3); break;
+    case 0x9f8: console_automate(c, c->veh, 4); break;
+    case 0x9f9: console_automate(c, c->veh, 5); break;
+    default: break;
+    }
+
+    if (!(*word_at(VIEW_FLAGS) & 0x40)) return;
+    switch (id) {
+    case 0x601: {
+        int32_t v = *word_at(VIEW_FLAGS) ^ 0x80;
+        *word_at(VIEW_FLAGS) = v;
+        void *pane = game_at(0x7b0cb8);
+        if ((v & 0x80) && (v & 0x40)) UI_VCALL(void(UI_THIS *)(void *, int), pane, 4, 0);
+        else UI_VCALL(void(UI_THIS *)(void *), pane, 8);
+        draw_map_all();
+        ((win_fn)game_at(0x5d5a70))(game_at(WORLD_WIN));
+        call_cdecl(0x58ee50);
+        info_change(0);
+        status_redraw();
+        main_caption();
+        break;
+    }
+    case 0x602: call_this(0x4ded00, c); break;
+    case 0x603: call_this1(0x4dda50, c, -1); break;
+    case 0x604: call_cdecl1(0x5be530, c->player); break;
+    case 0x605: call_this(0x4dfad0, c); break;
+    case 0x606: call_this(0x4df4f0, c); break;
+    case 0x607: call_this(0x4dd6f0, c); break;
+    case 0x608: call_this(0x4e0120, c); break;
+    case 0x609: call_this(0x4e0210, c); break;
+    case 0x60a: call_this(0x4e05e0, c); break;
+    case 0x60b: call_this(0x4e0290, c); break;
+    case 0x60c: call_this(0x4e09b0, c); break;
+    case 0x60d: call_cdecl(0x5adbf0); break;
+    case 0x60e: call_this(0x515f70, c); break;
+    case 0x60f: call_this(0x4dbc40, c); break;
+    case 0x610: call_this(0x4dbb40, c); break;
+    case 0x611: call_this(0x4db870, c); break;
+    case 0x612: call_this(0x4dbd20, c); break;
+    case 0x613: call_this(0x4dbfb0, c); break;
+    case 0x614: call_this(0x4dc230, c); break;
+    case 0x615: call_this(0x4dc520, c); break;
+    case 0x616: call_this(0x4dccc0, c); break;
+    case 0x617: call_this(0x4dc860, c); break;
+    case 0x618: call_this(0x4e1f20, c); break;
+    case 0x619: call_this(0x4e1f30, c); break;
+    case 0x61a: call_this2(0x51bba0, c, 1, 0); break;
+    case 0x61b: call_cdecl1(0x5a9eb0, 1); break;
+    case 0xa00: call_this(0x4e09e0, c); break;
+    case 0xa01: call_this(0x4e0a00, c); break;
+    case 0xa10: case 0xa11: case 0xa12: case 0xa13: case 0xa14: call_this1(0x4e0a50, c, id - 0xa10); break;
+    case 0xa15: call_this(0x4e0b00, c); break;
+    case 0xa16: call_this1(0x4e0a50, c, 5); break;
+    case 0xa17: call_this1(0x4e14d0, c, 1); break;
+    case 0xa18: call_this1(0x4e14d0, c, 0); break;
+    case 0xa19: call_this(0x4e0ad0, c); break;
+    case 0xa20: case 0xa21:
+        ((mw_xyf_fn)game_at(0x46b510))(console_map(), cursor_x(console()), cursor_y(console()), id - 0xa20);
+        break;
+    case 0xa24: call_this(0x4e0ea0, c); break;
+    case 0xa30: call_this(0x4e0fa0, c); break;
+    case 0xa31: call_this(0x4e0fd0, c); break;
+    case 0xa32: call_this(0x4e10c0, c); break;
+    case 0xa36: call_this(0x4e13e0, c); break;
+    case 0xa37: call_this(0x4e14a0, c); break;
+    case 0xa40: call_this(0x4e1190, c); break;
+    case 0xa41: call_this(0x4e1200, c); break;
+    case 0xa48: call_this(0x4e0f30, c); break;
+    case 0xa50: call_this(0x4e1290, c); break;
+    case 0xa51: call_this(0x4e0f80, c); break;
+    case 0xa52: call_this(0x4e1300, c); break;
+    case 0xa53: call_this(0x4e1380, c); break;
+    case 0xa54: call_this(0x4e1f70, c); break;
+    default: break;
+    }
+}
+
+// ---- give_hints ---------------------------------------------------------------------------------------------------
+
+// The tutorial's notes about the unit whose turn it is (give_hints, 0x511bb0; veh_turn calls it when the tutorial is on, bit 0x20
+// of 0x9a6490, and the unit has no order). A chain of conditions: the first that holds shows its note (TutWin's tut_map, with a
+// label, the square the note points at, a unit or -1, a picture or none, the answer bits the note's buttons add to 0x9a64bc and a
+// second square or -1) and ends the chain, with three exceptions: the note about a base left empty goes on down the chain (so a
+// second note can follow it in the same call), the notes about formers' work (and the formers' first one) add bit 0x400 to the
+// game's state word, which ends the chain at that point in later calls, and the formers' note for goal 0x29 shows only on a solar
+// collector but adds the bit either way. tut_check and tut_check2 both mark the note they let through as shown, so the order of
+// their calls matters: where a condition is tested after one (the turn number after tut_check(8)), a false one still marks the
+// note. The sea and air units' first notes (0x68a674, 0x68a67c) sit in the land units' part of the chain, which only land units
+// reach: no unit can see them.
+
+static struct map_tile *hint_square(int x, int y) { return &(*game_map)[(x >> 1) + y * *game_map_half_width]; }
+static int hint_flat(void) { return *game_map_flat & 1; }
+static int hint_on_map(int x, int y) { return y >= 0 && y < *game_map_height && x >= 0 && x < *game_map_width; }
+static int hint_wrap(int x) {
+    if (hint_flat()) return x;
+    if (x < 0) return x + *game_map_width;
+    if (x >= *game_map_width) return x - *game_map_width;
+    return x;
+}
+static int hint_altitude(int x, int y) { return hint_square(x, y)->climate & 0xe0; }
+
+// Whether the square shows well inside the main map window: two squares in from each edge (the window's column count
+// wrapped round a map that is not flat), and for a square above altitude 3 its raised picture still two rows under the top.
+static int hint_in_view(const struct console_hints_io *io, int x, int y) {
+    const int32_t *v = io->view;
+    if (hint_on_map(x, y)) {
+        unsigned c = hint_square(x, y)->climate;
+        if ((c & 0xe0) > 0x60 && y - (int)(c >> 5) + 3 < v[1] + 2) return 0;
+    }
+    if (y < v[1] + 2 || y >= v[13] + v[11] + v[1] - 2) return 0;
+    if (!hint_flat()) {
+        if (x < v[0] + 2) x += *game_map_width;
+        if (x >= v[12] + v[10] + v[0] - 2) x -= *game_map_width;
+    }
+    return x >= v[0] + 2 && x < v[12] + v[10] + v[0] - 2;
+}
+
+// How good a base site the square is: 0 inside a base's radius, else the site value the square keeps, worked out (world_site)
+// and kept (site_set) when it has none yet.
+static int hint_site(const struct console_hints_io *io, int x, int y) {
+    const struct map_tile *t = hint_square(x, y);
+    if (t->bits & MAP_BASE_RADIUS) return 0;
+    int s = t->owner_site >> 4;
+    if (s) return s;
+    s = io->world_site(x, y);
+    io->site_set(x, y, s);
+    return s;
+}
+
+// A base or a unit of a faction (0 to 7) on the square, as the map's bits and its owner nibble tell (`bits` 1: a base only).
+static int hint_occupied(int x, int y, uint32_t bits) {
+    const struct map_tile *t = hint_square(x, y);
+    return (t->bits & bits) && (t->owner_site & 0xf) < 8;
+}
+
+// The faction's leader and name for a note's text: its title, the leader's name and the faction's noun as parse_says' slots 1 to
+// 3, each with its grammar.
+static void hint_say_faction(const struct console_hints_io *io, int f) {
+    const struct faction_def *d = &game_faction_defs[f];
+    *io->plural = 0;
+    *io->gender = d->leader_female;
+    io->parse_says(1, d->leader_title);
+    *io->plural = 0;
+    *io->gender = d->leader_female;
+    io->parse_says(2, d->leader_name);
+    *io->gender = d->noun_gender;
+    *io->plural = d->noun_plural;
+    io->parse_says(3, d->noun);
+}
+
+static void hint_say_unit(const struct console_hints_io *io, int proto, int stats_slot, int name_slot) {
+    io->buf[0] = 0;
+    io->say_stats(io->buf, proto);
+    io->parse_says(stats_slot, io->buf);
+    io->parse_says(name_slot, game_protos[proto].name);
+}
+
+static void hint_say_home(const struct console_hints_io *io, const struct veh *V) {
+    io->buf[0] = 0;
+    io->say_base(io->buf, V->home_base);
+    io->parse_says(0, io->buf);
+}
+
+_Static_assert(offsetof(struct faction_data, units_active) == 0x858, "units_active");
+_Static_assert(offsetof(struct faction_data, total_combat_units) == 0x1058, "total_combat_units");
+_Static_assert(offsetof(struct faction_data, region_best_site) == 0x187c, "region_best_site");
+_Static_assert(offsetof(struct faction_def, leader_title) == 0x4c, "leader_title");
+_Static_assert(offsetof(struct faction_def, leader_name) == 0x34, "leader_name");
+_Static_assert(offsetof(struct faction_def, noun_gender) == 0x2fc, "noun_gender");
+
+void console_hints(const struct console_hints_io *io) {
+    int veh = *io->veh, me;
+    const struct veh *V = &game_vehs[veh];
+    if (V->state & 0x4200) return;
+    if (*io->net_game) return;
+    if (io->win_visible(0x6a7628) || io->win_visible(0x8a6270)) return;  // the base screen, or 0x8a6270
+    int x = V->x, y = V->y;
+    const struct unit_proto *P = &game_protos[V->proto];
+    int triad = game_chassis[P->chassis].triad;
+
+    if (V->state & 0x2000) {
+        // A unit that has just been built.
+        if (P->plan <= 3 && V->home_base >= 0 && io->tut_check(8) && *io->turn < 25) {
+            hint_say_home(io, V);
+            io->parse_says(1, P->name);
+            io->tut_map(0x68a610, x, y, veh, 0, 0, -1, -1);
+            return;
+        }
+        if (P->plan <= 3 && io->tut_check(0x10) && *io->turn >= 40) {
+            io->tut_map(0x68a618, x, y, veh, 0, 0, -1, -1);
+            return;
+        }
+        me = *io->player;
+        if (P->plan == 9 && game_factions[me].units_active[V->proto] == 1 && io->tut_check(0x10000) && triad != TRIAD_SEA) {
+            hint_say_home(io, V);
+            io->parse_says(1, P->name);
+            *io->tour = 2;
+            io->tut_map(0x68a624, x, y, veh, 0, 0x100, -1, -1);
+            *io->state |= 0x400;
+            return;
+        }
+        if (P->plan == 8 && triad == TRIAD_LAND && !(*io->answered & 0x1000000)) {
+            // A colony pod: the best base site among the radius table's squares 49 to 288 that show in the main map window, on
+            // the pod's continent, in the player's territory, seen, neither fungus on land nor rocky (the last of equal ones).
+            int best_x = -1, best_y = -1, best = 0;
+            io->focus(x, y, *io->current_faction);
+            for (int i = 49; i < 49 + 240; i++) {
+                int sx = io->base_dx[i] + x;
+                if (!hint_flat()) sx = hint_wrap(sx);
+                int sy = io->base_dy[i] + y;
+                if (!hint_on_map(sx, sy) || !hint_in_view(io, sx, sy)) continue;
+                const struct map_tile *t = hint_square(sx, sy);
+                if (t->region != hint_square(x, y)->region) continue;
+                me = *io->player;
+                if (io->whose_territory(me, sx, sy) != me) continue;
+                if (!(game_factions[me].flags & 0x200) && !(t->visibility & (1u << me))) continue;
+                if ((t->bits & MAP_FUNGUS) && (t->climate & 0xe0) >= 0x40) continue;
+                if ((t->rocky_lock & 0xc0) > 0x40) continue;
+                int s = hint_site(io, sx, sy);
+                if (s >= best) best = s, best_x = sx, best_y = sy;
+            }
+            veh = *io->veh;
+            hint_say_home(io, &game_vehs[veh]);
+            if (game_faction_defs[*io->current_faction].rule_flags & 0x100) return;  // an aquatic faction
+            io->tut_map(0x68a634, x, y, *io->veh, 0, 0x1000000, best_x, best_y);
+            return;
+        }
+    }
+
+    if (*io->note_shown) return;
+    int air = triad == TRIAD_AIR;
+    if (V->damage && io->tut_check(0x200000)) {
+        io->tut_map(0x68a640, x, y, veh, 0, 0, -1, -1);
+        return;
+    }
+    if (triad == TRIAD_LAND && hint_altitude(x, y) >= 0x60) {
+        // A land unit on land. Mind worms next to it first.
+        for (int d = 0; d < 8; d++) {
+            int nx = hint_wrap(io->near_dx[d] + x), ny = io->near_dy[d] + y;
+            if (!hint_on_map(nx, ny)) continue;
+            int u = io->veh_at(nx, ny);
+            if (u >= 0 && !game_vehs[u].faction && game_vehs[u].proto == 8 && io->tut_check(0x4000000)) {
+                io->tut_map(0x68a648, nx, ny, u, 0, 0, -1, -1);
+                return;
+            }
+        }
+        const struct rules_chassis *C = &game_chassis[P->chassis];
+        int offense = game_weapons[P->weapon].offense;
+        if (C->triad == TRIAD_LAND && C->speed == 2 && offense && io->tut_check(0x2000000)) {
+            hint_say_unit(io, V->proto, 1, 0);
+            io->tut_map(0x68a654, x, y, veh, 0, 0, -1, -1);
+            return;
+        }
+        if (C->triad == TRIAD_LAND && C->speed == 1 && offense > 1 && !io->can_arty(V->proto) && io->tut_check(0x40000000)) {
+            hint_say_unit(io, V->proto, 1, 0);
+            io->tut_map(0x68a660, x, y, veh, 0, 0, -1, -1);
+            return;
+        }
+        if (C->triad == TRIAD_LAND && io->can_arty(V->proto) && io->tut_check((int)0x80000000)) {
+            io->buf[0] = 0;
+            io->parse_says(0, P->name);
+            io->tut_map(0x68a668, x, y, veh, 0, 0, -1, -1);
+            return;
+        }
+        if (C->triad == TRIAD_SEA) {
+            if (!(*io->seen & 0x20)) {
+                io->tut_map(0x68a674, x, y, veh, 0, 0, -1, -1);
+                *io->seen |= 0x20;
+                return;
+            }
+            *io->seen |= 0x20;
+        }
+        if (C->triad == TRIAD_AIR) {
+            if (!(*io->seen & 0x40)) {
+                io->tut_map(0x68a67c, x, y, veh, 0, 0, -1, -1);
+                *io->seen |= 0x40;
+                return;
+            }
+            *io->seen |= 0x40;
+        }
+        // In one of the player's bases: what the AI would do with the unit, for a base with more than two citizens, a player with
+        // more than three combat units or more than one unit of the design.
+        int b = io->base_at(x, y);
+        me = *io->player;
+        if (b >= 0 && game_bases[b].faction == me
+            && (game_bases[b].pop_size > 2 || game_factions[me].total_combat_units > 3 || game_factions[me].units_active[V->proto] > 1)
+            && io->enemy_move(-1 - veh) && !(*io->answered & 0x800000)) {
+            io->buf[0] = 0;
+            io->say_stats(io->buf, V->proto);
+            io->parse_says(2, io->buf);
+            io->parse_says(0, game_bases[b].name);
+            io->parse_says(1, P->name);
+            uint32_t label = 0x68a690;
+            if (P->plan == 2) {
+                int off = game_weapons[P->weapon].offense;
+                if (game_armor[P->armor].defense > off && off == 1) label = 0x68a684;
+            }
+            io->tut_map(label, x, y, veh, 0, 0x800000, -1, -1);
+            return;
+        }
+        // From turn 20, for an armed unit: a base of the player's with no unit in it and more than one citizen, shown in the map
+        // window, once (tut_check2(0x100)) and again every 20 turns. The chain goes on after this note.
+        if (*io->turn >= 20 && !(*io->answered & 0x4000000) && game_weapons[P->weapon].offense) {
+            for (int i = 0; i < *game_base_count; i++) {
+                const struct base *B = &game_bases[i];
+                if (B->faction != *io->player || io->veh_at(B->x, B->y) >= 0 || B->pop_size == 1) continue;
+                if (!hint_in_view(io, B->x, B->y)) continue;
+                if (io->tut_check2(0x100) || *io->turn % 20 == 0) {
+                    io->parse_says(0, B->name);
+                    io->tut_map(0x68a69c, B->x, B->y, -1, 0, 0x4000000, -1, -1);
+                    break;
+                }
+            }
+        }
+    }
+
+    // Every unit not in a base. A supply crawler; the three ships that come with the game's first designs (16 to 18).
+    if (hint_occupied(x, y, MAP_BASE)) return;
+    if (P->plan == 12 && io->tut_check(0x1000000)) {
+        io->tut_map(0x68a6a8, x, y, veh, 0, 0, -1, -1);
+        return;
+    }
+    if (io->tut_check2(0x20000) && (V->proto == 16 || V->proto == 17 || V->proto == 18)) {
+        io->tut_map(0x68a6b4, x, y, veh, 0, 0, -1, -1);
+        return;
+    }
+    // Native life next to it: Isles of the Deep (15) and Sealurks (14).
+    for (int d = 0; d < 8; d++) {
+        int nx = hint_wrap(io->near_dx[d] + x), ny = io->near_dy[d] + y;
+        if (!hint_on_map(nx, ny)) continue;
+        int u = io->veh_at(nx, ny);
+        if (u < 0 || game_vehs[u].faction) continue;
+        if (game_vehs[u].proto == 15 && io->tut_check2(0x80000)) {
+            io->tut_map(0x68a6bc, nx, ny, u, 0, 0, -1, -1);
+            return;
+        }
+        if (game_vehs[u].proto == 14 && io->tut_check2(0x40000)) {
+            io->tut_map(0x68a6cc, nx, ny, u, 0, 0, -1, -1);
+            return;
+        }
+    }
+    // A resource next to it, on a square free of bases, units, pods and improvements: its kind's note, with its picture.
+    for (int d = 0; d < 8; d++) {
+        int nx = hint_wrap(io->near_dx[d] + x), ny = io->near_dy[d] + y;
+        if (!hint_on_map(nx, ny) || hint_occupied(nx, ny, MAP_BASE | MAP_UNIT)) continue;
+        if (hint_square(nx, ny)->bits & 0x81e02850) continue;
+        if (io->goody_at(nx, ny)) continue;
+        int kind = io->bonus_at(nx, ny);
+        static const uint32_t labels[3] = {0x68a6d4, 0x68a6e4, 0x68a6f4};
+        static const int bits[3] = {0x20000, 0x40000, 0x80000};
+        if (kind < 1 || kind > 3 || !io->tut_check(bits[kind - 1])) continue;
+        int k = io->bonus_at(nx, ny);
+        io->tut_map(labels[kind - 1], nx, ny, -1, 0x75b230 + 88 * (uint32_t)(air + 2 * k - 2), 0, -1, -1);
+        return;
+    }
+    // Fungus under it, on land or (altitude 2) in shallow water.
+    const struct map_tile *here = hint_square(x, y);
+    if ((here->bits & MAP_FUNGUS) && (here->climate & 0xe0) >= 0x40) {
+        if ((here->climate & 0xe0) >= 0x60) {
+            if (io->tut_check(0x100)) {
+                io->tut_map(0x68a700, x, y, -1, 0, 0, -1, -1);
+                return;
+            }
+        } else if (io->tut_check(0x8000)) {
+            io->tut_map(0x68a710, x, y, -1, 0, 0, -1, -1);
+            return;
+        }
+    }
+    if (*io->state & 0x400) return;
+
+    if (P->plan == 8 && !(*io->answered & 0x10000)) {
+        // A colony pod on a good site: one of 4 or more or at least as good as the best site the player knows of on the
+        // continent (reset_territory's count), and no square of its radius outside other factions' land better.
+        int s = hint_site(io, x, y);
+        me = *io->player;
+        if (s < 4 && s < game_factions[me].region_best_site[hint_square(x, y)->region]) return;
+        for (int i = 0; i < 21; i++) {
+            int sx = hint_wrap(io->base_dx[i] + x), sy = io->base_dy[i] + y;
+            if (!hint_on_map(sx, sy)) continue;
+            int o = io->whose_territory(*io->player, sx, sy);
+            if (o >= 0 && o != *io->player) continue;
+            if (hint_site(io, sx, sy) > s) return;
+        }
+        io->tut_map(0x68a71c, x, y, *io->veh, 0, 0x10000, -1, -1);
+        return;
+    }
+    if (P->plan == 9 && !air) {
+        // Formers near one of the player's bases (within two squares): what to build where they stand.
+        int b = io->base_find2(x, y, *io->player);
+        if (b < 0) return;
+        if (*io->base_find_dist <= 2) {
+            me = *io->player;
+            if (io->at_goal(me, 0x29, x, y) && !(*io->answered & 0x200000)) {
+                io->parse_says(0, (*io->current_base)->name);
+                if (hint_square(x, y)->bits & MAP_SOLAR) io->tut_map(0x68a728, x, y, -1, 0, 0x200000, -1, -1);
+                *io->state |= 0x400;
+                return;
+            }
+            int t = io->can_terraform(*io->player, x, y, b);
+            if (t == 4) {
+                if (!(*io->answered & 0x100000) && !(hint_square(x, y)->bits & MAP_FARM)) {
+                    *io->state |= 0x400;
+                    io->parse_says(0, game_bases[b].name);
+                    io->tut_map(0x68a734, x, y, -1, 0x79204c, 0x100000, -1, -1);
+                    return;
+                }
+            } else if (t == 6 && !(*io->answered & 0x40000)) {
+                io->tut_map(0x68a740, x, y, -1, 0x776a50, 0x40000, -1, -1);
+                *io->state |= 0x400;
+                return;
+            } else if (t == 7 && !(*io->answered & 0x20000)) {
+                io->tut_map(0x68a74c, x, y, -1, 0x7991f8, 0x20000, -1, -1);
+                *io->state |= 0x400;
+                return;
+            } else if (t == 8 && !(*io->answered & 0x400000)) {
+                io->tut_map(0x68a758, x, y, -1, 0, 0x400000, -1, -1);
+                *io->state |= 0x400;
+                return;
+            }
+            if ((io->at_goal(*io->player, 0x79, x, y) || io->good_sensor(*io->current_faction, x, y))
+                && !(*io->answered & 0x2000000)) {
+                io->tut_map(0x68a764, x, y, -1, 0, 0x2000000, -1, -1);
+                *io->state |= 0x400;
+                return;
+            }
+            uint32_t bits = hint_square(x, y)->bits;
+            if (!(bits & MAP_ROAD) && !(*io->answered & 0x80000) && ((bits & MAP_MINE) || io->at_goal(*io->player, 9, x, y))) {
+                io->tut_map(0x68a770, x, y, -1, 0, 0x80000, -1, -1);
+                *io->state |= 0x400;
+                return;
+            }
+        }
+    }
+
+    // A pod next to it (on land for a unit not of the air, at sea for an air unit), with its picture.
+    if (!(*io->seen & 0x2000)) {
+        for (int d = 0; d < 8; d++) {
+            int nx = hint_wrap(io->near_dx[d] + x), ny = io->near_dy[d] + y;
+            if (!hint_on_map(nx, ny) || !io->goody_at(nx, ny)) continue;
+            if ((hint_altitude(nx, ny) < 0x60) != air) continue;
+            if (!io->tut_check(0x2000)) return;
+            io->tut_map(0x68a77c, nx, ny, -1, 0x77aff8 + 44 * (uint32_t)(air + 2 * ((7 * nx + 5 * ny) % 3)), 0, -1, -1);
+            return;
+        }
+    }
+    // Another faction's base next to it.
+    if (!(*io->seen & 0x8000000)) {
+        for (int d = 0; d < 8; d++) {
+            int nx = hint_wrap(io->near_dx[d] + x), ny = io->near_dy[d] + y;
+            if (!hint_on_map(nx, ny)) continue;
+            int b = io->base_at(nx, ny);
+            if (b < 0 || game_bases[b].faction == *io->player) continue;
+            if (!io->tut_check(0x8000000)) return;
+            io->parse_says(0, game_bases[b].name);
+            hint_say_faction(io, game_bases[b].faction);
+            io->tut_map(0x68a788, nx, ny, -1, 0, 0, -1, -1);
+            return;
+        }
+    }
+    // Another faction's unit next to it, not in a base.
+    if (!(*io->seen & 0x10000000)) {
+        for (int d = 0; d < 8; d++) {
+            int nx = hint_wrap(io->near_dx[d] + x), ny = io->near_dy[d] + y;
+            if (!hint_on_map(nx, ny) || hint_occupied(nx, ny, MAP_BASE)) continue;
+            int u = io->veh_at(nx, ny);
+            if (u < 0 || game_vehs[u].faction == *io->player || !game_vehs[u].faction) continue;
+            if (!io->tut_check(0x10000000)) return;
+            hint_say_faction(io, game_vehs[u].faction);
+            io->tut_map(0x68a794, nx, ny, u, 0, 0, -1, -1);
+            return;
+        }
+    }
+    // Another faction's territory next to it, on a free square, the unit's own square not in it.
+    if (*io->seen & 0x20000000) return;
+    for (int d = 0; d < 8; d++) {
+        int nx = hint_wrap(io->near_dx[d] + x), ny = io->near_dy[d] + y;
+        if (!hint_on_map(nx, ny) || hint_occupied(nx, ny, MAP_BASE | MAP_UNIT)) continue;
+        int o = io->whose_territory(*io->player, nx, ny);
+        if (o == *io->player || o < 0) continue;
+        if (io->whose_territory(*io->player, x, y) == o) continue;
+        if (!io->tut_check(0x20000000)) return;
+        hint_say_faction(io, o);
+        io->tut_map(0x68a7a0, nx, ny, -1, 0, 0, -1, -1);
+        return;
+    }
+}
+
+// The game's side of give_hints: its words by address and its functions called at their game addresses (so quiet.c's shadow-only
+// hooks stay in front of the ones Chiron has rebuilt).
+typedef int(UI_CDECL *hint_int2_fn)(int a, int b);
+typedef int(UI_CDECL *hint_int3_fn)(int a, int b, int c);
+typedef void(UI_CDECL *hint_say_fn)(char *buf, int id);
+typedef int(UI_THIS *hint_visible_fn)(void *w);
+typedef void(UI_THIS *hint_focus_fn)(void *c, int x, int y, int faction);
+static int hint_win_visible(uint32_t win) { return ((hint_visible_fn)game_at(0x5f7e90))(game_at(win)); }
+static int hint_tut_check(int bit) { return game_tut_check(bit); }
+static int hint_tut_check2(int bit) { return game_tut_check2(bit); }
+static void hint_tut_map(uint32_t label, int x, int y, int veh, uint32_t picture, int mode, int x2, int y2) {
+    game_tut_map(game_at(TUTWIN), (char *)game_at(label), x, y, veh, picture ? game_at(picture) : NULL, mode, x2, y2);
+}
+static void hint_focus(int x, int y, int faction) { ((hint_focus_fn)game_at(0x5108a0))(game_at(CONSOLE_BASE), x, y, faction); }
+static int hint_whose_territory(int faction, int x, int y) { return game_whose_territory(faction, x, y, 0, 0); }
+static int hint_world_site(int x, int y) { return game_world_site(x, y, 0); }
+static void hint_site_set(int x, int y, int site) { ((hint_int3_fn)game_at(0x591b50))(x, y, site); }
+static int hint_veh_at(int x, int y) { return game_veh_at(x, y); }
+static int hint_can_arty(int proto) { return ((hint_int2_fn)game_at(0x5c0db0))(proto, 1); }
+static int hint_enemy_move(int veh) { return game_enemy_move(veh); }
+static int hint_base_at(int x, int y) { return game_base_at(x, y); }
+static int hint_goody_at(int x, int y) { return ((hint_int2_fn)game_at(0x592140))(x, y); }
+static int hint_bonus_at(int x, int y) { return ((hint_int3_fn)game_at(0x592030))(x, y, 0); }
+static int hint_base_find2(int x, int y, int faction) { return game_base_find2(x, y, faction); }
+static int hint_at_goal(int faction, int goal, int x, int y) { return game_at_goal(faction, goal, x, y); }
+static int hint_can_terraform(int faction, int x, int y, int base) { return game_can_terraform(faction, x, y, 0, base); }
+static int hint_good_sensor(int faction, int x, int y) { return ((hint_int3_fn)game_at(0x564eb0))(faction, x, y); }
+static void hint_say_base_fn(char *buf, int base) { ((hint_say_fn)game_at(0x4e3a00))(buf, base); }
+static void hint_say_stats(char *buf, int proto) { game_say_stats_3(buf, proto); }
+static void hint_parse_says(int slot, const char *text) { game_parse_says(slot, (char *)text, -1, -1); }
+
+static void UI_THIS console_give_hints(struct game_console *c) {
+    struct console_hints_io io = {
+        .veh = &c->veh, .player = &c->player,
+        .turn = game_turn, .net_game = game_net_multiplayer, .note_shown = game_tutorial_moves_seen, .tour = word_at(0x8cc228),
+        .base_find_dist = game_base_find_dist, .current_faction = game_current_faction, .gender = game_parse_gender,
+        .plural = game_parse_plural, .seen = (uint32_t *)word_at(0x9a64ac), .answered = (uint32_t *)word_at(0x9a64bc),
+        .state = game_state, .current_base = game_current_base, .buf = game_at(0x9b86a0),
+        .view = mw_word(console_map(), 0x1dda4), .near_dx = game_radius_near_x, .near_dy = game_radius_near_y,
+        .base_dx = game_radius_x, .base_dy = game_radius_y,
+        .win_visible = hint_win_visible, .tut_check = hint_tut_check, .tut_check2 = hint_tut_check2, .tut_map = hint_tut_map,
+        .focus = hint_focus, .whose_territory = hint_whose_territory, .world_site = hint_world_site, .site_set = hint_site_set,
+        .veh_at = hint_veh_at, .can_arty = hint_can_arty, .enemy_move = hint_enemy_move, .base_at = hint_base_at,
+        .goody_at = hint_goody_at, .bonus_at = hint_bonus_at, .base_find2 = hint_base_find2, .at_goal = hint_at_goal,
+        .can_terraform = hint_can_terraform, .good_sensor = hint_good_sensor, .say_base = hint_say_base_fn,
+        .say_stats = hint_say_stats, .parse_says = hint_parse_says,
+    };
+    console_hints(&io);
+}
 
 // ---- Hooks ----------------------------------------------------------------------------------------------------
 
@@ -3221,10 +4605,22 @@ static const struct hook console_hooks[] = {
     UI_HOOK(0x4cf7c0, console_new_base, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x7c, 0x01, 0x00, 0x00),  // ...; sub esp, 0x17c
     UI_HOOK(0x4d52a0, console_destroy, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
     UI_HOOK(0x4d3470, console_terraform, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
+    UI_HOOK(0x511bb0, console_give_hints, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x24, 0x53, 0x56, 0x57, 0x8b, 0xf9),  // ...; sub esp, 36; push ebx..edi; mov edi, ecx
     UI_HOOK(0x4d7f60, console_use_ability, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
+    UI_HOOK(0x5162a0, console_name_landmark, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x0c),  // ...; push ebx; mov ebx, [ebp+12]
+    UI_HOOK(0x516490, console_erase_landmark, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x0c),  // ...; push ebx; mov ebx, [ebp+12]
+    UI_HOOK(0x516c50, console_show_scen_objectives, 0xa1, 0xc0, 0xb4, 0x94, 0x00, 0x50),  // mov eax, [0x94b4c0]; push eax
+    UI_HOOK(0x4d2f00, console_activate, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x56, 0x8b, 0x75, 0x0c),  // ...; push ecx; push ebx; push esi; mov esi, [ebp+12]
+    UI_HOOK(0x4d8cd0, console_set_bombing_run, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0x75, 0x10),  // ...; push esi; mov esi, [ebp+16]
+    UI_HOOK(0x4d8dc0, console_set_road_to, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x10, 0x53),  // ...; mov eax, [ebp+16]; push ebx
+    UI_HOOK(0x4d92d0, console_group, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x18, 0x53),  // ...; sub esp, 24; push ebx
+    UI_HOOK(0x4d95f0, console_assemble, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x14, 0x56, 0x57),  // ...; sub esp, 20; push esi; push edi
+    UI_HOOK(0x51bc70, console_menu_proc, 0x55, 0x8b, 0xec, 0xa1, 0x40, 0xa9, 0x93, 0x00),  // ...; mov eax, [0x93a940]
+    UI_HOOK(0x5171d0, console_veh_key, 0x55, 0x8b, 0xec, 0xa1, 0x60, 0xf6, 0x93, 0x00),  // ...; mov eax, [0x93f660]
+    UI_HOOK(0x515450, console_survey, 0x8b, 0x81, 0x00, 0x3c, 0x02, 0x00, 0x56),  // mov eax, [ecx+0x23c00]; push esi (T)
+    UI_HOOK(0x510b70, console_next_cursor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),  // push esi; mov esi, ecx; ... (Shift+Backspace)
     // NOT HOOKED (written; no plant showed in a scene, see the header):
     // UI_HOOK(0x515400, console_center, 0xa1, 0xb8, 0x92, 0x93, 0x00, 0x6a, 0x01),    // mov eax, [0x9392b8]; push 1
-    // UI_HOOK(0x515450, console_survey, 0x8b, 0x81, 0x00, 0x3c, 0x02, 0x00, 0x56),    // mov eax, [ecx+0x23c00]; push esi
     // UI_HOOK(0x515600, console_base_names, 0xa1, 0x94, 0x64, 0x9a, 0x00, 0xf6, 0xc4, 0x10),  // mov eax, [0x9a6494]; test ah, 0x10
     // UI_HOOK(0x515640, console_toggle_flatten, 0xa1, 0x94, 0x64, 0x9a, 0x00, 0x68, 0x09, 0x02),  // mov eax, [0x9a6494]; push 0x209
     // UI_HOOK(0x5156a0, console_toggle_grid, 0xa1, 0x90, 0x64, 0x9a, 0x00, 0x68, 0x0a, 0x02),     // mov eax, [0x9a6490]; push 0x20a
@@ -3232,15 +4628,15 @@ static const struct hook console_hooks[] = {
     // UI_HOOK(0x515740, console_toggle_dest, 0xa1, 0x3c, 0x3c, 0x7d, 0x00, 0x6a, 0x01),  // mov eax, [0x7d3c3c]; push 1
     // UI_HOOK(0x515ef0, console_toggle_patrol, 0xa1, 0x3c, 0x3c, 0x7d, 0x00, 0x56, 0x57),  // mov eax, [0x7d3c3c]; push esi; push edi
     // UI_HOOK(0x510a60, console_prev_cursor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),          // push esi; mov esi, ecx; push edi; xor edi, edi
-    // UI_HOOK(0x510b70, console_next_cursor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),
     // UI_HOOK(0x510400, console_cursor_on, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x8b, 0x5d, 0x08),         // ...; push ecx; push ebx; mov ebx, [ebp+8]
     // UI_HOOK(0x510520, console_cursor_off, 0x56, 0x57, 0xc7, 0x81, 0x10, 0x3d, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00),  // push esi; push edi; mov [ecx+0x23d10], 0
     // UI_HOOK(0x5148b0, console_move_cursor, 0x55, 0x8b, 0xec, 0x8b, 0x15, 0xb8, 0x92, 0x93, 0x00),  // ...; mov edx, [0x9392b8]
-    // UI_HOOK(0x4d8f40, console_explore, 0x55, 0x8b, 0xec, 0x6a, 0x00, 0x6a, 0xff),               // ...; push 0; push -1
+    UI_HOOK(0x4d8f40, console_explore, 0x55, 0x8b, 0xec, 0x6a, 0x00, 0x6a, 0xff),               // ...; push 0; push -1
     // UI_HOOK(0x510c90, console_cursor_to, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1, 0x33, 0xc0),  // ...; push esi; mov esi, ecx; xor eax, eax
     // UI_HOOK(0x511480, console_set_view, 0x55, 0x8b, 0xec, 0xa1, 0x88, 0x92, 0x93, 0x00),  // ...; mov eax, [0x939288]
     // UI_HOOK(0x5147e0, console_set_cursor, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c, 0x56),  // ...; mov eax, [ebp+12]; push esi
-    // UI_HOOK(0x4d0450, console_skip, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0x7d, 0x08),  // ...; push esi; push edi; mov edi, [ebp+8]
+    UI_HOOK(0x4d04e0, console_unload, 0x55, 0x8b, 0xec, 0x53, 0x33, 0xdb, 0x57),  // ...; push ebx; xor ebx, ebx; push edi
+    UI_HOOK(0x4d0450, console_skip, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0x7d, 0x08),  // ...; push esi; push edi; mov edi, [ebp+8]
 };
 
 // Written but not hooked (kept compiled; see the header).
@@ -3249,12 +4645,11 @@ void *console_unhooked[] = {(void *)console_menu_update, (void *)console_reset_r
                             (void *)console_set_base_preferences, (void *)console_set_av_preferences, (void *)console_set_map_preferences,
                             (void *)console_desktop_again, (void *)console_survey2, (void *)console_menu_detail,
                             (void *)console_menu_simple, (void *)console_base_me, (void *)console_on_sys_close,
-                            (void *)console_center, (void *)console_survey, (void *)console_base_names, (void *)console_toggle_flatten,
+                            (void *)console_center, (void *)console_base_names, (void *)console_toggle_flatten,
                             (void *)console_toggle_grid, (void *)console_toggle_base_grid, (void *)console_toggle_dest,
-                            (void *)console_toggle_patrol, (void *)console_prev_cursor, (void *)console_next_cursor,
-                            (void *)console_cursor_to, (void *)console_set_view, (void *)console_set_cursor, (void *)console_skip,
+                            (void *)console_toggle_patrol, (void *)console_prev_cursor,
+                            (void *)console_cursor_to, (void *)console_set_view, (void *)console_set_cursor,
                             (void *)console_cursor_on, (void *)console_cursor_off, (void *)console_move_cursor,
-                            (void *)console_explore, (void *)console_unload,
                             (void *)console_sort_by_key_entry, (void *)console_sort_bases};
 
 struct hook_module console_module = {"console", console_hooks, UI_HOOK_COUNT(console_hooks), NULL, NULL, -1};

@@ -1,0 +1,59 @@
+# The Commlink panel (MultiWin, see src/ui/multiwin.c), from the main screen's COMMLINK button: opened with no faction to call (the
+# first row says so), closed by the button again; then the player (faction 1) given commlinks by pokes (a pact with faction 2, a
+# treaty with 3, a vendetta with 4; the other factions are not in the game) and the panel opened again: a row each, the treaty's word
+# at the right, the Council votes under the rows. Faction 4's vendetta then becomes a truce, seen when the mouse over the first row
+# draws it in the hover look; another row; no row (the look goes back); the mouse-leave handler (called by hand). A right click on
+# the treaty's row opens the menu (call, profile, withdrawal, Council), whose Faction Profile opens the intelligence report (which puts
+# the panel away); the pact's row's menu (renounce the pact instead), its profile closed; the Council button (the popup of proposals,
+# cancelled); and a click on a row, which calls the leader (the diplomacy screen, left open when the scene ends). The state regions
+# are the panel's shown flag, the row under the mouse, the hit list's counts, the main screen's word for the panel and the player's
+# treaties.
+25 load
+mask 500 620 600 655      # the info panel's text, which types itself out on a clock of its own
+42 state mw_shown 0x7fe06c 4
+42 state mw_hover 0x7fe7b0 4
+42 state mw_spot 0x7ffef8 8
+42 state panel 0x7cff04 4
+42 state treaties 0x96eac4 0x20
+44 click 362 735
+45 poke 0x7ad34c 1
+46 open tut_off
+47 click 960 538          # COMMLINK
+51 snap none
+53 click 960 538
+57 snap closed
+58 poke 0x96eacc 0x9
+59 poke 0x96ead0 0xa
+60 poke 0x96ead4 0x18
+64 click 960 538
+68 snap rows
+69 poke 0x96ead4 0xc         # a truce with faction 4 (seen when the hover draws the panel again)
+70 move 950 372
+73 snap hover
+75 move 950 408
+78 snap hover-3
+80 move 950 440
+83 snap unhover
+85 move 950 372
+87 open multiwin_leave
+89 snap leave
+90 move 950 390
+91 rclick 950 390          # the treaty's row
+95 snap menu
+97 click 850 420           # Faction Profile
+102 snap profile
+104 click 636 520          # the report's Close (the panel was put away when the report opened)
+108 snap profile-closed
+110 click 960 538
+114 rclick 950 372         # the pact's row
+118 snap menu-pact
+120 click 850 402          # Faction Profile
+124 click 636 520
+126 click 960 538
+130 click 950 483          # the Council button: the proposal popup
+135 snap council
+137 click 676 460          # its CANCEL
+141 snap council-cancel
+143 click 950 390          # a row: the leader called (the diplomacy screen)
+148 snap talk
+151 close

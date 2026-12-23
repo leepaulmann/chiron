@@ -140,6 +140,7 @@ void(__attribute__((thiscall)) * game_spot_init)(void *spot, int n);
 void(__attribute__((thiscall)) * game_reportwin_draw[9])(void *rw);
 void(__attribute__((thiscall)) * game_reportif_draw[9])(void *ri);
 void(__attribute__((thiscall)) * game_reportif_report)(void *ri, int report, int a, int b);
+void(__attribute__((thiscall)) * game_reportif_on_redraw)(void *ri);
 void(__attribute__((thiscall)) * game_reportwin_init)(void *rw), (__attribute__((thiscall)) * game_reportwin_reset)(void *rw);
 int(__attribute__((thiscall)) * game_dialog_calc)(void *widget);
 void *(__attribute__((thiscall)) * game_dialog_ctor)(void *dialog);
@@ -642,6 +643,7 @@ int(__attribute__((thiscall)) * game_wave_is_playing)(void *wave);
 int(__attribute__((thiscall)) * game_sound_fade_all)(void *sound);
 void (*game_say_stats)(char *text, int proto, int mode);
 void(__attribute__((thiscall)) * game_worldwin_show_all)(void *world);
+void (*game_monument)(int zoom), (*game_mon_tech_discovered)(int faction, int tech);
 void(__attribute__((thiscall)) * game_basewin_click)(void *bw, int x, int y, int right, int twice);
 void(__attribute__((thiscall)) * game_basewin_iface_click)(void *bw, int x, int y, int right, int twice);
 void(__attribute__((thiscall)) * game_basewin_draw_expenses)(void *bw, int flag);
@@ -668,8 +670,24 @@ void(__attribute__((thiscall)) * game_window_opening)(void *object);
 void(__attribute__((thiscall)) * game_numdlg_ctor)(void *dlg);
 float(__attribute__((thiscall)) * game_numdlg_run)(void *dlg, void *palette, float value, int flag);
 void(__attribute__((thiscall)) * game_numdlg_dtor)(void *dlg);
+// The unit renderer's (vehdraw.c) vector and matrix helpers, the Model's mode, a map square's corner height and the
+// stack's drawn unit.
+void (*game_vec_add)(const float *a, const float *b, float *out);
+void (*game_vec_sub)(const float *a, const float *b, float *out);
+void (*game_vec_scale)(const float *v, float k, float *out);
+void (*game_vec_normalize)(const float *v, float *out);
+void (*game_vec_cross)(const float *a, const float *b, float *out);
+void (*game_mat_inverse)(const float *m, float *out);
+void (*game_mat_apply)(const float *m, const float *v, float *out);
+void (*game_mat_from_up)(const float *up, float *m);
+void(__attribute__((thiscall)) * game_model_set_mode)(void *m, const void *data);
+int(__attribute__((thiscall)) * game_mapwin_relative_alt)(void *mw, int x, int y, int corner);
+int (*game_veh_draw_pick)(int veh);
 void (*game_model_build_reactor)(int owner, int chassis, int weapon, int reactor, int abilities, void *m);
 void (*game_matrix_from_angles)(const float *angles, float *matrix);
+long double (*game_vector_length)(const float *v);
+void (*game_matrix_multiply)(const float *a, const float *b, float *out);
+long double (*game_atan)(double x);
 void(__attribute__((thiscall)) *game_scroll_init)(void *scroll, int x, int y, int w, int h, void *parent, void *owner, int last);
 void (*game_energy_compute)(int faction, int unk);
 void (*game_say_fac)(char *text, int facility, int with_kind);
@@ -683,6 +701,9 @@ int (*game_tut_check2)(int bit);
 int(__attribute__((thiscall)) * game_tut_map)(void *win, char *label, int x, int y, int a, void *sprite, int b, int x2,
                                               int y2);
 void (*game_diplomacy_caption)(int faction, int other);
+void (*game_phrase_noun)(char *buf, char *phrase, int faction);
+void (*game_pop_fonts_default)(void);
+void(__attribute__((thiscall)) * game_diplo_win_caption)(void *win);
 char *(*game_get_pact_hood)(int faction, int other);
 char *(*game_get_him_her)(int faction, int unk);
 int (*game_has_agenda)(int faction, int other, uint32_t agenda);
@@ -863,6 +884,8 @@ int (*game_x_pop_ask_number)(char *label, int value, int unk);
 void (*game_synch_energy)(int faction);
 int(__attribute__((thiscall)) * game_map_win_corner_offset)(void *win, int x, int y, int corner);
 void (*game_draw_my_dest)(int veh);
+void(__attribute__((thiscall)) * game_mapwin_dest_line)(void *mw, int x1, int y1, int x2, int y2, int proto, int faction,
+                                                         int triad, int patrol, int dash, int gap, int boxed);
 void(__attribute__((thiscall)) * game_battle_report)(void *win, int veh_att, int veh_def, int off, int def, int combat);
 void(__attribute__((thiscall)) * game_release_iface_mode)(void *win);
 void(__attribute__((thiscall)) * game_base_win_soft_zoom)(void *win, int base);
@@ -908,11 +931,21 @@ void(GAME_THIS *game_buffer_draw_multi)(void *b, void *to, int color, int x, int
 void(GAME_THIS *game_flic_ctor)(void *f), (GAME_THIS *game_flic_dtor)(void *f), (GAME_THIS *game_palette_dtor)(void *p);
 int(GAME_THIS *game_flic_load)(void *f, void *buffer, char *file, int a, int b, int c);
 int(GAME_THIS *game_flic_frame)(void *f, int a, int b);
+int(GAME_THIS *game_flic_rewind)(void *f);
+void(GAME_THIS *game_win_set_modal)(void *win, int flags, int aux, void *over);
 void(GAME_THIS *game_wave_init)(void *wave, char *file, int unk);
 void(GAME_THIS *game_map_win_tile_to_pixel)(void *win, int x, int y, int *px, int *py);
 void(GAME_THIS *game_graphic_win_update_2)(void *win, int *rect, int unk);
 #undef GAME_THIS
 int(__attribute__((stdcall)) * game_union_rect)(int *to, const int *a, const int *b);
+int(__attribute__((thiscall)) * game_edit_init)(void *edit, int x, int y, int w, int h, void *parent, int flag);
+int(__attribute__((thiscall)) * game_stringbox_add)(void *box, const char *text, int id, int flag);
+void (*game_message_chat)(int type, int faction, const char *text);
+void (*game_diplo_clear_line)(int a, int b);
+void (*game_swap_ints)(int32_t *a, int32_t *b);
+void(__attribute__((thiscall)) * game_iface_clear_slot)(void *iface);
+void(__attribute__((thiscall)) * game_console_talks_net)(void *console, int unk);
+void (*game_pact_end)(int faction, int other, int unk);
 
 void game_bind(struct pe_image *exe) {
     game_tech = (struct rules_tech *)code_at(exe, 0x94f358);
@@ -1433,6 +1466,9 @@ void game_bind(struct pe_image *exe) {
     game_tut_check2 = (void *)code_at(exe, 0x4ba650);
     game_tut_map = (void *)code_at(exe, 0x4be650);
     game_diplomacy_caption = (void *)code_at(exe, 0x5399a0);
+    game_phrase_noun = (void *)code_at(exe, 0x58f700);
+    game_pop_fonts_default = (void *)code_at(exe, 0x5889c0);
+    game_diplo_win_caption = (void *)code_at(exe, 0x43fa90);
     game_get_pact_hood = (void *)code_at(exe, 0x58fb00);
     game_get_him_her = (void *)code_at(exe, 0x58fc50);
     game_has_agenda = (void *)code_at(exe, 0x5591e0);
@@ -1632,6 +1668,7 @@ void game_bind(struct pe_image *exe) {
     game_synch_energy = (void *)code_at(exe, 0x593280);
     game_map_win_corner_offset = (void *)code_at(exe, 0x46fe70);
     game_draw_my_dest = (void *)code_at(exe, 0x4b4bf0);
+    game_mapwin_dest_line = (void *)code_at(exe, 0x467430);
     game_battle_report = (void *)code_at(exe, 0x421b50);
     game_release_iface_mode = (void *)code_at(exe, 0x45d380);
     game_base_win_soft_zoom = (void *)code_at(exe, 0x41ae40);
@@ -1694,6 +1731,8 @@ void game_bind(struct pe_image *exe) {
     game_palette_dtor = (void *)code_at(exe, 0x5fe2e0);
     game_flic_load = (void *)code_at(exe, 0x629e50);
     game_flic_frame = (void *)code_at(exe, 0x62a070);
+    game_flic_rewind = (void *)code_at(exe, 0x62a280);
+    game_win_set_modal = (void *)code_at(exe, 0x5ee190);
     game_wave_init = (void *)code_at(exe, 0x4c69b0);
     game_map_win_tile_to_pixel = (void *)code_at(exe, 0x462f00);
     game_graphic_win_update_2 = (void *)code_at(exe, 0x5d5630);
@@ -1794,6 +1833,7 @@ void game_bind(struct pe_image *exe) {
         }
     }
     game_reportif_report = (void *)code_at(exe, 0x4a3950);
+    game_reportif_on_redraw = (void *)code_at(exe, 0x4a3fc0);
     game_reportwin_init = (void *)code_at(exe, 0x496960);
     game_reportwin_reset = (void *)code_at(exe, 0x496bb0);
     game_dialog_calc = (void *)code_at(exe, 0x6132a0);
@@ -1982,6 +2022,9 @@ void game_bind(struct pe_image *exe) {
     game_model_build_armor = (void *)code_at(exe, 0x4c3090);
     game_model_build_reactor = (void *)code_at(exe, 0x4c3800);
     game_matrix_from_angles = (void *)code_at(exe, 0x627d00);
+    game_vector_length = (void *)code_at(exe, 0x6281e0);
+    game_matrix_multiply = (void *)code_at(exe, 0x627e20);
+    game_atan = (void *)code_at(exe, 0x646664);
     game_spot_check = (void *)code_at(exe, 0x5fab00);
     game_map_virtual_key = *(void **)code_at(exe, 0x669290);  // the imports, as bound (and journaled in shadow mode)
     game_def_window_proc = *(void **)code_at(exe, 0x6692b0);
@@ -2079,4 +2122,25 @@ void game_bind(struct pe_image *exe) {
     game_numdlg_dtor = (void *)code_at(exe, 0x456110);
     game_say_stats = (void *)code_at(exe, 0x57daa0);
     game_worldwin_show_all = (void *)code_at(exe, 0x4c39d0);
+    game_monument = (void *)code_at(exe, 0x476a50);
+    game_mon_tech_discovered = (void *)code_at(exe, 0x476c90);
+    game_edit_init = (void *)code_at(exe, 0x614fe0);
+    game_stringbox_add = (void *)code_at(exe, 0x629710);
+    game_message_chat = (void *)code_at(exe, 0x593190);
+    game_diplo_clear_line = (void *)code_at(exe, 0x441100);
+    game_swap_ints = (void *)code_at(exe, 0x628a50);
+    game_iface_clear_slot = (void *)code_at(exe, 0x45d2e0);
+    game_console_talks_net = (void *)code_at(exe, 0x515770);
+    game_pact_end = (void *)code_at(exe, 0x539660);
+    game_vec_add = (void *)code_at(exe, 0x628150);
+    game_vec_sub = (void *)code_at(exe, 0x628180);
+    game_vec_scale = (void *)code_at(exe, 0x6281b0);
+    game_vec_normalize = (void *)code_at(exe, 0x628220);
+    game_vec_cross = (void *)code_at(exe, 0x628290);
+    game_mat_inverse = (void *)code_at(exe, 0x627f50);
+    game_mat_apply = (void *)code_at(exe, 0x6280e0);
+    game_mat_from_up = (void *)code_at(exe, 0x4bf740);
+    game_model_set_mode = (void *)code_at(exe, 0x618430);
+    game_mapwin_relative_alt = (void *)code_at(exe, 0x46fe00);
+    game_veh_draw_pick = (void *)code_at(exe, 0x5593e0);
 }

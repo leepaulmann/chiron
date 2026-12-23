@@ -1437,6 +1437,12 @@ extern void (*game_model_build_weapon)(int faction, int chassis, int weapon, voi
 extern void (*game_model_build_armor)(int owner, int chassis, int weapon, int armor, int flag, void *m);
 extern void (*game_model_build_reactor)(int owner, int chassis, int weapon, int reactor, int abilities, void *m);
 extern void (*game_matrix_from_angles)(const float *angles, float *matrix);
+// The 3-D helpers the up-vector matrix (vehdraw.c) calls besides game_mat_apply, cdecl: a vector's
+// length (0x6281e0; left on the x87 stack unrounded, hence long double), the product of two matrices (0x627e20), and the
+// C runtime's atan (0x646664; its result is taken off the x87 stack unrounded too).
+extern long double (*game_vector_length)(const float *v);
+extern void (*game_matrix_multiply)(const float *a, const float *b, float *out);
+extern long double (*game_atan)(double x);
 extern void(__attribute__((thiscall)) *game_scroll_init)(void *scroll, int x, int y, int w, int h, void *parent, void *owner, int last);
 extern void (*game_energy_compute)(int faction, int unk);
 extern void (*game_say_fac)(char *text, int facility, int with_kind);  // a facility's name added to text (and its kind, when asked)
@@ -1450,6 +1456,10 @@ extern int (*game_tut_check2)(int bit);
 extern int(__attribute__((thiscall)) * game_tut_map)(void *win, char *label, int x, int y, int a, void *sprite, int b,
                                                      int x2, int y2);
 extern void (*game_diplomacy_caption)(int faction, int other);
+// The caption's phrase: a faction's noun's grammar and the phrase, through parse_string, appended to buf.
+extern void (*game_phrase_noun)(char *buf, char *phrase, int faction);
+extern void (*game_pop_fonts_default)(void);  // the popups' and dialogs' fonts back to their defaults
+extern void(__attribute__((thiscall)) * game_diplo_win_caption)(void *win);  // DiploWin draws its caption
 extern char *(*game_get_pact_hood)(int faction, int other);
 extern char *(*game_get_him_her)(int faction, int unk);
 // communicate()'s helpers: whether a faction has an agenda towards another (the bits of diplo_agenda), the player's
@@ -1759,6 +1769,10 @@ extern int (*game_x_pop_ask_number)(char *label, int value, int unk);  // a numb
 extern void (*game_synch_energy)(int faction);  // tells the other players of a faction's credits (network games)
 extern int(__attribute__((thiscall)) * game_map_win_corner_offset)(void *win, int x, int y, int corner);  // a square corner's height on screen (0x46fe70)
 extern void (*game_draw_my_dest)(int veh);
+// The Console map's destination line (MapWin dest_line, 0x467430; Chiron's mapwin.c through its hook): squares from and to,
+// the design, faction and triad, the patrol flag, the dash and gap and whether it is boxed.
+extern void(__attribute__((thiscall)) * game_mapwin_dest_line)(void *mw, int x1, int y1, int x2, int y2, int proto, int faction,
+                                                                int triad, int patrol, int dash, int gap, int boxed);
 extern void(__attribute__((thiscall)) * game_battle_report)(void *win, int veh_att, int veh_def, int off, int def, int combat);
 extern void(__attribute__((thiscall)) * game_release_iface_mode)(void *win);
 extern void(__attribute__((thiscall)) * game_base_win_soft_zoom)(void *win, int base);
@@ -1824,6 +1838,10 @@ extern void(GAME_THIS *game_buffer_draw_multi)(void *b, void *to, int color, int
 extern void(GAME_THIS *game_flic_ctor)(void *f), (GAME_THIS *game_flic_dtor)(void *f), (GAME_THIS *game_palette_dtor)(void *p);
 extern int(GAME_THIS *game_flic_load)(void *f, void *buffer, char *file, int a, int b, int c);
 extern int(GAME_THIS *game_flic_frame)(void *f, int a, int b);
+// The flic player's rewind (0x62a280: back to the first frame) and Win_set_modal (0x5ee190: flags, aux, the window it is modal
+// over), which the comm window (src/ui/diplopop.c) calls.
+extern int(GAME_THIS *game_flic_rewind)(void *f);
+extern void(GAME_THIS *game_win_set_modal)(void *win, int flags, int aux, void *over);
 extern void(GAME_THIS *game_wave_init)(void *wave, char *file, int unk);
 extern void(GAME_THIS *game_map_win_tile_to_pixel)(void *win, int x, int y, int *px, int *py);
 extern void(GAME_THIS *game_graphic_win_update_2)(void *win, int *rect, int unk);
@@ -1966,6 +1984,7 @@ extern void(__attribute__((thiscall)) * game_spot_init)(void *spot, int n);
 extern void(__attribute__((thiscall)) * game_reportwin_draw[9])(void *rw);
 extern void(__attribute__((thiscall)) * game_reportif_draw[9])(void *ri);
 extern void(__attribute__((thiscall)) * game_reportif_report)(void *ri, int report, int a, int b);
+extern void(__attribute__((thiscall)) * game_reportif_on_redraw)(void *ri);  // the panel drawn again (0x4a3fc0)
 extern void(__attribute__((thiscall)) * game_reportwin_init)(void *rw), (__attribute__((thiscall)) * game_reportwin_reset)(void *rw);
 // The popup's combined widget's layout (0x6132a0): calls the layout of the part its type (at 0x180) says; answers 0, or what that did.
 extern int(__attribute__((thiscall)) * game_dialog_calc)(void *widget);
@@ -3320,3 +3339,35 @@ extern void (*game_scroll_look_basewin)(void), (*game_scroll_look_default)(void)
 extern int(__attribute__((thiscall)) * game_scroll_init_rect)(void *scroll, const int32_t *rect, void *parent, int id, int flags);
 // The production picker's category of a facility (0x493b70, thiscall on the picker; its colour is game_mandate_color's).
 extern int(__attribute__((thiscall)) * game_basewin_picker_fac_kind)(void *picker, int fac);
+// monument(zoom) opens the Monuments window for the player (monuwin.c); the monument to a tech discovered (0x476c90).
+extern void (*game_monument)(int zoom), (*game_mon_tech_discovered)(int faction, int tech);
+// The trade window's (src/ui/diplowin.c): an EditBox set up (0x614fe0: place, size, parent, flag), a line added to a StringBox
+// (0x629710: text, the faction whose colour it takes, flag), a chat line sent to the other players (0x593190), the chat records of
+// two factions cleared (0x441100, not rebuilt), two words swapped (0x628a50) and a sub interface's entry in the interface's table of
+// modes cleared (0x45d2e0).
+extern int(__attribute__((thiscall)) * game_edit_init)(void *edit, int x, int y, int w, int h, void *parent, int flag);
+extern int(__attribute__((thiscall)) * game_stringbox_add)(void *box, const char *text, int id, int flag);
+extern void (*game_message_chat)(int type, int faction, const char *text);
+extern void (*game_diplo_clear_line)(int a, int b);
+extern void (*game_swap_ints)(int32_t *a, int32_t *b);
+extern void(__attribute__((thiscall)) * game_iface_clear_slot)(void *iface);
+// What the trade window's buttons call (not rebuilt): a network game's talks from the console (0x515770, thiscall on the console)
+// and the end of a pact between two factions (0x539660).
+extern void(__attribute__((thiscall)) * game_console_talks_net)(void *console, int unk);
+extern void (*game_pact_end)(int faction, int other, int unk);
+// The unit renderer's (vehdraw.c) helpers, all cdecl on 3-float vectors and 3x3 float matrices: out = a + b (0x628150),
+// a - b (0x628180), v * k (0x6281b0), v / |v| (0x628220), a x b (0x628290), a matrix's inverse (0x627f50), m * v
+// (0x6280e0) and the rotation that turns (0, 0, 1) to a unit vector (0x4bf740); the Model's draw mode (0x618430), a map
+// square's corner height (MapWin_get_relative_alt 0x46fe00, thiscall on the Console) and the unit of a stack that is drawn
+// (0x5593e0).
+extern void (*game_vec_add)(const float *a, const float *b, float *out);
+extern void (*game_vec_sub)(const float *a, const float *b, float *out);
+extern void (*game_vec_scale)(const float *v, float k, float *out);
+extern void (*game_vec_normalize)(const float *v, float *out);
+extern void (*game_vec_cross)(const float *a, const float *b, float *out);
+extern void (*game_mat_inverse)(const float *m, float *out);
+extern void (*game_mat_apply)(const float *m, const float *v, float *out);
+extern void (*game_mat_from_up)(const float *up, float *m);
+extern void(__attribute__((thiscall)) * game_model_set_mode)(void *m, const void *data);
+extern int(__attribute__((thiscall)) * game_mapwin_relative_alt)(void *mw, int x, int y, int corner);
+extern int (*game_veh_draw_pick)(int veh);

@@ -1103,4 +1103,5 @@ static const struct hook score_hooks[] = {
     HOOK(0x5acbe0, compute_score, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x38),                     // sub esp, 0x38
     HOOK(0x524870, end_of_game, PUSH_EBP_MOV_EBP_ESP, 0x81, 0xec, 0x90, 0x00, 0x00, 0x00),       // sub esp, 0x90
 };
-struct hook_module score_module = {"score", score_hooks, HOOK_COUNT(score_hooks), score_sweep, NULL, -1};
+extern struct hook_module phrase_module;  // swept with the scores: the phrases and monuments (phrase.c)
+struct hook_module score_module = {"score", score_hooks, HOOK_COUNT(score_hooks), score_sweep, &phrase_module, -1};

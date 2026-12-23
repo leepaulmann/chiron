@@ -9,6 +9,8 @@
 // the game's writable memory, the map and rand()'s state.
 #include "mapgen.h"
 
+#include <string.h>
+
 #include "base.h"
 #include "game.h"
 #include "map.h"
@@ -497,14 +499,9 @@ void world_linearize_contours(void) {
 
 // ---- Shaping the land and its climate ----------------------------------------
 
-// Value noise that shapes erosion and fungus (a C++ object on the
-// original's stack): a random 18 x 18 grid of 0 to 15, wrapped to 19 x 19,
-// and a 17 x 17 copy of its corner, wrapped at 16, that noise_at() reads.
-// (The original's constructor also sums each cell's neighbours, and throws
-// the sum away.)
-struct noise {
-    int8_t cell[0x2e4];
-};
+// Value noise that shapes erosion and fungus (struct noise, mapgen.h). (The
+// original's constructor also sums each cell's neighbours, and throws the sum
+// away.)
 #define NOISE_FINE(n, r, c) ((n)->cell[(r) * 19 + (c)])
 #define NOISE_COARSE(n, r, c) ((n)->cell[0x169 + (r) * 19 + (c)])
 
@@ -534,6 +531,20 @@ static int noise_at(const struct noise *n, int x, int y) {
 static int noise_square(const struct noise *n, int x, int y, int fine_shift) {
     int a = noise_at(n, x << 4, y << 4), b = noise_at(n, x << fine_shift, y << fine_shift);
     return game_range(7 * (5 * a + 2 * b) >> 8, 0, 100);
+}
+
+// The game's own noise methods, on the object at `n`: its constructor (0x5c1e20), its sample (0x5c1f20) and a
+// two-scale reading (0x5c1fc0), whose fine scale is the coarse one's coordinates shifted again (noise_square's are
+// shifted once). Only the original's erosion and fungus call the first two (ours use the parts above inline), so the
+// game reaches them only inside those passes' checks; nothing calls the third. The sweep checks all three on a noise
+// object of its own.
+void THISCALL world_noise_fill(struct noise *n) { noise_init(n); }
+int THISCALL world_noise_sample(struct noise *n, int x, int y) { return noise_at(n, x, y); }
+int THISCALL world_noise_octaves(struct noise *n, int x, int y, int shift) {
+    x <<= 4, y <<= 4;
+    int a = noise_at(n, x, y), b = noise_at(n, x << shift, y << shift);
+    int v = 7 * (5 * a + 2 * b) >> 8;
+    return v < 0 ? 0 : v > 100 ? 100 : v;
 }
 
 // The game's quick_root(): an integer square root by Newton's method.
@@ -1503,6 +1514,15 @@ SHADOW_WRITER(MAPGEN, void, world_rainfall, (void), (), WRITES_STATE, "%s", "")
 SHADOW_WRITER(MAPGEN, void, world_climate, (void), (), WRITES_STATE, "%s", "")
 SHADOW_WRITER(MAPGEN, void, world_build, (void), (), WRITES_STATE, "%s", "")
 
+static void writes_noise(struct hook_writes *w, struct noise *n) {
+    hooks_writes_add(w, n, sizeof *n);
+    hooks_writes_add(w, game_rand_state(), sizeof(uint32_t));
+}
+SHADOW_WRITER_T(MAPGEN, void, world_noise_fill, (struct noise *n), (n), writes_noise(&w_, n), "%p", (void *)n)
+SHADOW_THIS_FN(MAPGEN, int, world_noise_sample, (struct noise *n, int x, int y), (n, x, y), "%d, %d", x, y)
+SHADOW_THIS_FN(MAPGEN, int, world_noise_octaves, (struct noise *n, int x, int y, int shift), (n, x, y, shift),
+               "%d, %d, %d", x, y, shift)
+
 #define LANDMARK_SHADOW(name) \
     SHADOW_WRITER(MAPGEN, void, name, (int a, int b), (a, b), WRITES_STATE, "%d, %d", a, b)
 LANDMARK_SHADOW(world_crater)
@@ -1537,6 +1557,18 @@ static void mapgen_sweep(void) {
     hooks_writes_begin(&outer);
     hooks_sweeping = 1;
     *game_world_skip_territory = 1;
+    // The noise methods on an object of the sweep's own: filled from a seed of the turn's, then read across a cell
+    // and beyond (the samples wrap), at both scales.
+    struct noise noise;
+    memset(&noise, 0x55, sizeof noise);
+    *game_rand_state() = slice * 2654435761u + 1;
+    check_world_noise_fill(&noise);
+    world_noise_fill(&noise);  // the check put the object back, as a sweep's checks do
+    for (int i = 0; i < 16; i++) {
+        int x = (int)((slice * 37 + (unsigned)i * 1009) % 9000) - 300, y = (int)((slice * 53 + (unsigned)i * 607) % 9000) - 300;
+        check_world_noise_sample(&noise, x, y);
+        check_world_noise_octaves(&noise, x & 0xff, y & 0xff, 1 + i % 5);
+    }
     for (int i = 0; i < 4; i++) {
         int y = (slice * 7 + i * 13) % h, x = ((slice * 11 + i * 23) % w & ~1) | (y & 1);
         if (x >= w) continue;
@@ -1617,6 +1649,9 @@ static const struct hook mapgen_hooks[] = {
     HOOK(0x5c2cb0, world_erosion, PUSH_EBP_MOV_EBP_ESP, 0x81, 0xec, 0x14, 0x03, 0x00, 0x00),
     HOOK(0x5c32a0, world_rocky, 0xa1, 0x74, 0x98, 0x94, 0x00),  // mov eax, [0x949874]
     HOOK(0x5c3440, world_fungus, PUSH_EBP_MOV_EBP_ESP, 0x81, 0xec, 0xe4, 0x02, 0x00, 0x00),
+    HOOK(0x5c1e20, world_noise_fill, PUSH_EBP_MOV_EBP_ESP, 0x51, 0x53, 0x8b, 0xd9),          // push ecx; push ebx; mov ebx, ecx
+    HOOK(0x5c1f20, world_noise_sample, PUSH_EBP_MOV_EBP_ESP, 0x51, 0x8b, 0x55, 0x08),        // push ecx; mov edx, [ebp+8]
+    HOOK(0x5c1fc0, world_noise_octaves, PUSH_EBP_MOV_EBP_ESP, 0x53, 0x56, 0x8b, 0x75, 0x08), // push ebx; push esi; mov esi, [ebp+8]
     HOOK(0x5c3680, world_riverbeds, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x18),
     HOOK(0x5c38b0, world_rivers, PUSH_EBP_MOV_EBP_ESP, 0x81, 0xec, 0x8c, 0x00, 0x00, 0x00),
     HOOK(0x5c3f70, world_shorelines, 0xa1, 0x74, 0x98, 0x94, 0x00),
