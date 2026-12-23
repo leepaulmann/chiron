@@ -112,3 +112,11 @@ struct console_hints_io {
     void (*parse_says)(int slot, const char *text);
 };
 void console_hints(const struct console_hints_io *io);
+
+// The direction of a key on the map as on_key_click (0x5178c0) reads it, from the key code with Ctrl's and Shift's bits taken off
+// when Ctrl is down: 0 (north-east) for PageUp and the keypad's 9, then clockwise Right/6, PageDown/3, Down/2, End/1, Left/4,
+// Home/7 and Up/8 (7, north); -1 for any other key.
+int console_key_dir(int key);
+
+// Shift and a scrolling key (an arrow, or the keypad's 8, 6, 2, 4): 0 up, 1 right, 2 down, 3 left; -1 for any other key.
+int console_key_scroll(int key);
