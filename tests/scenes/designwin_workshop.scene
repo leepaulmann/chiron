@@ -18,6 +18,7 @@
 mask 130 625 310 715
 mask 380 250 660 410
 mask 470 240 550 251
+mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind the closed workshop
 25 load
 42 state protos1 0x9ac568 0xd00
 42 state words 0x93fc48 4
