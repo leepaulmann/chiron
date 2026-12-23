@@ -685,6 +685,9 @@ int(__attribute__((thiscall)) * game_mapwin_relative_alt)(void *mw, int x, int y
 int (*game_veh_draw_pick)(int veh);
 void (*game_model_build_reactor)(int owner, int chassis, int weapon, int reactor, int abilities, void *m);
 void (*game_matrix_from_angles)(const float *angles, float *matrix);
+long double (*game_vector_length)(const float *v);
+void (*game_matrix_multiply)(const float *a, const float *b, float *out);
+long double (*game_atan)(double x);
 void(__attribute__((thiscall)) *game_scroll_init)(void *scroll, int x, int y, int w, int h, void *parent, void *owner, int last);
 void (*game_energy_compute)(int faction, int unk);
 void (*game_say_fac)(char *text, int facility, int with_kind);
@@ -878,6 +881,8 @@ int (*game_x_pop_ask_number)(char *label, int value, int unk);
 void (*game_synch_energy)(int faction);
 int(__attribute__((thiscall)) * game_map_win_corner_offset)(void *win, int x, int y, int corner);
 void (*game_draw_my_dest)(int veh);
+void(__attribute__((thiscall)) * game_mapwin_dest_line)(void *mw, int x1, int y1, int x2, int y2, int proto, int faction,
+                                                         int triad, int patrol, int dash, int gap, int boxed);
 void(__attribute__((thiscall)) * game_battle_report)(void *win, int veh_att, int veh_def, int off, int def, int combat);
 void(__attribute__((thiscall)) * game_release_iface_mode)(void *win);
 void(__attribute__((thiscall)) * game_base_win_soft_zoom)(void *win, int base);
@@ -1657,6 +1662,7 @@ void game_bind(struct pe_image *exe) {
     game_synch_energy = (void *)code_at(exe, 0x593280);
     game_map_win_corner_offset = (void *)code_at(exe, 0x46fe70);
     game_draw_my_dest = (void *)code_at(exe, 0x4b4bf0);
+    game_mapwin_dest_line = (void *)code_at(exe, 0x467430);
     game_battle_report = (void *)code_at(exe, 0x421b50);
     game_release_iface_mode = (void *)code_at(exe, 0x45d380);
     game_base_win_soft_zoom = (void *)code_at(exe, 0x41ae40);
@@ -2010,6 +2016,9 @@ void game_bind(struct pe_image *exe) {
     game_model_build_armor = (void *)code_at(exe, 0x4c3090);
     game_model_build_reactor = (void *)code_at(exe, 0x4c3800);
     game_matrix_from_angles = (void *)code_at(exe, 0x627d00);
+    game_vector_length = (void *)code_at(exe, 0x6281e0);
+    game_matrix_multiply = (void *)code_at(exe, 0x627e20);
+    game_atan = (void *)code_at(exe, 0x646664);
     game_spot_check = (void *)code_at(exe, 0x5fab00);
     game_map_virtual_key = *(void **)code_at(exe, 0x669290);  // the imports, as bound (and journaled in shadow mode)
     game_def_window_proc = *(void **)code_at(exe, 0x6692b0);
