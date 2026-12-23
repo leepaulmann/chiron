@@ -13,8 +13,10 @@
 // Left to the original:
 //  - the constructors, destructors, init functions and everything that frees or allocates a line's
 //    text (PullDown_add_item, rename_item, the two that clear the lines (UNK1, UNK4), Menu_add_menu,
-//    add_menu_item, rename_menu_item, UNK1 and UNK10, Spot_init, Spot_shutdown and its twin Spot_dtor):
-//    a check puts the game's heap back wrongly, so none can be checked;
+//    add_menu_item, UNK1 and UNK10, Spot_init, Spot_shutdown and its twin Spot_dtor):
+//    a check puts the game's heap back wrongly, so none can be checked. Menu's rename_menu_item is
+//    here, as the title's search and a call of the original rename_item, and it is held while
+//    state is protected (see menu_rename_menu_item);
 //  - everything that draws (PullDown_on_redraw and pulldown_update, Menu_on_redraw): text and lines
 //    need a Font and a device context a sweep cannot build as the game does;
 //  - the handlers that take the mouse and the keys (PullDown_show, hide, on_left_down, mouse_move,
@@ -420,6 +422,33 @@ LINE_CALL(menu_enable_menu_item, pulldown_enable_item)
 LINE_CALL(menu_check_menu_item, pulldown_check_item)
 LINE_CALL(menu_uncheck_menu_item, pulldown_uncheck_item)
 
+// Rename a line by its title's id (0xb if there is no such title): the PullDown's rename_item (0x5f8e50, left to the
+// original: it frees the line's text and allocates the new one). In shadow mode, while state is protected, the call is
+// held instead (hooks_ui_hold, answered 0, as a held message is): a check of a function that renames lines (the menu
+// bar's update, alphamenu.c) compares the two runs' calls by their text, and the original's are made after the check.
+// The Menu's own (0x5fb700) is no more than the title's search and this call.
+typedef int(MENU_THIS *pd_rename_fn)(struct game_pulldown *p, int id, const char *text);
+static const char rename_held_name[] = "menu_rename_menu_item";
+static void replay_rename(const struct hook_ui_call *c);
+static int rename_hold(struct game_menu *m, int menu_id, int id, const char *text) {
+    struct hook_ui_call c = {.name = rename_held_name, .replay = replay_rename, .arg = {(int)(uintptr_t)m, menu_id, id}};
+    hooks_ui_text(&c, 0, text);
+    hooks_ui_hold(&c);
+    return 0;
+}
+static int rename_now(struct game_menu *m, int menu_id, int id, const char *text) {
+    int i = find_title(m, menu_id);
+    if (i < 0) return 0xb;
+    return ((pd_rename_fn)game_at(0x5f8e50))(m->entries[i].pd, id, text);
+}
+int MENU_THIS menu_rename_menu_item(struct game_menu *m, int menu_id, int id, const char *text) {
+    if (hooks_protecting()) return rename_hold(m, menu_id, id, text);
+    return rename_now(m, menu_id, id, text);
+}
+static void replay_rename(const struct hook_ui_call *c) {
+    rename_now((struct game_menu *)(uintptr_t)c->arg[0], c->arg[1], c->arg[2], c->has_text & 1 ? c->text[0] : NULL);
+}
+
 // Show, hide, grey or ungrey a title (flags 1 and 2) and redraw the bar.
 static int title_bits(struct game_menu *m, int menu_id, unsigned set, unsigned clear) {
     int i = find_title(m, menu_id);
@@ -809,6 +838,16 @@ MENU_LINE_CHECK(menu_disable_menu_item)
 MENU_LINE_CHECK(menu_enable_menu_item)
 MENU_LINE_CHECK(menu_check_menu_item)
 MENU_LINE_CHECK(menu_uncheck_menu_item)
+// The game's renames run the original, unless state is protected (a check reached it): then they are held.
+static int(MENU_THIS *orig_menu_rename_menu_item)(struct game_menu *m, int menu_id, int id, const char *text);
+static struct hook_stats stats_menu_rename_menu_item = {"menu_rename_menu_item"};
+static int MENU_THIS shadow_menu_rename_menu_item(struct game_menu *m, int menu_id, int id, const char *text) {
+    if (hooks_protecting()) {
+        stats_menu_rename_menu_item.calls++;
+        return rename_hold(m, menu_id, id, text);
+    }
+    return orig_menu_rename_menu_item(m, menu_id, id, text);
+}
 SHADOW_WRITER_T(MENU, void, menu_set_menu_proc, (struct game_menu * m, void(__attribute__((cdecl)) * proc)(int)), (m, proc),
                 WRITES(&m->proc, 4), "%d, %d", P(m), P(proc))
 SHADOW_THIS_FN(MENU, int, menu_unk11, (struct game_menu * m, int menu_id, int id), (m, menu_id, id), "%d, %d", menu_id, id)
@@ -1506,6 +1545,7 @@ static const struct hook menu_hooks[] = {
     HOOK(0x5fb3c0, menu_show_menu_item, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x0c),
     HOOK(0x5fb480, menu_disable_menu_item, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x0c),
     HOOK(0x5fb540, menu_enable_menu_item, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x0c),
+    HOOK(0x5fb700, menu_rename_menu_item, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x0c),
     HOOK(0x5fb760, menu_check_menu_item, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x0c),
     HOOK(0x5fb7c0, menu_uncheck_menu_item, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x0c),
     HOOK(0x5fb820, menu_set_menu_proc, 0x8b, 0x44, 0x24, 0x04, 0x89, 0x81, 0x14, 0x0a, 0x00, 0x00),

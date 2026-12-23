@@ -1,0 +1,66 @@
+# The popup front ends (src/ui/popups.c), called by the script host's pf_ steps with the game's own labels, each closed by a
+# click on its button (Return would go on to the map and open the base screen): popp (CONQCOOP with its picture, then
+# GOODYRESOURCE read from alienIscript.txt for an alien player and REALLYBROKE from alienuscript.txt for an alien rival in
+# the talks), popt (the tutorial's style), parse_it (the text into the message buffer, compared as state), popup_with_unit
+# (ALREADYMOVED with the unit's picture), veh_pick (PICKUNIT over a stack of two given orders: in the small style a unit's
+# picture clicked, then OK; in the large one a picture double-clicked, which wakes the unit and answers at once, and the base
+# screen it opens closed), and
+# popb about the first base (Alpha Prime): the starvation warning (Proceed), a riot at size 3 (the nerve staple choice
+# taken) and the warning turned off by its button.
+mask 266 625 310 678
+mask 702 624 760 680
+25 load
+26 state strbuf 0x9b86a0 0x100
+26 state lastbutton 0x9bc070 4
+26 state upkeep 0x90e934 4
+26 state warnsaved 0x94b46c 4
+48 click 362 734           # the note's Close
+50 host pf_popp 0x691544 0x691538 0 0
+55 snap popp
+57 click 510 432
+59 snap popp-closed
+61 host pf_popp 0x68f084 0x691538 0 1
+66 snap popp-alien
+68 click 510 432
+70 host pf_popp 0x68e454 0x68a068 0 2
+75 snap popp-rival
+77 click 510 489
+79 host pf_popt 0x686a3c
+84 snap popt
+86 click 510 423
+88 host pf_parse_it 0x691544
+89 snap parsed
+93 host pf_unit 0x6889d4
+98 snap unit
+100 click 510 387
+102 host make_veh 0 1
+103 poke 0x952838 0x200 or     # both units of the stack given an order (2), which waking clears
+103.5 poke 0x952970 0x200 or
+104 host pf_pick 1
+109 snap pick
+111 click 232 400          # the second unit's picture
+115 snap pick-clicked
+117 click 360 449          # OK
+121 snap pick-ok
+124 host pf_pick 0
+129 snap pick2
+131 dblclick 232 362       # the first unit's picture: the second callback takes it
+135 snap pick2-taken
+138 click 648 523         # the pick opens the base screen: its OK
+141 host pf_popb 0x6894c8 0x4000 14 0x6894b8
+146 snap popb-starve
+148 click 510 452          # Proceed
+150 click 676 482          # OK
+154 snap popb-continue
+156 poke 0x97d044 0x00030000 or
+157 host pf_popb 0x6894c8 8 14 0x6894b8
+162 snap popb-riot
+164 click 510 474          # the nerve staple
+166 click 676 504          # OK
+170 snap popb-staple        # the staple's own message
+172 click 510 432
+174 host pf_popb 0x6894c8 0x4000 -1 0x6894b8
+179 snap popb-again
+181 click 345 482          # Don't Show As Popup
+185 snap popb-off
+188 close

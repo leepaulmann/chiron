@@ -18,6 +18,7 @@ int compass_move(int x1, int y1, int x2, int y2);
 // One square.
 int alt_at(int x, int y);
 int alt_detail_at(int x, int y);
+int alt_get_ocean_detail(int x, int y, int corner, int mode);
 int region_at(int x, int y);
 uint32_t bit_at(int x, int y);
 int is_ocean(int x, int y);

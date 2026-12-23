@@ -125,6 +125,7 @@
 // Differences from OpenSMACX/Thinker: neither has these bodies; the field names are Thinker's where it has one (cOwner,
 // InVehMode, VehID, the cursor ring), our own elsewhere.
 #include "console.h"
+#include "alphamenu.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -267,13 +268,7 @@ int console_upgrade_ai_price(int cost, int difficulty, int top_ranking, int cred
 enum { CONSOLE_BASE = 0x9156b0, CONSOLE_WIN = 0x23d94, RING = 32 };
 
 // The main menu (an AlphaMenu): a Menu with a Buffer and four Sprites after it.
-struct game_alpha_menu {
-    struct game_menu menu;            // 0x0 (its own tables 0x66ed88 and 0x66ed80)
-    struct game_buffer buf;           // 0xb64
-    struct game_sprite sprite;        // 0x10ec
-    struct game_sprite sprites[3];    // 0x1118
-};
-_Static_assert(sizeof(struct game_alpha_menu) == 0x119c, "layout of the game's AlphaMenu");
+// struct game_alpha_menu: alphamenu.h.
 
 struct game_console {
     uint8_t map[0x21a68];             // 0x0: the MapWin part (mapwin.c); its first word points to the table of virtual bases

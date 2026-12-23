@@ -95,6 +95,67 @@ int region_at(int x, int y) { return tile(x, y)->region; }
 uint32_t bit_at(int x, int y) { return tile(x, y)->bits; }
 int is_ocean(int x, int y) { return tile(x, y)->climate >> 5 < ALT_SHORE_LINE; }
 
+// The detailed altitude MapWin's terrain drawing gives one corner (0 to 3)
+// of a square (0x462190): the square's own (mode 0), its mean with the
+// neighbour on that corner's side (odd modes), or the mean of the four
+// squares round the corner (even modes, from the game's corner tables at
+// 0x685ea0 and 0x685ee0), each square's kept to 79 (the original does not
+// keep the square's own in mode 0); mode 2 adds 7 when the corner's second
+// square is land and takes 3 when its fourth is. In other modes, when one
+// of the three neighbours on the corner's side (the first in mode 1, the
+// last in mode 3) is land beside an ocean square, or ocean beside a land
+// one, the corner is a coast's: 57 or 67 by corner, mode and side (60 for a
+// corner past 3). Off the map it is 0; the answer is kept to 0..79.
+enum { CORNER_DX = 0x685ea0, CORNER_DY = 0x685ee0 };
+static int keep79(int v) { return v < 0 ? 0 : v > 79 ? 79 : v; }
+static int detail_wrap(int x) {
+    if (*game_map_flat & 1) return x;
+    int w = *game_map_width;
+    return x < 0 ? x + w : x >= w ? x - w : x;
+}
+static int detail_on(int x, int y) { return y >= 0 && y < *game_map_height && x >= 0 && x < *game_map_width; }
+static int detail_land(int x, int y) { return (tile(x, y)->climate & 0xe0) >= ALT_SHORE_LINE << 5; }
+int alt_get_ocean_detail(int x, int y, int corner, int mode) {
+    if (!detail_on(x, y)) return 0;
+    const int32_t *dx = game_at(CORNER_DX), *dy = game_at(CORNER_DY);
+    int detail;
+    if (mode == 0) detail = tile(x, y)->contour;
+    else if (mode & 1) {
+        int n = (mode + corner * 2 + 3) & 7;
+        int nx = detail_wrap(x + game_radius_near_x[n]), ny = y + game_radius_near_y[n];
+        int sum = keep79(tile(x, y)->contour);
+        if (detail_on(nx, ny)) sum += keep79(tile(nx, ny)->contour);
+        detail = sum >> 1;
+    } else {
+        int sum = 0;
+        for (int i = 0; i < 4; i++) {
+            int nx = detail_wrap(x + dx[corner * 4 + i]), ny = y + dy[corner * 4 + i];
+            if (detail_on(nx, ny)) sum += keep79(tile(nx, ny)->contour);
+        }
+        detail = sum >> 2;
+    }
+    if (mode == 2) {
+        int nx = detail_wrap(x + dx[corner * 4 + 1]), ny = y + dy[corner * 4 + 1];
+        if (detail_on(nx, ny) && detail_land(nx, ny)) detail += 7;
+        nx = detail_wrap(x + dx[corner * 4 + 3]), ny = y + dy[corner * 4 + 3];
+        if (detail_on(nx, ny) && detail_land(nx, ny)) detail -= 3;
+        return keep79(detail);
+    }
+    int land = detail_land(x, y);
+    for (int i = 0; i < 3; i++) {
+        int n = (corner * 2 - 4 + i) & 7;
+        int nx = detail_wrap(x + game_radius_near_x[n]), ny = y + game_radius_near_y[n];
+        if (!detail_on(nx, ny) || detail_land(nx, ny) == land) continue;
+        if ((mode == 1 && i == 0) || (mode == 3 && i == 2)) {
+            // By the square's side (ocean, land) and mode (1, 3), for each corner.
+            static const uint8_t coast[4][4] = {{57, 67, 67, 57}, {67, 67, 57, 57}, {67, 57, 57, 67}, {57, 57, 67, 67}};
+            if ((unsigned)corner > 3) return 60;
+            return coast[land * 2 + (mode == 3)][corner];
+        }
+    }
+    return keep79(detail);
+}
+
 // The faction with a unit, a base or either here, or -1.
 static int owner_if(int x, int y, uint32_t what) {
     const struct map_tile *t = tile(x, y);
@@ -903,6 +964,7 @@ SHADOW5(PURE, int, radius_move, int, int, int, int, int)
 SHADOW4(PURE, int, compass_move, int, int, int, int)
 SHADOW2(MAP, int, alt_at, int, int)
 SHADOW2(MAP, int, alt_detail_at, int, int)
+SHADOW4(MAP, int, alt_get_ocean_detail, int, int, int, int)
 SHADOW2(MAP, int, region_at, int, int)
 SHADOW2(MAP, uint32_t, bit_at, int, int)
 SHADOW2(MAP, int, is_ocean, int, int)
@@ -1053,12 +1115,16 @@ static void sweep_squares(void) {
                 check_zoc_veh(x, y, f);
             }
             int n = x + y * w;
+            if ((n + slice) % 4 == 0)
+                for (int corner = 0; corner <= 4; corner++)
+                    for (int mode = 0; mode <= 4; mode++) check_alt_get_ocean_detail(x, y, corner, mode);
             if ((n + slice) % 8 == 0) {
                 check_near_landmark(x, y);
                 for (int r = 0; r <= 2; r++) check_find_landmark(x, y, r);
             }
             if ((n + slice) % 64 == 0) check_find_landmark(x, y, 8);
         }
+    for (int mode = 0; mode <= 3; mode++) check_alt_get_ocean_detail(-1, 0, 0, mode), check_alt_get_ocean_detail(w, h - 1, 1, mode);
     if (*game_abstract_map)
         for (int y = 0; y < *game_abstract_height; y++)
             for (int x = 0; x < *game_abstract_width; x++) check_abstract_at(x, y);
@@ -1204,6 +1270,7 @@ static const struct hook map_hooks[] = {
     HOOK(0x5a6630, compass_move, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x4d, 0x10),
     HOOK(0x500150, alt_at, PUSH_EBP_MOV_EBP_ESP, LOAD_HALF_WIDTH),
     HOOK(0x500180, alt_detail_at, PUSH_EBP_MOV_EBP_ESP, LOAD_HALF_WIDTH),
+    HOOK(0x462190, alt_get_ocean_detail, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x0c, 0x8b, 0x4d, 0x0c),  // sub esp, 12; mov ecx, [ebp+12]
     HOOK(0x500220, region_at, PUSH_EBP_MOV_EBP_ESP, LOAD_HALF_WIDTH),
     HOOK(0x5001b0, bit_at, PUSH_EBP_MOV_EBP_ESP, LOAD_HALF_WIDTH),
     HOOK(0x5001e0, is_ocean, PUSH_EBP_MOV_EBP_ESP, LOAD_HALF_WIDTH),

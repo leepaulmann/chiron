@@ -567,6 +567,7 @@ int32_t *game_diplo_second, *game_diplo_tribute, *game_diplo_fear, *game_diplo_c
     *game_diplo_maps_news;
 int32_t *game_diplo_region_factions, *game_encounter_x, *game_encounter_y, *game_un_charter_a, *game_un_charter_b;
 int32_t *game_net_income, *game_console_veh_mode;
+struct energy_tally *game_energy_tally;
 void **game_faction_portraits;
 void *game_info_win, *game_diplo_pop, *game_tut_win, *game_pop_wait;
 void(__attribute__((thiscall)) *game_model_ctor)(void *m), (__attribute__((thiscall)) *game_model_reset)(void *m), (__attribute__((thiscall)) *game_model_close)(void *m);
@@ -1456,6 +1457,7 @@ void game_bind(struct pe_image *exe) {
     game_tut_win = code_at(exe, 0x8c6e68);
     game_pop_wait = code_at(exe, 0x5398e0);
     game_energy_compute = (void *)code_at(exe, 0x445130);
+    game_energy_tally = (struct energy_tally *)code_at(exe, 0x7492dc);
     game_say_fac = (void *)code_at(exe, 0x590910);
     game_comm_check = (void *)code_at(exe, 0x55c430);
     game_enemies_war = (void *)code_at(exe, 0x55c840);
@@ -1585,8 +1587,8 @@ void game_bind(struct pe_image *exe) {
     game_say_tech = (void *)code_at(exe, 0x5b9c40);
     game_net_talk = (void *)code_at(exe, 0x5304a0);
     game_window_closing = (void *)code_at(exe, 0x403680);
-    game_overlay_open = (void *)code_at(exe, 0x479c00);
-    game_overlay_close = (void *)code_at(exe, 0x479970);
+    game_overlay_open = (void *)code_at(exe, 0x479970);  // shows the panel
+    game_overlay_close = (void *)code_at(exe, 0x479c00);  // hides it
     game_diplo_lock = (void *)code_at(exe, 0x539820);
     game_diplo_unlock = (void *)code_at(exe, 0x5398c0);
     game_wait_loop = (void *)code_at(exe, 0x51f200);

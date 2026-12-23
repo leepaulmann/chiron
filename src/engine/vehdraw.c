@@ -2,10 +2,10 @@
 // reactor, abilities) into a Model object, which the map's unit drawing, the design workshop, the base screen's
 // unit view, the production picker and the Datalink's part pages then draw; and the map's own drawing of units: the
 // slope tables (0x4c1b10, and the thunk the art loader calls it through, 0x4c1d10), the camera of a unit's move
-// animation (vehdraw_view, 0x4bfe00) and the two draws game_veh_draw makes (0x4c0f50 for a unit in mid-move,
-// 0x4c12a0 for one standing). Reimplemented from terranx.exe 2.0's disassembly (0x4bfe00..0x4c3896). The dead
-// build-everything helper (0x4c2360) and the dead third draw into a Buffer of its own (0x4c1740, no callers) stay the
-// original's; the draw variant at 0x4bfc70 (game_veh_draw's flag 0x10) is another block's.
+// animation (vehdraw_view, 0x4bfe00), the turn a unit makes before it moves (vehdraw_turn, 0x4bf8d0) and the three draws
+// game_veh_draw makes (0x4c0f50 for a unit in mid-move, 0x4c12a0 for one standing, 0x4bfc70 for a frame of the turn).
+// Reimplemented from terranx.exe 2.0's disassembly (0x4bf740..0x4c3896). The dead build-everything helper (0x4c2360) and
+// the dead third draw into a Buffer of its own (0x4c1740, no callers) stay the original's.
 //
 // The slope tables and the camera call the game's own vector and matrix helpers (0x627f50..0x628290, 0x4bf740, as
 // game_vec_* and game_mat_* pointers), so their floats are the original's by construction; what is done here in
@@ -880,6 +880,88 @@ void vehdraw_draw_tilt(void *buf, int veh, int x, int y, int flags, int zoom, in
     draw_sheath(veh, buf, ox, oy, (flags >> 12) & 2);
 }
 
+// ---- The turn before a move (0x4bf8d0, 0x4bfc70) ----------------------------------------------------------
+
+enum {
+    TURN_STEP = 0x8cc258,     // float: the light's angle per frame of the turn (negative turning back)
+    TURN_FROM = 0x8cc260,     // float: the angle the turn starts from
+    TURN_FULL = 0x66df10,     // float: a full turn (eight light steps)
+    TURN_FRAMES = 0x66df0c,   // float: frames per speed and radian
+};
+
+// The turn's frames from light angle `from` to `to` the shorter way round (`full` a whole turn, `k` frames per speed and
+// radian), and the step per frame put in *step. Of the two ways, the one computed from the larger angle first is rounded to
+// a float and the other is left unrounded on the x87 stack (long double here), as the original does; the frame count is
+// speed times the chosen way times k, truncated, and the step is the chosen way over it, negated when it is the rounded one.
+int vehdraw_turn_frames(float from, float to, int speed, float full, float k, float *step) {
+    volatile float stored;  // rounded through memory, as the original's fstp (gcc's excess precision would keep it wide)
+    long double other;
+    if (from > to) {
+        stored = (float)((long double)from - to);
+        other = (long double)to + full - from;
+    } else {
+        other = (long double)to - from;
+        stored = (float)((long double)from + full - to);
+    }
+    int frames;
+    if (stored < other) {
+        frames = (int)((long double)speed * stored * k);
+        *step = (float)-(stored / (long double)frames);
+    } else {
+        frames = (int)((long double)speed * other * k);
+        *step = (float)(other / frames);
+    }
+    return frames;
+}
+
+// The turn of a unit standing on the lift square (game_veh_lift_x, _y) from its facing to `facing`, which the move
+// animation (veh_scoot, 0x55aa2a) shows before the unit moves: the unit's facing set (its old one, -1 read as 0, kept
+// for the angle), the Model turned to stand on the square's ground (straight up off land or for infantry with a gun),
+// the light and the eye as the draws set them, and the view. The turn goes the shorter way round: the angle from the old
+// facing's light angle to the new one's, `speed` times it times a constant in frames (truncated), and the step per
+// frame (vehdraw_turn_frames). Answers the frame count. Bit 0 of flags first takes the stack's drawn unit. The two light
+// angles are stored as floats, the first in TURN_FROM.
+int vehdraw_turn(int veh, int facing, int speed, int flags) {
+    uint32_t light_in[3];
+    memcpy(light_in, game_at(LIGHT_IN), 12);
+    if (flags & 1) veh = game_veh_draw_pick(veh);
+    *g32(VIEW_VEH) = veh;
+    int x = *game_veh_lift_x, y = *game_veh_lift_y;
+    int8_t *facing_byte = (int8_t *)&game_vehs[veh] + 0x29;
+    int old = *facing_byte;
+    if (old == -1) old = 0;
+    *facing_byte = (int8_t)facing;
+    float up[3], rot[9], eye[3];
+    if (leans(veh, x, y)) {
+        int h[4];
+        for (int c = 0; c < 4; c++) h[c] = game_mapwin_relative_alt(game_at(CONSOLE), x, y, c + 1);
+        square_normal(h, up);
+    } else {
+        memcpy(up, UP, 12);
+    }
+    draw_frame(up, light_in, rot, eye);
+    game_model_view(game_at(MAP_MODEL), eye, rot);
+    volatile float from = (float)((long double)((old - 3) & 7) * *gfloat(LIGHT_STEP));
+    *gfloat(TURN_FROM) = from;
+    volatile float to = (float)((long double)((facing - 3) & 7) * *gfloat(LIGHT_STEP));
+    return vehdraw_turn_frames(from, to, speed, *gfloat(TURN_FULL), *gfloat(TURN_FRAMES), gfloat(TURN_STEP));
+}
+
+// A frame of that turn (game_veh_draw's flag 0x10): the turned unit (the view's) drawn at frame `step`, its light at the
+// start angle plus `step` steps, with the scale and place the other draws use and the sheath's shimmer (mode 0) after.
+void vehdraw_draw_turn(void *buf, int x, int y, int step, int zoom) {
+    int veh = *g32(VIEW_VEH);
+    void *m = game_at(MAP_MODEL);
+    game_model_scale(m, float_bits(draw_scale(zoom)));
+    float angle = (float)((long double)step * *gfloat(TURN_STEP) + *gfloat(TURN_FROM) - *gfloat(LIGHT_TURN));
+    game_model_light(m, float_bits(angle), 0, 0);
+    int ox = draw_offset(zoom) + x, oy = draw_offset(zoom) + y;
+    *g32(SHEATH_LATCH) = 0;
+    game_vehdraw_construct_vehicle(veh, m);
+    game_model_draw(m, buf, ox, oy, 1);
+    draw_sheath(veh, buf, ox, oy, 0);
+}
+
 // ---- Shadow mode -----------------------------------------------------------------------------------------
 
 // The memory a builder may write: the Model object, the clock, and its part slots' heap blocks as one span from
@@ -1048,6 +1130,9 @@ static const struct hook vehdraw_hooks[] = {
     // tests/scenes/vehdraw_map.scene (as a rebuilt screen is).
     UI_HOOK(0x4c0f50, vehdraw_draw, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x78),                         // ...; sub esp, 0x78
     UI_HOOK(0x4c12a0, vehdraw_draw_tilt, 0x55, 0x8b, 0xec, 0x81, 0xec, 0xa8, 0x00, 0x00, 0x00),  // ...; sub esp, 0xa8
+    // The turn before a move: reached only from veh_scoot (held in a check), and its frame's draw, checked the same way.
+    UI_HOOK(0x4bf8d0, vehdraw_turn, 0x55, 0x8b, 0xec, 0x81, 0xec, 0xa0, 0x00, 0x00, 0x00),       // ...; sub esp, 0xa0
+    UI_HOOK(0x4bfc70, vehdraw_draw_turn, 0x55, 0x8b, 0xec, 0xa1, 0x6c, 0x1e, 0x69, 0x00),        // ...; mov eax, [0x691e6c]
     HOOK(0x4c1b10, vehdraw_projection, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x7c),         // ...; sub esp, 0x7c
     // The art loader calls the tables' builder through a thunk, a lone jmp: hooked by its bytes to the same entry.
     {0x4c1d10, (const uint8_t[]){0xe9, 0xfb, 0xfd, 0xff, 0xff}, 5, (void *)vehdraw_projection,
