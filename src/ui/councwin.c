@@ -9,8 +9,10 @@
 // from council_get_vote. When every faction has voted the window decides (make_resolution) and shows the result, and a click or a key
 // closes it, whereupon the game's council_action carries the proposal out.
 //
-// Outside the class: the game opens the window with council() (0x428350, which the engine holds in shadow mode: it is not part of
-// this class, and does game things of its own as well: it makes the factions acquainted and records the call), which calls init;
+// The game opens the window with council() (0x428350), which is here too: it is not a method of the class, but besides the popups
+// and the window it does only a little game work (it makes the factions acquainted and records the call), and it is the window's
+// only opener. In shadow mode quiet.c's held hook on it (a check leaves the player's vote unanswered) stays in front, chained to the
+// entry here, so it is checked by the councwin scenes, not by a shadow check. It calls init;
 // buy_council_vote() tells the window the vote it has bought with set_vote, and the window's own state is read by absolute address
 // elsewhere: 0x703de0 (the council is in session), 0x703de4, 0x703de8 (a play by e-mail game's council is waiting) and the
 // per-faction proposal and result records at 0x703df0 and 0x703e10, which make_resolution writes. The game's proposals (name,
@@ -1249,6 +1251,74 @@ static void UI_THIS shadow_set_vote(struct game_councwin *cw, int faction, int v
     hooks_ui_hold(&c);
 }
 
+// ---- council(): the opener ---------------------------------------------------------------------------------
+
+enum {
+    GOVERNOR = 0x9a6614,        // the planetary governor
+    PBEM_GAME = 0x93a95c,       // a play by e-mail game
+    PBEM_SAVED_PROP = 0x6ff69c, // the proposal and target a waiting play by e-mail council keeps
+    PBEM_SAVED_TARGET = 0x6ff6a0,
+    TURN = 0x9a64d4,
+    CALL_TURN = 0x9a6644,       // for each proposal, the turn it was last called
+    FACTIONS = 0x96c9e0,        // the factions' data (0x20cc each): flags at 0, the turn the faction was last a proposal's target at 0x3fc
+    RULES = 0x946a50,           // the factions' rules (0x59c each): the noun's gender at 0, the noun at 0x34, the title at 0x4c, flags at 0x508
+    CURRENT_FACTION = 0x939284,
+    SEEN_CALL = 0x9a64e8,       // a byte: for each faction, its call needs no popup
+    GAME_FLAGS = 0x9a64c0,      // 0x10000: the Council has been called
+    NET_GAME = 0x93f660,
+    GENDER = 0x9bbfec, PLURAL = 0x9bbff0,  // the grammar the next parsed words take
+    PROPOSALS = 0x9a6828,       // the proposals (three words each: the name first)
+    SCRIPT_FILE = 0x691b0c,     // char *: the file the popups' texts are in
+    S_COUNCIL_PIC = 0x683250, S_CALLS = 0x683260, S_GOVERNOR_PIC = 0x683270, S_GOVERNOR = 0x683280,
+};
+enum { RULES_SIZE = 0x59c, FACTION_SIZE = 0x20cc, RULE_ALIEN = 0x80, TREATY_PACT_OF_CONTACT = 8, FLAG_HEARD_GOVERNOR = 0x8000 };
+
+static int32_t *rules_word(int f, int off) { return game_at(RULES + RULES_SIZE * f + off); }
+static int32_t *faction_word(int f, int off) { return game_at(FACTIONS + FACTION_SIZE * f + off); }
+
+// council(faction, prop, target) (0x428350): every two factions that are not alien are made acquainted (treaty_on's 8), the
+// call recorded (the turn each proposal was last called, and for a proposal about a faction the turn that faction was its target),
+// the popup that the faction calls the Council shown (not for the player's own call once the game has marked it), and the window
+// run; afterwards, if the player has just become governor in a governor's election, the popup that says so, once a game. A play by
+// e-mail game's council that is waiting takes its proposal from where it was kept, and then (as in the original) compares the
+// waiting word, not the faction, with the player's.
+static void UI_CDECL council(int faction, int prop, int target) {
+    int governor_before = word(GOVERNOR);
+    for (int i = 1; i < 8; i++)
+        for (int j = 1; j < i; j++)
+            if (!(*rules_word(j, 0x508) & RULE_ALIEN) && !(*rules_word(i, 0x508) & RULE_ALIEN))
+                ((void (*)(int, int, int))game_at(0x55b870))(i, j, TREATY_PACT_OF_CONTACT);
+    int caller = faction;
+    if (word(PBEM_GAME) && word(PENDING)) {
+        caller = word(PENDING);
+        prop = word(PBEM_SAVED_PROP);
+        target = word(PBEM_SAVED_TARGET);
+    } else {
+        if (prop) *faction_word(target, 0x3fc) = word(TURN);
+        put_word(CALL_TURN + 4 * prop, word(TURN));
+    }
+    if (caller != word(CURRENT_FACTION) || !(*(uint8_t *)game_at(SEEN_CALL) & (uint8_t)(1u << caller))) {
+        put_word(PLURAL, 0);
+        put_word(GENDER, *rules_word(caller, 0));
+        game_parse_says(0, (char *)rules_word(caller, 0x4c), -1, -1);
+        put_word(GENDER, *rules_word(caller, 0));
+        put_word(PLURAL, 0);
+        game_parse_says(1, (char *)rules_word(caller, 0x34), -1, -1);
+        game_parse_say(2, word(PROPOSALS + 12 * prop), -1, -1);
+        game_popp(*(char **)game_at(SCRIPT_FILE), text(S_CALLS), 0, text(S_COUNCIL_PIC), 0);
+    }
+    put_word(GAME_FLAGS, word(GAME_FLAGS) | 0x10000);
+    councwin_init(game_at(0x6fec80), prop, target);
+    if (prop) return;
+    int me = word(CURRENT_FACTION);
+    if (word(GOVERNOR) != me || governor_before == me || word(NET_GAME)) return;
+    if (word(PBEM_GAME) && word(PENDING)) return;
+    int32_t *flags = faction_word(me, 0);
+    if (*flags & FLAG_HEARD_GOVERNOR) return;
+    *flags |= FLAG_HEARD_GOVERNOR;
+    game_popp(*(char **)game_at(SCRIPT_FILE), text(S_GOVERNOR), 0, text(S_GOVERNOR_PIC), 0);
+}
+
 static const struct hook councwin_hooks[] = {
     UI_HOOK(0x424410, councwin_make_resolution, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x38),  // push ebp; mov ebp, esp; sub esp, 0x38
     {0x424720, (const uint8_t[]){0x55, 0x8b, 0xec, 0x53, 0x8b, 0xd9}, 6, (void *)councwin_set_vote, (void *)shadow_set_vote, &orig_set_vote,
@@ -1283,6 +1353,7 @@ static const struct hook councwin_hooks[] = {
     UI_HOOK(0x427160, councwin_close, 0x53, 0x8b, 0xd9, 0x56, 0x57),
     UI_HOOK(0x4271c0, councwin_arrived, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1),
     UI_HOOK(0x427230, councwin_init, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xff, 0x30, 0x65, 0x00),
+    UI_HOOK(0x428350, council, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08),  // push ebp; mov ebp, esp; sub esp, 8
     UI_HOOK(0x428550, councwin_dtor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xaa, 0x2c, 0x65, 0x00),
     UI_HOOK(0x428620, councwin_ctor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x2a, 0x2d, 0x65, 0x00),
     UI_HOOK(0x428710, councwin_scalar_dtor, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1),

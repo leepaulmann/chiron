@@ -3,7 +3,10 @@
 # select, help), over the base icon (zoom, production, hurry and the governor's four settings), and the choices; the left button on the
 # picture (flips what it shows), on a unit icon (makes it the unit the player moves), and a double click (which does nothing). A base
 # and a stack of three units are on the first unit's square; unit 6 is picked (sel_veh 0x8c6b24). The Datalinks screen the menu and Help
-# open is closed with its EXIT button.
+# open is closed with its EXIT button. The info panel's clock is stopped (its `suspended` word) and both of its boxes are drawn
+# afresh, empty (mode 0 with nothing typed yet): its ticks are dropped while the message pump is busy (the Datalinks loading, a slow redraw), so
+# its typing drifts from the scene's steps by a different amount in each run, and the empty box its draw leaves at a line start
+# (see infowin.c's draw_text_b) survived a click's redraw in one run and not in the other.
 25 load
 45 click 362 734
 46 state sw_math 0x8c6a68 0x30
@@ -22,6 +25,11 @@
 48 host status_look 0 0
 49 poke 0x8c6b24 6
 50 open status_redraw
+50.5 poke 0x7ad34c 1
+50.8 poke 0x7ad320 0
+51.2 open info_state_0
+51.8 poke 0x7ad320 1
+52.3 open info_state_0
 53 rclick 190 620
 55 snap menu-square
 58 click 250 651
