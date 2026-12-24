@@ -1,0 +1,27 @@
+# The turn drivers' hotseat hand-over (control_turn, src/ui/turnflow.c), loaded from the game's autosave: faction 2 made
+# human as well by a poke of the human factions' byte, the player's turn ended with TURN COMPLETE, and the screen handed to
+# faction 2 (the panels framed, the hand-over popup with its password box, the map centred on its first base); its turn
+# ended the same way, the round's other factions move, and the screen is handed back to the player. The tutorial's notes
+# are switched off and the info panel's clock is held. The Console's selection and move words (not those its timers
+# write) are state.
+25 load
+42 click 362 734         # the tutorial note's Close
+43 open tut_off
+44 poke 0x7ad34c 1
+44.5 state con_sel 0x939278 0x1c
+44.5 state con_move 0x9392a0 8
+45 poke 0x9a64e8 0x4 or  # faction 2 human too
+48 snap map
+50 click 898 583         # TURN COMPLETE: asks whether to end the turn
+54 click 510 369         # Yes, end the turn
+55 click 510 400         # OK
+75 snap switch-2
+77 key Return            # the hand-over popup: no password
+85 snap faction-2
+88 click 898 583         # TURN COMPLETE for faction 2
+92 click 510 369
+93 click 510 400
+120 snap switch-1
+122 key Return
+130 snap faction-1
+133 close
