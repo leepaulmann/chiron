@@ -48,3 +48,8 @@ struct scened_diplo_layout {
     struct ui_rect button[4];
 };
 void scened_diplo_layout(struct scened_diplo_layout *l, int width, struct ui_rect frame);
+
+// The paint button's picture for a paint mode (0x4e0a50): 0x3f3 + the mode, or for an item mode (6..0x19) 0x3f9 + the
+// item's place among the twenty paint items, one less for each item without a bit (`bits`, the items' bit words) at or
+// before it, counted from the last item down.
+int scened_paint_pic(int mode, const int32_t bits[20]);

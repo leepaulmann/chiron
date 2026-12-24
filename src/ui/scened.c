@@ -27,8 +27,21 @@
 // Differences from OpenSMACX/Thinker: neither has these bodies. The names are console.md's guesses, confirmed from the
 // bodies (the diplomacy editor's methods are named here by what they do).
 //
+// The editor's map and faction commands (0x4e0120..0x4e1fff, menu_proc's 0x608..0x60c, 0x618, 0x619 and 0xa10..0xa54,
+// and the editor's number keys): a faction's energy, the year, a faction's file read again, a faction eliminated, a
+// landmark named, the paint modes and the lists that pick them (minor landmarks, terrain items, the brush), the map made
+// flat or round, the climate, the generator, the seed and the seeded items, the map's ownership cleared, its items
+// stripped, fungus, rocks, the natural landmarks placed or removed, undo and redo, and the editor's protection. They are
+// the Console's methods. A quirk kept: editor_fungus counts the seven sight copies of each square in a Console word
+// (+0x23bd4) that is the game's player faction (0x939284), so clearing the fungus leaves the player at 8;
+// scened_mapcmd.scene takes the other answer, since Chiron's council_votes then reads past the faction tables.
+//
 // Not hooked: 0x4da760 (a two-sided treaty switch by check box, the twin of 0x4da7e0 for the treaty word) has no caller in
-// the game; it is rebuilt and left unhooked, since no scene can reach it.
+// the game; it is rebuilt and left unhooked, since no scene can reach it. Of the map commands, editor_map_save (0xa00,
+// 0x4e09e0) and editor_map_load (0xa01, 0x4e0a00) open the map's file dialogs, which a scene cannot answer safely (the save
+// crashed the game in a trial), and editor_build_world (9, 0xa31, 0x4e0fd0), editor_build_world_hidden (0, 0xa32,
+// 0x4e10c0) and editor_world (0xa50, 0x4e1290) build a new world, which is not repeatable between two runs, so no scene
+// compares them; all five are rebuilt and left unhooked.
 #include "scened.h"
 
 #include <stddef.h>
@@ -1913,6 +1926,556 @@ static void UI_THIS base_editor_menu(uint8_t *bw) {
     pulldown_dtor(&menu.m);
 }
 
+// ---- The editor's map and faction commands (0x4e0120..0x4e1fff) ------------------------------------------------------
+
+int scened_paint_pic(int mode, const int32_t bits[20]) {
+    if (mode < 6 || mode >= 0x1a) return mode + 0x3f3;
+    int m = mode - 6;
+    for (int i = 0x13; i >= 0; i--) {
+        if (bits[i] == 0 && m >= i) m--;
+    }
+    return m + 0x3f9;
+}
+
+enum {
+    S_ENERGY = 0x6890e0, S_YEAR = 0x6890f0, S_RELOAD_WHO = 0x6890fc, S_RELOAD_FILE = 0x689108, S_ELIMINATE = 0x689114,
+    S_MINOR = 0x689120, S_TERRAIN = 0x68912c, S_TERRAIN_SEP = 0x68913c, S_BRUSH = 0x689140, S_MAP_FLAT = 0x689148,
+    S_MAP_ROUND = 0x689150, S_FUNGUS = 0x68915c, S_FUNGUS_MORE = 0x689168, S_ROCKS = 0x689174, S_NAT_PLACE = 0x689180,
+    S_NAT_UNPLACE = 0x68918c, S_PROTECT_OFF = 0x689198, S_PROTECT_ON = 0x6891a4,
+};
+enum {
+    TURN = 0x9a64d4, YEAR_BASE = 0x94b4d0,   // the turn, and the year turn 0 stands for
+    VEHS_IN_GAME = 0x9a64c8,
+    MAP_SQUARE_COUNT = 0x949884, MAP_SEED = 0x949878, MAP_FUNGUS_PASS = 0x94a2b8,
+    INFOWIN = 0x7ad2a0, INFOWIN_STATE = 0x7ad330, IFACE_WIN = 0x7ae820,
+    PAINT_BUTTON = 0x7cd1c0, PAINT_BUTTON_PIC = 0x7cd244,   // the paint mode's button and its picture
+    BRUSH_BUTTON = 0x7cd254, BRUSH_BUTTON_PIC = 0x7cd2d8,
+    SCREEN_W = 0x9b7b1c, CONSOLE_COUNTER = 0x23bd4,          // a Console word fungus's loop counts in
+    PAINT_ITEM_LIST = 0x691878,  // the paint items again, from their two label handles (the item bit at +0x10)
+    NATURAL = 0x94ade0,          // sixteen natural features, 8 bytes apart: each one's name handle first
+    LANDMARKS = 0x949894,        // the landmarks, 0x28 apart: x, y, name
+    MAP_REDRAW_TO = 0x1dd98,
+};
+
+static int32_t *map_words(int i) { return (int32_t *)(square(0, 0) + 0x2c * i); }
+static void map_redraw_all(void) { CDECL_FN(void, 0x46b190, int)(1); }
+static void world_look(void) { CDECL_FN(void, 0x5c5a30, void)(); }
+static void infowin_redraw(void) {
+    *word(INFOWIN_STATE) = 7;
+    THIS_FN(void, 0x458910, void *)(game_at(INFOWIN));
+}
+static void iface_redraw(void) { THIS_FN(void, 0x45b550, void *)(game_at(IFACE_WIN)); }
+static void button_pic(uint32_t button, uint32_t pic_word, int pic) {
+    if (*word(pic_word) != pic) THIS_FN(void, 0x62b870, void *, int, int)(game_at(button), pic, 1);
+}
+static int x_pop_list(uint32_t label_addr) { return CDECL_FN(int, 0x5bf3f0, char *, int, int)(text(label_addr), 0x40, 0); }
+static void plan_redraw(void) { THIS_FN(void, 0x41e790, void *)(game_at(PLANWIN)); }
+
+// Every square's item word with `keep` and its seven copies (the sight words after it) made the same.
+static void squares_items(uint32_t keep) {
+    for (int i = 0; i < *word(MAP_SQUARE_COUNT); i++) {
+        int32_t *sq = map_words(i);
+        sq[2] &= (int32_t)keep;
+        for (int k = 0; k < 7; k++) sq[4 + k] = sq[2];
+    }
+}
+
+// No units or bases (the counts cleared, the Console moving none).
+static void clear_counts(void) {
+    *word(VEHS_IN_GAME) = 0;
+    *word(BASES_IN_GAME) = 0;
+    *word(UNIT_MODE) = 0;
+    *word(CON_VEH) = -1;
+}
+
+// editor_energy (0x4e0120, 0x608): a faction picked; its energy asked, with every faction's leader and energy put in the
+// parse slots for the question's text (the picked one's title in slot 0), and set; the base screen and the panels drawn
+// again.
+static void UI_THIS editor_energy(void *console) {
+    undo_save();
+    int f = editor_who(*word(PLAYER), 1);
+    if (f < 0) return;
+    parse_says(0, (char *)def(f) + 0x304);
+    for (int i = 1; i < 8; i++) {
+        *word(GENDER) = *(int32_t *)def(i);
+        *word(PLURAL) = 0;
+        parse_says(i, (char *)def(i) + 0x34);
+        game_parse_num(i, *fword(i, 0x220));
+    }
+    if (ask_number(S_ENERGY, *fword(f, 0x220), 0)) return;
+    *fword(f, 0x220) = *word(NUMBER_ANSWER);
+    plan_redraw();
+    update_data();
+    (void)console;
+}
+
+// editor_year (0x4e0210, 0x609): the year asked and the turn set from it (at least 1); the main map's title drawn again
+// through its virtual slot 0x30, the base screen and the panels.
+static void UI_THIS editor_year(void *console) {
+    (void)console;
+    undo_save();
+    if (ask_number(S_YEAR, CDECL_FN(int, 0x5c89a0, int)(*word(TURN)), 0)) return;
+    int t = *word(NUMBER_ANSWER) - *word(YEAR_BASE);
+    *word(TURN) = t < 1 ? 1 : t;
+    uint8_t *o = vbase(((uint8_t **)game_at(MAPWIN_WINS))[0], 1);
+    UI_VCALL(void(UI_THIS *)(void *), o, 0x30);
+    plan_redraw();
+    update_data();
+}
+
+// editor_reload_faction (0x4e0290, 0x60b): a faction picked and the name of its file asked; the file name and the search
+// key set from the answer and the faction read again (0x586050, 0x5b0d70).
+static void UI_THIS editor_reload_faction(void *console) {
+    (void)console;
+    uint8_t p[STACK_POPUP] __attribute__((aligned(16)));
+    pop_open(p);
+    *word(POP_STYLE) = 6;
+    pop_start(p, S_RELOAD_WHO, 0x40);
+    faction_items(p, 1, -1);
+    int f = pop_exec(p);
+    *word(POP_STYLE) = 0;
+    if (f >= 0 && !game_x_pop_ask(text(S_RELOAD_FILE), 0x50, (char *)def(f) + 4, 0, 0)) {
+        strcpy_((char *)def(f) + 4, text(EDITS));
+        strcpy_((char *)def(f) + 0x1c, text(EDITS));
+        CDECL_FN(void, 0x586050, int)(f);
+        CDECL_FN(void, 0x5b0d70, int)(f);
+    }
+    pop_close(p);
+}
+
+// editor_eliminate (0x4e05e0, 0x60a): a faction picked and taken out of the game: its human and alive bits cleared, its
+// bases destroyed from the last down (0x4e5250), the maps drawn again and the faction's end recorded (0x5b3380, -2).
+static void UI_THIS editor_eliminate(void *console) {
+    (void)console;
+    uint8_t p[STACK_POPUP] __attribute__((aligned(16)));
+    pop_open(p);
+    undo_save();
+    *word(POP_STYLE) = 6;
+    pop_start(p, S_ELIMINATE, 0x40);
+    faction_items(p, 1, -1);
+    int f = pop_exec(p);
+    *word(POP_STYLE) = 0;
+    if (f >= 0) {
+        uint8_t keep = (uint8_t)~(1u << f);
+        *byte(HUMANS) &= keep;
+        *byte(ALIVE) &= keep;
+        for (int b = *word(BASES_IN_GAME) - 1; b >= 0; b--) {
+            if (((uint8_t *)game_bases)[BASE_SIZE * b + 4] == f) CDECL_FN(void, 0x4e5250, int)(b);
+        }
+        map_redraw_all();
+        CDECL_FN(void, 0x5b3380, int, int)(f, -2);
+    }
+    pop_close(p);
+}
+
+// editor_landmark (0x4e09b0, 0x60c): the landmark at the cursor's square (0x5bfe90) named or renamed (0x5b9510).
+static void UI_THIS editor_landmark(void *console) {
+    (void)console;
+    undo_save();
+    int i = *word(RING);
+    CDECL_FN(void, 0x5b9510, int)(CDECL_FN(int, 0x5bfe90, int, int)(word(RING_X)[i], word(RING_Y)[i]));
+}
+
+// editor_map_save (0xa00, 0x4e09e0): the map saved (0x5abb90, its file dialog); the info panel drawn again.
+static void UI_THIS editor_map_save(void *console) {
+    (void)console;
+    CDECL_FN(void, 0x5abb90, void)();
+    infowin_redraw();
+}
+
+// editor_map_load (0xa01, 0x4e0a00): unless the map's file dialog is cancelled (0x5ab600), the map read: no units or
+// bases, the world map's flag 4 set, the maps and the info panel drawn again.
+static void UI_THIS editor_map_load(void *console) {
+    (void)console;
+    if (CDECL_FN(int, 0x5ab600, void)()) return;
+    int32_t v = *word(VIEW);
+    clear_counts();
+    *word(VIEW) = v | 4;
+    map_redraw_all();
+    infowin_redraw();
+}
+
+// editor_paint_mode (0x4e0a50, 1-5 and 0xa10..0xa16): the paint mode set, the info panel and the interface drawn again,
+// and the paint button's picture set: 0x3f3 + the mode, or for an item mode (6..0x19) 0x3f9 + its place among the items
+// that have a bit (each item without one, at or before it, moves it a place down).
+static void UI_THIS editor_paint_mode(void *console, int mode) {
+    (void)console;
+    *word(PAINT_MODE) = mode;
+    infowin_redraw();
+    iface_redraw();
+    int32_t bits[20];
+    for (int i = 0; i < 20; i++) bits[i] = *word(PAINT_ITEMS + 0x20 * (uint32_t)i);
+    button_pic(PAINT_BUTTON, PAINT_BUTTON_PIC, scened_paint_pic(mode, bits));
+}
+
+// editor_paint_minor (0x4e0ad0, 0xa19): one of the marks (0x1a..) picked from a list as the paint mode.
+static void UI_THIS editor_paint_minor(void *console) {
+    int r = x_pop_list(S_MINOR);
+    if (r >= 0) editor_paint_mode(console, r + 0x1a);
+}
+
+// editor_terrain (0x4e0b00, 6 and 0xa15): the paint items listed (those with a bit; a line is the item's name, then " /"
+// and its other name when the two differ), the current one selected, and the paint mode set from the answer, 6 on: a
+// cancel sets mode 5, as the original does.
+static void UI_THIS editor_terrain(void *console) {
+    uint8_t p[STACK_POPUP] __attribute__((aligned(16)));
+    pop_open(p);
+    *word(POP_STYLE) = 6;
+    pop_start(p, S_TERRAIN, 0);
+    for (int i = 0; i < 20; i++) {
+        uint32_t *item = (uint32_t *)game_at(PAINT_ITEM_LIST + 0x20 * (uint32_t)i);
+        if (!item[4]) continue;
+        char *a = game_strings_get(game_strings, (char *)(uintptr_t)item[0]);
+        text(STR)[0] = 0;
+        strcat_(text(STR), a);
+        char *b = game_strings_get(game_strings, (char *)(uintptr_t)item[1]);
+        if (CDECL_FN(int, 0x645660, const char *, const char *)(game_strings_get(game_strings, (char *)(uintptr_t)item[0]), b)) {
+            strcat_(text(STR), text(S_TERRAIN_SEP));
+            strcat_(text(STR), game_strings_get(game_strings, (char *)(uintptr_t)item[1]));
+        }
+        pop_item(p, text(STR), i);
+        if (i == *word(PAINT_MODE) - 6) pop_select(p, i);
+    }
+    int r = pop_exec(p);
+    editor_paint_mode(console, r + 6);
+    *word(POP_STYLE) = 0;
+    pop_close(p);
+}
+
+// editor_brush (0x4e0ea0, 7 and 0xa24): the brush picked from a list (the current one selected); the info panel and the
+// interface drawn again and, outside the 800-wide layout, the brush button's picture set.
+static void UI_THIS editor_brush(void *console) {
+    (void)console;
+    *word(POP_STYLE) = 6;
+    int r = CDECL_FN(int, 0x5bf390, char *, int, int, int)(text(S_BRUSH), *word(BRUSH), 0x40, 0);
+    *word(POP_STYLE) = 0;
+    if (r >= 0) *word(BRUSH) = r;
+    infowin_redraw();
+    iface_redraw();
+    if (*word(SCREEN_W) != 800) button_pic(BRUSH_BUTTON, BRUSH_BUTTON_PIC, *word(BRUSH) + 0x40c);
+}
+
+// editor_map_flat (0x4e0f30, 0xa48): the map's flat flag switched, the maps and the world map drawn again, and the player
+// told which it now is.
+static void UI_THIS editor_map_flat(void *console) {
+    (void)console;
+    undo_save();
+    *word(MAP_FLAGS) ^= 1;
+    map_redraw_all();
+    THIS_FN(void, 0x5d5a70, void *)(game_at(WORLD_WIN));
+    game_x_pop(text(*byte(MAP_FLAGS) & 1 ? S_MAP_FLAT : S_MAP_ROUND), 0);
+}
+
+// editor_climate (0x4e0f80, 0xa51): the climate worked out again (0x5c58e0), the world's look and the maps.
+static void UI_THIS editor_climate(void *console) {
+    (void)console;
+    undo_save();
+    CDECL_FN(void, 0x5c58e0, void)();
+    world_look();
+    map_redraw_all();
+}
+
+// editor_generate (0x4e0fa0, 8 and 0xa30): unless the generator's question is turned down (0x58c2a0), the world's look and
+// the maps drawn again.
+static void UI_THIS editor_generate(void *console) {
+    (void)console;
+    undo_save();
+    if (CDECL_FN(int, 0x58c2a0, int, int)(0, 0)) return;
+    world_look();
+    map_redraw_all();
+}
+
+static void pane_by_view(void) { pane_show((*byte(VIEW) & 0x80) && (*byte(VIEW) & 0x40)); }
+
+// editor_build_world (0x4e0fd0, 9 and 0xa31): no units or bases, every square's ownership bits (1, 2) cleared, the
+// Console's 0x9392a8 cleared, the world map's flag 4 set, the main map drawn again from its top (-14), the world built
+// (world_build, 0x5c86e0) with everything shown, the maps drawn (twice when the view didn't show everything before, the
+// second time with it hidden again), and the editor's pane shown or hidden by the view.
+static void UI_THIS editor_build_world(void *console) {
+    (void)console;
+    undo_save();
+    clear_counts();
+    for (int i = 0; i < *word(MAP_SQUARE_COUNT); i++) map_words(i)[2] &= ~3;
+    *word(0x9392a8) = 0;
+    *word(VIEW) |= 4;
+    uint8_t *mw = ((uint8_t **)game_at(MAPWIN_WINS))[0];
+    *(int32_t *)(mw + MAP_REDRAW_TO) = -14;
+    THIS_FN(void, 0x46a550, void *, int)(mw, 1);
+    int all = *word(VIEW) & 0x80;
+    *word(VIEW) |= 0x80;
+    CDECL_FN(void, 0x5c86e0, void)();
+    map_redraw_all();
+    if (!all) {
+        *word(VIEW) &= ~0x80;
+        map_redraw_all();
+    }
+    pane_by_view();
+}
+
+// editor_build_world_hidden (0x4e10c0, 0 and 0xa32): as editor_build_world without the main map's redraw and the
+// 0x9392a8 word: the world built with everything hidden, the view's 0x80 put back, the pane shown or hidden, the maps
+// drawn.
+static void UI_THIS editor_build_world_hidden(void *console) {
+    (void)console;
+    undo_save();
+    int32_t v = *word(VIEW) | 4;
+    clear_counts();
+    *word(VIEW) = v;
+    for (int i = 0; i < *word(MAP_SQUARE_COUNT); i++) map_words(i)[2] &= ~3;
+    int all = *word(VIEW) & 0x80;
+    *word(VIEW) &= ~0x80;
+    CDECL_FN(void, 0x5c86e0, void)();
+    if (all) *word(VIEW) |= 0x80;
+    pane_by_view();
+    map_redraw_all();
+}
+// A new map seed, a random number from 0 to 0x7ffe, drawn as the original's call at `site` draws it: test runs
+// A new map seed, a random number from 0 to 0x7ffe, drawn as the original's call at  draws it: test runs
+// (CHIRON_FIXED_TIME) patch that call into a constant load (patches.c), and the constant is read from there, so that the
+// seed is the same in both runs of a scene.
+static int seed_random(uint32_t site) {
+    const uint8_t *p = (const uint8_t *)game_at(site);
+    if (p[0] == 0xb8) return *(const int32_t *)(p + 1);  // mov eax, imm32
+    return game_random(0, 0x7fff);
+}
+
+// editor_seed_all (0x4e1190, 0xa40): a new map seed (a random number plus one), every square's items 0x30100400 taken
+// away (and its sight copies made the same), the maps drawn again.
+static void UI_THIS editor_seed_all(void *console) {
+    (void)console;
+    undo_save();
+    *word(MAP_SEED) = seed_random(0x4e119d) + 1;
+    squares_items(0xcfeffbff);
+    map_redraw_all();
+}
+
+// editor_seed (0x4e1200, 0xa41): with no seed, a new one; with one, the seed cleared and the item 0x400 taken from every
+// square that has it without 0x20000000 (0x20000000 too, and its sight copies made the same). The maps drawn again.
+static void UI_THIS editor_seed(void *console) {
+    (void)console;
+    undo_save();
+    if (*word(MAP_SEED) == 0) {
+        *word(MAP_SEED) = seed_random(0x4e1217) + 1;
+        map_redraw_all();
+        return;
+    }
+    *word(MAP_SEED) = 0;
+    for (int i = 0; i < *word(MAP_SQUARE_COUNT); i++) {
+        int32_t *sq = map_words(i);
+        if ((sq[2] & 0x400) && !(sq[2] & 0x20000000)) {
+            sq[2] &= (int32_t)0xdffffbff;
+            for (int k = 0; k < 7; k++) sq[4 + k] = sq[2];
+        }
+    }
+    map_redraw_all();
+}
+
+// editor_world (0xa50, 0x4e1290): a new world: no units or bases, the world map's flag 4 set, the map made again
+// (0x591040, 0x58ced0(2), 0x590e90, 0x590ed0, the regions 0x59a220, 0x591040 again), the maps and the world map drawn.
+static void UI_THIS editor_world(void *console) {
+    (void)console;
+    undo_save();
+    int32_t v = *word(VIEW);
+    clear_counts();
+    *word(VIEW) = v | 4;
+    CDECL_FN(void, 0x591040, void)();
+    CDECL_FN(void, 0x58ced0, int)(2);
+    CDECL_FN(void, 0x590e90, void)();
+    CDECL_FN(void, 0x590ed0, void)();
+    THIS_FN(void, 0x59a220, void *)(game_at(0x945b00));
+    CDECL_FN(void, 0x591040, void)();
+    map_redraw_all();
+    THIS_FN(void, 0x5d5a70, void *)(game_at(WORLD_WIN));
+}
+
+// editor_clear_owners (0xa52, 0x4e1300): the world map's flag 4 set, no units or bases, every square's ownership bits
+// cleared (its sight copies made the same), the factions' map knowledge reset (0x523dd0), the maps drawn again.
+static void UI_THIS editor_clear_owners(void *console) {
+    (void)console;
+    undo_save();
+    *word(VIEW) |= 4;
+    clear_counts();
+    squares_items(~3u);
+    CDECL_FN(void, 0x523dd0, void)();
+    map_redraw_all();
+}
+
+// editor_strip (0xa53, 0x4e1380): every square's items cut to 0x420347a3 (its sight copies made the same), the maps drawn.
+static void UI_THIS editor_strip(void *console) {
+    (void)console;
+    undo_save();
+    squares_items(0x420347a3);
+    map_redraw_all();
+}
+
+// editor_fungus (0xa36, 0x4e13e0): how much fungus asked; for none, or for some when the second question says to clear it
+// first, the fungus (0x20) taken from every square with its sight copies made the same (the copies' index kept in a word of
+// the Console, as the original does); for some, the fungus spread (0x5c3440) with the fungus pass word set to the answer
+// less one for the call. The maps drawn again.
+static void UI_THIS editor_fungus(uint8_t *c) {
+    undo_save();
+    int a = x_pop_list(S_FUNGUS);
+    if (a < 0) return;
+    int clear = 1;
+    if (a > 0) {
+        int b = x_pop_list(S_FUNGUS_MORE);
+        if (b < 0) return;
+        clear = b != 0;
+    }
+    if (clear) {
+        int32_t *k = (int32_t *)(c + CONSOLE_COUNTER);
+        for (int i = 0; i < *word(MAP_SQUARE_COUNT); i++) {
+            int32_t *sq = map_words(i);
+            sq[2] &= ~0x20;
+            for (*k = 1; *k < 8; (*k)++) sq[3 + *k] = sq[2];
+        }
+    }
+    if (a > 0) {
+        int32_t keep = *word(MAP_FUNGUS_PASS);
+        *word(MAP_FUNGUS_PASS) = a - 1;
+        CDECL_FN(void, 0x5c3440, void)();
+        *word(MAP_FUNGUS_PASS) = keep;
+    }
+    map_redraw_all();
+}
+
+// editor_rocks (0xa37, 0x4e14a0): unless the answer is the first line, the rocks laid again (0x5c32a0) and the maps drawn.
+static void UI_THIS editor_rocks(void *console) {
+    (void)console;
+    undo_save();
+    if (!x_pop_list(S_ROCKS)) return;
+    CDECL_FN(void, 0x5c32a0, void)();
+    map_redraw_all();
+}
+
+// A natural feature's squares: a landmark that names this feature (by its name) at (x, y) deleted (0x5926f0).
+static void landmark_unplace(int x, int y, int feature) {
+    int r = CDECL_FN(int, 0x592550, int, int, int)(x, y, 1);
+    if (r < 0) return;
+    uint8_t *lm = (uint8_t *)game_at(LANDMARKS) + 0x28 * r;
+    char *name = game_strings_get(game_strings, *(char **)game_at(NATURAL + 8 * (uint32_t)feature));
+    if (CDECL_FN(int, 0x645660, const char *, const char *)((char *)lm + 8, name)) return;
+    CDECL_FN(void, 0x5926f0, int, int)(*(int32_t *)lm, *(int32_t *)(lm + 4));
+}
+
+// The square (x + dx, y + dy) of the ring table's i-th place, wrapped round on a round map; 0 when off the map.
+static int ring_square(int i, int x, int y, int *sx, int *sy) {
+    int w = *word(MAP_W);
+    int nx = word(OFFSET_X)[i] + x;
+    if (!(*word(MAP_FLAGS) & 1)) {
+        if (nx < 0) nx += w;
+        else if (nx >= w) nx -= w;
+    }
+    int ny = word(OFFSET_Y)[i] + y;
+    if (ny < 0 || ny >= *word(MAP_H) || nx < 0 || nx >= w) return 0;
+    *sx = nx;
+    *sy = ny;
+    return 1;
+}
+
+// Each feature's radius for its removal (a ring table index; feature 7, the freshwater sea, is removed by its body).
+static const uint8_t FEATURE_RADIUS[16] = {3, 1, 5, 2, 4, 2, 2, 0, 2, 2, 2, 2, 1, 1, 2, 1};
+// The game's placers, by feature (feature 1's takes a third argument, 0).
+static const uint32_t FEATURE_PLACE[16] = {0x5c5c70, 0x5c6db0, 0x5c5ef0, 0x5c69e0, 0x5c6200, 0x5c64a0, 0x5c6740, 0x5c6c40,
+                                          0x5c7f40, 0x5c7cb0, 0x5c83b0, 0x5c8150, 0x5c7020, 0x5c7540, 0x5c7750, 0x5c7a80};
+
+// editor_natural (0x4e14d0, 0xa17 place and 0xa18 remove): a natural feature picked from the sixteen. Placing calls its
+// placer at the cursor's square. Removing feature 7 takes the freshwater mark (0x80) from every square of the cursor
+// square's body of water (when that square has the mark and lies below the shore), and its landmark; any other feature is
+// looked for in the feature's radius around the cursor (a square with the feature's mark bit and no 0xff000000 marks), and
+// from the first such square every square in the same radius with the mark loses it (0x591db0, 0x591e00; the items the
+// feature brought too: 0x20 for 4, 0x102020 for 5, 0x1100000 for 12) and its landmark. When something was placed or taken,
+// the world's look and the maps are drawn again.
+static void UI_THIS editor_natural(void *console, int place) {
+    (void)console;
+    uint8_t p[STACK_POPUP] __attribute__((aligned(16)));
+    pop_open(p);
+    undo_save();
+    pop_start(p, place ? S_NAT_PLACE : S_NAT_UNPLACE, 0x40);
+    for (int i = 0; i < 16; i++) pop_item(p, game_strings_get(game_strings, *(char **)game_at(NATURAL + 8 * (uint32_t)i)), i);
+    int f = pop_exec(p);
+    if (f < 0) {
+        pop_close(p);
+        return;
+    }
+    int ri = *word(RING), x = word(RING_X)[ri], y = word(RING_Y)[ri];
+    if (place) {
+        if (f == 1) CDECL_FN(void, 0x5c6db0, int, int, int)(x, y, 0);
+        else if (f < 16) CDECL_FN(void, FEATURE_PLACE[f], int, int)(x, y);
+    } else if (f == 7) {
+        uint8_t *sq = square(x, y);
+        if (!(sq[0xc] & 0x80) || (sq[0] & 0xe0) >= 0x60) {
+            pop_close(p);
+            return;
+        }
+        int body = sq[3];
+        for (int sy = 0; sy < *word(MAP_H); sy++) {
+            for (int sx = sy & 1; sx < *word(MAP_W); sx += 2) {
+                if (square(sx, sy)[3] != body) continue;
+                mark_set(sx, sy, 0x80, 0);
+                landmark_unplace(sx, sy, 7);
+            }
+        }
+    } else {
+        int n = word(RING_END)[(f < 16 ? FEATURE_RADIUS[f] : 0) + 1];
+        uint32_t bit = 1u << f;
+        int cx = 0, cy = 0, found = 0;
+        for (int i = 0; i < n && !found; i++) {
+            int sx, sy;
+            if (!ring_square(i, x, y, &sx, &sy)) continue;
+            uint32_t m = marks_of(square(sx, sy));
+            if ((m & bit) && !(m & 0xff000000)) {
+                cx = sx, cy = sy, found = 1;
+            }
+        }
+        if (!found) {
+            pop_close(p);
+            return;
+        }
+        for (int i = 0; i < n; i++) {
+            int sx, sy;
+            if (!ring_square(i, cx, cy, &sx, &sy)) continue;
+            if (!(marks_of(square(sx, sy)) & bit)) continue;
+            mark_set(sx, sy, bit, 0);
+            CDECL_FN(void, 0x591e00, int, int, int)(sx, sy, 0);
+            if (f == 4) bit_set(sx, sy, 0x20, 0);
+            else if (f == 5) bit_set(sx, sy, 0x102020, 0);
+            else if (f == 12) bit_set(sx, sy, 0x1100000, 0);
+            landmark_unplace(sx, sy, f);
+        }
+    }
+    world_look();
+    map_redraw_all();
+    pop_close(p);
+}
+
+// editor_undo (0x4e1f20, 0x618) and editor_redo (0x4e1f30, 0x619): a step back or forward through the editor's undo points.
+static void UI_THIS editor_undo(void *console) { (void)console; CDECL_FN(void, 0x5abe40, int)(1); }
+static void UI_THIS editor_redo(void *console) { (void)console; CDECL_FN(void, 0x5abe40, int)(-1); }
+
+// editor_locked (0x4e1f40): whether the map is protected from the editor's clicks: in the editor, with scroll lock on or
+// the protection flag (0x8000000) set.
+static int UI_THIS editor_locked(void *console) {
+    (void)console;
+    if (!(*byte(VIEW) & 0x40)) return 0;
+    if ((*(int16_t(__attribute__((stdcall)) **)(int))game_at(0x66932c))(0x91) & 1) return 1;  // scroll lock, by GetKeyState
+    return (*word(VIEW) & 0x8000000) != 0;
+}
+
+// editor_protect (0xa54, 0x4e1f70): the protection flag switched and the player told (a NetMsg); when switched on while
+// the Console moves a unit, the unit let go (0x511480). The interface drawn again.
+static void UI_THIS editor_protect(void *console) {
+    if (*word(VIEW) & 0x8000000) {
+        *word(VIEW) &= ~0x8000000;
+        game_netmsg_pop(game_at(NETMSG), text(S_PROTECT_OFF), 5000, 0, 0);
+    } else {
+        *word(VIEW) |= 0x8000000;
+        game_netmsg_pop(game_at(NETMSG), text(S_PROTECT_ON), 5000, 0, 0);
+        if (*word(UNIT_MODE)) THIS_FN(void, 0x511480, void *, int)(console, 1);
+    }
+    iface_redraw();
+}
+
 // ---- Hooks ----------------------------------------------------------------------------------------------------------
 
 #define SEH_START 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00  // push ebp; mov ebp, esp; mov eax, fs:[0]
@@ -1948,10 +2511,41 @@ static const struct hook scened_hooks[] = {
     UI_HOOK(0x41bbc0, base_editor_proj, SEH_START),
     UI_HOOK(0x41c240, base_editor_copy, SEH_START),
     UI_HOOK(0x41c7a0, base_editor_menu, SEH_START),
+    UI_HOOK(0x4e0120, editor_energy, 0x55, 0x8b, 0xec, 0x51, 0x56),                             // push ebp; mov ebp, esp; push ecx; push esi
+    UI_HOOK_CALL(0x4e0210, editor_year, 0xe8, 0x0b, 0xbd, 0x0c, 0x00),                          // call 0x5abf20
+    UI_HOOK(0x4e0290, editor_reload_faction, SEH_START),
+    UI_HOOK(0x4e05e0, editor_eliminate, SEH_START),
+    UI_HOOK_CALL(0x4e09b0, editor_landmark, 0xe8, 0x6b, 0xb5, 0x0c, 0x00),                      // call 0x5abf20
+    // Not hooked (see the header): the map's file dialogs, and the commands that build a new world.
+    // UI_HOOK_CALL(0x4e09e0, editor_map_save, 0xe8, 0xab, 0xb1, 0x0c, 0x00),                      // call 0x5abb90
+    // UI_HOOK_CALL(0x4e0a00, editor_map_load, 0xe8, 0xfb, 0xab, 0x0c, 0x00),                      // call 0x5ab600
+    UI_HOOK(0x4e0a50, editor_paint_mode, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0x75, 0x08),             // push ebp; mov ebp, esp; push esi; mov esi, [ebp+8]
+    UI_HOOK(0x4e0ad0, editor_paint_minor, 0x56, 0x6a, 0x00, 0x6a, 0x40),                        // push esi; push 0; push 0x40
+    UI_HOOK(0x4e0b00, editor_terrain, SEH_START),
+    UI_HOOK(0x4e0ea0, editor_brush, 0xa1, 0xe4, 0x5a, 0x94, 0x00),                              // mov eax, [0x945ae4]
+    UI_HOOK_CALL(0x4e0f30, editor_map_flat, 0xe8, 0xeb, 0xaf, 0x0c, 0x00),                      // call 0x5abf20
+    UI_HOOK_CALL(0x4e0f80, editor_climate, 0xe8, 0x9b, 0xaf, 0x0c, 0x00),
+    UI_HOOK_CALL(0x4e0fa0, editor_generate, 0xe8, 0x7b, 0xaf, 0x0c, 0x00),
+    // UI_HOOK_CALL(0x4e0fd0, editor_build_world, 0x56, 0x57, 0xe8, 0x49, 0xaf, 0x0c, 0x00),          // push esi; push edi; call 0x5abf20
+    // UI_HOOK_CALL(0x4e10c0, editor_build_world_hidden, 0x56, 0xe8, 0x5a, 0xae, 0x0c, 0x00),            // push esi; call 0x5abf20
+    UI_HOOK_CALL(0x4e1190, editor_seed_all, 0x56, 0xe8, 0x8a, 0xad, 0x0c, 0x00),
+    UI_HOOK_CALL(0x4e1200, editor_seed, 0x56, 0xe8, 0x1a, 0xad, 0x0c, 0x00),
+    // UI_HOOK_CALL(0x4e1290, editor_world, 0xe8, 0x8b, 0xac, 0x0c, 0x00),
+    UI_HOOK_CALL(0x4e1300, editor_clear_owners, 0x56, 0xe8, 0x1a, 0xac, 0x0c, 0x00),
+    UI_HOOK_CALL(0x4e1380, editor_strip, 0x56, 0xe8, 0x9a, 0xab, 0x0c, 0x00),
+    UI_HOOK_CALL(0x4e13e0, editor_fungus, 0x56, 0x57, 0x8b, 0xf1, 0xe8, 0x37, 0xab, 0x0c, 0x00),  // push esi; push edi; mov esi, ecx; call
+    UI_HOOK_CALL(0x4e14a0, editor_rocks, 0xe8, 0x7b, 0xaa, 0x0c, 0x00),
+    UI_HOOK(0x4e14d0, editor_natural, SEH_START),
+    UI_HOOK_CALL(0x4e1f20, editor_undo, 0x6a, 0x01, 0xe8, 0x19, 0x9f, 0x0c, 0x00),              // push 1; call 0x5abe40
+    UI_HOOK_CALL(0x4e1f30, editor_redo, 0x6a, 0xff, 0xe8, 0x09, 0x9f, 0x0c, 0x00),              // push -1; call 0x5abe40
+    UI_HOOK(0x4e1f40, editor_locked, 0xf6, 0x05, 0xc0, 0x64, 0x9a, 0x00, 0x40),                 // test byte [0x9a64c0], 0x40
+    UI_HOOK(0x4e1f70, editor_protect, 0x56, 0x8b, 0xf1, 0x8b, 0x0d, 0xc0, 0x64, 0x9a, 0x00),     // push esi; mov esi, ecx; mov ecx, [0x9a64c0]
     UI_HOOK(0x46b510, mapwin_editor, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x34),  // push ebp; mov ebp, esp; sub esp, 0x34
 };
 
 struct hook_module scened_module = {"scened", scened_hooks, UI_HOOK_COUNT(scened_hooks), NULL, NULL, -1};
 
-// Kept for reading: the unhooked twin (see the header).
+// Kept for reading: the unhooked functions (see the header).
 void *scened_unhooked_treaty_pair = (void *)diplo_treaty_pair;
+void *scened_unhooked_map[] = {(void *)editor_map_save, (void *)editor_map_load, (void *)editor_build_world,
+                               (void *)editor_build_world_hidden, (void *)editor_world};

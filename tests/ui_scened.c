@@ -93,6 +93,22 @@ int main(void) {
     scened_diplo_layout(&l, 9, (struct ui_rect){0, 0, 3, 30});
     EXPECT_RECT(l.button[0], 4, 6, 2, 26);  // span -3: (-3 + 0) / 4 = 0
 
+    // The paint button's picture: modes below 6 and from 0x1a on by the mode; an item mode by its place, less the items
+    // without a bit at or before it (counted from the last down, so a place lowered can pass another empty item).
+    {
+        int32_t bits[20];
+        for (int i = 0; i < 20; i++) bits[i] = 1 << i;
+        EXPECT(scened_paint_pic(5, bits), 0x3f8);
+        EXPECT(scened_paint_pic(0x1a, bits), 0x40d);
+        EXPECT(scened_paint_pic(6 + 5, bits), 0x3f9 + 5);
+        bits[2] = bits[7] = 0;
+        EXPECT(scened_paint_pic(6 + 5, bits), 0x3f9 + 4);
+        EXPECT(scened_paint_pic(6 + 7, bits), 0x3f9 + 5);
+        bits[3] = 0;
+        EXPECT(scened_paint_pic(6 + 3, bits), 0x3f9 + 1);
+        EXPECT(scened_paint_pic(6 + 1, bits), 0x3f9 + 1);
+    }
+
     if (failures) return 1;
     printf("ui_scened: all passed\n");
     return 0;
