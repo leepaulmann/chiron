@@ -2259,6 +2259,128 @@ int upgrade_prototype(int faction, int proto_new, int proto_old, int quiet) {
     return 1;
 }
 
+// ---- Design lists and the bunglist -------------------------------------------------------------------------------
+//
+// sort (0x5b5690) orders `n` numbers by their keys, ascending: the original swaps the first neighbours out of order
+// and starts again from the front, which comes to a stable sort, made here by insertion. proto_sort (0x5a6270) and
+// proto_sort_2 (0x5a63d0) list the faction's 128 design slots (the 64 basic ones, then its own) in an order, at
+// 0x945b44 with the count at 0x945b40: proto_sort by plan and triad, then the strongest weapon, the fastest chassis
+// and the best armor (for the design workshop's list), and proto_sort_2 the designs in use first, then empty own
+// slots, then obsolete own designs with units, without, and obsolete basic ones. Slots not counted go last.
+//
+// The bunglist remembers, per faction, the last 64 designs a human player threw away in the workshop (bung,
+// 0x57df30), so that is_bunged (0x57dfc0) can tell the AI's design suggestions not to offer them again;
+// clear_bunglist (0x57df00) empties a faction's, and bung_init (0x57dee0, which nothing calls) one entry.
+
+enum { SORT_COUNT = 0x945b40, SORT_IDS = 0x945b44, SORT_SLOTS = 2 * BASIC_PROTOS, SORT_LAST = 999999999 };
+
+void sort(int n, int32_t *ids, int32_t *keys) {
+    for (int i = 1; i < n; i++) {
+        int32_t k = keys[i], id = ids[i];
+        int j = i;
+        for (; j > 0 && keys[j - 1] > k; j--) keys[j] = keys[j - 1], ids[j] = ids[j - 1];
+        keys[j] = k, ids[j] = id;
+    }
+}
+
+static int sort_slot(int faction, int i) { return i < BASIC_PROTOS ? i : faction * BASIC_PROTOS + i % BASIC_PROTOS; }
+
+void proto_sort(int faction) {
+    int32_t *count = (int32_t *)game_at(SORT_COUNT), *ids = (int32_t *)game_at(SORT_IDS), keys[SORT_SLOTS];
+    *count = 0;
+    for (int i = 0; i < SORT_SLOTS; i++) {
+        int p = ids[i] = sort_slot(faction, i);
+        const struct unit_proto *P = &game_protos[p];
+        uint32_t key;
+        if ((P->flags & PROTO_FLAG_ACTIVE) && (p >= BASIC_PROTOS || has_tech(P->preq_tech, faction))) {
+            key = ((uint32_t)game_chassis[P->chassis].triad + ((uint32_t)P->plan << 4)) << 18;
+            key += (uint32_t)(32 - weap_val(p, faction)) << 9;
+            key += (uint32_t)(8 - game_chassis[P->chassis].speed) << 6;
+            key += (uint32_t)(8 - arm_val(P->armor, faction));
+            ++*count;
+        } else if (p >= BASIC_PROTOS) {
+            key = 888888888;
+            ++*count;
+        } else {
+            key = SORT_LAST;
+        }
+        keys[i] = (int32_t)key;
+    }
+    sort(SORT_SLOTS, ids, keys);
+}
+
+void proto_sort_2(int faction) {
+    int32_t *count = (int32_t *)game_at(SORT_COUNT), *ids = (int32_t *)game_at(SORT_IDS), keys[SORT_SLOTS];
+    *count = 0;
+    for (int i = 0; i < SORT_SLOTS; i++) {
+        int p = ids[i] = sort_slot(faction, i);
+        const struct unit_proto *P = &game_protos[p];
+        int key;
+        if ((P->flags & PROTO_FLAG_ACTIVE) &&
+            (p >= BASIC_PROTOS ||
+             (game_weapons[P->weapon].offense >= 0 && p != BSC_SPORE_LAUNCHER && has_tech(P->preq_tech, faction)))) {
+            if (!(P->obsolete_factions & (uint8_t)(1u << (faction & 31)))) key = p;
+            else if (p < BASIC_PROTOS) key = p + 0x2000;
+            else key = p + (game_factions[faction].units_active[p] ? 0x800 : 0x1000);
+            ++*count;
+        } else if (p >= BASIC_PROTOS) {
+            key = p + 0x400;
+            ++*count;
+        } else {
+            key = SORT_LAST;
+        }
+        keys[i] = key;
+    }
+    sort(SORT_SLOTS, ids, keys);
+}
+
+void bung_init(struct bung *b) {
+    b->abilities = 0xffffffffu;
+    b->chassis = b->weapon = b->armor = b->reactor = 0xff;
+}
+
+void clear_bunglist(int faction) {
+    for (int i = 0; i < 64; i++) bung_init(&game_bunglist[faction * 64 + i]);
+}
+
+// The next entry (wrapping at 64, as C's remainder does for a negative count) gets the design's parts.
+void bung(int faction, int proto) {
+    int n = game_factions[faction].bung_next;
+    game_factions[faction].bung_next = (n + 1) % 64;
+    struct bung *b = &game_bunglist[faction * 64 + n];
+    const struct unit_proto *P = &game_protos[proto];
+    b->abilities = P->abilities;
+    b->chassis = P->chassis, b->weapon = P->weapon, b->armor = P->armor, b->reactor = P->reactor;
+}
+
+// Only a human faction's designs are remembered: for the AI, never.
+int is_bunged(int faction, int chassis, int weapon, int armor, uint32_t abilities, int reactor) {
+    if (!(*game_human_factions & (uint8_t)(1u << (faction & 31)))) return 0;
+    for (int i = 0; i < 64; i++) {
+        const struct bung *b = &game_bunglist[faction * 64 + i];
+        if (b->chassis == chassis && b->weapon == weapon && b->armor == armor && b->abilities == abilities &&
+            b->reactor == reactor)
+            return 1;
+    }
+    return 0;
+}
+
+// Offer the faction's upgrades for every design of its own (and basic one)
+// that is active, built and new to it (PROTO_FLAG_SEEN_ONLINE), as
+// upgrade_prototypes() does for one (0x4f0650). The "don't ask again"
+// answer is reset first; a human player's designs are offered only with
+// the preference 0x100000 set.
+void upgrade_any_prototypes(int faction) {
+    *game_base_proto_upkeep = 0;
+    if ((*game_human_factions & (uint8_t)(1u << (faction & 31))) && !(*game_more_preferences & 0x100000)) return;
+    for (int i = 0; i < 2 * BASIC_PROTOS; i++) {
+        int p = i < BASIC_PROTOS ? i : faction * BASIC_PROTOS + i % BASIC_PROTOS;
+        uint16_t flags = game_protos[p].flags;
+        if ((flags & PROTO_FLAG_ACTIVE) && (flags & PROTO_FLAG_BUILT) && (flags & PROTO_FLAG_SEEN_ONLINE))
+            upgrade_prototypes(faction, p);
+    }
+}
+
 // Offer to upgrade, quietly, the faction's units of each design obsolete
 // for it to the new design: those of the same plan, group, triad and
 // chassis that it has units of, and the same of police, artillery,
@@ -2831,30 +2953,6 @@ int name_proto(char *name, int proto, int faction, int chassis, int weapon, int 
     return (int)(intptr_t)name;
 }
 
-// Adds a design to the faction's list of retired ones, in the next of its
-// 64 slots.
-static void bung_proto(int faction, int proto) {
-    struct faction_data *F = &game_factions[faction];
-    int i = F->bung_next;
-    F->bung_next = (i + 1) % 64;
-    struct bung *B = &game_bunglist[faction * 64 + i];
-    const struct unit_proto *P = proto_of(proto);
-    B->abilities = P->abilities;
-    B->chassis = P->chassis, B->weapon = P->weapon, B->armor = P->armor, B->reactor = P->reactor;
-}
-
-// Whether a human player's faction retired a design of these parts.
-static int is_bunged(int faction, int chassis, int weapon, int armor, uint32_t abilities, int reactor) {
-    if (!game_is_human(faction)) return 0;
-    for (int i = 0; i < 64; i++) {
-        const struct bung *B = &game_bunglist[faction * 64 + i];
-        if (B->chassis == chassis && B->weapon == weapon && B->armor == armor && B->abilities == abilities
-            && B->reactor == reactor)
-            return 1;
-    }
-    return 0;
-}
-
 // Retires a design: its units are disbanded, or, for the AI, refitted as
 // the faction's best other active design of its group (one not obsolete
 // to it, else the first found) where no human player sees them or they
@@ -2868,7 +2966,7 @@ static int is_bunged(int faction, int chassis, int weapon, int armor, uint32_t a
 // the counts changed are always the faction's. An item removed from a
 // queue lets the next one go unchecked.
 void retire_proto(int proto, int faction) {
-    bung_proto(faction, proto);
+    bung(faction, proto);
     int group = proto_of(proto)->group, best = -1, rank = -1;
     for (int i = faction * BASIC_PROTOS; i < faction * BASIC_PROTOS + BASIC_PROTOS; i++) {
         const struct unit_proto *Q = proto_of(i);
@@ -4160,6 +4258,41 @@ static void shadow_upgrade_prototypes(int a, int b) {
     }
     check_upgrade_prototypes(a, b);
 }
+// The design lists write the list and its count; the bunglist its entries and the faction's next slot.
+SHADOW_WRITER(VEH, void, sort, (int a, int32_t *b, int32_t *c), (a, b, c),
+              if (a > 0) { WRITES(b, (size_t)a * 4); WRITES(c, (size_t)a * 4); }, "%d", a)
+SHADOW_WRITER(VEH, void, proto_sort, (int a), (a), WRITES(game_at(SORT_COUNT), 4 + SORT_SLOTS * 4), "%d", a)
+SHADOW_WRITER(VEH, void, proto_sort_2, (int a), (a), WRITES(game_at(SORT_COUNT), 4 + SORT_SLOTS * 4), "%d", a)
+SHADOW_WRITER(VEH, void, bung_init, (struct bung *a), (a), WRITES(a, sizeof(*a)), "%p", (void *)a)
+SHADOW_WRITER(VEH, void, clear_bunglist, (int a), (a), WRITES(&game_bunglist[a * 64], 64 * sizeof(struct bung)), "%d", a)
+SHADOW_WRITER(VEH, void, bung, (int a, int b), (a, b),
+              (WRITES(&game_bunglist[a * 64], 64 * sizeof(struct bung)), WRITES(&game_factions[a].bung_next, 4)),
+              "%d, %d", a, b)
+SHADOW_FN(VEH, int, is_bunged, (int a, int b, int c, int d, uint32_t e, int f), (a, b, c, d, e, f),
+          "%d, %d, %d, %d, %#x, %d", a, b, c, d, e, f)
+
+// As for upgrade_prototypes: a human's are asked about, so run unchecked.
+SHADOW_WRITER_CHECK(void, upgrade_any_prototypes, (int a), (a), orig_upgrade_any_prototypes(a), writes_upgrade(&w_), "%d",
+                    a)
+static void shadow_upgrade_any_prototypes(int a) {
+    if (hooks_nested) {
+        orig_upgrade_any_prototypes(a);
+        return;
+    }
+    if (shadow_bypass()) {
+        upgrade_any_prototypes(a);
+        return;
+    }
+    stats_upgrade_any_prototypes.calls++;
+    shadow_tick(VEH);
+    if (game_is_human(a)) {
+        hooks_nested++;
+        orig_upgrade_any_prototypes(a);
+        hooks_nested--;
+        return;
+    }
+    check_upgrade_any_prototypes(a);
+}
 SHADOW_WRITER(VEH, void, promote, (int a), (a), (WRITES(&game_vehs[a], sizeof(struct veh)), WRITES(game_rand_state(), 4)),
               "%d", a)
 // add_abil() writes its first argument: both runs get the same copy.
@@ -4693,6 +4826,23 @@ static void sweep_upgrades(void) {
         }
         for (int i = 0; i < n; i++) game_protos[designs[i]].obsolete_factions = obsolete[i];
         F->energy_credits = credits;
+        // Every design's upgrades at once, on a protected copy: with the designs made new and obsolete, as the
+        // AI and as a human with and without the preference (asked, and answered 0).
+        struct hook_writes w = {.protect_only = 1};
+        writes_upgrade(&w);
+        hooks_writes_begin(&w);
+        for (int i = 0; i < n; i++) {
+            game_protos[designs[i]].flags |= PROTO_FLAG_SEEN_ONLINE | ((i + t) % 3 ? PROTO_FLAG_BUILT : 0);
+            game_protos[designs[i]].obsolete_factions |= (uint8_t)((i + t) & 1 ? 1u << f : 0);
+        }
+        int32_t prefs = *game_more_preferences;
+        for (int k = 0; k < 3; k++) {
+            *game_human_factions = (uint8_t)(k ? humans | (1u << f) : humans & ~(1u << f));
+            *game_more_preferences = k == 2 ? prefs | 0x100000 : prefs & ~0x100000;
+            check_upgrade_any_prototypes(f);
+        }
+        *game_human_factions = humans, *game_more_preferences = prefs;
+        hooks_writes_abandon(&w);
     }
 }
 
@@ -5263,6 +5413,55 @@ static void sweep_protos(void) {
 
 // Every design against every faction and a spread of bases, units and
 // values.
+// sort over made-up lists of every length to 40, with ties; both design lists for every faction; and the bunglist:
+// each faction's emptied, filled from its designs (past the wrap) and asked about them, as a human and not. The list
+// and the bunglist are put back after.
+static void sweep_design_lists(void) {
+    int t = *game_turn;
+    int32_t ids[40], keys[40];
+    for (int n = 0; n <= 40; n++) {
+        for (int i = 0; i < n; i++) ids[i] = i, keys[i] = (int32_t)((uint32_t)(i * 7 + t) * 2654435761u % 23) - 11;
+        check_sort(n, ids, keys);
+    }
+    static int32_t list[1 + SORT_SLOTS];
+    memcpy(list, game_at(SORT_COUNT), sizeof list);
+    static struct bung bungs[FACTION_COUNT * 64];
+    memcpy(bungs, game_bunglist, sizeof bungs);
+    uint8_t humans = *game_human_factions;
+    for (int f = 0; f < FACTION_COUNT; f++) {
+        check_proto_sort(f);
+        check_proto_sort_2(f);
+        int32_t next = game_factions[f].bung_next;
+        // Entries made up first, so that emptying them changes them.
+        memset(&game_bunglist[f * 64], (t + f) & 0x7f, 64 * sizeof(struct bung));
+        check_bung_init(&game_bunglist[f * 64 + t % 64]);
+        check_clear_bunglist(f);
+        game_factions[f].bung_next = (t + f) % 2 ? 0 : 60;  // from the first entry, or wrapping to it
+        for (int i = 0; i < 2 * BASIC_PROTOS; i += 1 + (i + t) % 3) {
+            int p = i < BASIC_PROTOS ? i : f * BASIC_PROTOS + i - BASIC_PROTOS;
+            if (game_protos[p].flags & PROTO_FLAG_ACTIVE) check_bung(f, p);
+        }
+        for (int k = 0; k < 2; k++) {
+            *game_human_factions = (uint8_t)(k ? humans | (1u << f) : humans & ~(1u << f));
+            for (int i = 0; i < 2 * BASIC_PROTOS; i += 3) {
+                int p = i < BASIC_PROTOS ? i : f * BASIC_PROTOS + i - BASIC_PROTOS;
+                const struct unit_proto *P = &game_protos[p];
+                check_is_bunged(f, P->chassis, P->weapon, P->armor, P->abilities, P->reactor);
+                check_is_bunged(f, P->chassis, P->weapon, P->armor, P->abilities ^ (1u << (i % 32)), P->reactor);
+            }
+            // The parts of the first entry, and of one more.
+            for (int j = 0; j < 64; j += 63 - t % 63) {
+                const struct bung *B = &game_bunglist[f * 64 + j];
+                check_is_bunged(f, B->chassis, B->weapon, B->armor, B->abilities, B->reactor);
+            }
+        }
+        *game_human_factions = humans;
+        game_factions[f].bung_next = next;
+    }
+    memcpy(game_bunglist, bungs, sizeof bungs);
+    memcpy(game_at(SORT_COUNT), list, sizeof list);
+}
+
 static void veh_sweep(void) {
     if (!*game_map) return;
     int sweeping = hooks_sweeping;
@@ -5346,6 +5545,7 @@ static void veh_sweep(void) {
     sweep_wake();
     sweep_varied();
     sweep_upgrades();
+    sweep_design_lists();
     sweep_promote();
     sweep_abilities();
     sweep_places();
@@ -5441,6 +5641,14 @@ static const struct hook veh_hooks[] = {
     HOOK(0x4efb50, do_upgrade, PUSH_EBP_MOV_EBP_ESP, 0x51, 0x53),                     // push ecx; push ebx
     HOOK(0x4efe80, upgrade_prototype, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x0c),        // sub esp, 12
     HOOK(0x4f0460, upgrade_prototypes, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x08),       // sub esp, 8
+    HOOK(0x5b5690, sort, PUSH_EBP_MOV_EBP_ESP, 0x51, 0x53, 0x56, 0x57),  // push ecx; push ebx; push esi; push edi
+    HOOK(0x5a6270, proto_sort, PUSH_EBP_MOV_EBP_ESP, 0x81, 0xec, 0x04, 0x02, 0x00, 0x00),    // sub esp, 0x204
+    HOOK(0x5a63d0, proto_sort_2, PUSH_EBP_MOV_EBP_ESP, 0x81, 0xec, 0x04, 0x02, 0x00, 0x00),
+    HOOK(0x57dee0, bung_init, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x08),     // mov eax, [ebp+8]
+    HOOK(0x57df00, clear_bunglist, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x08),
+    HOOK(0x57df30, bung, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x08),
+    HOOK(0x57dfc0, is_bunged, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x08),
+    HOOK(0x4f0650, upgrade_any_prototypes, PUSH_EBP_MOV_EBP_ESP, 0x56, 0x57, 0x8b, 0x7d, 0x08),  // push esi; push edi; mov edi, [ebp+8]
     HOOK(0x5062b0, promote, PUSH_EBP_MOV_EBP_ESP, 0x53, 0x56, 0x57),                  // push ebx; push esi; push edi
     HOOK(0x581190, add_abil, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x08),                 // mov eax, [ebp+8]
     HOOK(0x584b50, abil_cond, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x0c),                // mov eax, [ebp+12]

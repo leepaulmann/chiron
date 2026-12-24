@@ -10,13 +10,17 @@
 #include <string.h>
 
 #include "base.h"
+#include "build.h"
 #include "faction.h"
+#include "font.h"
 #include "game.h"
 #include "map.h"
+#include "relations.h"
 #include "shadow.h"
 #include "social.h"
 #include "spot.h"
 #include "veh.h"
+#include "win.h"
 
 static const struct rules_tech *tech_entry(uint32_t tech) { return &game_tech[tech]; }
 
@@ -992,6 +996,180 @@ __asm__(".text\n"
         "    popl %ebp\n"
         "    ret\n");
 
+// ---- Research: choosing, paying in, discovering ----------------------------------------------------------------
+//
+// tech_pick (0x5beb70) builds the research picker (PickTech, src/ui/picktech.c) on its own stack, asks it to choose,
+// and takes it down again; tech_selection (0x5be380) has the faction choose its research that way (in a network game
+// a human playing elsewhere chooses there, and this side waits for the answer); tech_advance (0x5be530) gives the
+// faction the tech it was researching (an AI's bases then rethink their builds), and tech_research (0x5be940) pays
+// labs in, discovering the tech when they reach its cost (an AI near the end of the game, lacking the Psi Gate's or the
+// Ascent's tech, researches at double speed). see_map_check (0x5a96d0) sets each faction's "map seen" flag from its
+// satellites and the map-revealing techs it has. Names follow Thinker (MIT); Thinker's tech_selection is its own.
+
+enum {
+    NET_UPKEEP_STATE = 0x945f48,  // 1 while a network game's upkeep runs: discoveries wait, nothing is chosen
+    NET_DAEMON_POLL = 0x530360,   // a thiscall method of the network daemon: takes the messages waiting
+    NET_SEND_RESEARCH = 0x5932b0,  // tells the other players the faction's choice of research
+    PICKTECH_CTOR = 0x484ac0, PICKTECH_PICK = 0x486510, PICKTECH_CLOSE = 0x484b60,
+    PICKTECH_VTABLE_WIN = 0x66cfcc, PICKTECH_VTABLE_BUF = 0x66cfc4,
+    PICKTECH_SIZE = 0xc5c, PICKTECH_BUF = 0x444, PICKTECH_FONTS = 0xbbc, FONT_SIZE_ = 0x28,
+    S_WAIT_RESEARCH = 0x69180c, S_EARNING = 0x691818, S_EARNING_LATER = 0x691828, S_TECH_EARNED = 0x691848,
+    S_SECRET_EARNED = 0x69185c,
+    FAC_PSI_GATE_ = 33, FAC_ASCENT_ = 102,
+    TECH_RESEARCH_LAST = 0x58,  // tech_research's own test of a tech it lacks stops below this
+};
+#define THISCALL_ __attribute__((thiscall))
+
+// The labs paid in towards the current research (the last word of the struct's tech_source, as laid out).
+static int32_t *accumulated(struct faction_data *F) { return (int32_t *)((char *)F + 0x3c8); }
+static int human_(int faction) { return (*game_human_factions >> (faction & 31)) & 1; }
+static int32_t *net_upkeep_state(void) { return (int32_t *)game_at(NET_UPKEEP_STATE); }
+// tech_advance, tech_selection, tech_achieved and the monument are called through the game's entries, as the
+// originals call them: in shadow mode a check's holds (quiet.c) then meet both runs alike.
+static int call_tech_advance(int faction) { return ((int (*)(int))game_tech_advance)(faction); }
+static int call_tech_selection(int faction) { return ((int (*)(int))game_at(0x5be380))(faction); }
+static void net_daemon_poll(void) { ((int(THISCALL_ *)(void *))game_at(NET_DAEMON_POLL))(game_net_daemon); }
+
+int tech_pick(int faction, int flag, int other, char *label) {
+    _Alignas(8) uint8_t pt[PICKTECH_SIZE];
+    ((void *(THISCALL_ *)(void *))game_at(PICKTECH_CTOR))(pt);
+    int tech = ((int(THISCALL_ *)(void *, int, int, int, char *))game_at(PICKTECH_PICK))(pt, faction, flag, other, label);
+    // The destructor, inlined in the original.
+    *(uint32_t *)pt = game_va(PICKTECH_VTABLE_WIN);
+    *(uint32_t *)(pt + PICKTECH_BUF) = game_va(PICKTECH_VTABLE_BUF);
+    ((void(THISCALL_ *)(void *))game_at(PICKTECH_CLOSE))(pt);
+    for (int i = 3; i >= 0; i--) font_dtor((struct font *)(pt + PICKTECH_FONTS + i * FONT_SIZE_));
+    graphic_win_dtor((struct game_win *)pt);
+    return tech;
+}
+
+int tech_selection(int faction) {
+    struct faction_data *F = &game_factions[faction];
+    if (*game_net_multiplayer && human_(faction) && faction != *game_current_faction) {
+        int told = 0;
+        if (!*game_control_turn_a)
+            while (F->tech_research_id < 0) {
+                net_daemon_poll();
+                if (!told) {
+                    told = 1;
+                    struct faction_def *D = &game_faction_defs[faction];
+                    *game_parse_plural = 0, *game_parse_gender = D->leader_female;
+                    game_parse_says(0, D->leader_title, -1, -1);
+                    *game_parse_gender = D->leader_female, *game_parse_plural = 0;
+                    game_parse_says(1, D->leader_name, -1, -1);
+                    game_netmsg_pop(game_netmsg, image_text(S_WAIT_RESEARCH), 0, 0, NULL);
+                }
+                if (*game_control_turn_a) break;
+            }
+        game_netmsg_close(game_netmsg);
+        return F->tech_research_id;
+    }
+    int tech = tech_pick(faction, 0, -1, NULL);
+    F->tech_research_id = tech;
+    if (*game_net_multiplayer && human_(faction)) {
+        ((void (*)(int))game_at(NET_SEND_RESEARCH))(faction);
+        F->tech_research_id = -1;
+        if (!*game_control_turn_a)
+            while (F->tech_research_id < 0) {
+                net_daemon_poll();
+                if (*game_control_turn_a) break;
+            }
+    }
+    return tech;
+}
+
+// Returns the tech, or -1 when the discovery waits (a network game's upkeep, or an email game's human playing
+// elsewhere, who earns it on their own turn).
+int tech_advance(int faction) {
+    struct faction_data *F = &game_factions[faction];
+    char *leader = game_faction_defs[faction].leader_name;
+    game_log_say5(image_text(S_EARNING), leader, F->tech_research_id, 0, 0);
+    int later = 0;
+    if (*game_net_multiplayer && *net_upkeep_state() == 1) {
+        game_log_say5(image_text(S_EARNING_LATER), leader, faction, 0, 0);
+        later = 1;
+    } else if (*game_pbem && human_(faction) && faction != *game_current_faction) {
+        later = 1;
+    }
+    if (later) {
+        F->earned_techs_saved++;
+        return -1;
+    }
+    int tech = F->tech_research_id;
+    if (tech < 0) {
+        tech = call_tech_selection(faction);
+        if (tech < 0) return tech;
+    }
+    F->tech_research_id = -1;
+    game_tech_achieve(faction, tech, 0, 0);
+    if (!human_(faction)) {
+        int base = *game_current_base_id;
+        bases_reset(-1, faction, 0);
+        if (*game_turn && base >= 0 && base < *game_base_count) {
+            set_base(*game_current_base_id);  // read again: the original tests the old one, sets the new
+            base_compute(0);
+        }
+    }
+    if ((*game_net_multiplayer || faction == *game_current_faction) && !*game_skip_tech_screen &&
+        !*game_skip_project_news && F->tech_research_id < 0)
+        F->tech_research_id = call_tech_selection(faction);
+    return tech;
+}
+
+// Whether the faction (its bit) has the tech, as tech_research tests it: none needed is had; outside 0 to 0x57, or
+// disabled, never.
+static int research_has(int tech, uint8_t bit) {
+    if (tech == -1) return 1;
+    if (tech < 0 || tech >= TECH_RESEARCH_LAST) return 0;
+    const struct rules_tech *t = &game_tech[tech];
+    if (t->preq1 < -1 || (t->preq2 < -1 && t->preq1 != -1)) return 0;
+    return (game_tech_achieved[tech] & bit) != 0;
+}
+
+void tech_research(int faction, int labs) {
+    if (labs <= 0) return;
+    uint8_t bit = (uint8_t)(1u << (faction & 31));
+    struct faction_data *F = &game_factions[faction];
+    char *leader = game_faction_defs[faction].leader_name;
+    if (!(*game_human_factions & bit) && game_climactic_battle() &&
+        (faction <= 0 || !research_has(game_facilities[FAC_PSI_GATE_].preq_tech, bit) ||
+         !research_has(game_facilities[FAC_ASCENT_].preq_tech, bit)))
+        labs *= 2;
+    *accumulated(F) += labs;
+    if (*game_net_multiplayer || F->tech_research_id >= 0) {
+        int cost = tech_rate(faction);
+        if (F->tech_research_id > TECH_RESEARCH_LAST) *accumulated(F) += labs;  // past the tree: double
+        if (*accumulated(F) >= cost) {
+            game_log_say5(image_text(S_TECH_EARNED), leader, faction, 0, 0);
+            int tech = call_tech_advance(faction);
+            if (tech >= 0) game_mon_tech_discovered(faction, tech);
+            *accumulated(F) = 0;
+            F->tech_cost = -1;
+            F->tech_cost = tech_rate(faction);
+        }
+        if (F->flags & FACTION_FLAG_SECRET_FIRST) {
+            game_log_say5(image_text(S_SECRET_EARNED), leader, faction, 0, 0);
+            F->flags &= ~(uint32_t)FACTION_FLAG_SECRET_FIRST;
+            int tech = call_tech_advance(faction);
+            if (tech >= 0) game_mon_tech_discovered(faction, tech);
+        }
+    }
+    if (*accumulated(F) >= 0 && F->tech_research_id < 0 && *net_upkeep_state() != 1 &&
+        (!(*game_human_factions & bit) || faction == *game_current_faction || !*game_pbem))
+        F->tech_research_id = call_tech_selection(faction);
+}
+
+void see_map_check(void) {
+    for (int f = 1; f < FACTION_COUNT; f++) {
+        struct faction_data *F = &game_factions[f];
+        F->flags &= ~(uint32_t)FACTION_FLAG_MAP_SEEN;
+        for (int k = 0; k < 4; k++)
+            if (F->satellites[k]) F->flags |= FACTION_FLAG_MAP_SEEN;
+        for (int t = 0; t < TECH_COUNT; t++)
+            if ((game_tech[t].flags & TECH_FLAG_REVEALS_MAP) && has_tech(t, f)) F->flags |= FACTION_FLAG_MAP_SEEN;
+    }
+}
+
 // ---- Hooks and shadow checks ------------------------------------------------
 
 extern struct hook_module tech_module;
@@ -1158,6 +1336,24 @@ static void shadow_tech_effects(int faction) {
     hooks_shadow_tick(TECH);
     check_tech_effects(faction);
 }
+
+// tech_advance and tech_research: the game's calls run the original (most come inside another check, which holds them
+// and makes them after it); the sweep checks ours on protected copies, where the discovery itself (tech_achieved),
+// the choice of the next research and the monument are held and compared as calls. see_map_check writes each
+// faction's flags.
+SHADOW_WRITER_CHECK(int, tech_advance, (int a), (a), orig_tech_advance(a), hooks_writes_game(&w_), "%d", a)
+SHADOW_WRITER_CHECK(void, tech_research, (int a, int b), (a, b), orig_tech_research(a, b), hooks_writes_game(&w_),
+                    "%d, %d", a, b)
+static int shadow_tech_advance(int a) {
+    if (!hooks_nested && !shadow_bypass()) stats_tech_advance.calls++, shadow_tick(TECH);
+    return orig_tech_advance(a);
+}
+static void shadow_tech_research(int a, int b) {
+    if (!hooks_nested && !shadow_bypass()) stats_tech_research.calls++, shadow_tick(TECH);
+    orig_tech_research(a, b);
+}
+SHADOW_WRITER(TECH, void, see_map_check, (void), (), WRITES(game_factions, FACTION_COUNT * sizeof(struct faction_data)),
+              "%s", "")
 
 // Input sweeps, run once a turn in shadow mode: every tech, a little beyond
 // the table at both ends, against every faction and a few out of range.
@@ -1621,6 +1817,54 @@ static void ta_sweep_cases(void) {
     for (int k = 0; k < 24; k++) ta_case(turn, k);
 }
 
+// tech_research and tech_advance for each AI faction, on protected copies: the research a tech or past the tree, the
+// labs paid in short of the cost, at it and past it, the secret's free tech pending or not, the network upkeep's
+// wait, an email game's human elsewhere. The next research is never chosen in a check (it builds a window that
+// allocates): the faction keeps a research, or (none) the labs stay below zero, or it is not the player's and the New
+// Tech window is skipped.
+static void research_case(int turn, int k) {
+    uint32_t h = ta_mix((uint32_t)turn * 0x85ebca6bu + (uint32_t)k), g = ta_mix(h);
+    int f = 1 + (int)(h % 7);
+    struct hook_writes w = {.protect_only = 1};
+    hooks_writes_game(&w);
+    hooks_writes_begin(&w);
+    struct faction_data *F = &game_factions[f];
+    *game_human_factions &= (uint8_t)~(1u << f);
+    if (*game_current_faction == f) *game_skip_tech_screen = 1;
+    if (ta_coin(h, 4, 3)) *game_skip_project_news = 1;
+    int id = ta_coin(h, 6, 5) ? -1 : ta_coin(h, 9, 4) ? TECH_COUNT + (int)((h >> 11) % 8) : (int)((h >> 11) % TECH_COUNT);
+    F->tech_research_id = id;
+    int cost = tech_rate(f), labs = (int)((g >> 3) % 40) - 3;
+    *accumulated(F) = id < 0 ? -100 - (int)(g % 50) : cost - labs - 20 + (int)((g >> 10) % 40);
+    if (ta_coin(g, 16, 3)) F->flags ^= FACTION_FLAG_SECRET_FIRST;
+    if (ta_coin(g, 18, 5)) *net_upkeep_state() = 1;
+    if (ta_coin(g, 21, 4)) {
+        // A human playing elsewhere in an email game: the discovery waits.
+        *game_pbem = 1;
+        *game_human_factions |= (uint8_t)(1u << f);
+        if (*game_current_faction == f) *game_current_faction = f % 7 + 1;
+    }
+    if (ta_coin(g, 24, 2)) check_tech_research(f, labs);
+    else if (id >= 0) check_tech_advance(f);
+    hooks_writes_abandon(&w);
+}
+static void sweep_research(void) {
+    if (!*game_map || *game_base_count <= 0 || *game_net_multiplayer) return;
+    for (int k = 0; k < 32; k++) research_case(*game_turn, k);
+    struct hook_writes w = {.protect_only = 1};
+    hooks_writes_game(&w);
+    hooks_writes_begin(&w);
+    check_see_map_check();
+    for (int f = 1; f < FACTION_COUNT; f++) {
+        uint32_t h = ta_mix((uint32_t)*game_turn + 77u * (uint32_t)f);
+        game_factions[f].flags ^= (uint32_t)(h & 1) << 9;
+        game_factions[f].satellites[(h >> 1) % 4] = ta_coin(h, 3, 3) ? (int32_t)(h >> 8) % 3 : 0;
+        if (ta_coin(h, 5, 3)) game_tech[(h >> 9) % TECH_COUNT].flags ^= TECH_FLAG_REVEALS_MAP;
+    }
+    check_see_map_check();
+    hooks_writes_abandon(&w);
+}
+
 static void tech_sweep(void) {
     sweep_has_tech();
     sweep_tech_recurse();
@@ -1649,6 +1893,7 @@ static void tech_sweep(void) {
     sweep_tech_secret();
     sweep_tech_ai();
     ta_sweep_cases();
+    sweep_research();
     memcpy(game_battle_text, text, sizeof(text));
     hooks_sweeping = sweeping;
 }
@@ -1675,6 +1920,15 @@ static const struct hook tech_hooks[] = {
     HOOK(0x5bab40, terrain_avail, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),            // ...; mov eax, [ebp+8]
     HOOK(0x5badc0, tech_secret, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x50),              // ...; sub esp, 0x50
     HOOK(0x5bdc10, tech_ai, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),                  // ...; sub esp, 0x10
+    HOOK(0x5be530, tech_advance, 0x55, 0x8b, 0xec, 0x53, 0x56, 0x8b, 0x75, 0x08),     // ...; push ebx; push esi; mov esi, [ebp+8]
+    HOOK(0x5be940, tech_research, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),                // ...; mov eax, [ebp+12]
+    HOOK(0x5a96d0, see_map_check, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x56, 0x57),          // ...; push ecx; push ebx; push esi; push edi
+    // The research picker and the choice made with it: windows, which no check can run (tech_pick allocates its
+    // window's fonts and pictures), so shadow mode runs ours as well; combat.c's fixed tech_pick sits in front.
+    {0x5be380, (const uint8_t[]){0x55, 0x8b, 0xec, 0xa1, 0x60, 0xf6, 0x93, 0x00}, 8, (void *)tech_selection,
+     (void *)tech_selection, &(void *){0}, &(struct hook_stats){"tech_selection"}},
+    {0x5beb70, (const uint8_t[]){0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x5a, 0x2a, 0x66, 0x00}, 10, (void *)tech_pick,
+     (void *)tech_pick, &(void *){0}, &(struct hook_stats){"tech_pick"}},
     HOOK(0x5bb000, tech_achieved, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:[0]
 };
 struct hook_module tech_module = {"technology", tech_hooks, HOOK_COUNT(tech_hooks), tech_sweep, NULL, -1};

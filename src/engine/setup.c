@@ -14,14 +14,17 @@
 // there is nothing left to compare.
 #include "setup.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "base.h"
+#include "build.h"
 #include "faction.h"
 #include "game.h"
 #include "map.h"
+#include "path.h"
 #include "shadow.h"
 #include "strategy.h"
 #include "tech.h"
@@ -874,8 +877,444 @@ void setup_game(int editor) {
         if (!(*game_state & STATE_RANDOM_PERSONALITIES)) natural_rivals();
         else random_rivals();
     }
-    if (*game_rules & RULES_TIME_WARP) game_time_warp();
-    else game_balance();
+    if (*game_rules & RULES_TIME_WARP) time_warp();
+    else balance();
+}
+
+// ---- A new game's head start ---------------------------------------------------------
+//
+// balance (0x5b0420), time_warp (0x5aede0) and scenario_setup (0x5b0a30),
+// from terranx.exe's disassembly; OpenSMACX doesn't have them, and Thinker
+// replaces time_warp with its own (mod_time_warp, which calls the
+// original's unless its option is set) and has scenario_setup much as here.
+
+enum {
+    VEH_FLAG_RANDOM_PLACE = 0x80, VEH_FLAG_RANDOM_MONOLITH = 0x100, VEH_FLAG_RANDOM_FUNGUS = 0x200,
+    ORDER_HOLD = 2,
+    PLAN_NAVAL_SUPERIORITY = 6, PLAN_TERRAFORM = 9,
+    FAC_PERIMETER_DEFENSE = 4, FAC_COMMAND_CENTER = 27,
+    SP_WEATHER_PARADIGM = 5,
+    MAP_UNITY_POD_A = 0x4000000, MAP_UNITY_POD_B = 0x8000000,  // the two bits of MAP_UNITY_POD
+    REGION_SEA = 0x40,  // regions from here on are bodies of water
+};
+_Static_assert(offsetof(struct rules_basic, tech_road_fungus) == 0x44, "tech_road_fungus");
+
+// The game's random(n): rand() % n, without a call to rand() for n of 1 or less.
+static int random_below(int n) { return n > 1 ? game_rand() % n : 0; }
+static int sign_of(int v) { return v > 0 ? 1 : v < 0 ? -1 : 0; }
+static int clamp_to(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+static int is_ocean_alt(const struct map_tile *t) { return alt_of(t) < ALT_SHORE; }
+static int occupied_by_base(const struct map_tile *t) { return (t->bits & MAP_BASE) && (t->owner_site & 0xf) < 8; }
+
+// The first design (the 64 basic ones, then the faction's own) that is in
+// use, not outdated for the faction, whose tech it has (basic designs), and
+// of the plan; or -1.
+static int first_design(int faction, int plan) {
+    for (int i = 0; i < 128; i++) {
+        int id = i < 64 ? i : faction * 64 + i - 64;
+        const struct unit_proto *P = &game_protos[id];
+        if (!(P->flags & PROTO_FLAG_ACTIVE) || (P->obsolete_factions & (1u << faction))) continue;
+        if (id < 64 && !has_tech(P->preq_tech, faction)) continue;
+        if (P->plan == plan) return id;
+    }
+    return -1;
+}
+// The faction's best guard for a base: a defensive design, a combat one,
+// or else basic design 2.
+static int guard_design(int faction) {
+    int id = first_design(faction, PLAN_DEFENSIVE);
+    if (id < 0) id = first_design(faction, PLAN_COMBAT);
+    return id < 0 ? 2 : id;
+}
+
+// How good the land round (x, y) is for a start, 0 to 8: rainy squares
+// that are rolling or higher, or by a river, counted once if not rocky and
+// either high or wet, or if rolling, and once more for rolling high
+// ground, halved.
+int balance_land_score(int x, int y) {
+    int count = 0;
+    for (int i = 0; i < BASE_RADIUS_SQUARES; i++) {
+        int x2 = x + game_radius_x[i], y2 = y + game_radius_y[i];
+        if (!flat()) {
+            if (x2 < 0) x2 += *game_map_width;
+            else if (x2 >= *game_map_width) x2 -= *game_map_width;
+        }
+        if (!on_the_map(x2, y2)) continue;
+        const struct map_tile *t = tile(x2, y2);
+        int rain = (t->climate >> 3) & 3, height = (t->climate >> 5) - 2, rock = t->rocky_lock >> 6;
+        if (rain < 1) continue;
+        if ((height > 0 || (t->bits & MAP_RIVER)) && rock < 2 && (rock == 1 || height > 1 || rain > 1)) count++;
+        if (rock == 1 && height > 1) count++;
+    }
+    return clamp_to(count / 2, 0, 8);
+}
+
+// Makes up for a poor start: each faction's start (its first unit, or for
+// one that lands at sea the nearest of its others) is scored by its land
+// region's size, how far the nearest rival on it is, and the land round
+// it; those below the best get a colony pod (not a sea faction, whose unit
+// loses its home base instead) at the higher levels, and pods on the ring
+// two squares out: up to two marked with one of MAP_UNITY_POD's bits, each
+// counting twice against what is owed, and the rest with the other. Units
+// the faction's file gives count against it too, colony pods three times.
+void balance(void) {
+    int first[7], score[7], top = 0;
+    for (int f = 1; f < 8; f++) {
+        int v = veh_find(0, 0, f, -1);
+        first[f - 1] = v;
+        if (v >= 0 && tile(game_vehs[v].x, game_vehs[v].y)->region >= REGION_SEA)
+            first[f - 1] = veh_find(game_vehs[v].x, game_vehs[v].y, f, v);
+    }
+    for (int f = 1; f < 8; f++) {
+        int v = first[f - 1];
+        if (v < 0) continue;  // its score is never read
+        int x = game_vehs[v].x, y = game_vehs[v].y, region = tile(x, y)->region;
+        int nearest = 9999;
+        for (int g = 1; g < 8; g++) {
+            int u = first[g - 1];
+            if (g == f || u < 0 || tile(game_vehs[u].x, game_vehs[u].y)->region != region) continue;
+            int d = distance_to(x, y, game_vehs[u].x, game_vehs[u].y) * 3200 / *game_map_area;
+            if (d < nearest) nearest = d;
+        }
+        int tiles = game_continents[region].tile_count;
+        int room = nearest >= 1000 ? clamp_to((tiles + 31) / 32, 1, 8) : nearest / 5 - 3;
+        int s = room + balance_land_score(x, y) + clamp_to(tiles / 64, 0, 3);
+        if (s > top) top = s;
+        score[f - 1] = s;
+    }
+    for (int f = 1; f < 8; f++) {
+        int v = first[f - 1];
+        if (v < 0) continue;
+        int x = game_vehs[v].x, y = game_vehs[v].y;
+        int start = game_rand() % 16;
+        int owed = top - score[f - 1];
+        const struct faction_def *D = &game_faction_defs[f];
+        for (int i = 0; i < D->bonus_count; i++)
+            if (D->bonus_id[i] == BONUS_UNIT) owed -= game_protos[D->bonus_val1[i]].plan == PLAN_COLONY ? 3 : 1;
+        if (*game_difficulty > 1 && (owed >= 3 || *game_difficulty >= (game_is_human(f) ? 4 : 5))) {
+            owed -= 3;
+            if (!aquatic(f)) v = veh_init(PROTO_COLONY_POD, f, x, y);
+            game_vehs[v].home_base = -1;
+        }
+        if (*game_difficulty < 2) owed = (owed + 1) / 2;
+        int unity = 0, step = start * 7;
+        for (int k = 0; k < owed; k++) {
+            step += 7;
+            int i = 9 + step % 16;
+            int x2 = wrap_x(x + game_radius_x[i]), y2 = y + game_radius_y[i];
+            if (!on_the_map(x2, y2)) continue;
+            if (goody_at(x2, y2) && !(tile(x2, y2)->bits & MAP_UNITY_POD)) score[f - 1]--;
+            if (unity < 2 && owed - k >= 3 && !((k ^ unity) & 1)) {
+                bit_set(x2, y2, MAP_UNITY_POD_A, 1);
+                owed--;
+                unity++;
+            } else {
+                bit_set(x2, y2, MAP_UNITY_POD_B, 1);
+            }
+        }
+    }
+}
+
+// Scenario units marked to start at random (on fungus, on a monolith, or
+// anywhere) are put on a random square: one of their own kind of ground,
+// with the mark's feature, not with another faction's unit, and far from
+// other units and bases, each demand dropped after enough tries; a unit
+// with no square after 10000 tries is killed.
+void scenario_setup(void) {
+    for (int v = *game_veh_count - 1; v >= 0; v--) {
+        struct veh *V = &game_vehs[v];
+        if (!(V->flags & (VEH_FLAG_RANDOM_PLACE | VEH_FLAG_RANDOM_MONOLITH | VEH_FLAG_RANDOM_FUNGUS))) continue;
+        veh_lift(v);
+        int x = 0, y = 0, tries = 0;
+        for (; tries < 10000; tries++) {
+            x = random_below(*game_map_width - (flat() ? 4 : 0)) + (flat() ? 2 : 0);
+            y = random_below(*game_map_height - 4) + 2;
+            x = (x & ~1) + (y & 1);
+            const struct map_tile *t = tile(x, y);
+            int triad = game_chassis[game_protos[V->proto].chassis].triad;
+            if (triad != TRIAD_AIR && is_ocean_alt(t) != (triad == TRIAD_SEA) && tries < 9950) continue;
+            if ((V->flags & VEH_FLAG_RANDOM_MONOLITH) && !(t->bits & MAP_MONOLITH) && tries < 9900) continue;
+            if ((V->flags & VEH_FLAG_RANDOM_FUNGUS) && !fungus_up(t) && tries < 9900) continue;
+            int there = veh_at(x, y);
+            if (there >= 0 && (game_vehs[there].faction != V->faction ||
+                               tries < 500 * (stack_check(there, 1, -1, -1, -1) + 10)))
+                continue;
+            int nearest = 9999;
+            for (int i = 0; i < *game_veh_count; i++) {
+                if (i == v) continue;
+                int d = (x_dist(x, game_vehs[i].x) + abs(y - game_vehs[i].y)) >> 1;
+                if (d < nearest) nearest = d;
+            }
+            base_find(x, y);
+            if (nearest >= *game_base_find_dist) nearest = *game_base_find_dist;
+            if (tries >= 100 * (32 - nearest)) break;
+        }
+        veh_drop(v, x, y);
+        if (tries >= 10000) veh_kill(v);
+    }
+}
+
+// The accelerated start: the game begins at turn 30, 60 or 80 (one draw
+// for all), and each faction in play with a base is given what it would
+// have made by then. Its first base grows, gets techs (more for a faction
+// strong in research, fewer for one strong in morale), facilities and
+// units by its leader's priorities, and a secret project at random (not
+// the Empath Guild, and the Weather Paradigm never for the Hive). It
+// founds two to four more bases on the best sites within its reach (by
+// site value, the base's size, the ring and the region), each with
+// guards, and one on another region's coast also gets ships on the sea
+// beside it; with no site left its smallest base grows instead. Then its
+// bases see and terraform their surroundings, are linked by roads within
+// their regions, and choose their production, and its formers each move
+// to the best square next to them.
+//
+// As the original has it: the free facility for a growth-minded leader is
+// set with its arguments mixed up (facility 4 at base 1, on if the first
+// base isn't base 0); the morale given to mind worms where there is no
+// site lands on the unit made last before them; and on a site two squares
+// from a rival's base the value can never be halved, since the region it
+// compares is the square's own.
+void time_warp(void) {
+    int turn, techs, tech_step, bases_wanted, pop;
+    switch (game_rand() % 3) {
+    case 0:
+        turn = 30, techs = 6, tech_step = 2, bases_wanted = 3, pop = 5;
+        break;
+    case 1:
+        turn = 60, techs = 12, tech_step = 3, bases_wanted = 4, pop = 6;
+        break;
+    default:
+        turn = 80, techs = 16, tech_step = 4, bases_wanted = 5, pop = 6;
+        break;
+    }
+    for (int f = 1; f < 8; f++) {
+        if (!(*game_factions_alive & (1u << f))) continue;
+        int hq = base_find_2(0, 0, f);
+        if (hq < 0) continue;
+        const struct faction_def *D = &game_faction_defs[f];
+        struct faction_data *F = &game_factions[f];
+        struct base *H = &game_bases[hq];
+        int sea = aquatic(f);
+        H->pop_size = (int8_t)pop;
+        if (D->rule_talent) H->pop_size++;
+        if (D->rule_drone || D->rule_population) H->pop_size--;
+        H->nutrients = H->pop_size * 10 / 2;
+        int hq_region = tile(H->x, H->y)->region;
+        int ships_given = 0, last = -1;  // last: the unit last kept, as the original's local has it
+        *game_skip_project_news = 1;
+        for (int n = (sign_of(F->se_base[SE_RESEARCH]) - sign_of(F->se_base[SE_MORALE])) * tech_step + techs; n > 0;
+             n--) {
+            F->tech_research_id = tech_ai(f);
+            game_tech_advance(f);
+        }
+        F->tech_ranking = F->techs_achieved * 2;
+        *game_skip_project_news = 0;
+        F->tech_research_id = -1;
+        consider_designs(f);
+        set_fac(FAC_RECREATION_COMMONS, hq, 1);
+        set_fac(FAC_RECYCLING_TANKS, hq, 1);
+        if (F->ai_wealth) set_fac(FAC_ENERGY_BANK, hq, 1);
+        if (F->ai_power) set_fac(FAC_COMMAND_CENTER, hq, 1);
+        if (F->ai_tech) set_fac(FAC_NETWORK_NODE, hq, 1);
+        if (F->ai_growth) {
+            int id = 11;
+            if (*game_expansion && sea) id = has_tech(game_protos[3].preq_tech, f) ? 3 : 13;
+            veh_init(id, f, H->x, H->y);
+            set_fac(FAC_PERIMETER_DEFENSE, 1, hq);
+        }
+        F->energy_credits += (F->ai_wealth * 9 + F->ai_growth * 5 + F->ai_tech + 1) * 25;
+        int naval = first_design(f, PLAN_NAVAL_SUPERIORITY);
+        int boat = has_tech(game_protos[3].preq_tech, f) ? 3 : 13;
+        int guard = guard_design(f);
+        game_protos[guard].flags |= PROTO_FLAG_BUILT;
+        int v = veh_init(guard, f, H->x, H->y);
+        game_vehs[v].order = ORDER_HOLD;
+        game_vehs[v].morale++;
+        v = veh_init(guard, f, H->x, H->y);
+        game_vehs[v].order = ORDER_HOLD;
+        last = veh_init(*game_expansion && sea ? PROTO_SEA_FORMERS : PROTO_FORMERS_, f, H->x, H->y);
+        int combat = first_design(f, PLAN_COMBAT);
+        if (combat >= 0) {
+            game_protos[combat].flags |= PROTO_FLAG_BUILT;
+            last = veh_init(combat, f, H->x, H->y);
+            game_vehs[last].morale++;
+            if (combat == 8) game_vehs[last].morale = 2;
+        }
+        int attack = first_design(f, PLAN_OFFENSIVE);
+        if (attack >= 0) {
+            game_protos[attack].flags |= PROTO_FLAG_BUILT;
+            if (F->ai_fight > 0 || F->ai_power) {
+                last = veh_init(attack, f, H->x, H->y);
+                game_vehs[last].morale++;
+                if (F->ai_fight > 0) last = veh_init(attack, f, H->x, H->y);
+            } else if ((combat = first_design(f, PLAN_COMBAT)) >= 0) {
+                last = veh_init(combat, f, H->x, H->y);
+                if (combat == 8) game_vehs[last].morale = 2;
+            }
+        }
+        int sp;
+        do sp = game_rand() % 8;
+        while (game_secret_projects[sp] != -1 || sp == SP_EMPATH_GUILD ||
+               (sp == SP_WEATHER_PARADIGM && !strcmp(D->filename, text(0x6914d4))));
+        game_secret_projects[sp] = hq;
+
+        for (int k = 0; k < bases_wanted - 1; k++) {
+            int best = 0, bx = 0, by = 0, lx = 0, ly = 0;
+            for (int b = 0; b < *game_base_count; b++) {
+                const struct base *B = &game_bases[b];
+                if (B->faction != f) continue;
+                int x = lx = B->x, y = ly = B->y, region = tile(x, y)->region;
+                for (int i = 0; i < 264; i++) {
+                    int x2 = wrap_x(x + game_radius_x[25 + i]), y2 = y + game_radius_y[25 + i];
+                    if (!on_the_map(x2, y2)) continue;
+                    struct map_tile *t = tile(x2, y2);
+                    if (fungus_up(t)) continue;
+                    if (is_ocean_alt(t) ? !sea : sea) continue;
+                    if (rocky(t) && !sea) continue;
+                    int square_region = t->region, site;
+                    if ((t->rocky_lock & 7) || (t->bits & MAP_BASE_RADIUS)) {
+                        site = 0;
+                    } else if (!(site = t->owner_site >> 4)) {
+                        site = world_site(x2, y2, sea);
+                        site_set(x2, y2, site);
+                    }
+                    int value = (site + B->pop_size) << 5;
+                    if (region != square_region) value /= 2;
+                    if (i >= 56 && i < 144) value = value * 3 / 2;
+                    if (i >= 200) value -= value / 4;
+                    if (i < 24) value /= 2;
+                    int near = base_find(x2, y2);
+                    if (near != b &&
+                        ((x_dist(x2, game_bases[near].x) + abs(y2 - game_bases[near].y)) & ~1) < 8)
+                        continue;
+                    if (game_bases[near].faction != f) {
+                        if (tile(x2, y2)->region == square_region) continue;
+                        value /= 2;
+                    }
+                    if (value > best) best = value, bx = x2, by = y2;
+                }
+            }
+            if (best) {
+                int nb = base_init(f, bx, by);
+                struct base *N = &game_bases[nb];
+                N->pop_size = (int8_t)(bases_wanted - k);
+                if (N->pop_size > 2) set_fac(FAC_RECREATION_COMMONS, nb, 1);
+                if (N->pop_size > 3) set_fac(FAC_RECYCLING_TANKS, nb, 1);
+                N->nutrients = N->pop_size * 10 / 2;
+                guard = guard_design(f);
+                last = veh_init(guard, f, bx, by);
+                if (guard == 8) game_vehs[last].morale = 2;
+                game_vehs[last].order = ORDER_HOLD;
+                if (N->pop_size > 2) {
+                    last = veh_init(guard, f, bx, by);
+                    if (guard == 8) game_vehs[last].morale = 2;
+                    game_vehs[last].order = ORDER_HOLD;
+                }
+                if (F->ai_growth || N->pop_size > 3) last = veh_init(sea ? PROTO_SEA_FORMERS : PROTO_FORMERS_, f, bx, by);
+                if (tile(bx, by)->region == hq_region || !is_coast(N->x, N->y, 0) || ships_given) continue;
+                for (int d = 0; d < 8; d++) {
+                    int x2 = wrap_x(bx + game_radius_near_x[d]), y2 = by + game_radius_near_y[d];
+                    if (!on_the_map(x2, y2) || !is_ocean_alt(tile(x2, y2))) continue;
+                    if (naval >= 0) {
+                        game_protos[naval].flags |= PROTO_FLAG_BUILT;
+                        int u = veh_init(naval, f, x2, y2);
+                        game_vehs[u].morale++;
+                    }
+                    veh_init(boat, f, x2, y2);
+                    last = veh_init(11, f, x2, y2);
+                    veh_sleep(last);
+                    ships_given = 1;
+                    break;
+                }
+            } else {
+                int small = -1, least = 999;
+                for (int b = 0; b < *game_base_count; b++)
+                    if (game_bases[b].faction == f && game_bases[b].pop_size < least) least = game_bases[b].pop_size, small = b;
+                if (small < 0) continue;
+                struct base *S = &game_bases[small];
+                if (S->pop_size < 6) S->pop_size += 2;
+                set_fac(FAC_RECREATION_COMMONS, small, 1);
+                set_fac(FAC_RECYCLING_TANKS, small, 1);
+                set_fac(FAC_COMMAND_CENTER, small, 1);
+                combat = first_design(f, PLAN_COMBAT);
+                if (combat >= 0) {
+                    veh_init(combat, f, S->x, S->y);
+                    if (combat == 8) game_vehs[last].morale = 2;
+                }
+                // A sea faction's pod lands at the last of its bases the search looked from.
+                if (sea) last = veh_init(PROTO_SEA_COLONY_POD, f, lx, ly);
+                else veh_init(PROTO_COLONY_POD, f, S->x, S->y);
+                veh_init(7, f, S->x, S->y);
+            }
+        }
+
+        *game_skip_project_news = 1;
+        reset_territory();
+        enemy_strategy(f);
+        for (int b = 0; b < *game_base_count; b++) {
+            struct base *B = &game_bases[b];
+            if (B->faction != f) continue;
+            for (int i = 0; i < 81; i++) {
+                int x2 = wrap_x(B->x + game_radius_x[i]), y2 = B->y + game_radius_y[i];
+                if (!on_the_map(x2, y2)) continue;
+                tile(x2, y2)->visibility |= (uint8_t)(1u << f);
+                if (goody_at(x2, y2) && i < BASE_RADIUS_SQUARES) tile(x2, y2)->bits |= MAP_POD_TAKEN | MAP_RESOURCE;
+            }
+            set_base(b);
+            base_compute(1);
+            for (int i = 0; i < B->pop_size * 2 / 3 + F->ai_growth; i++) {
+                base_terraform(1);
+                base_compute(1);
+            }
+            B->worked_tiles = 0;
+            for (int i = 0; i < 81; i++) {
+                int x2 = wrap_x(B->x + game_radius_x[i]), y2 = B->y + game_radius_y[i];
+                if (on_the_map(x2, y2)) synch_bit(x2, y2, f);
+            }
+            for (int m = 0; m < *game_base_count; m++) {
+                const struct base *M = &game_bases[m];
+                if (m == b || M->faction != f || tile(B->x, B->y)->region != tile(M->x, M->y)->region) continue;
+                int x = M->x, y = M->y, steps = 0;
+                int no_fungus = has_tech(game_rules_basic->tech_road_fungus, f) ? 0 : 4;
+                for (int dir = game_path_find(game_path, x, y, B->x, B->y, 0, -1, no_fungus, -1); dir >= 0;) {
+                    x = wrap_x(x + game_radius_near_x[dir]), y += game_radius_near_y[dir];
+                    if (x == B->x && y == B->y) break;
+                    struct map_tile *t = tile(x, y);
+                    if (!occupied_by_base(t) && !(t->bits & MAP_ROAD)) {
+                        t->bits |= MAP_ROAD;
+                        synch_bit(x, y, f);
+                    }
+                    if (++steps > 50) break;
+                    no_fungus = has_tech(game_rules_basic->tech_road_fungus, f) ? 0 : 4;
+                    dir = game_path_find(game_path, x, y, B->x, B->y, 0, -1, no_fungus, -1);
+                }
+            }
+            base_reset(b, 0);
+        }
+        *game_skip_project_news = 0;
+        for (int u = 0; u < *game_veh_count; u++) {
+            struct veh *V = &game_vehs[u];
+            if (V->faction != f) continue;
+            const struct unit_proto *P = &game_protos[V->proto];
+            if (P->plan != PLAN_TERRAFORM) continue;
+            if (game_chassis[P->chassis].triad != (sea ? TRIAD_SEA : TRIAD_LAND)) continue;
+            int best = 0;
+            for (int d = 0; d < 8; d++) {
+                int x2 = wrap_x(V->x + game_radius_near_x[d]), y2 = V->y + game_radius_near_y[d];
+                if (!on_the_map(x2, y2)) continue;
+                const struct map_tile *t = tile(x2, y2);
+                if (is_ocean_alt(t) != sea) continue;
+                int rock = t->rocky_lock & 0xc0, value = rock < 0x80 ? 2 : 1;
+                if (t->bits & MAP_ROAD) value += 2;
+                if (rock == 0x40 && (t->climate & 0x18) && (t->climate >> 5) - 2 > 0) value += 2;
+                if (value > best) {
+                    best = value;
+                    veh_drop(veh_lift(u), x2, y2);
+                }
+            }
+        }
+    }
+    *game_turn = turn;
 }
 
 // ---- Planetfall ----------------------------------------------------------------------
@@ -1014,6 +1453,37 @@ static void shadow_setup_game(int editor) {
 
 SHADOW_WRITER(SETUP, void, clear_council_notify, (void), (), WRITES(word_at(COUNCIL_NOTIFY_A), 0x40), "%s", "")
 SHADOW_WRITER(SETUP, void, planetfall, (int a), (a), hooks_writes_game(&w_), "%d", a)
+// A new game's head start is a module of its own, "newgame", swept every
+// turn (the turn module's sweep chains it), since the game calls it once a
+// game and the setup module's sweep runs only when a faction lands.
+extern struct hook_module newgame_module;
+#define NEWGAME (&newgame_module)
+SHADOW_WRITER(NEWGAME, void, balance, (void), (), hooks_writes_game(&w_), "%s", "")
+SHADOW_WRITER(NEWGAME, void, scenario_setup, (void), (), hooks_writes_game(&w_), "%s", "")
+
+// The accelerated start gives techs through tech_advance, which a check
+// holds (its windows allocate), so a check's runs go on without them and
+// choose other designs: the game's own call runs the original unchecked,
+// and the sweep checks it on protected copies. It founds bases, named from
+// the factions' files: each faction's next names are found first.
+SHADOW_WRITER_CHECK(void, time_warp, (void), (), orig_time_warp(), writes_paths(&w_, game_path), "%s", "")
+static void shadow_time_warp(void) {
+    if (hooks_nested) {
+        orig_time_warp();
+        return;
+    }
+    if (shadow_bypass()) {
+        time_warp();
+        return;
+    }
+    stats_time_warp.calls++;
+    shadow_tick(NEWGAME);
+    orig_time_warp();
+}
+static void hold_time_warp_names(void) {
+    for (int f = 1; f < FACTION_COUNT; f++)
+        if (*game_factions_alive & (1u << f)) name_base_hold_next(f, aquatic(f), 4);
+}
 
 // ---- Sweep -------------------------------------------------------------------------
 //
@@ -1200,6 +1670,78 @@ static void sweep_council_notify(int turn) {
     check_clear_council_notify();
     memcpy(w, saved, sizeof saved);
 }
+
+// balance on the game as it stands, at each level, with a human or none.
+static void sweep_balance(int turn) {
+    for (int k = 0; k < 2; k++) {
+        uint32_t h = mix((uint32_t)turn * 0x27d4eb2fu + (uint32_t)k);
+        struct hook_writes w;
+        case_begin(&w);
+        *game_difficulty = (int32_t)(h % 6);
+        *game_human_factions = coin(h, 3, 2) ? (uint8_t)(1u << (1 + (h >> 5) % 7)) : 0;
+        *game_rand_state() = mix(h + 1);
+        check_balance();
+        hooks_writes_abandon(&w);
+    }
+}
+
+// Scenario units marked to start at random: one to three of the units on
+// the map, each with one or more of the marks.
+static void sweep_scenario_setup(int turn) {
+    uint32_t h = mix((uint32_t)turn * 0x165667b1u + 3);
+    struct hook_writes w;
+    case_begin(&w);
+    for (int v = 0; v < *game_veh_count; v++)
+        game_vehs[v].flags &= (uint16_t)~(VEH_FLAG_RANDOM_PLACE | VEH_FLAG_RANDOM_MONOLITH | VEH_FLAG_RANDOM_FUNGUS);
+    for (int k = 0; k < 1 + (int)(h % 3); k++) {
+        uint32_t g = mix(h + (uint32_t)k + 1);
+        int v = (int)(g % (uint32_t)*game_veh_count);
+        if (game_vehs[v].x < 0 || game_vehs[v].y < 0) continue;  // off the map
+        game_vehs[v].flags |= (uint16_t)(VEH_FLAG_RANDOM_PLACE << ((g >> 12) % 3));
+        if (coin(g, 16, 4)) game_vehs[v].flags |= VEH_FLAG_RANDOM_FUNGUS;
+    }
+    *game_rand_state() = mix(h + 2);
+    check_scenario_setup();
+    hooks_writes_abandon(&w);
+}
+
+// The accelerated start on the game as it stands, every fourth turn: the
+// first secret projects freed (with all seven factions in play one is put
+// out, as the Hive's draw could otherwise find only the project it may not
+// have and draw for ever), no faction human, and the leaders' priorities
+// and research and morale varied.
+static void sweep_time_warp(int turn) {
+    if (turn % 4 != 2) return;
+    uint32_t h = mix((uint32_t)turn * 0x9e3779b9u + 11);
+    hold_time_warp_names();
+    struct hook_writes w = {.protect_only = 1};
+    writes_paths(&w, game_path);
+    hooks_writes_begin(&w);
+    for (int i = 0; i < 8; i++) game_secret_projects[i] = -1;
+    if ((*game_factions_alive & 0xfe) == 0xfe) {
+        int out = 1 + (int)((h >> 1) % 7);
+        if (!strcmp(game_faction_defs[out].filename, text(0x6914d4))) out = out % 7 + 1;
+        *game_factions_alive &= (uint8_t)~(1u << out);
+    }
+    *game_human_factions = 0;  // a human's new designs would be put to the player
+    if (coin(h, 6, 4)) *game_expansion = !*game_expansion;
+    for (int f = 1; f < FACTION_COUNT; f++) {
+        uint32_t g = mix(h + (uint32_t)f);
+        struct faction_data *F = &game_factions[f];
+        if (coin(g, 0, 3)) F->ai_growth = !F->ai_growth;
+        if (coin(g, 2, 3)) F->ai_power = !F->ai_power;
+        if (coin(g, 4, 3)) F->ai_wealth = !F->ai_wealth;
+        if (coin(g, 6, 3)) F->ai_tech = !F->ai_tech;
+        if (coin(g, 8, 3)) F->ai_fight = (int32_t)((g >> 10) % 3) - 1;
+        if (coin(g, 12, 3)) F->se_base[SE_RESEARCH] = (int32_t)((g >> 14) % 5) - 2;
+        if (coin(g, 17, 3)) F->se_base[SE_MORALE] = (int32_t)((g >> 19) % 5) - 2;
+    }
+    *game_rand_state() = mix(h + 1);
+    check_time_warp();
+    hooks_writes_abandon(&w);
+    name_base_release();
+}
+
 static void setup_sweep(void) {
     if (!*game_map || *game_veh_count <= 0) return;
     int sweeping = hooks_sweeping, turn = *game_turn;
@@ -1219,3 +1761,19 @@ static const struct hook setup_hooks[] = {
     HOOK(0x589180, planetfall, PUSH_EBP_MOV_EBP_ESP, 0x53, 0x8b, 0x5d, 0x08),              // push ebx; mov ebx, [ebp+8]
 };
 struct hook_module setup_module = {"setup", setup_hooks, HOOK_COUNT(setup_hooks), setup_sweep, NULL, -1};
+
+static void newgame_sweep(void) {
+    if (!*game_map || *game_veh_count <= 0) return;
+    int sweeping = hooks_sweeping, turn = *game_turn;
+    hooks_sweeping = 1;
+    sweep_balance(turn);
+    sweep_scenario_setup(turn);
+    sweep_time_warp(turn);
+    hooks_sweeping = sweeping;
+}
+static const struct hook newgame_hooks[] = {
+    HOOK(0x5b0420, balance, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x64),         // sub esp, 0x64
+    HOOK(0x5b0a30, scenario_setup, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x1c),  // sub esp, 0x1c
+    HOOK(0x5aede0, time_warp, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x78),       // sub esp, 0x78
+};
+struct hook_module newgame_module = {"newgame", newgame_hooks, HOOK_COUNT(newgame_hooks), newgame_sweep, NULL, -1};

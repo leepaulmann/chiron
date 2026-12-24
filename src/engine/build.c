@@ -2124,6 +2124,55 @@ static void sweep_reset(int b) {
     B->governor = governor;
 }
 
+// ---- Subspace generators ------------------------------------------------------------------------------------------
+
+// The faction's bases with a Subspace Generator big enough to count toward
+// the Ascent (game_ascent_numbers[0] and up), and in *small those too small;
+// none for a faction that is not alien (0x5247b0).
+int generators(int faction, int *small) {
+    if (small) *small = 0;
+    if (!(game_faction_defs[faction].rule_flags & 0x80)) return 0;
+    int n = 0;
+    for (int b = 0; b < *game_base_count; b++) {
+        const struct base *B = &game_bases[b];
+        if (B->faction != faction) continue;
+        int offset;
+        uint32_t mask;
+        bitmask(FAC_SUBSPACE_GENERATOR, &offset, &mask);
+        if (!(B->facilities_built[offset] & (uint8_t)mask)) continue;
+        if (B->pop_size >= game_ascent_numbers[0]) n++;
+        else if (small) ++*small;
+    }
+    return n;
+}
+
+SHADOW_WRITER(&build_module, int, generators, (int a, int *b), (a, b), if (b) WRITES(b, sizeof(*b)), "%d, %p", a, (void *)b)
+
+// Every faction, alien or not, with and without the count of small ones, and
+// with the size needed made larger and smaller.
+static void sweep_generators(void) {
+    int32_t need = game_ascent_numbers[0];
+    // Some bases given a generator (facility 40), on a protected copy: few have one in a game's first centuries.
+    struct hook_writes w = {.protect_only = 1};
+    hooks_writes_add(&w, game_bases, (size_t)*game_base_count * sizeof(struct base));
+    hooks_writes_begin(&w);
+    for (int b = 0; b < *game_base_count; b++)
+        if ((b + *game_turn) % 3) game_bases[b].facilities_built[40 / 8] |= 1 << (40 % 8);
+    for (int f = 0; f < FACTION_COUNT; f++) {
+        uint32_t flags = game_faction_defs[f].rule_flags;
+        for (int k = 0; k < 4; k++) {
+            int small = -7;
+            if (k & 1) game_faction_defs[f].rule_flags ^= 0x80;
+            game_ascent_numbers[0] = k & 2 ? need + (f + *game_turn) % 5 - 2 : need;
+            check_generators(f, &small);
+            check_generators(f, NULL);
+            game_faction_defs[f].rule_flags = flags;
+        }
+    }
+    game_ascent_numbers[0] = need;
+    hooks_writes_abandon(&w);
+}
+
 // Every base's pick, the way base_reset() asks for it. On alternate turns
 // the quick pick without projects is checked too, and otherwise the full
 // pick at a difficulty of at least 3: below it the AI builds only secret
@@ -2155,6 +2204,7 @@ static void build_sweep(void) {
         check_bases_reset(region, f, *game_turn & 1);
         break;
     }
+    sweep_generators();
     hooks_sweeping = sweeping;
 }
 
@@ -2163,6 +2213,7 @@ static const struct hook build_hooks[] = {
     HOOK(0x4e5a60, base_change, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x24),              // sub esp, 36
     HOOK(0x4e5fe0, base_reset, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08),               // sub esp, 8
     HOOK(0x4e6300, bases_reset, 0x55, 0x8b, 0xec, 0x51, 0x8b, 0x4d, 0x0c),       // push ecx; mov ecx, [ebp+12]
+    HOOK(0x5247b0, generators, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08),               // sub esp, 8
     HOOK(0x4f81a0, base_build, 0x55, 0x8b, 0xec, 0xb8, 0x6c, 0x1f, 0x00, 0x00),  // mov eax, 0x1f6c (then the stack probe)
 };
 struct hook_module build_module = {"build", build_hooks, HOOK_COUNT(build_hooks), build_sweep, NULL, -1};

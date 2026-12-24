@@ -186,3 +186,11 @@ uint32_t basewin_drag_cursor(int type, int alien, int panel);
 // 0x180 by 0xc0, centred in the frame's width at its top), as the offset (dx, dy) of the cell's middle square from the base, and
 // the point within the cell (px, py: 96 by 48). Returns 0 off the grid.
 int basewin_farm_cell(int x, int y, const struct ui_rect *map, int *dx, int *dy, int *px, int *py);
+
+// A base gone (base_killed, 0x41a620), for the screen showing base `shown`: the screen's base number afterwards, the same one
+// for a base after it, one less for a base before it, and -1 when it was the screen's own base (the screen is closed).
+int basewin_after_kill(int shown, int killed);
+
+// Whether a unit at (vx, vy) supported by base `home` concerns the screen showing base `shown` at (bx, by) (check_veh,
+// 0x41a8b0): it stands on the base's square or the base supports it.
+int basewin_veh_concerns(int vx, int vy, int home, int bx, int by, int shown);

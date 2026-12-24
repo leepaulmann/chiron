@@ -628,4 +628,5 @@ static const struct hook turn_hooks[] = {
     HOOK(0x522f00, fungal_tower_spread, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x0c),  // sub esp, 0x0c
     HOOK(0x5258c0, turn_phase, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x10),           // sub esp, 0x10
 };
-struct hook_module turn_module = {"turn", turn_hooks, HOOK_COUNT(turn_hooks), turn_sweep, NULL, -1};
+extern struct hook_module newgame_module;  // setup.c: a new game's head start, seldom called
+struct hook_module turn_module = {"turn", turn_hooks, HOOK_COUNT(turn_hooks), turn_sweep, &newgame_module, -1};

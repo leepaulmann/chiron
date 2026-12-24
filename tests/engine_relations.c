@@ -341,6 +341,63 @@ static void test_checksum(void) {
     EXPECT(checksum(bytes, 3, 0), 0x7070);  // 0x12 ^ 0x34 ^ 0x56
 }
 
+// Agendas, spying, a pact ended without a word, and the nearest base to attack from.
+static void test_agendas(void) {
+    int32_t governor = -1;
+    game_governor_faction = &governor, game_current_faction = &current, game_state = &state;
+    current = 1, state = 0;
+    set_agenda(2, 3, 0x30, 1);
+    EXPECT(has_agenda(2, 3, 0x10), 0x10);
+    set_agenda(2, 3, 0x10, 0);
+    EXPECT(has_agenda(2, 3, 0x30), 0x20);
+    EXPECT(has_agenda(3, 2, 0x30), 0);
+    factions[2].diplo_agenda[3] = 0;
+    // Spying: an infiltrator, the Empath Guild, or the governor on a faction that is not alien.
+    for (int i = 0; i < SP_COUNT; i++) projects[i] = -1;
+    EXPECT(spying(4), 0);
+    factions[1].diplo_status[4] = 0x1000;
+    EXPECT(spying(4), 1);
+    factions[1].diplo_status[4] = 0;
+    bases[2].faction = 1, projects[SP_EMPATH_GUILD] = 2;
+    EXPECT(spying(4), 1);
+    projects[SP_EMPATH_GUILD] = -1, governor = 1;
+    EXPECT(spying(4), 1);
+    defs[4].rule_flags = RULE_FLAG_ALIEN;
+    EXPECT(spying(4), 0);
+    defs[4].rule_flags = 0, governor = -1;
+    // A pact ended between two factions nobody here is allied with or sees into: the pact, the talks of it and its
+    // break-up flags cleared both ways; nothing else.
+    factions[2].diplo_status[3] = TREATY_PACT | TREATY_TREATY | 0x100000 | 0x1000000;
+    factions[3].diplo_status[2] = TREATY_PACT | 0x100000;
+    enemies_unpact(2, 3);
+    EXPECT(factions[2].diplo_status[3], TREATY_TREATY);
+    EXPECT(factions[3].diplo_status[2], 0);
+    factions[3].diplo_status[2] = 0x100000;
+    enemies_unpact(3, 2);  // no pact: nothing
+    EXPECT(factions[3].diplo_status[2], 0x100000);
+    factions[2].diplo_status[3] = factions[3].diplo_status[2] = 0;
+    // attack_from on a flat map: the nearest of the faction's bases, its target square as near as can be, another
+    // region a thousand further; the last of equals; 0 for none.
+    memset(bases, 0, sizeof bases);
+    for (int i = 0; i < AREA; i++) tiles[i].region = 1, tiles[i].bits = 0;
+    base_count = 4;
+    bases[0] = (struct base){.x = 0, .y = 0, .faction = 1};
+    bases[1] = (struct base){.x = 4, .y = 0, .faction = 2};
+    bases[2] = (struct base){.x = 8, .y = 0, .faction = 2};
+    bases[3] = (struct base){.x = 2, .y = 2, .faction = 3};
+    factions[2].target_x = factions[2].target_y = -1;
+    EXPECT(attack_from(0, 2), 1);
+    factions[2].target_x = 8, factions[2].target_y = 0;
+    EXPECT(attack_from(0, 2), 2);
+    factions[2].target_x = -1;
+    at(4, 0)->region = 2;
+    EXPECT(attack_from(0, 2), 2);
+    EXPECT(attack_from(0, 4), 0);
+    at(4, 0)->region = 1;
+    memset(bases, 0, sizeof bases);
+    base_count = 0;
+}
+
 static uint8_t image[0x5ca000];
 
 int main(void) {
@@ -356,6 +413,7 @@ int main(void) {
     test_danger();
     test_pop_wait();
     test_checksum();
+    test_agendas();
     if (failures) return printf("%d failures\n", failures), 1;
     printf("ok\n");
     return 0;

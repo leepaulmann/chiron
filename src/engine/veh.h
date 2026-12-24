@@ -90,6 +90,17 @@ int upgrade_cost(int faction, int proto_new, int proto_old);
 void do_upgrade(int faction, int proto_new, int proto_old);
 int upgrade_prototype(int faction, int proto_new, int proto_old, int quiet);
 void upgrade_prototypes(int faction, int proto);
+void upgrade_any_prototypes(int faction);
+// Design lists (at 0x945b44, the count at 0x945b40) and the order they are put in.
+void sort(int n, int32_t *ids, int32_t *keys);
+void proto_sort(int faction);
+void proto_sort_2(int faction);
+// The designs a human player threw away, which the AI won't suggest again.
+struct bung;
+void bung_init(struct bung *b);
+void clear_bunglist(int faction);
+void bung(int faction, int proto);
+int is_bunged(int faction, int chassis, int weapon, int armor, uint32_t abilities, int reactor);
 void promote(int veh);
 void add_abil(uint32_t *abilities, uint32_t ability, int faction);
 int abil_cond(int ability, int chassis, int weapon, int armor);

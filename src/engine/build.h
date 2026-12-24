@@ -22,3 +22,7 @@ void base_reset(int base, int governor);
 // base_reset() for an AI faction's bases, in one region unless negative,
 // and only undefended ones if asked.
 void bases_reset(int region, int faction, int undefended);
+
+// The faction's bases with a Subspace Generator that count toward the
+// Ascent; *small (if given) gets those too small to count.
+int generators(int faction, int *small);

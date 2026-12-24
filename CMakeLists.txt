@@ -107,6 +107,7 @@ add_executable(chiron
   src/engine/save.c
   src/engine/rules.c
   src/ui/pickwin.c
+  src/ui/filebox.c
   src/ui/artload.c
   src/ui/alphamenu.c
   src/ui/picktech.c
@@ -147,6 +148,7 @@ add_executable(chiron
   src/ui/diplowin.c
   src/ui/maininterface.c
   src/ui/netmsg.c
+  src/ui/popup.c
   src/ui/popups.c
   src/ui/numdlg.c
   src/ui/multiwin.c

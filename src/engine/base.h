@@ -79,6 +79,10 @@ void name_base(int faction, char *name, int save, int sea);
 // Shadow mode: holds the name the faction's next base gets (from a buffer as
 // it stands), so a check can name a base without the file.
 void name_base_hold(int faction, const char *name, int sea);
+// The same for a check that founds several bases (time_warp): the
+// faction's next `count` names, each given while its counters stand where
+// they stood before it.
+void name_base_hold_next(int faction, int sea, int count);
 void name_base_release(void);
 // The AI's terraforming plans for the current base.
 void base_terraform(int instant);
@@ -99,6 +103,7 @@ void faction_upkeep(int faction);
 
 // Finding, marking and setting up bases (base.c).
 void bitmask(int n, int *offset, uint32_t *mask);
+int best_specialist(void);  // for the current base
 void set_base(int base);
 void say_base(char *buf, int base);
 int base_at(int x, int y);

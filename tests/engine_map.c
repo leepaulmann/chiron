@@ -1,6 +1,7 @@
 // Unit test for the reimplemented map queries, on a small made-up map: no
 // game files needed.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../src/engine/game.h"
@@ -67,6 +68,8 @@ static void put(int x, int y, int alt, int region) {
     t->region = (uint8_t)region;
 }
 
+static int rand_calls;
+static int rand_stub(void) { rand_calls++; return 17; }
 static int clear_alts;
 static void __attribute__((thiscall)) clear_alt_stub(void *win, int x, int y, int unk) { clear_alts++; }
 int main(void) {
@@ -632,6 +635,81 @@ int main(void) {
         flat = saved_flat;
         memcpy(tiles, saved, sizeof tiles);
         game_test_image = saved_image;
+    }
+
+    // rand_below: rand() % n, without drawing for n of 1 or less.
+    {
+        int (*saved_rand)(void) = game_rand;
+        game_rand = rand_stub;
+        rand_calls = 0;
+        EXPECT(rand_below(10), 7);
+        EXPECT(rand_below(1), 0);
+        EXPECT(rand_below(0), 0);
+        EXPECT(rand_below(-5), 0);
+        EXPECT(rand_calls, 1);
+        game_rand = saved_rand;
+    }
+    // site_at: none on a base, the stored site, else worked out and stored.
+    {
+        struct map_tile saved[W / 2 * H];
+        memcpy(saved, tiles, sizeof tiles);
+        at(2, 2)->owner_site = 0x51;
+        EXPECT(site_at(2, 2, 0), 5);
+        at(2, 2)->bits |= 0x1000;
+        EXPECT(site_at(2, 2, 0), 0);
+        at(2, 2)->bits &= ~0x1000u;
+        at(2, 2)->owner_site = 0x01;
+        int s = site_at(2, 2, 0);
+        EXPECT(s, world_site(2, 2, 0));
+        EXPECT(at(2, 2)->owner_site, (s << 4 | 1) & 0xff);
+        memcpy(tiles, saved, sizeof tiles);
+    }
+    // set_dirty marks every square (and the redraw flag 4); set_dirty_quiet only the squares.
+    {
+        struct map_tile saved[W / 2 * H];
+        memcpy(saved, tiles, sizeof tiles);
+        draw_state = 0;
+        set_dirty_quiet();
+        int marked = 0;
+        for (int i = 0; i < W / 2 * H; i++) marked += (tiles[i].bits2 & 0x400000) != 0;
+        EXPECT(marked, W / 2 * H);
+        EXPECT(draw_state, 0);
+        set_dirty();
+        EXPECT(draw_state, 4);
+        memcpy(tiles, saved, sizeof tiles);
+    }
+    // fixup_landmarks: the five code tables copied over from their pristine ones, then a deleted landmark's codes
+    // cleared again in the tables of its kinds 0x1 and 0x2.
+    {
+        uint8_t *image = calloc(0x400000 + 0x1000, 1), *saved_image = game_test_image;
+        game_test_image = image;
+#define IMG(a) (image + (a) - 0x400000)
+        static const uint32_t tables[5][2] = {
+            {0x7f64e8, 0x6859b0}, {0x7d3a78, 0x685864}, {0x7f655c, 0x68593c}, {0x7d3b74, 0x68577c}, {0x7f65d0, 0x6857f0},
+        };
+        for (int k = 0; k < 5; k++) memset(IMG(tables[k][1]), 0x10 + k, 0x71), memset(IMG(tables[k][0]), 0xee, 0x80);
+        uint8_t *rows = IMG(0x685684);
+        for (int i = 0; i < 5; i++) rows[2 * 5 + i] = (uint8_t)(3 + i);  // landmark 2's codes 3 to 7
+        struct map_tile saved[W / 2 * H];
+        memcpy(saved, tiles, sizeof tiles);
+        at(3, 1)->bits2 = (uint32_t)(-1 - 2) << 24 | 0x3;  // landmark 2, deleted, of both kinds
+        fixup_landmarks();
+        EXPECT(IMG(0x7f64e8)[0] * 0x100 + IMG(0x7f64e8)[0x70], 0x1010);
+        EXPECT(IMG(0x7f64e8)[0x71], 0xee);  // 0x71 bytes, no more
+        EXPECT(IMG(0x7d3b74)[2] * 0x100 + IMG(0x7d3b74)[3], 0x1300);
+        EXPECT(IMG(0x7d3b74)[7] * 0x100 + IMG(0x7d3b74)[8], 0x0013);
+        EXPECT(IMG(0x7f65d0)[5], 0);
+        EXPECT(IMG(0x7f655c)[5], 0x12);  // the other kinds keep theirs
+        at(3, 1)->bits2 = (uint32_t)(-1 - 2) << 24 | 0x1;
+        fixup_landmarks();
+        EXPECT(IMG(0x7d3b74)[5] * 0x100 + IMG(0x7f65d0)[5], 0x1300);
+        at(3, 1)->bits2 = 2u << 24 | 0x3;  // not deleted: nothing cleared
+        fixup_landmarks();
+        EXPECT(IMG(0x7d3b74)[5] * 0x100 + IMG(0x7f65d0)[5], 0x1314);
+#undef IMG
+        memcpy(tiles, saved, sizeof tiles);
+        game_test_image = saved_image;
+        free(image);
     }
 
     if (failures) return 1;

@@ -15,6 +15,7 @@
 // (a screen object's fields, say). Tables are read through the pointers
 // game.c binds, never copied.
 #include <SDL.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -795,6 +796,7 @@ static const struct open_entry open_table[] = {
     {"diplo_redraw", 0, {0}, .host = diplo_redraw},
     // MultiWin (the Commlink panel): the mouse left the panel (the host sends no such event).
     {"multiwin_leave", 0x477ee0, {0, 0}, 0x7fd648, .discard = 1},
+    {"tech_selection", 0x5be380, {1, 0, 0, 0}},  // int tech_selection(faction): faction 1 chooses its next research (after the tutorial note and the research priorities; blind research has no picker), the choice in open_result and the faction's record
 };
 
 // ---- Steps for the status panel (src/ui/statuswin.c) ----
@@ -1375,6 +1377,40 @@ static int host_netmsg_close(int which, int b, int c, int d) {
     game_netmsg_close(game_at(which ? 0x7fff80 : 0x805338));
     return which;
 }
+// `copy_saves N`: N copies of the scene's save (saves/scene.SAV in the run's user folder) as saves/copy00.SAV and on, so that the
+// file box's list (src/ui/filebox.c) is longer than it shows and scrolls. Only with CHIRON_USER_DIR set, the scratch folder
+// snapcheck makes for each run, and never when that is the developer's own folder (~/.local/share/chiron/user): nothing is
+// written then.
+static int copy_saves(int n, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    const char *user = getenv("CHIRON_USER_DIR"), *home = getenv("HOME");
+    if (!user || !*user || n <= 0 || n > 100) return 0;
+    char path[1024], real_user[PATH_MAX], real_dev[PATH_MAX];
+    if (!realpath(user, real_user)) return 0;
+    if (home) {
+        snprintf(path, sizeof path, "%s/.local/share/chiron/user", home);
+        if (realpath(path, real_dev) && !strcmp(real_dev, real_user)) return 0;
+    }
+    snprintf(path, sizeof path, "%s/saves/scene.SAV", user);
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *data = size > 0 ? malloc((size_t)size) : NULL;
+    int ok = data && fread(data, 1, (size_t)size, f) == (size_t)size;
+    fclose(f);
+    int made = 0;
+    for (int i = 0; ok && i < n; i++) {
+        snprintf(path, sizeof path, "%s/saves/copy%02d.SAV", user, i);
+        FILE *o = fopen(path, "wb");
+        if (!o) break;
+        if (fwrite(data, 1, (size_t)size, o) == (size_t)size) made++;
+        fclose(o);
+    }
+    free(data);
+    return made;
+}
 // `art_hash`: hashes of everything the art loader fills, through the pixel pointers, as regions art_* of every later
 // snap (src/engine/artstate.c). Answers the number of objects hashed.
 int artstate_hash(void);
@@ -1441,6 +1477,20 @@ static int pf_unit(int label, int b, int c, int d) {
     (void)b, (void)c, (void)d;
     return ((int (*)(char *, char *, int, int))game_at(0x48c360))(*game_script_file, game_at(label), 0, 0);
 }
+// The Popup's two one-line messages (src/ui/popup.c): `pf_pop2 label picture target warn` (the ticker, and with `warn` 1 the
+// warnings word's bit 0x20000 set for the call, the popup with its picture) and `pf_pop3 label` (the ticker only).
+static int pf_pop2(int label, int picture, int target, int warn) {
+    int32_t saved = *game_warnings;
+    if (warn) *game_warnings |= 0x20000;
+    else *game_warnings &= ~0x20000;
+    int r = game_pop2(game_at(label), picture ? game_at(picture) : NULL, target);
+    *game_warnings = saved;
+    return r;
+}
+static int pf_pop3(int label, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    return game_pop3(game_at(label), NULL, 0, 0, 0);
+}
 // `snd WHICH a b c`: a call into the sound front end by its game address (sound_log_call's list in sound.c), with the
 // calls it makes into the sound engine logged into a state region `sound` (their count and a hash of each call's
 // function, object, arguments and answer, and of the front end's words after it), the engine's "playing" questions
@@ -1470,6 +1520,7 @@ static const struct {
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},
     // The popup front ends (popups.c)
     {"pf_popp", pf_popp}, {"pf_popb", pf_popb}, {"pf_popt", pf_popt}, {"pf_parse_it", pf_parse_it}, {"pf_pick", pf_pick}, {"pf_unit", pf_unit},
+    {"pf_pop2", pf_pop2}, {"pf_pop3", pf_pop3},
     // MessageWin
     {"mw_message", mw_message},
     {"mw_many", mw_many},
@@ -1489,7 +1540,9 @@ static const struct {
     // NetMsg
     {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close},
     // the credits
-    {"credits_at", credits_at}};
+    {"credits_at", credits_at},
+    // the file box
+    {"copy_saves", copy_saves}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {
