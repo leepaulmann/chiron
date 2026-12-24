@@ -190,7 +190,8 @@ add_executable(chiron
   src/ui/filewidget.c
   src/engine/fileutil.c
   src/ui/colortables.c
-  src/engine/caviar.c)
+  src/engine/caviar.c
+  src/engine/checksum.c)
 target_include_directories(chiron PRIVATE src/win32)
 target_link_libraries(chiron PRIVATE Threads::Threads PkgConfig::SDL2 PkgConfig::FREETYPE PkgConfig::FONTCONFIG m)
 

@@ -772,4 +772,6 @@ static const struct hook relations_hooks[] = {
     HOOK(0x54afa0, attack_from, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x14),      // sub esp, 20
     HOOK(0x538fb0, my_srand, PUSH_EBP_MOV_EBP_ESP, 0x56, 0x8b, 0x75, 0x08),   // push esi; mov esi, [ebp+8]
 };
-struct hook_module relations_module = {"relations", relations_hooks, HOOK_COUNT(relations_hooks), relations_sweep, NULL, -1};
+// The synchronisation checksums (checksum.c), which the game calls only in a network game, are swept with these.
+extern struct hook_module checksum_module;
+struct hook_module relations_module = {"relations", relations_hooks, HOOK_COUNT(relations_hooks), relations_sweep, &checksum_module, -1};

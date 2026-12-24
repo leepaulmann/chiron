@@ -14,7 +14,9 @@
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): all its functions are here and
 // CHIRON_SKIP=messagewin gives them all back. The object keeps the original's layout, the toolkit is called directly, and what it draws,
 // in what order, and what it writes are the original's. Every hooked function that a scene can reach was switched on after a
-// planted wrong value in it changed a snap (messagewin.scene, messagewin_select.scene). Written but NOT hooked: the two
+// planted wrong value in it changed a snap (messagewin.scene, messagewin_select.scene; show_queue, 0x51e530, which control_turn's
+// hotseat hand-over calls: its answer planted as one more, turnflow_hotseat.scene's faction-2 and faction-1 frames; leaving out
+// its emptying of the list first changed nothing there, since the list is empty at the hand-over). Written but NOT hooked: the two
 // empty slots (a lone ret 0x14 and ret 4, which nothing a scene does calls) and the destructor (run as the game exits,
 // after a scene's last snap): no plant in them can change a snap, so they stay with the original.
 //
@@ -337,6 +339,49 @@ static void UI_THIS messagewin_on_selected(struct game_messagewin *mw, int id, i
     pulldown_dtor(pd);
 }
 
+// ---- The play-by-email queue ---------------------------------------------------------------------------------
+
+// show_queue (0x51e530; control_turn's hand-over calls it): the lines that waited for faction `f` in its play-by-email queue
+// (0x93a7b0, a string list each) shown in the list, which is emptied first: each line's text and id (with bit 0x40000000) added
+// to the box, nothing selected after each, and the box redrawn once if there were any. The queue is then emptied (its items and
+// nodes deleted as the list's own clear does), the word after the list and the faction's two words (0x93a98c, 0x93a96c, the
+// tamper check's) cleared. Answers how many lines there were. In a hotseat game the queue is always empty.
+static int UI_CDECL messagewin_show_queue(int f) {
+    messagewin_clear(game_at(MESSAGEWIN_BASE));
+    struct game_strlist *q = (struct game_strlist *)((uint8_t *)game_at(PBEM_QUEUE) + 0x30 * f);
+    struct game_listbox *global = game_at(GLOBAL_LIST);
+    for (int i = 0; i < q->count; i++) {
+        strlist_seek_pos(q, i);
+        ++*word(COUNT);
+        int32_t id = q->head ? q->cur->id : 0;
+        const char *text = q->head ? cur_item(q)->text : NULL;
+        game_listbox_item(global, text, (int32_t)((uint32_t)id | 0x40000000u));
+        listbox_set_selected_pos(global, -1, 1);
+    }
+    int n = q->count;
+    if (n) game_listbox_update_changes(global);
+    if (q->head) {
+        for (int i = 0; i < q->count; i++) {
+            struct game_strnode *node = q->head;
+            q->cur = node->next;
+            void *item = node->item;
+            ((void(UI_THIS *)(void *, void *))q->vtable[1])(q, item);
+            delete_item(item);
+            q->head->item = NULL;
+            delete_item(q->head);
+            q->head = q->cur;
+        }
+        q->head = NULL;
+        q->idx = 0;
+        q->count = 0;
+    }
+    q->idx = 0;
+    *(int32_t *)((uint8_t *)q + 0x18) = 0;
+    word(0x93a98c)[f] = 0;
+    word(0x93a96c)[f] = 0;
+    return n;
+}
+
 // ---- Life cycle --------------------------------------------------------------------------------------------
 
 // Set up: the Font, the area, and the ListBox and its Dialog (the colours, the sizes of a line, the three functions), then the
@@ -410,6 +455,7 @@ static const struct hook messagewin_hooks[] = {
     UI_HOOK(0x4714d0, messagewin_add_tile, PROLOGUE, 0xa1, 0x70, 0x98, 0x94, 0x00),  // ...; mov eax, [0x949870]
     UI_HOOK(0x471530, messagewin_add_message, PROLOGUE, 0x51, 0x53),
     UI_HOOK(0x4717a0, messagewin_clear, PROLOGUE, 0x51, 0x53),
+    UI_HOOK(0x51e530, messagewin_show_queue, PROLOGUE, 0x51, 0x53, 0x56, 0x57),
     UI_HOOK(0x471870, messagewin_listbox_draw, PROLOGUE, 0x8b, 0x45, 0x08),
     UI_HOOK(0x4718c0, messagewin_on_selected, SEH_PROLOGUE),
     // NOT HOOKED (see the header): UI_HOOK(0x471d40, messagewin_unk4, 0xc2, 0x04, 0x00, 0x90, 0x90),
