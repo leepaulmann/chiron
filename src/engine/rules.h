@@ -37,3 +37,7 @@ int read_rules(int all);
 void read_faction(struct faction_def *def, int toggle);
 // A faction's file and art (not for faction 0, the natives).
 void read_faction2(int faction);
+
+// Which side of a CHIRON_RULES_CHECK comparison is running: 1 the
+// original's readers, 2 Chiron's, 0 neither (no check, or the final read).
+int rules_side(void);

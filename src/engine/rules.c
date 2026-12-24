@@ -944,6 +944,11 @@ int read_rules(int all) {
 // Non-zero while the check runs the originals: the game's calls to these
 // functions (from inside an original) then go to the originals.
 static int side_original;
+// Non-zero while the check runs Chiron's readers. The text library
+// (textfile.c) follows both: the original's readers read with the original's
+// library and Chiron's with Chiron's, in shadow mode too.
+static int side_chiron;
+int rules_side(void) { return side_original ? 1 : side_chiron ? 2 : 0; }
 
 #define RULES_ENTRY(ret, name, ours, params, args)                                                \
     static struct hook_stats stats_entry_##name = {#name};                                       \
@@ -1141,9 +1146,11 @@ static uint32_t button(int i) {
 
 // Memory not compared, and why.
 static int check_ignored(uint32_t a) {
-    // The text index (text_make_index, the game's library): each section's
-    // place in alpha(x).txt and script.txt, in heaps allocated anew.
-    if (a >= 0x9b7e08 && a < 0x9b8268) return 1;
+    // The text indexes' arenas (text_make_index): each section's place in
+    // alpha(x).txt and script.txt, in heaps allocated anew. The indexes'
+    // file names and label counts are compared.
+    for (uint32_t i = 0; i < 4; i++)
+        if (a >= 0x9b7d08 + 0x118 * i + 0x104 && a < 0x9b7d08 + 0x118 * (i + 1)) return 1;
     // The labels' list and the buttons' help: allocated anew, compared by
     // their contents.
     if (a >= LABELS && a < LABELS + 4) return 1;
@@ -1350,7 +1357,9 @@ static int check_run(const char *what, int (*run)(void *ctx, int original), void
     put_back(regions, n_regions);
     poison(regions, n_regions, spare);
     *game_rand_state() = rand0, *game_random_seed = seed0;
+    side_chiron = 1;
     int rb = run(ctx, 0);
+    side_chiron = 0;
     state_take(&run_b);
 
     check_count++;

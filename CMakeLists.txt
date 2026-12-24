@@ -161,6 +161,7 @@ add_executable(chiron
   src/engine/vehanim.c
   src/ui/turnflow.c
   src/engine/flic.c
+  src/engine/textfile.c
   src/loader/pe.c
   src/loader/teb.c
   src/loader/thunks.c

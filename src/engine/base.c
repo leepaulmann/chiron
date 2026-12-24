@@ -2536,4 +2536,6 @@ static const struct hook base_hooks[] = {
     HOOK(0x4f06e0, base_queue, PUSH_EBP_MOV_EBP_ESP, 0x53, 0x8b, 0x5d, 0x08),             // push ebx; mov ebx, [ebp+8]
     HOOK(0x4ef1c0, base_growth, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x28),                   // sub esp, 40
 };
-struct hook_module base_module = {"base", base_hooks, HOOK_COUNT(base_hooks), base_sweep, NULL, -1};
+// textfile.c's helpers are swept with the bases' each turn: the game calls them mostly from inside other checks.
+extern struct hook_module textfile_module;
+struct hook_module base_module = {"base", base_hooks, HOOK_COUNT(base_hooks), base_sweep, &textfile_module, -1};
