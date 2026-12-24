@@ -25,6 +25,26 @@
 // Every function the original calls is called at its game address, so Chiron's hooks (and shadow mode's checks and
 // quiet hooks) on them stay in front, in the same order.
 //
+// STATUS. All five hooked (CHIRON_SKIP=turnflow gives them back), each proven by a planted wrong value that a scene
+// caught:
+// - turn_hints: the turn-1 note's label 0x68a5f8 for 0x68a5e0 (first_turn.scene's note frame). The note's mode and
+//   second square (0x100, -1) planted as 0 and 3 changed nothing visible.
+// - veh_turn: "waited" answered 0 (console_orders.scene: the turn ends otherwise and the patrol-set snap's units,
+//   bases, map and Console words differ). The unit cleared at the end even when the loop ran changed nothing (the
+//   next pass makes another unit ready).
+// - human_turn: group_count set to 2 at the start (console_orders.scene's con_pick state from the wait snap on); the
+//   call of turn_hints left out (first_turn.scene's globals state).
+// - control_turn: enemy_turn left out (mapwin_turn.scene's turn-2 units, factions and map); the hand-over's last
+//   light frame left out (turnflow_hotseat.scene's switch-2 and switch-1 frames). Skipping enemy_turn for faction 7
+//   alone changed nothing in mapwin_turn.
+// - run_game: 0x68f21c left at 1 before the desktop (first_turn.scene's note, map and menu frames); the more rules'
+//   bit 0x20 set before control_turn (every first_turn snap: the hand-over popup comes up for the player). The
+//   Console's ready unit (0x23be0) set to 0 in place of -1 changed nothing.
+// Not walked by a scene or a soak: the network game's paths (net_control_turn, the network words in veh_turn), the
+// e-mail game, the hand-over's password checks (a scene presses Return with no password), its save and exit, its
+// news (battles, tampering, earned techs, diplomacy, the Council), run_game's reload path (a scene's load opens
+// the save from the title screen) and the opening movie's registry check.
+//
 // Things that cannot be seen and differ: control_turn's popup object lives in our frame rather than the original's
 // (only the hotseat hand-over uses it, and nothing records its address), and the original's SEH frame that destroys
 // it when an exception unwinds is not built (nothing throws through the turn loop).
