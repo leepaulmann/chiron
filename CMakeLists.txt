@@ -156,6 +156,7 @@ add_executable(chiron
   src/engine/prefs.c
   src/ui/numdlg.c
   src/ui/multiwin.c
+  src/engine/dlgwidget.c
   src/loader/pe.c
   src/loader/teb.c
   src/loader/thunks.c

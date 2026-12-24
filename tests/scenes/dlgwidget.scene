@@ -1,0 +1,66 @@
+# The dialog widgets' keys and the mouse (src/engine/dlgwidget.c): the Preferences window's CheckBoxes (an item clicked,
+# then Down, Space, Right, Left and Up, each moving the cursor or flipping the item under it), the riot popup's
+# RadioButtons (Down, Up, the mouse moved over the items, then the nerve staple clicked and OK, as popups_front does) and
+# the small unit pick's SpriteBox (Right, Down, Up, Left over a stack of three, then OK). Escape closes the Preferences
+# window like its Cancel.
+mask 266 580 701 660        # the info panel's two boxes: they type their text out on their own clock
+mask 266 625 310 678
+mask 702 624 760 680
+25 load
+26 state strbuf 0x9b86a0 0x100
+26 state prefs 0x9a6490 0x10
+48 click 362 734           # the note's Close
+50 click 63 538            # MENU
+54 click 27 358            # GAME
+58 click 190 410           # Preferences...
+64 snap prefs-open
+66 click 500 197           # the second item: flipped, the cursor on it
+70 snap ck-click
+72 key Down
+75 snap ck-down
+77 key Space
+80 snap ck-space
+82 key Right
+85 snap ck-right
+87 key Left
+90 snap ck-left
+92 key Up
+95 snap ck-up
+97 key Escape
+101 snap prefs-closed
+103 poke 0x97d044 0x00030000 or
+104 host pf_popb 0x6894c8 8 14 0x6894b8
+109 snap riot
+111 key Down
+114 snap riot-down
+116 key Down
+119 snap riot-down2
+121 key Up
+124 snap riot-up
+126 move 510 452
+129 snap riot-hover
+131 move 510 474
+134 snap riot-hover2
+136 click 510 474          # the nerve staple
+139 snap riot-staple
+141 click 676 504          # OK
+145 snap staple
+147 click 510 432
+149 host make_veh 0 1
+150 host make_veh 0 1
+151 poke 0x952838 0x200 or
+151.5 poke 0x952970 0x200 or
+152 poke 0x9529a4 0x200 or
+154 host pf_pick 1
+159 snap pick
+161 key Right
+164 snap pick-right
+166 key Down
+169 snap pick-down
+171 key Up
+174 snap pick-up
+176 key Left
+179 snap pick-left
+181 click 360 449          # OK
+185 snap pick-ok
+188 close
