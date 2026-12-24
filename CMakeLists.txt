@@ -179,7 +179,8 @@ add_executable(chiron
   ${GDI32_SOURCES}
   ${SHIM_EXPORT_SOURCES}
   src/engine/vecmath.c
-  src/engine/model.c)
+  src/engine/model.c
+  src/engine/caviar.c)
 target_include_directories(chiron PRIVATE src/win32)
 target_link_libraries(chiron PRIVATE Threads::Threads PkgConfig::SDL2 PkgConfig::FREETYPE PkgConfig::FONTCONFIG m)
 
