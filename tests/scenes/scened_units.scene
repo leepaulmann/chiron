@@ -1,0 +1,79 @@
+# The scenario editor's unit commands, loaded from the game's autosave: the unit editor from the map's right-click menu
+# (editor_edit_veh: a box switched, then its MORALE list answered; its DATA, PLAYER and HOME popups each cancelled, which
+# the console follows with its quit question, answered no; CANCEL) and from the menu (0x603: the unit picked from its
+# list, CANCEL); the unit killer from the right-click menu (kill_veh: its question cancelled); the unit maker (0x602,
+# editor_veh: Formers); the tech editor (0x605, editor_tech: a tech switched, which brings up the New Tech window, its
+# faction changed through the picker, Done). The units, factions and map are state.
+mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+45 poke 0x9a64c0 0x40 or  # the scenario editor
+48 host map_center 0 0
+51 rclick 523 291        # the first unit's square
+54 snap rmenu
+56.5 click 570 320       # Edit Unit
+59.5 snap edit
+62 click 500 302         # Unit counts as objective
+64.5 snap edit-box
+67 click 210 470         # MORALE
+70 snap morale
+72.5 click 500 390       # Veteran
+74 click 346 470         # OK
+77 snap morale-ok
+80 rclick 523 291
+82.5 click 570 320   # Edit Unit
+85.5 click 330 470   # DATA
+88.5 snap data
+91 key Escape
+93.5 snap data-esc
+96 click 510 489   # the quit question: no
+99 rclick 523 291
+101.5 click 570 320   # Edit Unit
+104.5 click 450 470   # PLAYER
+107.5 snap player
+110 key Escape
+112.5 snap player-esc
+115 click 510 489   # the quit question: no
+118 rclick 523 291
+120.5 click 570 320   # Edit Unit
+123.5 click 570 470   # HOME
+126.5 snap home
+129 key Escape
+131.5 snap home-esc
+134 click 510 489   # the quit question: no
+137 rclick 523 291
+139.5 click 570 320
+142.5 click 810 470   # CANCEL
+145.5 snap edit-cancel
+148.5 host menu 0x603     # the unit editor from the menu
+151.5 snap pick
+154 click 346 436   # OK
+157 snap pick-edit
+159.5 click 810 470   # CANCEL
+162.5 snap pick-cancel
+165.5 rclick 523 291
+168 click 570 340   # Delete Unit
+171 snap kill
+173.5 key Escape
+176 snap kill-esc
+178.5 click 510 489
+181.5 host menu 0x602     # the unit maker
+184.5 snap make
+187 click 237 296   # Formers
+188.5 click 648 520   # OK
+191.5 snap made
+194.5 host menu 0x605     # the tech editor
+197.5 snap tech
+200 click 400 298   # the second tech
+201.5 click 511 520   # Toggle
+205.5 snap tech-new
+208 click 510 658   # the New Tech window's OK
+211 snap tech-toggled
+213.5 click 253 520   # Player
+216.5 snap tech-who
+219 click 361 484   # OK
+222 snap tech-player
+224.5 click 769 520   # Done
+227.5 snap tech-done
+231.5 close

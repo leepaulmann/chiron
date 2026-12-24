@@ -1628,12 +1628,13 @@ static void UI_THIS base_editor_fac(uint8_t *bw) {
             char *state;
             if (CDECL_FN(int, 0x421670, int, int, int)(f, *word(CUR_BASE_ID), 0)) {
                 state = label(L_HAVE);
-            } else if (game_facility_avail(f, cur_base()[4], *word(CUR_BASE_ID), 0)) {
-                strcat_(text(STR), text(S_FAC_AVAIL));
-                state = label(L_AVAIL);
             } else {
-                strcat_(text(STR), text(S_FAC_NOT));
-                state = label(L_NOT);
+                // The line is begun again without the separator, from the name read afresh.
+                int avail = game_facility_avail(f, cur_base()[4], *word(CUR_BASE_ID), 0);
+                text(STR)[0] = 0;
+                strcat_(text(STR), xlate(facility_name(f)));
+                strcat_(text(STR), text(avail ? S_FAC_AVAIL : S_FAC_NOT));
+                state = label(avail ? L_AVAIL : L_NOT);
             }
             strcat_(text(STR), state);
             pop_item(p, text(STR), f);

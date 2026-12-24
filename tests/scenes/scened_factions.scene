@@ -1,7 +1,8 @@
 # The scenario editor's faction questions, loaded from the game's autosave, each answered by its buttons: a faction's AI
 # personality (menu_proc's 0x612: editor_who, then a box switched, OK) and strategy (0x613: another faction picked, a box,
-# OK), the player's faction customized (0x803: OK), the difficulty (0x607: another level, OK), the view as another faction
-# (0x606: a faction, OK), the faction reset (0x610: Yes, OK) and the technology reset (0x60f: Yes, OK). The faction
+# OK), the player's faction customized (0x803: OK), the difficulty (0x607: another level, OK), the faction reset (0x610:
+# Yes, OK), the technology reset (0x60f: Yes, OK) and last the view as another faction (0x606: a faction, OK, then its
+# question whether to take control, No). The faction
 # records and globals are state.
 mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
 25 load
@@ -33,23 +34,22 @@ mask 266 580 701 660   # the info panel's two boxes: they type their text out a 
 105.5 click 400 347      # Talent
 107 click 360 449        # OK
 110 snap diff-ok
-113 host menu 0x606      # view as
-116 snap view
-118.5 click 400 359      # Pirates
-120 click 360 461        # OK
-123 snap view-ok
-126 host menu 0x606      # back to the player's own view
-128.5 click 400 337
-130 click 360 461
-133 snap view-back
-136 host menu 0x610      # faction reset
-139 snap reset-faction
-141.5 click 511 369      # Yes
-143 click 511 400        # OK
-146 snap reset-faction-ok
-149 host menu 0x60f      # technology reset
-152 snap reset-tech
-154.5 click 511 351      # Yes
-156 click 511 381        # OK
-159 snap reset-tech-ok
-163 close
+113 host menu 0x610      # faction reset
+116 snap reset-faction
+118.5 click 511 369      # Yes
+120 click 511 400        # OK
+123 snap reset-faction-ok
+126 host menu 0x60f      # technology reset
+129 snap reset-tech
+131.5 click 511 351      # Yes
+133 click 511 381        # OK
+136 snap reset-tech-ok
+139 host menu 0x606      # view as another faction
+142 snap view
+144.5 click 400 359      # Pirates
+146 click 360 461        # OK
+149 snap view-ask
+151.5 click 510 408      # No (watch the computer player)
+153 click 510 438        # OK
+156 snap view-ok
+160 close

@@ -1,7 +1,8 @@
 # The scenario editor's rules questions, loaded from the game's autosave, each answered by its buttons: the game rules
 # (menu_proc's 0x614, editor_rules: a box switched and OK; then Standard Rules, which sets the defaults and asks again, and
 # CANCEL), the scenario's special rules (0x615: a box switched, OK), its parameters (0x616: OK) and its
-# victory conditions (0x617: a box switched, OK). The rules words are in the globals' state.
+# victory conditions (0x617: a box switched, OK); last the editor switched off and on (0x600, editor_on: its notice,
+# a NetMsg, snapped 1.5 seconds after). The rules words are in the globals' state.
 mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
 25 load
 42 click 362 734         # the note's Close
@@ -36,4 +37,8 @@ mask 266 580 701 660   # the info panel's two boxes: they type their text out a 
 121 snap victory-box
 123.5 click 352 497      # OK
 126 snap victory-ok
-130 close
+129 host menu 0x600       # the editor switched off (editor_on): its notice
+130.5 snap editor-off
+136.5 host menu 0x600     # and on again
+138 snap editor-on
+144 close
