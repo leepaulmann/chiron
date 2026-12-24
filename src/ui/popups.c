@@ -5,16 +5,29 @@
 // in a square (the main screen's click on a stack, the editor), with a picture of each unit drawn by a callback and its two
 // click callbacks, which wake the unit chosen; popup_with_unit is a message with one unit's picture (the main screen's).
 //
+// The script popups' front ends: x_pop and its variants (a message with buttons or choices, popup_9), x_pops and its
+// variants (with a sprite and a callback, pops_18), x_pop_ask (a text asked for) and x_pop_ask_number (a number), each a
+// core (X_pop, X_pops, X_pop_ask, X_pop_ask_number) behind wrappers that fix some of its arguments; a core reads a message
+// from the game's script first from the alien script file (as popp does) and from the given file when the label is not
+// there. x_text_open opens a label for the text reader the same way. popmenu_exec puts a Popup's choices into the PullDown
+// after it and shows it (the base screen's template lists, the lobby); script_menu (0x59d690) is a menu read from the
+// script at a point (the base screen's queue menu).
+//
 // None of these is a class: each builds a Popup on its stack with the constructor (0x4048a0), runs it (base_pop_exec_3) and
 // takes it apart again member by member, as the originals inline the destructor; the members' order, and which of them a
 // path takes apart through a wrapper and which inline, differ from function to function and are repeated call for call
 // (with the stores of vtable pointers). They are one module, so CHIRON_SKIP=popups gives them all back.
 //
-// In shadow mode quiet.c keeps its hooks on popp and popb in front of these (hooks_apply chains them): in a check the call is
-// held and answered, and made after the check, so the held calls reach this code as the original's did. The functions the
-// originals call that quiet.c also hooks (the Popup's loader, base_pop_exec_3, the picture's size, the text reader, the
-// sprite box, the console's focus) are called at their game addresses, so they stay behind their quiet hooks.
+// In shadow mode quiet.c keeps its hooks on popp, popb, x_pop, x_pop2, x_pops, x_pops_11, x_pops_13 and x_text_open in front
+// of these (hooks_apply chains them): in a check the call is held and answered, and made after the check, so the held calls
+// reach this code as the original's did (x_text_open's quiet hook only skips the file while a sweep reads a menu). The
+// functions the originals call that quiet.c also hooks (the Popup's loader, base_pop_exec_3, the picture's size, the text
+// reader, the sprite box, the console's focus) and the popup runs (dialog.c) are called at their game addresses, so they
+// stay behind their hooks.
 //
+// The script front ends, x_text_open and the script menu are checked by tests/scenes/xpop.scene, which calls each one from
+// the script host (`xp`) and compares its answer, the asked text and the text reader's line, also for an alien player and an
+// alien rival.
 // Checked by tests/scenes/popups_front.scene (popp, popb with its choices and the warning turned off, popt, veh_pick, the
 // click callbacks) and the existing scenes whose messages go through popp (first_turn's landing message, popups).
 // popup_item_draw (0x48cf00) has no caller in the game (a draw callback nothing installs); it is rebuilt from the
@@ -28,6 +41,8 @@
 #include <string.h>
 
 #include "../engine/game.h"
+#include "../engine/menu.h"
+#include "../engine/win.h"
 
 // ---- The Popup on the stack -------------------------------------------------------------------------------------------
 
@@ -436,6 +451,204 @@ static int veh_pick(int veh, char *label, int small) {
     return r;
 }
 
+// ---- The script popups' front ends (x_pop and the like) ----------------------------------------------------------------
+
+// The C runtime's fopen and fclose by address, as the cores test whether an alien script file is there.
+typedef int (*popup_9_fn)(char *file, char *label, int a, int b, int c, int d);
+typedef int (*pops_9_fn)(char *file, char *label, int a, int b, int c, int d, int e, int f, int g);
+typedef int (*ask_number_fn)(char *file, char *label, int a, int b);
+enum {
+    POPUP_9 = 0x6272c0, POPS_9 = 0x6276a0, POP_ASK_6 = 0x627910, POP_ASK_NUMBER_4 = 0x627c30,  // the runs (dialog.c)
+    CORE_POP = 0x5bf480, CORE_POPS = 0x5bf930, CORE_ASK = 0x5bfbc0, CORE_ASK_NUMBER = 0x5bfd70,  // the cores below
+};
+
+// The names a core reads for an alien faction, its own copies of them: "SCRIPT.txt" (which counts as the game's script
+// file), and the Progenitors' two script files with fopen's mode for each.
+struct core_names {
+    uint32_t script, file_i, mode_i, file_u, mode_u;
+};
+static const struct core_names NAMES_POP = {0x691c80, 0x691c90, 0x691c8c, 0x691ca8, 0x691ca4};
+static const struct core_names NAMES_POPS = {0x691cbc, 0x691ccc, 0x691cc8, 0x691ce4, 0x691ce0};
+static const struct core_names NAMES_ASK = {0x691cf8, 0x691d08, 0x691d04, 0x691d20, 0x691d1c};
+static const struct core_names NAMES_ASK_NUMBER = {0x691d34, 0x691d44, 0x691d40, 0x691d5c, 0x691d58};
+
+static int file_exists(uint32_t name, uint32_t mode) {
+    void *f = game_crt_fopen(text(name), text(mode));
+    if (!f) return 0;
+    game_fclose(f);
+    return 1;
+}
+
+// Whether a core reads the message from the given file as it is (any file but the game's script), and otherwise the alien
+// file to try first, or NULL: in Alien Crossfire an alien player's own (alienIscript) and in the talks with an alien rival
+// the rival's (alienuscript), when the file is there.
+static int core_direct(const struct core_names *n, char *file) {
+    return strcmp(file, *game_script_file) && strcmp(file, text(n->script));
+}
+static char *core_alien(const struct core_names *n) {
+    if (is_alien(*game_current_faction)) {
+        if (!*game_expansion || !file_exists(n->file_i, n->mode_i)) return NULL;
+        return *(char **)game_at(ALIEN_I_SCRIPT);
+    }
+    if (!*game_expansion) return NULL;
+    int rival = *game_diplo_second;
+    if (rival <= 0 || rival >= 8 || !is_alien(rival) || !file_exists(n->file_u, n->mode_u)) return NULL;
+    return *(char **)game_at(ALIEN_U_SCRIPT);
+}
+
+// X_pop (0x5bf480): a message from a file and label (popup_9). A message from the game's script is read first from the
+// alien file when there is one, and from the given file when that answers -1 (the label is not there).
+static int x_pop_core(char *file, char *label, int a, int b, int c, int d) {
+    popup_9_fn run = (popup_9_fn)game_at(POPUP_9);
+    if (core_direct(&NAMES_POP, file)) return run(file, label, a, b, c, d);
+    char *alt = core_alien(&NAMES_POP);
+    if (alt) {
+        int r = run(alt, label, a, b, c, d);
+        if (r != -1) return r;
+    }
+    return run(file, label, a, b, c, d);
+}
+// X_pops (0x5bf930): the same for a message with a sprite and a callback (pops_18, nine arguments).
+static int x_pops_core(char *file, char *label, int a, int b, int c, int d, int e, int f, int g) {
+    pops_9_fn run = (pops_9_fn)game_at(POPS_9);
+    if (core_direct(&NAMES_POPS, file)) return run(file, label, a, b, c, d, e, f, g);
+    char *alt = core_alien(&NAMES_POPS);
+    if (alt) {
+        int r = run(alt, label, a, b, c, d, e, f, g);
+        if (r != -1) return r;
+    }
+    return run(file, label, a, b, c, d, e, f, g);
+}
+// X_pop_ask (0x5bfbc0): the same for a message that asks for a text (pop_ask_6).
+static int x_pop_ask_core(char *file, char *label, int a, int b, int c, int d) {
+    popup_9_fn run = (popup_9_fn)game_at(POP_ASK_6);
+    if (core_direct(&NAMES_ASK, file)) return run(file, label, a, b, c, d);
+    char *alt = core_alien(&NAMES_ASK);
+    if (alt) {
+        int r = run(alt, label, a, b, c, d);
+        if (r != -1) return r;
+    }
+    return run(file, label, a, b, c, d);
+}
+// X_pop_ask_number (0x5bfd70): the same for a message that asks for a number (0x627c30).
+static int x_pop_ask_number_core(char *file, char *label, int a, int b) {
+    ask_number_fn run = (ask_number_fn)game_at(POP_ASK_NUMBER_4);
+    if (core_direct(&NAMES_ASK_NUMBER, file)) return run(file, label, a, b);
+    char *alt = core_alien(&NAMES_ASK_NUMBER);
+    if (alt) {
+        int r = run(alt, label, a, b);
+        if (r != -1) return r;
+    }
+    return run(file, label, a, b);
+}
+
+// The front ends: the cores with the arguments their kind of message fixes. Those without a file read the popups' file
+// (game_pop_file, 0x9b8aa8). Thinker's names where it has them; the variants' names are ours.
+static int x_pop(char *label, int a) { return x_pop_core(game_pop_file, label, -1, 0, 0, a); }                 // 0x5bf310
+static int x_pop2(char *file, char *label, int a) { return x_pop_core(file, label, -1, 0, 0, a); }            // 0x5bf330
+static int x_pop_3(char *label, int a, int b, int c) { return x_pop_core(game_pop_file, label, a, 0, b, c); }  // 0x5bf390
+static int x_pop_4(char *file, char *label, int a, int b, int c) { return x_pop_core(file, label, a, 0, b, c); }  // 0x5bf3c0
+static int x_pop_5(char *label, int a, int b) { return x_pop_core(game_pop_file, label, -1, 0, a, b); }        // 0x5bf3f0
+static int x_pop_6(char *file, char *label, int a, int b) { return x_pop_core(file, label, -1, 0, a, b); }     // 0x5bf420
+static int x_pops(char *label, int sprite, int fn) {                                                           // 0x5bf5d0
+    return x_pops_core(game_pop_file, label, -1, 0, 0, sprite, 1, 1, fn);
+}
+static int x_pops_11(char *label, int a, int b, int fn) {                                                      // 0x5bf7d0
+    return x_pops_core(game_pop_file, label, -1, 0, a, b, 1, 1, fn);
+}
+static int x_pops_13(char *file, char *label, int a, int b, int fn) {                                          // 0x5bf830
+    return x_pops_core(file, label, -1, 0, a, b, 1, 1, fn);
+}
+static int x_pop_ask(char *label, int a, int b, int c, int d) {                                                // 0x5bfab0
+    return x_pop_ask_core(game_pop_file, label, a, b, c, d);
+}
+static int x_pop_ask_number(char *label, int a, int b) {                                                       // 0x5bfd10
+    return x_pop_ask_number_core(game_pop_file, label, a, b);
+}
+
+// x_text_open (0x5beca0): a label of a file opened for the text reader (text_open). In an Alien Crossfire game of an alien
+// player the game's script is opened first from the Caretakers' file (no test whether it is there, and never the rival's),
+// and from the given file when the label is not there. Answers text_open's (0 when found).
+static int x_text_open(char *file, char *label) {
+    if (strcmp(file, *game_script_file)) return game_text_open(file, label);
+    if (is_alien(*game_current_faction) && *game_expansion && !game_text_open(*(char **)game_at(ALIEN_I_SCRIPT), label))
+        return 0;
+    return game_text_open(file, label);
+}
+
+// ---- The script menus ----------------------------------------------------------------------------------------------------
+
+// A Popup with a PullDown after it, built on the stack: the base screen's queue menus and the script menus below.
+enum {
+    POPMENU_SIZE = 0x62d4, POPMENU_PULLDOWN = 0x537c,
+    VTABLE_POPMENU = 0x66a8a8, VTABLE_POPMENU_BUF = 0x66a8a0, VTABLE_PULLDOWN = 0x66a738, VTABLE_PULLDOWN_BUF = 0x66a730,
+    S_SEPARATOR = 0x6900c8,  // "*": a line that is a separator
+};
+
+// The Popup's list of choices (a Dialogs) as popmenu_exec walks it: the list's record sits at an offset its virtual base
+// table gives, with the first node, the node the list's cursor is on, the count and the cursor's index; a node holds its
+// value, its item (whose text is at 4) and the next and previous nodes.
+struct choice_list {
+    GAME_PAD(0, 8);
+    uint32_t *head, *cur;
+    int32_t count, index;
+};
+static struct choice_list *choices(uint8_t *pop) {
+    uint32_t vbtable = *w32(pop, POP_DIALOGS);
+    return (struct choice_list *)(pop + *(int32_t *)(uintptr_t)(vbtable + 8) + 0x228c);
+}
+enum { NODE_VALUE = 1, NODE_ITEM = 2, NODE_NEXT = 3, NODE_PREV = 4 };
+static int dialogs_count(uint8_t *pop) { return ((int(UI_THIS *)(void *))game_at(0x613740))(pop + POP_DIALOGS); }
+
+// popmenu_exec (0x59d250): the Popup's choices put in its PullDown as lines (a choice whose text is "*" as a separator) with
+// their values as ids, the PullDown shown at (x, y) of the screen; answers the line chosen (pulldown_get_selected). The list's
+// cursor is moved to each choice in turn, as the original's inlined walk moves it.
+static int UI_THIS popmenu_exec(uint8_t *pop, int x, int y, int callback) {
+    struct game_pulldown *pd = (struct game_pulldown *)(pop + POPMENU_PULLDOWN);
+    pulldown_init((struct game_win *)pd, 0);
+    for (int i = 0; i < dialogs_count(pop); i++) {
+        struct choice_list *l = choices(pop);
+        if (i <= l->count - 1) {
+            l->cur = l->head;
+            int index = i;
+            if (i < 0) {  // (never: the walk starts at 0)
+                if (-i > l->count) goto placed;
+                for (int n = -i; n > 0; n--) l->cur = (uint32_t *)(uintptr_t)l->cur[NODE_PREV];
+                index = l->count + i;
+            } else {
+                for (int n = i; n > 0; n--) l->cur = (uint32_t *)(uintptr_t)l->cur[NODE_NEXT];
+            }
+            l->index = index;
+        }
+    placed:
+        l = choices(pop);
+        char *line = l->head ? *(char **)(uintptr_t)(l->cur[NODE_ITEM] + 4) : NULL;
+        int id = l->head ? (int)l->cur[NODE_VALUE] : 0;
+        if (!strcmp(line, text(S_SEPARATOR))) pulldown_add_separator(pd, id);
+        else game_pulldown_add_item(pd, id, line);
+    }
+    game_pulldown_show(pd, x, y, (void *)(intptr_t)callback);
+    return pulldown_get_selected(pd);
+}
+
+// script_menu (0x59d690): a menu read from the popups' file at the label, shown at (x, y) of the screen; answers the line
+// chosen (its value), or -1.
+static int script_menu(char *label, int x, int y, int callback) {
+    uint8_t menu[POPMENU_SIZE] __attribute__((aligned(16)));
+    game_popup_ctor(menu);
+    struct game_pulldown *pd = (struct game_pulldown *)(menu + POPMENU_PULLDOWN);
+    pulldown_ctor(pd);
+    *w32(menu, 0) = game_va(VTABLE_POPMENU);
+    *w32(menu, 0x444) = game_va(VTABLE_POPMENU_BUF);
+    *w32(menu, POPMENU_PULLDOWN) = game_va(VTABLE_PULLDOWN);
+    *w32(menu, POPMENU_PULLDOWN + 0x444) = game_va(VTABLE_PULLDOWN_BUF);
+    game_popup_start(menu, game_pop_file, label, -1, 0, 0, 0);
+    int r = popmenu_exec(menu, x, y, callback);
+    pulldown_dtor(pd);
+    end_full(menu, 0, 1, 1);
+    return r;
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------------------
 
 #define SEH_PROLOGUE 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00  // push ebp; mov ebp, esp; mov eax, fs:0
@@ -451,6 +664,28 @@ static const struct hook popups_hooks[] = {
     UI_HOOK(0x48cf50, veh_pick_click, 0x55, 0x8b, 0xec, 0xa1, 0x60, 0xf6, 0x93, 0x00),   // push ebp; mov ebp, esp; mov eax, [0x93f660]
     UI_HOOK(0x48d010, veh_pick_click_2, 0x55, 0x8b, 0xec, 0xa1, 0x60, 0xf6, 0x93, 0x00),
     UI_HOOK(0x48d0d0, veh_pick, SEH_PROLOGUE),
+    // The script popups' front ends and cores, the text opener and the script menus.
+#define PUSH_EBP_MOV_EBP_ESP 0x55, 0x8b, 0xec
+#define LOAD_ARG(off) PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, off  // mov eax, [ebp+off]
+#define LOAD_SCRIPT PUSH_EBP_MOV_EBP_ESP, 0xa1, 0x0c, 0x1b, 0x69, 0x00  // mov eax, [0x691b0c]
+    UI_HOOK(0x5beca0, x_text_open, LOAD_SCRIPT),
+    UI_HOOK(0x5bf310, x_pop, LOAD_ARG(0x0c)),
+    UI_HOOK(0x5bf330, x_pop2, LOAD_ARG(0x10)),
+    UI_HOOK(0x5bf390, x_pop_3, LOAD_ARG(0x14)),
+    UI_HOOK(0x5bf3c0, x_pop_4, LOAD_ARG(0x18)),
+    UI_HOOK(0x5bf3f0, x_pop_5, LOAD_ARG(0x10)),
+    UI_HOOK(0x5bf420, x_pop_6, LOAD_ARG(0x14)),
+    UI_HOOK(0x5bf480, x_pop_core, LOAD_SCRIPT),
+    UI_HOOK(0x5bf5d0, x_pops, LOAD_ARG(0x10)),
+    UI_HOOK(0x5bf7d0, x_pops_11, LOAD_ARG(0x14)),
+    UI_HOOK(0x5bf830, x_pops_13, LOAD_ARG(0x18)),
+    UI_HOOK(0x5bf930, x_pops_core, LOAD_SCRIPT),
+    UI_HOOK(0x5bfab0, x_pop_ask, LOAD_ARG(0x18)),
+    UI_HOOK(0x5bfbc0, x_pop_ask_core, LOAD_SCRIPT),
+    UI_HOOK(0x5bfd10, x_pop_ask_number, LOAD_ARG(0x10)),
+    UI_HOOK(0x5bfd70, x_pop_ask_number_core, LOAD_SCRIPT),
+    UI_HOOK(0x59d250, popmenu_exec, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x08),  // sub esp, 8
+    UI_HOOK(0x59d690, script_menu, SEH_PROLOGUE),
 };
 
 struct hook_module popups_module = {"popups", popups_hooks, UI_HOOK_COUNT(popups_hooks), NULL, NULL, -1};

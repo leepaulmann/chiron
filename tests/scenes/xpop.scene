@@ -1,0 +1,99 @@
+# The script popups' front ends and cores (src/ui/popups.c), called by the script host's `xp` steps with the game's own
+# labels, each closed by a click on its OK (Return would go on to the map): the x_pop family (the base screen's "delete all
+# items in queue?" question in every variant, with OK and CANCEL for flags 0x40 and 0x41), the x_pops family (a message with
+# a sprite: the cooperative victory), the text asked for (the template's name) and the number asked for (the interlude), the
+# line x_text_open reads, the base screen's queue menu (a script menu at a point), and the cores' alien files: an alien
+# player's (alienIscript.txt) and an alien rival's in the talks (alienuscript.txt). The answers, the asked text and the
+# text reader's line are compared as state (`xp`).
+mask 266 625 310 678
+mask 702 624 760 680
+25 load
+26 state strbuf 0x9b86a0 0x100
+48 click 362 734           # the note's Close
+49 poke 0x7ad34c 1         # the info panel's typing stopped and its boxes emptied
+49.5 poke 0x7ad320 0
+50 open info_state_0
+50.5 poke 0x7ad320 1
+51 open info_state_0
+54 host xp 0 0x682844
+59 snap x_pop
+61 click 510 380
+64 host xp 1 0x682844
+69 snap x_pop2
+71 click 510 380
+74 host xp 2 0x682844 0
+79 snap x_pop_3
+81 click 510 380
+84 host xp 3 0x682844 0x40
+89 snap x_pop_4
+91 click 346 380
+94 host xp 4 0x682844 0x41
+99 snap x_pop_5
+101 click 346 380
+104 host xp 5 0x682844 0
+109 snap x_pop_6
+111 click 510 380
+114 host xp 6 0x682844 0
+119 snap x_pop_core
+121 click 510 380
+124 host xp 7 0x691544
+129 snap x_pops
+131 click 510 330
+134 host xp 8 0x691544 0
+139 snap x_pops_11
+141 click 510 330
+144 host xp 9 0x691544 0
+149 snap x_pops_13
+151 click 510 330
+154 host xp 10 0x691544 0
+159 snap x_pops_core
+161 click 510 330
+164 host xp 11 0x682850 0
+169 snap x_pop_ask
+171 click 344 342
+174 host xp 12 0x682850 0
+179 snap x_pop_ask_core
+181 click 344 342
+184 host xp 13 0x68aab0 0 3
+189 snap x_pop_ask_number
+191 click 344 342
+194 host xp 14 0x68aab0 0 5
+199 snap x_pop_ask_number_core
+201 click 344 342
+204 host xp 15 0x691544
+206 snap x_text_open
+209 host xp 16 0x68283c 400 300
+214 snap menu
+216 click 430 310
+220 snap menu-closed
+224 host xp_alien 1
+225 host xp 1 0x68f084
+230 snap alien-x_pop2
+232 click 510 348
+235 host xp 10 0x68f084 0
+240 snap alien-pops
+242 click 510 350
+245 host xp 12 0x68f084 0
+250 snap alien-ask
+252 click 510 350
+255 host xp 14 0x68f084 0 4
+260 snap alien-ask-number
+262 click 390 350
+265 host xp 15 0x68f084
+267 snap alien-text-open
+269 host xp_alien 2
+270 host xp 6 0x68e454 0
+275 snap rival-pop
+277 click 510 380
+280 host xp 9 0x68e454 0
+285 snap rival-pops
+287 click 510 380
+290 host xp 12 0x68e454 0
+295 snap rival-ask
+297 click 346 380
+300 host xp 14 0x68e454 0 6
+305 snap rival-ask-number
+307 click 346 380
+310 host xp_alien 0
+313 snap after
+316 close
