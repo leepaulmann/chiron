@@ -1,0 +1,49 @@
+# The save dialog (save_game, src/ui/savedlg.c) over the main screen, loaded from the game's autosave with three copies of it in
+# the run's own user folder (host copy_saves). Save (the menu's 0x59): the loaded game has no last save's name, so the name
+# offered is made up from the leader's name and the year. A file clicked, the name line emptied and "5" typed, saved with OK.
+# Save again: "5" offered; CANCEL. With the last save's name (0x9a66c9) poked empty, save again: the made-up name offered,
+# saved with OK. Save once more: the last save's name offered, its four-digit year brought up to the current one (0x5a9db0);
+# CANCEL. Each save writes the last save's name, part of the globals the state snaps compare. The name line's typing replaces
+# from its selection's anchor, so a name is typed as one character; the file box's own questions (a name to overwrite, a "?"),
+# which stand behind the box, are left alone.
+mask 275 588 595 651   # the main screen's ticker strip
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 host copy_saves 3
+46 host menu 0x59
+50 snap save-open
+53 click 450 281         # copy01
+56 snap save-file
+58 click 600 485         # the name line
+59 key End
+59.3 key BackSpace
+59.6 key BackSpace
+59.9 key BackSpace
+60.2 key BackSpace
+60.5 key BackSpace
+60.8 key BackSpace
+61.1 key BackSpace
+61.4 key BackSpace
+61.7 key BackSpace
+62.0 key BackSpace
+62.3 key BackSpace
+62.6 key BackSpace
+63.5 type 5
+66 snap save-typed
+69 click 437 513         # OK
+73 snap saved
+76 host menu 0x59
+80 snap save-again
+83 click 585 513         # CANCEL
+87 snap save-cancel
+89 poke 0x9a66c9 0
+91 host menu 0x59
+95 snap save-made-up
+98 click 437 513         # OK
+102 snap saved-made-up
+105 host menu 0x59
+109 snap save-last
+112 click 585 513        # CANCEL
+116 snap cancelled
+120 close
