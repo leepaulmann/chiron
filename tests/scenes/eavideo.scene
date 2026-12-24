@@ -1,0 +1,32 @@
+# The EA movie decoders (src/engine/eavideo.c). Each eav_play step decodes a whole movie with a player of the host's own in its
+# direct-buffer mode, by the game's addresses: the colour tables, the original's frame pump on every video chunk (which calls the
+# quantizer and a frame loop) and the sound decoder on every sound chunk, and hashes the tables, every frame and every sound
+# chunk into the state region `eav` (also eav.txt in the user folder). N is the movie's place among the movies folder's .wve
+# files sorted by name (22 logo, 5 citizensDefense with qualities down to 73, 35 openingx at 592x288, 58 voiceOfPlanet, 13
+# dreamTwister); MODE bit 0 is a 32-bit target, 1 YUY2, 2 frames without the field bit (the fast 16-bit writer), 3 the 5:5:5
+# format. A step blocks the game thread while it decodes, so the steps are spaced by a few seconds and each is snapped.
+mask 255 575 770 680     # the info panel (its text cycles on a clock)
+25 load
+42 open tut_off
+44 click 362 734         # the note's Close
+46 host eav_play 22 0
+49 snap logo16
+50 host eav_play 22 1
+53 snap logo32
+54 host eav_play 22 2
+57 snap logo_yuy2
+58 host eav_play 22 4
+61 snap logo_fast
+62 host eav_play 22 8
+65 snap logo555
+66 host eav_play 5 0
+72 snap citizens16
+73 host eav_play 35 1
+85 snap openingx32
+86 host eav_play 58 12
+94 snap voice_fast555
+95 host eav_play 13 2
+103 snap dream_yuy2
+104 host eav_play 0 9
+108 snap angels32
+110 close
