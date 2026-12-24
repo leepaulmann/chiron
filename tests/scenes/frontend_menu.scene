@@ -1,0 +1,50 @@
+# The title screen and its menu (src/ui/frontend.c: front_end, splash_draw, net_start, and the start-up before them:
+# system_init, fonts_setup, game_init and the popups' default looks). No game is loaded. Steps: the title screen as the start-up
+# leaves it; Multiplayer (net_start: the service list) and its CANCEL (the network state cleared, back to the menu, the picture
+# drawn again); Scenario (its own list) and Escape; Play Scenario (the load box) and its CANCEL; Load Map File (the map file box)
+# and its CANCEL; View Credits (held part way up with the host's `credits_at`, as the text scrolls on a clock) and a key that
+# closes them; Load Game (the load box) and its CANCEL; Start Game (the map menu) and
+# Escape. Each way back runs the top of front_end's loop again.
+# The state regions leave out the title window's pointer (0x9b8dd0, 0x945824) and the opening sound's Wave (0x945780), which
+# hold heap addresses.
+0 state net 0x93e8c0 0xac
+0 state topchoice 0x94b360 4
+0 state looks 0x696d30 0x4d0
+0 state scroll 0x9b8d88 0x48
+0 state scroll2 0x9b8dd4 0x60
+0 state fonts 0x945758 0x28
+0 state fonts2 0x9457e8 0x30
+0 state fonts3 0x9403d8 8
+20 snap title
+22 click 835 587
+28 snap multi
+31 click 632 420
+37 snap multi-cancel
+40 click 835 437
+46 snap scenario
+49 key Escape
+55 snap scenario-escape
+58 click 835 437
+62 click 835 512
+68 snap play-scenario
+71 click 585 513
+77 snap play-scenario-cancel
+80 click 835 437
+84 click 835 662
+90 snap mapfile
+93 click 595 522
+99 snap mapfile-cancel
+102 click 835 662
+106 host credits_at 210
+108 snap credits
+111 type a
+117 snap credits-closed
+120 click 835 512
+126 snap load
+129 click 585 513
+135 snap load-cancel
+138 click 835 287
+144 snap mapmenu
+147 key Escape
+153 snap mapmenu-escape
+156 close

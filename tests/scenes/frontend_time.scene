@@ -1,0 +1,28 @@
+# The time controls list (time_controls, 0x589330 in src/ui/frontend.c), which only a network game shows: the script host's
+# `time_controls` step builds a Popup as the Console's time controls (0x515900) do, puts the list into it with the current
+# setting picked, and runs it. Steps: the list; a line chosen; the popup's OK (the answer, 3, is in the log). Then the base
+# screen opened with Return, which sets the Scroll's base screen look (scroll_look_basewin), and closed by its OK, which puts the
+# default look back (scroll_look_default). The Scroll's look words and the popups' default look (pop_style_default, put back
+# after the tutorial's note) are state regions.
+mask 270 625 330 680
+0 state looks 0x696d30 0x4d0
+0 state scroll 0x9b8d88 0x48
+0 state scroll2 0x9b8dd4 0x60
+25 load
+42 click 362 734         # the note's Close
+44.5 poke 0x7ad34c 1
+45 poke 0x7ad320 0
+45.5 open info_state_0
+46.5 poke 0x7ad320 1
+47 open info_state_0
+49 host time_controls 0
+55 snap list
+58 click 240 369         # Moderate
+61 snap moderate
+64 click 360 450         # OK
+67 snap ok
+70 key Return            # the base screen
+76 snap base
+79 click 650 523         # its OK
+84 snap base-ok
+87 close
