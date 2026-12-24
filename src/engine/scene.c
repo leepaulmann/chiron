@@ -804,6 +804,13 @@ static const struct open_entry open_table[] = {
     {"undo_restore", 0x5abe40, {1}, .discard = 1},
     {"undo_back", 0x5abe40, {-1}, .discard = 1},
     {"wipe_undo", 0x5abec0, {0}, .discard = 1},
+    // The replay's records (src/ui/replay.c): replay_base(kind, x, y, faction) at the current turn: bases founded on three squares,
+    // one changing hands and one destroyed.
+    {"replay_found_a", 0x5ade80, {0, 10, 10, 1}, .discard = 1},
+    {"replay_found_b", 0x5ade80, {0, 20, 30, 2}, .discard = 1},
+    {"replay_found_c", 0x5ade80, {0, 40, 20, 3}, .discard = 1},
+    {"replay_capture", 0x5ade80, {1, 20, 30, 1}, .discard = 1},
+    {"replay_destroy", 0x5ade80, {2, 40, 20, 3}, .discard = 1},
 };
 
 // ---- Steps for the status panel (src/ui/statuswin.c) ----
