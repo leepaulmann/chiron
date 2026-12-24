@@ -1,0 +1,29 @@
+# A new game asked for from a loaded one (the Console's menu command 0x5c, its quit question answered yes): the main loop leaves
+# the game and runs interface_close, game_reload (strings and data read again) and front_end again (src/ui/frontend.c). Steps:
+# the question; the title screen it comes back to; the scene's save loaded again through Load Game (front_end's load, then
+# desktop_init for the second game); and the map with the tutorial's note closed. The info panel's clock is held and its boxes
+# emptied before the snaps of the game (see first_turn.scene).
+0 state net 0x93e8c0 0xac
+0 state topchoice 0x94b360 4
+0 state looks 0x696d30 0x4d0
+0 state scroll 0x9b8d88 0x48
+0 state margins 0x939430 0x10
+25 load
+42 click 362 734         # the note's Close
+45 host menu 0x5c
+50 snap question
+53 click 510 452         # Yes
+55 click 510 482         # OK
+66 snap title
+69 click 835 512         # Load Game
+72 dblclick 417 269      # the scene's save
+76 key Return            # the faction and difficulty note
+90 snap note
+92.5 poke 0x7ad34c 1
+93 poke 0x7ad320 0
+93.5 open info_state_0
+94.5 poke 0x7ad320 1
+95 open info_state_0
+96 click 362 734
+100 snap map
+103 close

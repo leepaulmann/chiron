@@ -1912,6 +1912,24 @@ static int host_snd_time(int t, int b, int c, int d) {
     snd_time = (uint32_t)t;
     return t;
 }
+// `time_controls 0`: the time controls list (TIMECONTROLS, put into a popup by 0x589330, src/ui/frontend.c) shown as the
+// Console's time controls (0x515900) show it in a network game: a Popup on the stack, the list, the current setting picked, and
+// the popup run until a button or line is clicked; the answer is returned (and logged). The Popup is taken down as 0x515900's
+// exit does.
+static int host_time_controls(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    static uint8_t pop[0x5400] __attribute__((aligned(16)));
+    game_popup_ctor(pop);
+    ((void (*)(void *))game_at(0x589330))(pop);
+    *(int32_t *)(pop + 0xa44) = *(int32_t *)game_at(0x9a64e0);
+    int r = game_base_pop_exec_3(pop, 0, 0);
+    *(uint32_t *)pop = game_va(0x6695c8);
+    *(uint32_t *)(pop + 0x444) = game_va(0x6695c0);
+    game_popup_close(pop);
+    ((void(__attribute__((thiscall)) *)(void *))game_at(0x406e60))(pop + 0x3230);
+    game_base_pop_dtor(pop);
+    return r;
+}
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
@@ -1945,7 +1963,9 @@ static const struct {
     // the credits
     {"credits_at", credits_at},
     // the file box
-    {"copy_saves", copy_saves}, {"map_write", map_write}, {"undo_file", undo_file}};
+    {"copy_saves", copy_saves}, {"map_write", map_write}, {"undo_file", undo_file},
+    // the front end
+    {"time_controls", host_time_controls}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {

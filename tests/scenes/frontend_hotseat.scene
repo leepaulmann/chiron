@@ -1,0 +1,28 @@
+# The hotseat and e-mail menu (src/ui/frontend.c): Multiplayer's service list answered with its one service (net_start sees the
+# hotseat word set and runs front_end with the HOTSEAT menu, which has no Quick Start, so its lines after the first stand one
+# further on). Steps: the menu; New Multiplayer Game (the map menu) and Escape; Multiplayer Scenario (the load box) and its
+# CANCEL; Load Multiplayer Game (the load box, with the hotseat word for it set) and its CANCEL; Escape, which leaves the hotseat
+# menu (net_start clears the hotseat word) and comes back to the title menu.
+0 state net 0x93e8c0 0xac
+0 state pbem 0x93a95c 4
+0 state netflag 0x93f660 4
+0 state loadflag 0x945d78 4
+0 state topchoice 0x94b360 4
+20 click 835 587         # Multiplayer
+26 click 390 420         # OK: Hotseat/Play-by-Email
+32 snap hotseat
+35 click 835 587         # New Multiplayer Game
+41 snap hotseat-map
+44 key Escape
+50 snap hotseat-map-escape
+53 click 835 662         # Multiplayer Scenario
+59 snap hotseat-scenario
+62 click 585 513         # CANCEL
+68 snap hotseat-scenario-cancel
+71 click 835 737         # Load Multiplayer Game
+77 snap hotseat-load
+80 click 585 513         # CANCEL
+86 snap hotseat-load-cancel
+89 key Escape
+95 snap hotseat-escape
+98 close
