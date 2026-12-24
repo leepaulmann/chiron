@@ -17,6 +17,8 @@
 #include <SDL.h>
 #include <limits.h>
 #include <sys/stat.h>
+#include <dirent.h>
+#include <strings.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1717,6 +1719,139 @@ static int flic_play(int name, int mode, int key, int offset) {
     scene_live_state("flic", fl_state, sizeof fl_state);
     return r;
 }
+// ---- The EA movie decoders (src/engine/eavideo.c) ----
+// `eav_play N MODE`: plays the Nth movie of the movies folder (the .wve files sorted by name, case ignored) with a player of the
+// host's own in its "direct buffer" mode (player flag 0x800: the frames go to a buffer of the host's, so no DirectDraw surface is
+// needed), by the game's addresses: the colour tables as the stream's set-up builds them (0x5cc430 on the masks, 0x5cc150 or
+// 0x5cc2b0, 0x5cc450, and the clamp stream_setup fills inline), the frame pump (0x5cc940, the original's) on every video chunk,
+// which calls the quantizer and a frame loop, and the sound decoder (0x5cdd10) on every sound chunk, as the chunk handler calls
+// it. MODE bit 0 makes the target 32-bit, bit 1 YUY2 (the overlay's path), bit 2 clears every frame's field bit (the 16-bit
+// fast writer; ignored with bit 0, since the original's 32-bit decoder for it writes over its own frame), bit 3 the 5:5:5
+// format. Slot 0 of the region `eav` hashes the tables, then one slot per video frame (the target's pixels and the context
+// without its pointers) and per sound chunk (the samples and the carried state), folded into the last slot past the end; the
+// slots also go to eav.txt in the user folder.
+int path_to_host(const char *winpath, char *out, size_t outlen);
+enum { EAV_SLOTS = 4096, EAV_MAX = 640 * 480 * 4 };
+static uint8_t eav_target[EAV_MAX + 0x10000] __attribute__((aligned(16)));
+static uint8_t eav_player[0x800] __attribute__((aligned(16))), eav_ctx[0x700] __attribute__((aligned(16)));
+static int16_t eav_pcm[0x20000];
+static uint32_t eav_state[EAV_SLOTS];
+static int eav_n;
+static void eav_slot(uint32_t h) {
+    eav_state[eav_n < EAV_SLOTS ? eav_n : EAV_SLOTS - 1] ^= h;
+    if (eav_n < EAV_SLOTS) eav_n++;
+}
+static int eav_cmp(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
+static int eav_play(int index, int mode, int c, int d) {
+    (void)c, (void)d;
+    char host[4096], *names[256];
+    int n = 0;
+    if (path_to_host("movies", host, sizeof host)) return -1;
+    DIR *dir = opendir(host);
+    struct dirent *e;
+    while (dir && (e = readdir(dir)) && n < 256) {
+        size_t l = strlen(e->d_name);
+        if (l > 4 && !strcasecmp(e->d_name + l - 4, ".wve")) names[n++] = strdup(e->d_name);
+    }
+    if (dir) closedir(dir);
+    qsort(names, (size_t)n, sizeof names[0], eav_cmp);
+    char file[600];
+    snprintf(file, sizeof file, "movies\\%s", index >= 0 && index < n ? names[index] : "");
+    for (int i = 0; i < n; i++) free(names[i]);
+    FILE *fp = path_to_host(file, host, sizeof host) ? NULL : fopen(host, "rb");
+    if (!fp) return -1;
+    fseek(fp, 0, SEEK_END);
+    long size = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    uint8_t *data = size > 0 ? calloc(1, (size_t)size + 64) : NULL;
+    if (!data || fread(data, 1, (size_t)size, fp) != (size_t)size) {
+        fclose(fp);
+        free(data);
+        return -1;
+    }
+    fclose(fp);
+    memset(eav_state, 0, sizeof eav_state);
+    eav_n = 0;
+    memset(eav_player, 0, sizeof eav_player);
+    memset(eav_ctx, 0, sizeof eav_ctx);
+    memset(eav_target, 0x5a, sizeof eav_target);
+    uint8_t *pl = eav_player;
+    memcpy(eav_ctx, &pl, 4);
+    int32_t *fmt = (int32_t *)(eav_player + 0x2c);
+    int wide = mode & 1;
+    uint32_t masks[3] = {wide ? 0xff0000 : mode & 8 ? 0x7c00 : 0xf800, wide ? 0xff00 : mode & 8 ? 0x3e0 : 0x7e0, wide ? 0xff : 0x1f};
+    typedef int __attribute__((fastcall)) (*bits_fn)(uint32_t);
+    for (int i = 0; i < 3; i++) {
+        fmt[i] = ((bits_fn)game_at(0x5cc430))(masks[i]);
+        fmt[3 + i] = __builtin_ctz(masks[i]);
+    }
+    fmt[6] = (int32_t)(masks[0] | masks[1] | masks[2]);
+    fmt[7] = wide ? 32 : mode & 8 ? 15 : 16;
+    *(uint32_t *)(eav_player + 4) = 0x800 | (wide ? 0x40 : 0);
+    uint8_t *target = eav_target;
+    memcpy(eav_player + 0x4c, &target, 4);
+    *(uint32_t *)(eav_ctx + 0x4c) = mode & 2 ? 2 : 1;
+    if (wide)
+        ((void __attribute__((fastcall)) (*)(int))game_at(0x5cc2b0))(0xff);
+    else
+        ((void __attribute__((fastcall)) (*)(int, int, int, int, int, int, int))game_at(0x5cc150))(0xff, fmt[0], fmt[1], fmt[2], fmt[3], fmt[4], fmt[5]);
+    ((void __attribute__((fastcall)) (*)(void *, void *))game_at(0x5cc450))(fmt, eav_ctx);
+    int32_t *clip = game_at(0x9c5f2c);
+    for (int v = -0x200; v < 0x200; v++) clip[(v - 0x180) & 0x3ff] = (v < -0x80 ? -0x80 : v > 0x7f ? 0x7f : v) + 0x80;
+    eav_slot(vd_fnv(2166136261u, game_at(0x9c5000), 0x9c9ac8 - 0x9c5000));
+    int frames = 0, sounds = 0;
+    int32_t xa[5] = {0};
+    for (long i = 0; i + 8 <= size;) {
+        uint32_t len;
+        memcpy(&len, data + i + 4, 4);
+        if (len < 8 || i + (long)len > size) break;
+        uint8_t *body = data + i + 8;
+        if (!memcmp(data + i, "pIQT", 4) && len >= 16) {
+            int w = *(int16_t *)body, h = *(int16_t *)(body + 2);
+            if (w > 0 && h > 0 && w <= 640 && h <= 480) {
+                if (mode & 4 && !wide) body[7] &= ~2;
+                uint32_t desc[4] = {(uint32_t)(uintptr_t)body, 0, 0, 4};
+                uint32_t c_ = (uint32_t)(uintptr_t)eav_ctx, d_ = (uint32_t)(uintptr_t)desc;
+                __asm__ volatile("call *%2" : "+c"(c_), "+d"(d_) : "r"(game_at(0x5cc940)) : "eax", "memory", "cc");
+                uint32_t hp = vd_fnv(2166136261u, eav_target, (size_t)w * (size_t)h * (wide ? 4 : 2) + 64);
+                hp = vd_fnv(hp, eav_ctx + 4, 0x5f8 - 4);
+                hp = vd_fnv(hp, eav_ctx + 0x5fc, sizeof eav_ctx - 0x5fc);
+                hp = vd_fnv(hp, eav_player + 0x60, 8);
+                eav_slot(hp);
+                frames++;
+            }
+        } else if (!memcmp(data + i, "SCDl", 4) && len >= 20) {
+            uint32_t count;
+            memcpy(&count, body, 4);
+            if (count <= 0x4000 && 12 + (count + 27) / 28 * 30 <= len - 8) {
+                // As the chunk handler (0x5ca310) does for stereo: the four predictors from the chunk, the position 0.
+                xa[1] = *(int16_t *)(body + 4), xa[2] = *(int16_t *)(body + 6), xa[3] = *(int16_t *)(body + 8),
+                xa[4] = *(int16_t *)(body + 10), xa[0] = 0;
+                int16_t *out = eav_pcm;
+                memset(eav_pcm, 0, (count + 28) * 4);
+                ((void (*)(int, int32_t *, int32_t *, int32_t *, int32_t *, int32_t *, const uint8_t *, int16_t **))game_at(0x5cdd10))(
+                    (int)count, &xa[0], &xa[1], &xa[2], &xa[3], &xa[4], body + 12, &out);
+                uint32_t hp = vd_fnv(2166136261u, eav_pcm, (count + 28) * 4);
+                hp = vd_fnv(hp, xa, sizeof xa);
+                int adv = (int)(out - eav_pcm);
+                eav_slot(vd_fnv(hp, &adv, 4));
+                sounds++;
+            }
+        }
+        i += len;
+    }
+    free(data);
+    fprintf(stderr, "chiron: script: eav_play %s mode %d: %d frames, %d sound chunks\n", file, mode, frames, sounds);
+    const char *udir = getenv("CHIRON_USER_DIR");
+    char out[512];
+    FILE *f = udir && snprintf(out, sizeof out, "%s/eav.txt", udir) < (int)sizeof out ? fopen(out, "a") : NULL;
+    if (f) {
+        for (int i = 0; i < eav_n; i++) fprintf(f, "%s %d %d %08x\n", file, mode, i, eav_state[i]);
+        fclose(f);
+    }
+    scene_live_state("eav", eav_state, sizeof eav_state);
+    return frames;
+}
 // `menu ID`: a menu command given as the menu bar gives it, through the main menu's callback (Console menu_daemon,
 // 0x51d720, which passes it to menu_proc), for the commands whose menu lines a scene cannot easily reach.
 // `cursor_state`: the mouse cursor as the host's USER32 has it (the id of the system cursor set, a bitmap
@@ -2210,6 +2345,8 @@ static const struct {
     {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand}, {"vd_turn", vd_turn}, {"md_units", md_units}, {"md_bases", md_bases},
     // the FLIC player
     {"flic_play", flic_play},
+    // the EA movie decoders
+    {"eav_play", eav_play},
     // NetMsg
     {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close},
     // the credits
