@@ -150,6 +150,7 @@ add_executable(chiron
   src/ui/netmsg.c
   src/ui/popup.c
   src/ui/popups.c
+  src/engine/prefs.c
   src/ui/numdlg.c
   src/ui/multiwin.c
   src/loader/pe.c

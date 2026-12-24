@@ -1484,6 +1484,60 @@ static int pf_pop3(int label, int b, int c, int d) {
     (void)b, (void)c, (void)d;
     return game_pop3(game_at(label), NULL, 0, 0, 0);
 }
+// The preferences file's functions (src/engine/prefs.c), called at their game addresses: `prefs WHICH A B C` with WHICH
+// 0 prefs_save(A), 1 prefs_load(A), 2 prefs_put(key A, the number B as text), 3 prefs_put_2(key A, B, binary C),
+// 4 prefs_get(key A, default B as text, use_default C), 5 prefs_get_2(key A, B, C), 6 prefs_fac_load, 7 and 8 the two
+// default preference words; keys are addresses of the game's strings. A region `prefs` of every later snap holds the
+// answer (a string's by a hash), a hash of the line buffer and of every key and value in the file's section, read back
+// through GetPrivateProfileStringA (in the run's own user folder, which snapcheck makes).
+static struct {
+    int32_t which, answer;
+    uint32_t line, ini, keys;
+} prefs_state;
+typedef uint32_t(__attribute__((stdcall)) * profile_get_fn)(const char *, const char *, const char *, char *, uint32_t,
+                                                             const char *);
+static void prefs_hash_ini(void) {
+    profile_get_fn get = *(profile_get_fn *)game_at(0x669108);
+    const char *section = *(char **)game_at(0x6900d0), *file = *(char **)game_at(0x6900cc);
+    static char keys[8192], value[0x400];
+    get(section, NULL, "", keys, sizeof keys, file);
+    uint32_t h = 2166136261u, n = 0;
+    for (const char *k = keys; *k; k += strlen(k) + 1, n++) {
+        get(section, k, "", value, sizeof value, file);
+        h = fnv((const uint8_t *)k, strlen(k) + 1, h);
+        h = fnv((const uint8_t *)value, strlen(value) + 1, h);
+    }
+    prefs_state.ini = h, prefs_state.keys = n;
+}
+static int host_prefs(int which, int a, int b, int c) {
+    char *key = game_at((uint32_t)a);
+    char num[16];
+    snprintf(num, sizeof num, "%d", b);
+    scene_live_state("prefs", &prefs_state, sizeof(prefs_state));
+    int r = 0;
+    switch (which) {
+    case 0: ((void (*)(int))game_at(0x59e5d0))(a); break;
+    case 1: ((void (*)(int))game_at(0x59dcf0))(a); break;
+    case 2: r = ((int (*)(char *, char *))game_at(0x59e510))(key, num); break;
+    case 3: r = ((int (*)(char *, int, int))game_at(0x59e530))(key, b, c); break;
+    case 4: {
+        char *s = ((char *(*)(char *, char *, int))game_at(0x59d980))(key, num, c);
+        r = s ? (int)fnv((const uint8_t *)s, strlen(s), 2166136261u) : 0;
+        break;
+    }
+    case 5: r = ((int (*)(char *, int, int))game_at(0x59db40))(key, b, c); break;
+    case 6: ((void (*)(void))game_at(0x59dbd0))(); break;
+    case 7: r = ((int (*)(void))game_at(0x59da20))(); break;
+    case 8: r = ((int (*)(void))game_at(0x59daa0))(); break;
+    default: break;
+    }
+    prefs_state.which = which, prefs_state.answer = r;
+    prefs_state.line = *game_text_line ? fnv((const uint8_t *)*game_text_line, 0x100, 2166136261u) : 0;
+    prefs_hash_ini();
+    fprintf(stderr, "chiron: script: prefs %d: answer %d, line %08x, ini %08x (%u keys)\n", which, r, prefs_state.line,
+            prefs_state.ini, prefs_state.keys);
+    return r;
+}
 // `snd WHICH a b c`: a call into the sound front end by its game address (sound_log_call's list in sound.c), with the
 // calls it makes into the sound engine logged into a state region `sound` (their count and a hash of each call's
 // function, object, arguments and answer, and of the front end's words after it), the engine's "playing" questions
@@ -1514,6 +1568,8 @@ static const struct {
     // The popup front ends (popups.c)
     {"pf_popp", pf_popp}, {"pf_popb", pf_popb}, {"pf_popt", pf_popt}, {"pf_parse_it", pf_parse_it}, {"pf_pick", pf_pick}, {"pf_unit", pf_unit},
     {"pf_pop2", pf_pop2}, {"pf_pop3", pf_pop3},
+    // the script popups' front ends and the preferences
+    {"prefs", host_prefs},
     // MessageWin
     {"mw_message", mw_message},
     {"mw_many", mw_many},
