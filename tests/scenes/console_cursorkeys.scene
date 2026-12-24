@@ -1,0 +1,64 @@
+# The Console's keys out of unit mode (cursor_key 0x5166d0, from on_key_click; zoom_to_upkeep_base 0x5165b0) and the end of
+# the turn asked (end_my_turn 0x5169f0, menu 0x807), loaded from the game's autosave. With the map cursor on the base: Space
+# (the base screen, closed by OK), g (the base's go-to orders by triad, closed by CANCEL), p twice (the patrol orders shown
+# and hidden); a step off the base: Space (no base there: the units there activated, none), b (the nearest base's screen,
+# OK); * with the base's state bit 0x10 poked (the base screen of the base with the bit, OK); back on the base: a (the units
+# there activated). Then unit mode (the scout in the unit bar) and the end of the turn asked with a unit left to move (the
+# question), Cancel. The Console's selection, turn words, cursor ring and pick, the main map's words, the first base and the
+# view word are state.
+mask 266 580 701 665   # the info panel's two boxes: they type their text out a letter at a time on the clock
+mask 266 625 310 678   # the base screen's citizens' faces (seeded from the clock at each redraw)
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state con_sel 0x939278 0x1c
+44 state con_turn 0x939294 8
+44 state con_ring 0x9392b8 0x108
+44 state con_pick 0x9393c0 0x18
+44 state mainmap 0x933420 0x40
+44 state base0 0x97d040 0x134
+44 state view 0x9a64c0 4
+46 key Left
+50 key Right             # the cursor on the base
+53 key Space
+53.2 type Space          # Space: the base screen
+56 snap space-base
+58 click 650 523         # OK
+61 snap space-closed
+63.5 key g
+63.7 type g              # g: the base's go-to orders
+66 snap goto
+68 click 660 402         # CANCEL
+70 snap goto-closed
+72.5 key p
+72.7 type p              # p: the patrol orders shown
+75 snap patrol-on
+77.5 key p
+77.7 type p              # and hidden
+80 snap patrol-off
+82.5 key Left            # a step off the base
+85.5 key Space
+85.7 type Space          # Space: no base there, the units there activated (none)
+88 snap space-none
+90.5 key b
+90.7 type b              # b: the nearest base's screen
+93 snap nearest
+95 click 650 523         # OK
+98 snap nearest-closed
+99 poke 0x97d070 0x10 or # the base's state bit 0x10
+100.5 key Shift+8
+100.7 type *             # *: the base screen of the base with the bit
+103 snap upkeep
+105 click 650 523        # OK
+108 snap upkeep-closed
+110.5 key Right          # back on the base
+113.5 key a
+113.7 type a             # a: the units there activated
+116 snap activate
+118.5 click 240 728      # the scout in the unit bar: unit mode
+121.5 host menu 0x807    # end_my_turn: a unit left to move, the question
+124.5 snap endturn-ask
+126 click 510 347        # Cancel
+127 click 510 400        # OK
+129.5 snap endturn-cancelled
+133 close

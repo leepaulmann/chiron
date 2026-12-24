@@ -1,0 +1,20 @@
+# The Console's edge-scroll timer (0x50ea40, every 150 ms; started by start_timers 0x50f3d0), loaded from the game's autosave,
+# with the scroll-at-edge preference (0x9a6490 bit 0x1000) poked on: the mouse held at the screen's top edge until the map
+# stops at its top (the step is no more than the top row allows), then at its bottom edge until it stops at the bottom. Only
+# rows are tried: the columns wrap round the map, so how far they go would depend on how many ticks fall in the stay. The main
+# map's words (its centre among them) are state.
+mask 266 580 701 665   # the info panel's two boxes: they type their text out a letter at a time on the clock
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state mainmap 0x933420 0x80
+45 poke 0x9a6490 0x1000 or
+46 move 512 300
+48 snap start
+51 move 512 0            # the top edge
+60 move 512 300
+61 snap top
+64 move 512 767          # the bottom edge
+76 move 512 300
+77 snap bottom
+80 close

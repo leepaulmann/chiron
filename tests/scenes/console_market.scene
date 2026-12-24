@@ -1,0 +1,58 @@
+# Section G's commands of the Console (src/ui/console.c), loaded from the game's autosave. Cornering the energy market (menu_proc's
+# 0x114, corner the energy market 0x4e2000): too few credits (the message), credits poked in, the question answered No, asked
+# again and answered Yes (the news popup, OK), asked again (already cornered: the message); the cornering turn set back and the
+# Headquarters taken away (the message). The research (0x107, set_tech 0x515010) with blind research: points gathered and no
+# tech under research (the picker straight away, its goal taken), then a tech under research (the question, Change research
+# goal, the picker: half the points kept). The governor's directives (0x106 with the game flags' 0x200, set_ai 0x514f50): the
+# check boxes, one ticked, OK. The player's faction record and the first base are state.
+mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state faction1 0x96eaac 0x20cc
+44 state base0 0x97d040 0x134
+45 poke 0x9a649c 4 or    # the economic victory allowed
+46 open give_techs_all   # the tech it needs
+48 host menu 0x114       # too few credits
+49.5 snap poor
+52 poke 0x96eccc 5000    # the player's credits
+53 host menu 0x114       # the question
+56 snap ask
+58 click 510 429         # No
+59 click 510 482         # OK
+61 snap declined
+63 host menu 0x114       # asked again
+66 click 510 451         # Yes
+67 click 510 482         # OK
+70 snap cornered
+73 click 510 432         # OK
+75 snap after
+77 host menu 0x114       # already cornered: the message
+78.5 snap already
+81 poke 0x970b28 0       # the turn the market is cornered set back
+82 poke 0x97d0cc 0       # the base's Headquarters taken away
+83 host menu 0x114       # without it: the message
+84.5 snap no-hq
+87 poke 0x97d0cc 2       # the Headquarters back
+88 poke 0x96ee74 7       # research points gathered
+88.5 poke 0x9a649c 0x180e  # the game flags without 0x200 (blind research): the research question, not the directives
+89.5 host menu 0x107     # set_tech: the question
+92.5 snap tech-ask
+97 click 510 400         # the goal taken
+99.5 snap tech-done
+101 poke 0x96ee78 3      # a tech being researched: the question first
+102 host menu 0x107
+105 snap tech-q
+107 click 510 368         # Change research goal
+108 click 510 400         # OK
+110.5 snap tech-pick2
+112 click 510 400
+114.5 snap tech-done2
+116 poke 0x9a649c 0x200 or  # the governor's directives' flag back
+117 host menu 0x106      # set_ai: the directives
+120 snap ai-ask
+121.5 click 510 418      # CONQUER ticked
+123.5 snap ai-ticked
+125 click 510 444        # OK
+127.5 snap ai-done
+130 close

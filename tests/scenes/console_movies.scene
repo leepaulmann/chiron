@@ -1,0 +1,12 @@
+# The Console's list of movies (show_movies 0x515f70, the scenario editor's menu command 0x60e), loaded from the game's autosave
+# with the editor's flag poked on: the list (the movie table's names, sorted), a line down, and CANCEL.
+mask 266 580 701 665   # the info panel's two boxes: they type their text out a letter at a time on the clock
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+45 poke 0x9a64c0 0x40 or # the scenario editor on
+47 host menu 0x60e       # the list
+50 snap list
+52 key Down
+54 snap down
+58 close

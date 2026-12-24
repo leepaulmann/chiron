@@ -563,6 +563,46 @@ int main(void) {
     EXPECT(console_key_scroll(0x10065), -1);
     EXPECT(console_key_scroll(0x10021), -1);
     EXPECT(console_key_scroll(0x26), -1);
+    // The edge-scroll timer's step on a map 80 x 50 for a window 12 columns by 10 rows (a step of (12 + 2) / 3 = 4 either way),
+    // top row 5 and 8 of the other rows, on a screen 1024 x 768.
+    struct console_edge e = {0, 300, 1024, 768, 10, 20, 12, 10, 5, 8, 80, 50, 0};
+    EXPECT(console_edge_scroll(&e, &x, &y), 1);  // the left edge: 4 columns left
+    EXPECT(x, 6);
+    EXPECT(y, 20);
+    e.cx = 2;
+    console_edge_scroll(&e, &x, &y);             // round the map
+    EXPECT(x, 78);
+    e.flat = 1;
+    console_edge_scroll(&e, &x, &y);             // a flat map: off its side (the timer leaves it)
+    EXPECT(x, -2);
+    e.flat = 0, e.px = 1020, e.cx = 77, e.cy = 21;
+    console_edge_scroll(&e, &x, &y);             // within 10 of the right edge: 81 is 1, then given y's odd parity
+    EXPECT(x, 1);
+    EXPECT(y, 21);
+    e.px = 1034;
+    EXPECT(console_edge_scroll(&e, &x, &y), 0);  // 10 past the right edge: nothing
+    e.px = 500, e.py = 0, e.cx = 10, e.cy = 20;
+    console_edge_scroll(&e, &x, &y);             // the top edge: 4 rows up, no more than top + 2 = 7
+    EXPECT(x, 10);
+    EXPECT(y, 16);
+    e.top = 1;
+    console_edge_scroll(&e, &x, &y);             // top + 2 = 3 rows up: y odd, so x one more
+    EXPECT(x, 11);
+    EXPECT(y, 17);
+    e.top = -2;
+    EXPECT(console_edge_scroll(&e, &x, &y), 0);  // the top row at -2: nothing
+    e.top = 5, e.py = 760;
+    console_edge_scroll(&e, &x, &y);             // the bottom edge: 5 + 16 - 2 < 52; limit 2 * (2 - 8) - 5 + 50 = 33
+    EXPECT(y, 24);
+    e.top = 36;
+    console_edge_scroll(&e, &x, &y);             // limit -12 - 36 + 50 = 2
+    EXPECT(y, 22);
+    e.top = 38;
+    EXPECT(console_edge_scroll(&e, &x, &y), 0);  // 38 + 14 = 52: not below 52
+    e.py = 300, e.cx = 11;
+    EXPECT(console_edge_scroll(&e, &x, &y), 1);  // no edge, but an odd x beside an even y is made even
+    EXPECT(x, 10);
+
     if (failures) return 1;
     printf("ui_console: all passed\n");
     return 0;

@@ -69,7 +69,8 @@
 //   0x31c, 0x321, 0x322 and 0x9f1..0x9f6 (found a base, obliterate, artillery, convoy, destroy, disband, activate, go_home,
 //   go_to, assemble, explore, unload, upgrade, give, designate, skip, patrol, 0x9f0 and 0x9f7..0x9f9), the help pages, the
 //   lessons past 0x720, the movies, chat, custom faction, time controls and the end of the turn (0x750..0x808). 0x103 (the
-//   design workshop) is walked, its window snapped only once closed (its unit picture turns).
+//   design workshop) is walked, its window snapped only once closed (its unit picture turns). Section G's scenes since walk
+//   0x106, 0x107 and 0x114 (console_market), 0x60e (console_movies) and 0x807 (console_cursorkeys).
 // Proven by console_orders2.scene (commit c3843ac): designate, automate, convoy, arty, disband, disband_2, oblit, give_veh.
 // Proven by console_orders5.scene (the scout, a Transport Foil, a Supply Crawler, Formers and a Unity Scout Chopper made by
 // the host's steps; each plant changed the snaps or state from its own snap on):
@@ -121,8 +122,25 @@
 // which only a press on a map sets); the report pane's Return and Escape; Ctrl+Return (ends the turn), Escape, Ctrl+Q,
 // Shift+Q and Ctrl+Shift+Q (quit or retire), Ctrl+S (save), Ctrl+F4 and Ctrl+Shift+F4 (movies), Pause, the credits; the
 // editor's F-keys other than Ctrl+Shift+F2, its ;, & and ! (the sync dump) and @ (odds_test, which never returns); 1 to 6
-// (diplomacy), * (the upkeep base), e, t, A, j, D, comma, + and R, Backspace and Shift+Backspace, Ctrl+B, Ctrl+Shift+N and
+// (diplomacy), e, t, A, j, D, comma, + and R, Backspace and Shift+Backspace, Ctrl+B, Ctrl+Shift+N and
 // the preference pages (Ctrl+A, I, M, O, P, W).
+// Survey section G (commands, timers and the go-to press), each plant run against the original's frames:
+// - corner the energy market (0x4e2000, menu 0x114; console_market.scene: the cost one more, the poor and ask snaps' text),
+//   set_tech (0x515010, 0x107: half the points kept as a quarter, the faction state from tech-pick2 on; the question's
+//   number one more, the tech-q snap), set_ai (0x514f50, 0x106 with the game flags' 0x200; through governor_directives,
+//   the boxes' bits read one over, the ai-ask snap on),
+// - cursor_key (0x5166d0, on_key_click's keys out of unit mode; console_cursorkeys.scene: p not showing the patrol orders,
+//   patrol-on; b's base looked up for the next faction, nearest; g not giving the go-to orders, goto; Space's owner test
+//   dropped, units activated in place of the base screen, space-base; a not activating, activate), zoom_to_upkeep_base
+//   (0x5165b0, *: state bit 0x20 in place of 0x10, the base state from upkeep-closed on), end_my_turn (0x5169f0, 0x807:
+//   the question skipped, endturn-ask),
+// - show_movies (0x515f70, the editor's 0x60e; console_movies.scene: the list left unsorted, the list snap),
+// - the edge-scroll timer (0x50ea40; console_edge.scene: the step up one row more, the top snap) and start_timers
+//   (0x50f3d0: the edge-scroll timer not started, top and bottom),
+// - go_reset (0x50ef50; mapwin_mouse.scene: the hover word left at 3, goto-done on) and go_timer (0x50f170: the pick of
+//   kind 2 in place of 1, goto-drag on), set_cursor (0x5147e0, the map menu's Move cursor to here: two columns east,
+//   mapwin_mouse's rmenu-closed on),
+// - mandate_color (0x50e820; picktech.scene: the colour of the next category, every snap).
 // See the notes in each order for what the original does that OpenSMACX does not say.
 // Written but NOT hooked (kept compiled in console_unhooked):
 // - the MAP menu's toggles, base labels, prev_cursor and centre (toggle_flatten, toggle_grid, toggle_base_grid, toggle_dest,
@@ -130,19 +148,30 @@
 //   and 2, console_keyclick), but the game's own code has no caller of their addresses (its menu_proc, veh_key and
 //   on_key_click inline them), so a hook would change nothing.
 // - cursor_on (0x510400; no caller in the game's code), cursor_off (0x510520; a second p does not reach it, the pick stays),
-//   move_cursor (0x5148b0; reached only through a table, not by the arrow keys outside unit mode), set_view (0x511480),
-//   set_cursor (0x5147e0), cursor_to (0x510c90): their plants changed nothing in console_orders.scene.
+//   move_cursor (0x5148b0; reached only through a table, not by the arrow keys outside unit mode), set_view (0x511480;
+//   its plant, unit mode left on, changed nothing in console_orders.scene nor mapwin_mouse.scene), cursor_to (0x510c90;
+//   no caller in the game's code).
+// - stop_timers (0x50f440; stopping none changed nothing in reportwin_open.scene: each callback returns at once over the
+//   base screen and the other screens), the clock (0x50ee30; its one effect, the end-turn button's movie frame, animates,
+//   and a snap skips animated pixels, its frame count depends on wall time), the blink (0x50ee80; the route lines drawn
+//   again by every redraw anyway: no 0x467970 call changed nothing in mapwin_mouse.scene), the network panel's timer
+//   (0x50ef10; nothing in a single game).
 // - the go_to list's sorts (0x4d5f70 by key, 0x4d5ff0 by base name): the game's code has no caller of either (go_to
 //   inlines its own copies at 0x4d7058), so nothing can reach them; console_sort_by_key and console_sort_by_name are
 //   their tested pure parts, which Chiron's go_to calls.
 // - on_sys_close (slot 0x38): a scene's `close` ends the process in DefWindowProc, so nothing can see it.
-// - set_*preferences (on_key_click's and menu_proc's 0x53..0x58), set_ai, survey2, menu_detail/simple (menu_proc's 0x51
+// - set_*preferences (on_key_click's and menu_proc's 0x53..0x58), survey2, menu_detail/simple (menu_proc's 0x51
 //   and 0x52, which inline them in the game's code), base_me, menu_update, 0x51d760, 0x515430, clear_group: not reached by any
 //   scene yet (several have no static caller).
 // Not written yet: chat (0x515770), time_controls (0x515900) and use_time_bonus (0x517060) act only in a network game
 // (in a single game they return at once, so no scene can see them); governor_directives (0x516da0) has no caller and
-// needs the network turn's words; the rest of the timers and turn flow (C5); show_movies; quit_game, new_game, retire_game
-// and end_my_turn (not run unattended); the scenario editor's commands (C8; on_key_click calls them at their addresses).
+// needs the network turn's words; quit_game (0x514990, no caller: on_key_click's quit question is inlined), new_game and
+// retire_game (0x514b30; not run unattended); the auto-play timer (0x50e890, Ctrl+Shift+F11); the static initializers and
+// destructors around the Console (0x50e850, 0x50e870, 0x50e980..0x50ea30: the CRT's thunks to the hooked constructor and
+// their atexit records, which change nothing a scene sees); the frame handlers (nc_hittest 0x50f680, the post-redraw
+// 0x50f960, nc_left_down 0x50fb10, nc_left_up 0x50fe70, nc_mouse_move 0x510110: Chiron's user32 sends no WM_NCHITTEST or
+// WM_NC* mouse messages, so only scene.c's direct calls reach the map's own, mapwin.c); the scenario editor's commands
+// (C8; on_key_click calls them at their addresses).
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the field names are Thinker's where it has one (cOwner,
 // InVehMode, VehID, the cursor ring), our own elsewhere.
@@ -157,6 +186,7 @@
 
 #include "../engine/base.h"
 #include "../engine/bufobj.h"
+#include "../engine/button.h"
 #include "../engine/faction.h"
 #include "../engine/game.h"
 #include "../engine/menu.h"
@@ -3848,6 +3878,9 @@ static void UI_THIS console_show_scen_objectives(struct game_console *c) {
     game_x_pop2((char *)game_at(0x68aa18), (char *)game_at(0x68aa0c), 0);
 }
 
+// Section G's commands (defined before on_key_click), for the editor's keys.
+static void UI_THIS console_show_movies(struct game_console *c);
+
 // ---- The keyboard (on_key_click) ------------------------------------------------------------------------------------
 
 // load_proc (0x51bba0; from Ctrl+L, Ctrl+Shift+L, Ctrl+Shift+F7 in the editor and menu_proc's 0x5a and 0x61a): the base screen
@@ -4230,7 +4263,7 @@ static void editor_key(struct game_console *c, int key) {
     case 0x10074: call_this(0x4e0210, c); break;
     case 0x10075: call_this(0x4e05e0, c); break;
     case 0x10076: call_cdecl(0x5adbf0); break;
-    case 0x10077: call_this(0x515f70, c); break;
+    case 0x10077: console_show_movies(c); break;
     case 0x10078: call_this(0x4db870, c); break;
     case 0x10079: call_this(0x4dc230, c); break;
     case 0x1007a: call_this(0x4dc520, c); break;
@@ -4567,6 +4600,499 @@ static void dir_key(struct game_console *c, int dir, int ctrl, int locked) {
     map_focus(console_map(), x, y);
 }
 
+// ---- Commands, timers and the go-to press (survey section G) ----------------------------------------------------
+
+enum {
+    GO_TIME = 0x939e60,            // the go-to press's Time (go_timer arms it, go_reset stops it)
+    GO_WINDOW = 0x68a5cc,          // the map window the go-to press is on, or -1
+    EDIT_PRESS_2 = 0x9b7ac0,       // the second word of the press pair (game_edit_press, 0x9b7abc, is the first)
+    POPUP_UP = 0x915620,           // a popup is up: the timers do nothing
+    TIMERS_OFF = 0x68f21c,         // set while the game holds its timers off
+    AUTO_PLAY = 0x9b7ae4,          // auto play (Ctrl+Shift+F11)
+    MAP_COLS = 0x949870, MAP_ROWS = 0x949874, MAP_FLAT = 0x94988c, MAP_HALF = 0x68faf0,
+    TUT_WIN_GAME = 0x8a6270,       // a window the timers wait for (the second of the two the clock checks)
+    MAPWIN_TRACKS = 0x1dd80, MAPWIN_PRESS_84 = 0x1dd84, MAPWIN_PRESS_88 = 0x1dd88, MAPWIN_EDIT_MODE = 0x1dd8c,
+    MAPWIN_TILE_TOP = 0x1dda8, MAPWIN_COLS_A = 0x1ddcc, MAPWIN_ROWS_A = 0x1ddd0, MAPWIN_COLS_B = 0x1ddd4, MAPWIN_ROWS_B = 0x1ddd8,
+    MAPWIN_HOVER_X = 0x1de0c, MAPWIN_SCROLLING = 0x21a44,
+    CURSOR_GOTO = 0x93aa9c, CURSOR_BASE_DEST = 0x93abfc,
+    VK_CONTROL_KEY = 0x11,
+};
+
+// A Windows function the game imports, read from its import table at the call (so the journal's wrappers stay in front).
+static void *import_fn(uint32_t slot) { return *(void **)game_at(slot); }
+
+int console_edge_scroll(const struct console_edge *e, int *nx, int *ny) {
+    int x = e->cx, y = e->cy;
+    if (e->px == 0) {
+        x -= (e->cols + 2) / 3;
+        if (!e->flat) {
+            if (x < 0) x += e->width;
+            else if (x >= e->width) x -= e->width;
+        }
+    }
+    if (e->px >= e->screen_w - 10 && e->px < e->screen_w + 10) {
+        int v = (e->cols + 2) / 3 + x;
+        if (!e->flat) {
+            if (v < 0) v += e->width;
+            else if (v >= e->width) v -= e->width;
+        }
+        x = v;
+    }
+    if (e->py == 0 && e->top > -2) {
+        int lim = e->top + 2, d = (e->rows + 2) / 3;
+        y -= (d < 0 || lim < 0) ? 0 : d <= lim ? d : lim;
+    }
+    if (e->py >= e->screen_h - 10 && e->py < e->screen_h + 10 && e->top + e->rows_b * 2 - 2 < e->height + 2) {
+        int lim = (2 - e->rows_b) * 2 - e->top + e->height, d = (e->rows + 2) / 3;
+        y += (d < 0 || lim < 0) ? 0 : d > lim ? lim : d;
+    }
+    if (x & 1) x--;
+    if (y & 1) x++;
+    *nx = x, *ny = y;
+    return x != e->cx || y != e->cy;
+}
+
+// mandate_color (0x50e820, cdecl): the colour of a tech category (the research picker, the base screen's lists, the reports):
+// the game's four colour words 0x8c6de4, 0x8c6dec, 0x8c6df4 and 0x8c6dfc, 8 apart, for categories 0, 1, 2 and anything else.
+static int UI_CDECL console_mandate_color(int category) {
+    switch (category) {
+    case 0: return *word_at(0x8c6de4);
+    case 1: return *word_at(0x8c6dec);
+    case 2: return *word_at(0x8c6df4);
+    default: return *word_at(0x8c6dfc);
+    }
+}
+
+// corner the energy market (0x4e2000, menu_proc's 0x114 and on_key_click; its `this` is not used): only with the economic victory
+// allowed (game rules 0x9a649c bit 4) and the tech it needs (rules' tech_economic_victory). Without a base of the player's own
+// holding the Headquarters (facility 1) a message; with the market already cornered (its turn still ahead) a message with the turn's
+// year; with fewer credits than the price (corner_market) a message with the price. Else the price and the year the win would come
+// (now plus the rules' turns) are asked about, and on a yes, when the network lets the faction act (diplo_lock 0x32), the turn and
+// price kept, the credits paid, the faction synchronised and the deed sent, the lock let go, the Console's data updated and the
+// news told with the year and the price.
+static void UI_THIS console_corner_market(struct game_console *c) {
+    (void)c;
+    if (!(*(uint8_t *)game_at(GAME_FLAGS) & 4)) return;
+    int f = console()->player;
+    if (!has_tech(game_rules_basic->tech_economic_victory, f)) return;
+    int i = 0;
+    for (; i < *game_base_count; i++) {
+        if (game_bases[i].faction != f) continue;
+        int off;
+        uint32_t mask;
+        bitmask(1, &off, &mask);
+        if (game_bases[i].facilities_built[off] & (uint8_t)mask) break;
+    }
+    if (i >= *game_base_count) {
+        netmsg(0x6891b0);
+        return;
+    }
+    int cost = corner_market(f);
+    game_parse_num(0, cost);
+    game_parse_num(1, game_year(game_rules_basic->turns_corner_market + *game_turn));
+    struct faction_data *F = &game_factions[f];
+    if (F->corner_market_turn > *game_turn) {
+        game_parse_num(0, game_year(F->corner_market_turn));
+        netmsg(0x6891bc);
+        return;
+    }
+    if (F->energy_credits < cost) {
+        game_parse_num(1, F->energy_credits);
+        netmsg(0x6891cc);
+        return;
+    }
+    char *script = *(char **)game_at(0x691b0c);
+    if (!game_popp(script, (char *)game_at(0x6891ec), 0, (char *)game_at(0x6891dc), 0)) return;
+    if (game_diplo_lock(0x32)) return;
+    F->corner_market_turn = game_rules_basic->turns_corner_market + *game_turn;
+    F->corner_market_cost = cost;
+    F->energy_credits -= cost;
+    game_synch_leader(f);
+    game_message_data(0x244f, 0, f, F->corner_market_turn, cost, 0);
+    game_diplo_unlock();
+    console_update_data(console(), 0);
+    game_parse_num(0, game_year(F->corner_market_turn));
+    game_parse_num(1, F->corner_market_cost);
+    game_popp(*(char **)game_at(0x691b0c), (char *)game_at(0x68920c), 0, (char *)game_at(0x6891fc), 0);
+}
+
+// set_ai (0x514f50, the governor's directives, Shift+R and menu_proc's 0x106 when the game flags have 0x200): see
+// governor_directives.
+static void UI_THIS console_set_ai(struct game_console *c, int faction) {
+    (void)c;
+    governor_directives(faction);
+}
+
+// set_tech (0x515010, Shift+R and menu_proc's 0x107 without the game flags' 0x200, the labs report): with research points
+// gathered towards a tech being researched, the question whether to change (the tech's name and the points), a no ending it;
+// then the research picker (tech_pick), and a pick that is not the tech being researched halves the points; the faction is
+// synchronised (0x593340) even when nothing was picked.
+static void UI_THIS console_set_tech(struct game_console *c, int faction) {
+    (void)c;
+    int32_t *accumulated = word_at(FACTION_FLAGS + FACTION_SIZE * (uint32_t)faction + 0x3c8);
+    struct faction_data *F = &game_factions[faction];
+    if (*accumulated && F->tech_research_id >= 0) {
+        game_parse_say(0, (int)(intptr_t)game_tech[F->tech_research_id].name, -1, -1);
+        game_parse_num(0, *accumulated);
+        if (!game_x_pop((char *)game_at(0x68a8d4), 0)) return;
+    }
+    int t = game_tech_pick(faction, 0, -1, NULL);
+    if (t >= 0) {
+        if (F->tech_research_id >= 0 && t != F->tech_research_id) *accumulated /= 2;
+        F->tech_research_id = t;
+    }
+    call_cdecl1(0x593340, faction);
+}
+
+// show_movies (0x515f70; the scenario editor's 0x60e and its key): the list of the game's movies (each entry's name from the
+// movie table, 0x9a5888, 0x30 bytes each, up to 0x9a6488), sorted by name; a pick plays the movie and opens the list again.
+static void UI_THIS console_show_movies(struct game_console *c) {
+    (void)c;
+    uint8_t pop[POPUP_SIZE] __attribute__((aligned(16)));
+    game_popup_ctor(pop);
+    for (;;) {
+        game_popup_start(pop, (char *)game_at(0x9b8aa8), (char *)game_at(0x68a954), -1, 0, 0x42, 0);
+        char *buf = (char *)game_at(0x9b86a0);
+        int i = 0;
+        for (uint32_t e = 0x9a5888; e < 0x9a6488; e += 0x30, i++) {
+            buf[0] = 0;
+            strcat(buf, game_strings_get(game_at(GAME_STRINGS), *(char **)game_at(e)));
+            game_dialogs_item(pop + POPUP_DIALOGS, buf, i);
+        }
+        uint8_t *dlg = pop + POPUP_DIALOGS;
+        strlist_sort((struct game_strlist *)(dlg + 0xbc + ((int32_t *)*(uint32_t **)dlg)[2]), 0);
+        int pick = game_base_pop_exec_3(pop, 0, 0);
+        if (pick < 0) break;
+        game_amovie_project(pick);
+    }
+    popup_end(pop);
+}
+
+// zoom_to_upkeep_base (0x5165b0, * and menu_proc's 0x805): the base screen of the player's base with state bit 0x10 nearest the
+// main map's centre (the measure ready_search ranks by; of equal ones the last), if there is one.
+static void UI_THIS console_zoom_to_upkeep_base(struct game_console *c) {
+    (void)c;
+    uint8_t *mw = console_map();
+    int cx = *mw_word(mw, MAPWIN_CENTER_X), cy = *mw_word(mw, MAPWIN_CENTER_Y);
+    struct console_map m = goto_map();
+    int best = 99999, pick = -1;
+    for (int i = 0; i < *game_base_count; i++) {
+        struct base *B = &game_bases[i];
+        if (B->faction != console()->player || !(B->state & 0x10)) continue;
+        int d = console_base_rank(cx - B->x, cy - B->y, &m);
+        if (d <= best) best = d, pick = i;
+    }
+    if (pick >= 0) game_base_win_zoom(game_at(BASEWIN), pick, 0);
+}
+
+// cursor_key (0x5166d0, on_key_click's keys out of unit mode that nothing else took): Space opens the base screen of the base
+// under the map cursor when everything is shown, it is the player's, or the player has seen it and its owner is spied on, else
+// goes on as a: the units under the cursor activated (unless 0x93e944); b the base screen of the player's base nearest the
+// cursor; g (unless 0x93a938 or 0x93e944) the go-to orders of the base under the cursor (go_to's mode -1); p the patrol orders
+// shown or hidden (toggle_patrol's work).
+static void UI_THIS console_cursor_key(struct game_console *c, int ch, int lower, int key) {
+    (void)ch, (void)key;
+    int x = cursor_x(c), y = cursor_y(c);
+    switch (lower) {
+    case ' ': {
+        int b = game_base_at(x, y);
+        if (b >= 0) {
+            int owner = game_bases[b].faction, p = console()->player;
+            if ((*word_at(VIEW_FLAGS) & 0x80) || owner == p
+                || ((game_bases[b].visibility & (1u << p)) && game_spying(owner))) {
+                game_base_win_zoom(game_at(BASEWIN), b, 0);
+                return;
+            }
+        }
+    }
+        // fall through
+    case 'a':
+        if (!*word_at(0x93e944)) console_activate(c, cursor_x(c), cursor_y(c), 1);
+        return;
+    case 'b': {
+        int b = game_base_find2(x, y, console()->player);
+        if (b >= 0) game_base_win_zoom(game_at(BASEWIN), b, 0);
+        return;
+    }
+    case 'g': {
+        if (*word_at(FOCUS_ANYWAY) || *word_at(0x93e944)) return;
+        int b = game_base_at(x, y);
+        if (b >= 0) console_go_to(c, b, -1, 0);
+        return;
+    }
+    case 'p': console_toggle_patrol(); return;
+    default: return;
+    }
+}
+
+// end_my_turn (0x5169f0; Ctrl+Return, menu_proc's 0x807 and 0x808, the main screen's turn button): the tutorial's and the status
+// window's state reset and sound 15 played; nothing more while 0x93a938 is set. The editor's lock refuses with a message. In a
+// network game, while a faction other than the player holds the turn (0x9a681c bit 0x10, 0x9a6820), a message naming it; with the
+// turn already ended (view flags 2) and the player's bit among those still to finish (0x93e8ec, not every one), a message and the
+// network told (0x2302). Then, once the turn has begun (0x23be8): unless already ended, unit mode set again and, for a unit
+// selected that still moves or another that is ready, the question whether to end the turn (no ends it here); the turn ended
+// (view flags 2), the turn's two words cleared and the selected unit kept as the ready one.
+static void UI_THIS console_end_my_turn(struct game_console *c) {
+    *word_at(0x6e8150) = 0;
+    *word_at(0x7ad348) = 0;
+    game_tutwin_reset(game_at(TUTWIN));
+    game_status_win_reset(game_at(STATUSWIN));
+    game_fx_play(game_at(0x749cf8), 0xf);
+    if (*word_at(FOCUS_ANYWAY)) return;
+    if (edit_lock(c)) {
+        netmsg(0x68a9d8);
+        return;
+    }
+    uint8_t view = *(uint8_t *)game_at(VIEW_FLAGS);
+    if (*word_at(NET_GAME)) {
+        int held = *word_at(0x9a681c) & 0x10;
+        int holder = *word_at(0x9a6820);
+        if (held && holder != c->player) {
+            uint8_t *rules = game_at(0x946a50 + 0x59c * (uint32_t)holder);
+            *word_at(0x9bbff0) = 0;
+            *word_at(0x9bbfec) = *(int32_t *)rules;
+            ((void (*)(int, char *, int, int))game_at(0x625ec0))(0, (char *)(rules + 0x4c), -1, -1);
+            *word_at(0x9bbff0) = 0;
+            *word_at(0x9bbfec) = *(int32_t *)rules;
+            ((void (*)(int, char *, int, int))game_at(0x625ec0))(1, (char *)(rules + 0x34), -1, -1);
+            *word_at(0x9bbfec) = *(int32_t *)(rules + 0x2fc);
+            *word_at(0x9bbff0) = *(int32_t *)(rules + 0x300);
+            ((void (*)(int, char *, int, int))game_at(0x625ec0))(2, (char *)(rules + 0x2e4), -1, -1);
+            int who = ((int(UI_THIS *)(void *, int, int, int))game_at(0x4e2660))(game_at(NET_DAEMON), holder, -1, -1);
+            char *name = ((char *(UI_THIS *)(void *, int))game_at(0x631a20))(game_at(NET_DAEMON), who);
+            ((void (*)(int, char *, int, int))game_at(0x625ec0))(3, name, -1, -1);
+            netmsg(0x68a9e4);
+            return;
+        }
+        int pending = *word_at(0x93e8ec);
+        if ((view & 2) && !held && (pending & (1 << c->player)) && pending != 0xff) {
+            netmsg(0x68a9f0);
+            game_message_data(0x2302, 0, *game_turn, 0, 0, 0);
+            return;
+        }
+    }
+    if (!c->word_23be8) return;
+    if (!(view & 2)) {
+        console_set_move(c, 1);
+        if (c->veh_mode && c->veh >= 0) {
+            if ((veh_ready(c->veh) || console_ready_search(console(), c->veh) >= 0)) {
+                if (!game_x_pop((char *)game_at(0x68aa00), 0)) return;
+            }
+        }
+    }
+    *word_at(VIEW_FLAGS) |= 2;
+    c->turn_state = 0;
+    c->word_23be8 = 0;
+    c->ready_veh = c->veh;
+}
+
+// The go-to press's end for one map window: its press words cleared (press 0x88 set, the tracking, edit mode and press 0x84
+// cleared, no square hovered), the press pair let go of it (the first word's window told, slot 0x10), the window drawn again
+// (slot 0xfc) and the status window's title cleared.
+static void go_release(uint8_t *mw) {
+    *mw_word(mw, MAPWIN_PRESS_88) = 1;
+    *mw_word(mw, MAPWIN_TRACKS) = 0;
+    *mw_word(mw, MAPWIN_EDIT_MODE) = 0;
+    *mw_word(mw, MAPWIN_PRESS_84) = 0;
+    *mw_word(mw, MAPWIN_HOVER_X) = -1;
+    struct game_win *w = mw_win(mw);
+    if (game_edit_press[0] == w) {
+        game_edit_press[0] = NULL;
+        UI_VCALL(void(UI_THIS *)(void *), w, 0x10);
+    }
+    if (*(struct game_win **)game_at(EDIT_PRESS_2) == w) *(struct game_win **)game_at(EDIT_PRESS_2) = NULL;
+    UI_VCALL(void(UI_THIS *)(void *), w, 0xfc);
+    call_this1(0x4b4a20, game_at(STATUSWIN), 0);
+}
+// The arrow put back on a map window that has a map cursor or another shape.
+static void go_arrow(uint8_t *mw) {
+    if (!*mw_word(mw, MAPWIN_CURSOR) && *mw_word(mw, MAPWIN_CURSOR_SHAPE) == IDC_ARROW) return;
+    ((win_int_fn)game_at(0x5ec7c0))(mw_win(mw), IDC_ARROW);
+    *mw_word(mw, MAPWIN_CURSOR_SHAPE) = IDC_ARROW;
+    *mw_word(mw, MAPWIN_CURSOR) = 0;
+}
+
+// go_reset (0x50ef50, cdecl: the map's clicks and presses, on_key_click, menu_proc): the Console's view window hidden, the go-to
+// press's timer stopped, every map window that is on (the Console always) and tracks the mouse, but the go-to's own, released;
+// the main map's arrow put back; and the go-to's window, if any, given the arrow when it shows the go-to's or the base
+// destination's cursor, released, and the go-to ended (-1).
+static void UI_CDECL console_go_reset(void) {
+    game_win_hide(&console()->view_win);
+    time_close(game_at(GO_TIME));
+    for (int i = 0; i < 8; i++) {
+        uint8_t *mw = map_win(i);
+        if (!mw || (i && !*mw_word(mw, MAPWIN_ON))) continue;
+        if (i == *word_at(GO_WINDOW) || !*mw_word(mw, MAPWIN_TRACKS)) continue;
+        go_release(mw);
+    }
+    go_arrow(console_map());
+    int g = *word_at(GO_WINDOW);
+    if (g < 0) return;
+    uint8_t *mw = map_win(g);
+    uint32_t cur = (uint32_t)*mw_word(mw, MAPWIN_CURSOR);
+    if (cur == game_va(CURSOR_GOTO) || cur == game_va(CURSOR_BASE_DEST)) go_arrow(mw);
+    go_release(mw);
+    *word_at(GO_WINDOW) = -1;
+}
+
+// go_timer (0x50f170, the go-to press's Time callback, and on_left_down's own call with Shift held): the timer stopped; with a
+// go-to window and no popup up, the pick begins there: kind 9 (the base destinations) on a window that shows them (flags
+// 0x40000), or with Ctrl held out of unit mode and no group; else kind 1 (go to), which out of unit mode and without a group needs
+// a unit: the selected one if it stands on the cursor, can be selected, has no orders and is not exploring or automated (state
+// 0x4200), else the player's top unit on the cursor (veh_find) if it can be selected, has no orders, is not exploring (0x200)
+// but is the player's own (0x4000), made the selected one; with none the press is reset. The window gets the kind's cursor,
+// takes the press pair if no window has it, the pick's kind is set, the Console's view window filled with colour 9 and shown,
+// the window tracks the mouse (and its press 0x84 is set out of unit mode with a group), and it is sent a move to the mouse.
+static void UI_CDECL console_go_timer(void) {
+    time_close(game_at(GO_TIME));
+    int g = *word_at(GO_WINDOW);
+    if (g < 0 || *word_at(POPUP_UP)) return;
+    uint8_t *mw = map_win(g);
+    struct game_console *c = console();
+    int32_t px, py;
+    win_get_mouse_pos(mw_win(mw), &px, &py);
+    int ctrl = (((int(__attribute__((stdcall)) *)(int))import_fn(0x669330))(VK_CONTROL_KEY) >> 8) & 0xff;
+    int kind = (ctrl && !c->veh_mode && !c->group_count) ? 9 : 1;
+    if (*mw_word(mw, MAPWIN_FLAGS) & 0x40000) {
+        kind = 9;
+    } else if (kind == 1 && !c->veh_mode && !c->group_count) {
+        int veh = c->veh, keep = 0;
+        if (veh >= 0) {
+            struct veh *V = &game_vehs[veh];
+            if (V->x == cursor_x(c) && V->y == cursor_y(c) && veh_selectable(veh) && !V->order && !(V->state & 0x4200)) keep = 1;
+        }
+        if (!keep) {
+            int v = veh_find(cursor_x(c), cursor_y(c), c->player, -1);
+            if (v < 0 || !veh_selectable(v) || game_vehs[v].order || (game_vehs[v].state & 0x200) || !(game_vehs[v].state & 0x4000)) {
+                console_go_reset();
+                return;
+            }
+            c->veh = v;
+        }
+    }
+    uint8_t *sprite = (uint8_t *)game_at(CURSOR_SPRITES) + CURSOR_SPRITE_SIZE * kind;
+    if (*(uint8_t **)(mw + MAPWIN_CURSOR) != sprite) {
+        ((win_cursor_sprite_fn)game_at(0x5ec740))(mw_win(mw), sprite, word_at(CURSOR_HOT_X)[kind], word_at(CURSOR_HOT_Y)[kind]);
+        *(uint8_t **)(mw + MAPWIN_CURSOR) = sprite;
+    }
+    if (!game_edit_press[0]) {
+        *(struct game_win **)game_at(EDIT_PRESS_2) = NULL;
+        game_edit_press[0] = mw_win(mw);
+    }
+    c->cursor_type = kind;
+    graphic_win_fill(&c->view_win, 9);
+    game_win_show(&c->view_win, 0);
+    *mw_word(mw, MAPWIN_TRACKS) = 1;
+    *mw_word(mw, MAPWIN_PRESS_84) = (!c->veh_mode && c->group_count) ? 1 : 0;
+    UI_VCALL(void(UI_THIS *)(void *, int, int), mw_win(mw), 0x44, px, py);
+}
+
+// The Console's four timers (start_timers 0x50f3d0, from the interface's set-up; stop_timers 0x50f440 stops the first three only,
+// the network one runs on): the edge scroll and blink of 150 ms (id 1), the main screen's clock of 100 ms (2), the plan window's
+// and route lines' blink of 100 ms (3) and the network panel's of 500 ms (4), each calling the game's address of its callback.
+enum { TIME_SCROLL = 0x915688, TIME_CLOCK = 0x939eb0, TIME_BLINK = 0x915658, TIME_NET = 0x915628 };
+static void UI_CDECL console_start_timers(void) {
+    time_start(game_at(TIME_SCROLL), game_at(0x50ea40), (void *)1, 0x96, 0x96);
+    time_start(game_at(TIME_CLOCK), game_at(0x50ee30), (void *)2, 100, 100);
+    time_start(game_at(TIME_BLINK), game_at(0x50ee80), (void *)3, 100, 100);
+    time_start(game_at(TIME_NET), game_at(0x50ef10), (void *)4, 500, 500);
+}
+static void UI_CDECL console_stop_timers(void) {
+    time_close(game_at(TIME_CLOCK));
+    time_close(game_at(TIME_SCROLL));
+    time_close(game_at(TIME_BLINK));
+}
+
+// The edge-scroll timer (0x50ea40, every 150 ms): nothing while the timers are held or a popup is up; over the base screen or the
+// other window the tutorial's arrow is drawn instead. Else the plan window blinks, the object at 0x7cd2ec is told (0x629a70,
+// 150), and, only during the player's turn (0x23be8, or a network game's ended turn) and not quitting, the map cursor blinks
+// (view word 0x23bf8 flipped, cursors drawn; else the second view word is cleared). Then, with the game's window focused, no
+// tutorial note up, the four frame words set and either the scroll-at-edge preference (0x9a6490 bit 0x1000), the left button
+// down or auto play, each map window that is on (and tracks the mouse, while the button is down) and shows less than the map's
+// width is scrolled by a third of its view when the mouse touches the screen's edge (console_edge_scroll) and the centre stays
+// on the map, through set_center with the window's scrolling word set (the Console only; cleared on every window after).
+static void UI_CDECL console_scroll_timer(void) {
+    if (*word_at(TIMERS_OFF) || *word_at(POPUP_UP)) return;
+    if (win_is_visible(game_at(BASEWIN)) || win_is_visible(game_at(TUT_WIN_GAME))) {
+        call_this(0x4bdea0, game_at(TUTWIN));
+        return;
+    }
+    call_this(0x48bc20, game_at(PLANWIN));
+    call_this1(0x629a70, game_at(0x7cd2ec), 0x96);
+    struct game_console *c = console();
+    uint8_t view = *(uint8_t *)game_at(VIEW_FLAGS);
+    int net = *word_at(NET_GAME);
+    if (!(c->word_23be8 || (net && (view & 2))) || *word_at(QUITTING)) {
+        c->view_b = 0;
+        return;
+    }
+    if (!c->turn_state && !(net && (view & 2))) return;
+    c->view_a = !c->view_a;
+    draw_cursor_all();
+    typedef int(__attribute__((stdcall)) * key_fn)(int);
+    typedef void *(__attribute__((stdcall)) * focus_fn)(void);
+    typedef int32_t(__attribute__((stdcall)) * long_fn)(void *, int);
+    int button = (((key_fn)import_fn(0x669330))(1) >> 8) & 0xff;
+    if (((long_fn)import_fn(0x66934c))(((focus_fn)import_fn(0x669348))(), -6) != *word_at(0x9b7b14)) return;
+    if (win_is_visible(game_at(TUTWIN))) return;
+    for (int k = 0; k < 4; k++)
+        if (c->frame[k] == -1) return;
+    if (!(*word_at(GAME_MORE_PREFS) & 0x1000) && !button && !*word_at(AUTO_PLAY)) return;
+    for (int i = 0; i < 8; i++) {
+        uint8_t *mw = map_win(i);
+        if (!mw || (i && !*mw_word(mw, MAPWIN_ON))) continue;
+        if (button && !*mw_word(mw, MAPWIN_TRACKS)) continue;
+        if (*mw_word(mw, MAPWIN_COLS_B) + *mw_word(mw, MAPWIN_COLS_A) >= *word_at(MAP_COLS)) continue;
+        struct console_edge e = {0};
+        e.cx = *mw_word(mw, MAPWIN_CENTER_X), e.cy = *mw_word(mw, MAPWIN_CENTER_Y);
+        win_get_mouse_pos(mw_win(mw), &e.px, &e.py);
+        win_client_to_screen_2(mw_win(mw), &e.px, &e.py);
+        e.screen_w = *word_at(SCREEN_W), e.screen_h = *word_at(SCREEN_H);
+        e.cols = *mw_word(mw, MAPWIN_COLS_A), e.rows = *mw_word(mw, MAPWIN_ROWS_A);
+        e.top = *mw_word(mw, MAPWIN_TILE_TOP), e.rows_b = *mw_word(mw, MAPWIN_ROWS_B);
+        e.width = *word_at(MAP_COLS), e.height = *word_at(MAP_ROWS), e.flat = *(uint8_t *)game_at(MAP_FLAT) & 1;
+        int x, y;
+        if (!console_edge_scroll(&e, &x, &y)) continue;
+        if (y < 0 || y >= e.height || x < 0 || x >= e.width) continue;
+        if (mw == (uint8_t *)c) *mw_word(mw, MAPWIN_SCROLLING) = 1;
+        game_map_win_set_center(mw, x, y, 1);
+        *mw_word(mw, MAPWIN_SCROLLING) = 0;
+    }
+}
+
+// The main screen's clock (0x50ee30, every 100 ms): with neither the base screen nor the other window up, no popup, not quitting
+// and the timers not held, the Console's tick count (0x23c04) one more and the main screen told (0x45c3a0).
+static void UI_CDECL console_clock_timer(void) {
+    if (win_is_visible(game_at(BASEWIN)) || win_is_visible(game_at(TUT_WIN_GAME)) || *word_at(POPUP_UP) || *word_at(QUITTING)
+        || *word_at(TIMERS_OFF))
+        return;
+    console()->word_23c04++;
+    game_main_interface_redraw_complete(game_at(0x7ae820));
+}
+
+// The blink (0x50ee80, every 100 ms): with the timers not held, no popup and neither the base screen nor the other window up, the
+// route lines' dash counter (0x939fd4) one less, the plan window drawn again, and each map window that is on and draws routes or a
+// pick's lines (flags 0xc40000) has them drawn again (0x467970).
+static void UI_CDECL console_blink_timer(void) {
+    if (*word_at(TIMERS_OFF) || *word_at(POPUP_UP)) return;
+    if (win_is_visible(game_at(BASEWIN)) || win_is_visible(game_at(TUT_WIN_GAME))) return;
+    (*word_at(0x939fd4))--;
+    game_plan_win_on_redraw(game_at(PLANWIN_WIN));
+    for (int i = 0; i < 8; i++) {
+        uint8_t *mw = map_win(i);
+        if (!mw || (i && !*mw_word(mw, MAPWIN_ON))) continue;
+        if ((*mw_word(mw, MAPWIN_FLAGS) & 0xc40000)) ((mw_int_fn)game_at(0x467970))(mw, 1);
+    }
+}
+
+// The network panel's timer (0x50ef10, every 500 ms): in a network game with no popup up, the chat window drawn again when it is
+// open (0x703de0) and the Commlink panel drawn (0x479330 with 1).
+static void UI_CDECL console_net_timer(void) {
+    if (!*word_at(NET_GAME) || *word_at(POPUP_UP)) return;
+    if (*word_at(0x703de0)) game_graphic_win_redraw(game_at(0x6fec80));
+    call_this1(0x479330, game_at(0x7fd648), 1);
+}
+
 // on_key_click (0x5178c0, the GraphicWin's slot 0x64; BaseWin's on_key_click and TutWin_tut_win forward to it): every key on the
 // main screen, `ch` the character (0 for none) and `key` the key code with 0x10000 for Shift, 0x20000 for Ctrl, 0x40000 for Alt.
 // In order: the quit flag and Alt alone stop it; Ctrl+Shift and the letters of "pirate" each set one byte of 0x939fe0, and
@@ -4672,7 +5198,7 @@ panels:
         if ((*mw_word(mw, MAPWIN_FLAGS) & 0x400000) && (lower == 'g' || lower == 'p')) key = ch = lower = 0;
     }
     if (c->cursor_type && (lower == 'g' || lower == 'p')) key = ch = lower = 0;
-    call_cdecl(0x50ef50);
+    console_go_reset();
     c->cursor_type = 0;
     clear_map_cursors();
     if (key == 0xd && word_at(SCREEN_KIND)[*word_at(SCREEN)] == 5) {
@@ -4687,7 +5213,7 @@ panels:
         call_this1(0x62b8a0, game_at(IFACE_GROUPS), 0x3e9);
     }
     if (key == 0x2000d) {
-        call_this(0x5169f0, c);
+        console_end_my_turn(c);
         goto done;
     }
     if (key == 0x20020) {
@@ -4716,7 +5242,7 @@ panels:
             else console_disband_2(c, cursor_x(c), cursor_y(c));
             goto done;
         case ',':
-            if (!locked) call_this(0x4e2000, c);
+            if (!locked) console_corner_market(c);
             goto done;
         case '=':
             if ((*word_at(VIEW_FLAGS) & 0x10) || *word_at(0x94b4c0) < 9000 || *word_at(0x94b4c4) < 9000)
@@ -4739,8 +5265,8 @@ panels:
             case 'J': console_assemble(c); break;
             case 'j': console_go_to(c, c->veh, 0x18, 1); break;
             case 'R':
-                if (*word_at(GAME_FLAGS) & 0x200) governor_directives(c->player);
-                else call_this1(0x515010, c, c->player);
+                if (*word_at(GAME_FLAGS) & 0x200) console_set_ai(c, c->player);
+                else console_set_tech(c, c->player);
                 break;
             case 'v':
                 if (locked) break;
@@ -4780,7 +5306,7 @@ panels:
         }
     }
     if (!edit_lock(c)) {
-        if (lower == '*') call_this(0x5165b0, c);
+        if (lower == '*') console_zoom_to_upkeep_base(c);
         if (key >= '1' && key <= '6') {
             int f = key - '0';
             if (f >= c->player) f++;
@@ -4928,7 +5454,7 @@ dirs: {
     goto done;
 }
 cursor_key:
-    ((void(UI_THIS *)(struct game_console *, int, int, int))game_at(0x5166d0))(c, ch, lower, key);
+    console_cursor_key(c, ch, lower, key);
 done:
     call_this(0x626020, &log);
     return 1;
@@ -4971,7 +5497,7 @@ static void UI_THIS console_menu_proc(struct game_console *c, int id) {
     }
     if (*word_at(QUITTING)) return;
     call_this(0x4bdde0, game_at(TUTWIN));
-    call_cdecl(0x50ef50);
+    console_go_reset();
     c->cursor_type = 0;
     clear_map_cursors();
     if (*word_at(NET_GAME)) {
@@ -5011,10 +5537,10 @@ static void UI_THIS console_menu_proc(struct game_console *c, int id) {
     case 0x103: call_cdecl2(0x583cb0, c->player, -1); break;
     case 0x105: call_cdecl1(0x5b5620, c->player); break;
     case 0x106:
-        if (*word_at(GAME_FLAGS) & 0x200) governor_directives(c->player);
+        if (*word_at(GAME_FLAGS) & 0x200) console_set_ai(c, c->player);
         break;
     case 0x107:
-        if (!(*word_at(GAME_FLAGS) & 0x200)) call_this1(0x515010, c, c->player);
+        if (!(*word_at(GAME_FLAGS) & 0x200)) console_set_tech(c, c->player);
         break;
     case 0x108: case 0x701: call_cdecl2(0x44cb60, 2, 0); break;
     case 0x109: call_cdecl(0x4ac9a0); break;
@@ -5030,7 +5556,7 @@ static void UI_THIS console_menu_proc(struct game_console *c, int id) {
         if (*word_at(0x7fe06c)) call_this(0x479c00, game_at(0x7fd648));
         else call_this(0x479970, game_at(0x7fd648));
         break;
-    case 0x114: call_this(0x4e2000, c); break;
+    case 0x114: console_corner_market(c); break;
     case 0x115: console_show_scen_objectives(c); break;
     case 0x200:
         if (((this_fn)game_at(0x4e1f40))(c)) netmsg(0x68ad70);
@@ -5117,9 +5643,9 @@ static void UI_THIS console_menu_proc(struct game_console *c, int id) {
     case 0x802: call_this1(0x477f00, game_at(0x7fd648), 2); break;
     case 0x803: call_this(0x4dd1b0, c); break;
     case 0x804: call_this(0x515900, c); break;
-    case 0x805: call_this(0x5165b0, c); break;
+    case 0x805: console_zoom_to_upkeep_base(c); break;
     case 0x806: call_this(0x517060, c); break;
-    case 0x807: case 0x808: call_this(0x5169f0, c); break;
+    case 0x807: case 0x808: console_end_my_turn(c); break;
     case 0x9f0: console_road_to(c, c->veh, 0x1b); break;
     case 0x9f1: console_road_to(c, c->veh, 0x1c); break;
     case 0x9f2: console_automate(c, c->veh, 0); break;
@@ -5148,7 +5674,7 @@ static void UI_THIS console_menu_proc(struct game_console *c, int id) {
     case 0x60b: call_this(0x4e0290, c); break;
     case 0x60c: call_this(0x4e09b0, c); break;
     case 0x60d: call_cdecl(0x5adbf0); break;
-    case 0x60e: call_this(0x515f70, c); break;
+    case 0x60e: console_show_movies(c); break;
     case 0x60f: call_this(0x4dbc40, c); break;
     case 0x610: call_this(0x4dbb40, c); break;
     case 0x611: call_this(0x4db870, c); break;
@@ -5719,8 +6245,25 @@ static const struct hook console_hooks[] = {
     UI_HOOK(0x4d8f40, console_explore, 0x55, 0x8b, 0xec, 0x6a, 0x00, 0x6a, 0xff),               // ...; push 0; push -1
     // UI_HOOK(0x510c90, console_cursor_to, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1, 0x33, 0xc0),  // ...; push esi; mov esi, ecx; xor eax, eax
     // UI_HOOK(0x511480, console_set_view, 0x55, 0x8b, 0xec, 0xa1, 0x88, 0x92, 0x93, 0x00),  // ...; mov eax, [0x939288]
-    // UI_HOOK(0x5147e0, console_set_cursor, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c, 0x56),  // ...; mov eax, [ebp+12]; push esi
+    UI_HOOK(0x5147e0, console_set_cursor, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c, 0x56),  // ...; mov eax, [ebp+12]; push esi
     UI_HOOK(0x4d04e0, console_unload, 0x55, 0x8b, 0xec, 0x53, 0x33, 0xdb, 0x57),  // ...; push ebx; xor ebx, ebx; push edi
+    // Section G: commands, timers and the go-to press.
+    UI_HOOK(0x50e820, console_mandate_color, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x83, 0xe8, 0x00),  // ...; mov eax, [ebp+8]; sub eax, 0
+    UI_HOOK(0x4e2000, console_corner_market, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x0c, 0xa0, 0x9c, 0x64, 0x9a, 0x00),  // ...; mov al, [0x9a649c]
+    UI_HOOK(0x514f50, console_set_ai, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0x7d, 0x08),         // ...; push esi; push edi; mov edi, [ebp+8]
+    UI_HOOK(0x515010, console_set_tech, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0x7d, 0x08),       // ...; push esi; push edi; mov edi, [ebp+8]
+    UI_HOOK(0x515f70, console_show_movies, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00, 0x6a, 0xff),  // ...; mov eax, fs:0; push -1
+    UI_HOOK(0x5165b0, console_zoom_to_upkeep_base, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x14, 0xa1, 0x3c, 0x3c, 0x7d, 0x00),  // ...; mov eax, [0x7d3c3c]
+    UI_HOOK(0x5166d0, console_cursor_key, 0x55, 0x8b, 0xec, 0x51, 0x8b, 0x45, 0x0c, 0x56, 0x57),  // ...; push ecx; mov eax, [ebp+12]
+    UI_HOOK(0x5169f0, console_end_my_turn, 0x53, 0x56, 0x57, 0x8b, 0xf1, 0x33, 0xff),          // push ebx; push esi; push edi; mov esi, ecx; xor edi, edi
+    UI_HOOK(0x50ef50, console_go_reset, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x56, 0x57, 0xb9, 0x18, 0x71, 0x93, 0x00),  // ...; mov ecx, 0x937118
+    UI_HOOK(0x50f170, console_go_timer, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x0c, 0x53, 0x56, 0x57, 0xb9, 0x60, 0x9e, 0x93, 0x00),  // ...; mov ecx, GO_TIME
+    UI_HOOK(0x50f3d0, console_start_timers, 0x68, 0x96, 0x00, 0x00, 0x00, 0x68, 0x96, 0x00, 0x00, 0x00),  // push 150; push 150
+    // UI_HOOK(0x50f440, console_stop_timers, 0xb9, 0xb0, 0x9e, 0x93, 0x00),                      // mov ecx, 0x939eb0
+    UI_HOOK(0x50ea40, console_scroll_timer, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x14, 0xa1, 0x1c, 0xf2, 0x68, 0x00),  // ...; mov eax, [0x68f21c]
+    // UI_HOOK(0x50ee30, console_clock_timer, 0xb9, 0x28, 0x76, 0x6a, 0x00),                      // mov ecx, BaseWin
+    // UI_HOOK(0x50ee80, console_blink_timer, 0xa1, 0x1c, 0xf2, 0x68, 0x00, 0x85, 0xc0),          // mov eax, [0x68f21c]; test eax, eax
+    // UI_HOOK(0x50ef10, console_net_timer, 0xa1, 0x60, 0xf6, 0x93, 0x00, 0x85, 0xc0),            // mov eax, [0x93f660]; test eax, eax
     UI_HOOK(0x4d0450, console_skip, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0x7d, 0x08),  // ...; push esi; push edi; mov edi, [ebp+8]
 };
 
@@ -5733,8 +6276,8 @@ void *console_unhooked[] = {(void *)console_menu_update, (void *)console_reset_r
                             (void *)console_center, (void *)console_base_names, (void *)console_toggle_flatten,
                             (void *)console_toggle_grid, (void *)console_toggle_base_grid, (void *)console_toggle_dest,
                             (void *)console_toggle_patrol, (void *)console_prev_cursor,
-                            (void *)console_cursor_to, (void *)console_set_view, (void *)console_set_cursor,
+                            (void *)console_cursor_to, (void *)console_set_view,
                             (void *)console_cursor_on, (void *)console_cursor_off, (void *)console_move_cursor,
-                            (void *)console_sort_by_key_entry, (void *)console_sort_bases};
+                            (void *)console_sort_by_key_entry, (void *)console_sort_bases, (void *)console_net_timer, (void *)console_clock_timer, (void *)console_blink_timer, (void *)console_stop_timers};
 
 struct hook_module console_module = {"console", console_hooks, UI_HOOK_COUNT(console_hooks), NULL, NULL, -1};
