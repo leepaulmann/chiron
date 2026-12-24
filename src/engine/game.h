@@ -3396,3 +3396,27 @@ extern void (*game_mat_from_up)(const float *up, float *m);
 extern void(__attribute__((thiscall)) * game_model_set_mode)(void *m, const void *data);
 extern int(__attribute__((thiscall)) * game_mapwin_relative_alt)(void *mw, int x, int y, int corner);
 extern int (*game_veh_draw_pick)(int veh);
+// The network wrappers' callees (netwrap.c): the network library's poll (0x630a00, thiscall: a message or NULL,
+// with two out words) and send (0x630080), the daemon's message handler (0x534400) and a player's address
+// (0x4e2660), the pump's do_all_tasks (0x5fc700), whether this machine holds the locks (0x52dba0), a map square's
+// lock bits cleared or taken (0x591cf0, 0x591c90), and the single-player paths the senders and orders take:
+// treaty_on/off and agenda_on/off (0x55b870, 0x55b760, 0x55ba80, 0x55b820), trade_maps (0x543a20), pact_ends
+// (0x53c650), action (0x4cf740), action_go_to (0x4cb310), action_road_to (0x4cb580) and veh_speed (0x5c1540).
+extern void *(__attribute__((thiscall)) * game_net_poll)(void *daemon, int *a, int *b);
+extern int(__attribute__((thiscall)) * game_net_send_raw)(void *daemon, void *packet, int size, int to, int flag);
+extern void(__attribute__((thiscall)) * game_net_process)(void *daemon, void *packet, int b, int a);
+extern int(__attribute__((thiscall)) * game_net_player_target)(void *daemon, int player);
+extern void (*game_do_all_tasks)(void);
+extern int (*game_net_is_host)(void);
+extern void (*game_map_unlock_square)(int x, int y, int faction);
+extern int (*game_map_lock_square)(int x, int y, int faction);
+extern void (*game_treaty_on)(int faction, int other, uint32_t status);
+extern void (*game_treaty_off)(int faction, int other, uint32_t status);
+extern void (*game_agenda_on)(int faction, int other, uint32_t agenda);
+extern void (*game_agenda_off)(int faction, int other, uint32_t agenda);
+extern void (*game_trade_maps)(int faction, int other);
+extern void (*game_pact_ends)(int faction, int other);
+extern int (*game_action)(int veh);
+extern int (*game_action_go_to)(int veh);
+extern int (*game_action_road_to)(int veh);
+extern int (*game_veh_speed)(int veh, int unk);

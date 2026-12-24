@@ -415,4 +415,7 @@ static const struct hook checksum_hooks[] = {
     HOOK(0x51e390, tamper_reset, 0x57, 0x33, 0xc0, 0xb9, 0x08, 0x00, 0x00, 0x00),      // push edi; xor eax, eax; mov ecx, 8
 };
 
-struct hook_module checksum_module = {"checksum", checksum_hooks, HOOK_COUNT(checksum_hooks), checksum_sweep, NULL, -1};
+// The game seldom calls the network wrappers (netwrap.c), so their sweep comes with this one.
+extern struct hook_module netwrap_module;
+struct hook_module checksum_module = {"checksum", checksum_hooks, HOOK_COUNT(checksum_hooks), checksum_sweep, &netwrap_module,
+                                      -1};
