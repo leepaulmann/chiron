@@ -154,6 +154,7 @@ add_executable(chiron
   src/ui/popups.c
   src/ui/numdlg.c
   src/ui/multiwin.c
+  src/ui/turnflow.c
   src/loader/pe.c
   src/loader/teb.c
   src/loader/thunks.c
