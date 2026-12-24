@@ -7,6 +7,19 @@
 // Reimplemented from terranx.exe 2.0's disassembly (0x4bf740..0x4c3896). The dead build-everything helper (0x4c2360) and
 // the dead third draw into a Buffer of its own (0x4c1740, no callers) stay the original's.
 //
+// Also here, the map's drawing of a unit and a base (0x5592d0..0x55b738): veh_draw (0x5594f0), the picture of a unit (a 3D
+// model through the draws above, or a flat sprite for native life and the like), its flag, health bar and order letter, or
+// a small box zoomed far out; veh_draw_pick (0x5593e0), the unit of a stack the map shows; base_draw (0x55af20), a base's
+// picture and population label; and the method of the two label font caches (0x93fb88 for units, 0x93fae8 for bases) that
+// both call, fontcache_get (0x5592d0), which keeps three fonts by size and sets up the least recently used slot anew
+// (font_init) on a miss. The caches' constructor and destructor (0x559290, 0x55b740) stay the original's. veh_draw_pick
+// reads only and has a shadow check, swept over every unit; the rest draw (and font_init makes GDI fonts), so they have no
+// check and are compared by tests/scenes/mapdraw.scene, whose md_ steps hash many draws each into a state region.
+// Where the original differs from what one might expect, kept here: a unit's picture is drawn at (x, y) but its flag and
+// label are moved by the picture row's offset; the order letter is copied into a 4-byte stack buffer whose second and third
+// bytes are then cleared, so only the first letter of the label shows (doubled for a bracket); a base's marker answers
+// what the fill answers, the full draw 1.
+//
 // The slope tables and the camera call the game's own vector and matrix helpers (0x627f50..0x628290, 0x4bf740, as
 // game_vec_* and game_mat_* pointers), so their floats are the original's by construction; what is done here in
 // between (the step scale k / (steps / 2), a draw's scale and light angle, the eye) is long double arithmetic, which
@@ -67,9 +80,15 @@
 #include <string.h>
 
 #include "../ui/ui.h"
+#include "base.h"
+#include "buffer.h"
+#include "font.h"
 #include "game.h"
 #include "shadow.h"
+#include "sprite.h"
+#include "strlist.h"
 #include "tech.h"
+#include "text.h"
 #include "veh.h"
 #include "win.h"
 
@@ -744,7 +763,7 @@ void vehdraw_view(int veh, int facing, int steps, int flags) {
         orig_vehdraw_view(veh, facing, steps, flags);
         return;
     }
-    if (flags & 1) veh = game_veh_draw_pick(veh);
+    if (flags & 1) veh = veh_draw_pick(veh);
     *g32(VIEW_DIRECTION) = steps;
     *g32(VIEW_VEH) = veh;
     *g32(VIEW_FACING) = (facing - 3) & 7;
@@ -855,7 +874,7 @@ void vehdraw_draw_tilt(void *buf, int veh, int x, int y, int flags, int zoom, in
     if (!buf) return;
     uint32_t light_in[3];
     memcpy(light_in, game_at(LIGHT_IN), 12);
-    if (flags & 1) veh = game_veh_draw_pick(veh);
+    if (flags & 1) veh = veh_draw_pick(veh);
     int sx, sy;
     if (*g32(MOVING_X) != -1 && *g32(MOVING_VEH) == veh) sx = *g32(MOVING_X), sy = *g32(MOVING_Y);
     else sx = game_vehs[veh].x, sy = game_vehs[veh].y;
@@ -924,7 +943,7 @@ int vehdraw_turn_frames(float from, float to, int speed, float full, float k, fl
 int vehdraw_turn(int veh, int facing, int speed, int flags) {
     uint32_t light_in[3];
     memcpy(light_in, game_at(LIGHT_IN), 12);
-    if (flags & 1) veh = game_veh_draw_pick(veh);
+    if (flags & 1) veh = veh_draw_pick(veh);
     *g32(VIEW_VEH) = veh;
     int x = *game_veh_lift_x, y = *game_veh_lift_y;
     int8_t *facing_byte = (int8_t *)&game_vehs[veh] + 0x29;
@@ -960,6 +979,391 @@ void vehdraw_draw_turn(void *buf, int x, int y, int step, int zoom) {
     game_vehdraw_construct_vehicle(veh, m);
     game_model_draw(m, buf, ox, oy, 1);
     draw_sheath(veh, buf, ox, oy, 0);
+}
+
+// ---- The map's unit and base drawing -----------------------------------------------------------------------
+
+enum {
+    HIDDEN_VEH = 0x689f30,      // the unit the move animation draws itself (not drawn on the map), or -1
+    SELECTED_VEH = 0x93928c,    // the Console's active unit
+    BLINK_A = 0x939288, BLINK_B = 0x939294,  // both set while the active unit is drawn on top of its stack
+    PICK_SCORE = 0x94a379,      // per sprite row (0x90 bytes): the stack's drawn unit is the one scoring most
+    SPRITE_DX = 0x94a37e, SPRITE_DY = 0x94a386,  // per sprite row and frame: the picture's offset at zoom 0 (16 / 16)
+    SPRITE_ROW = 0x90,
+    UNIT_SPRITES = 0x7777a0,    // the flat pictures (rows from 9 up), 8 frames a row
+    FLAG_SPRITES = 0x78b778,    // a unit's flag: per faction 7 morale levels, each bright and dimmed
+    BASE_SPRITES = 0x76e590,    // pointers to the base pictures
+    RIOT_SPRITE = 0x75ad88, RIOT_SPRITE_ALIEN = 0x791f98,
+    SPRITE_TABLE = 0x6f107c,    // the colour table the pictures are drawn through
+    FACTION_FILL = 0x68f9f0, FACTION_FLAG = 0x68fa10, FACTION_TEXT = 0x68fa30,  // colour per faction
+    ORDER_LABELS = 0x96c880,    // per order (12 bytes): its label's entry in the string table
+    FONT_FACE = 0x691b2c,       // char *: the face of the map's label fonts
+    VEH_FONTS = 0x93fb88, BASE_FONTS = 0x93fae8,  // the two font caches
+    VEH_FONT = 0x93fae0, BASE_FONT = 0x93fc24,    // the font each draw took last
+    POP_RULE_1 = 0x94976c, POP_RULE_2 = 0x949770,  // the base sizes past which the picture grows
+    NEIGHBOUR_DX = 0x66ef50, NEIGHBOUR_DY = 0x66ef74,
+    STR_FAC_A = 0x68e570, STR_FAC_B = 0x68e57c, STR_FAC_C = 0x68e598, STR_FAC_D = 0x68e5ac, STR_FAC_E = 0x68e5b8,
+    STR_LABEL_A = 0x68e588, STR_LABEL_B = 0x68e58c, STR_LABEL_C = 0x68e590, STR_LABEL_D = 0x68e594,
+    STR_POP_ONE = 0x68e5a4, STR_POP_TWO = 0x68e5a8,
+    PLAN_PROBE = 0xb, PLAN_ALIEN_HP = 0xc,
+};
+
+static int32_t gword(uint32_t addr) { return *(int32_t *)game_at(addr); }
+static const char *gtext(uint32_t addr) { return game_at(addr); }
+static struct game_sprite *sprite_at(uint32_t addr) { return game_at(addr); }
+static uint8_t gbyte(uint32_t addr) { return *(uint8_t *)game_at(addr); }
+
+int vehdraw_zoom_scale(int k, int zoom, int num, int den) { return num > 0 ? num * k / den : (zoom + 16) * k / 16; }
+static int zscale(int k, int zoom) { return vehdraw_zoom_scale(k, zoom, gword(ZOOM_NUM), gword(ZOOM_DEN)); }
+
+// The sprite scale (0x696d18) the zoom asks for: the pair if set, else zoom + 16 sixteenths.
+static void zoom_sprite_scale(int zoom) {
+    int num = gword(ZOOM_NUM);
+    if (num > 0) game_sprite_scale[0] = num, game_sprite_scale[1] = gword(ZOOM_DEN);
+    else game_sprite_scale[1] = 16, game_sprite_scale[0] = zoom + 16;
+}
+static void unit_sprite_scale(void) { game_sprite_scale[0] = game_sprite_scale[1] = 1; }
+
+// Whether the faction's search key is the one at `addr` (the box and text colours of one faction's labels).
+static int faction_is(int faction, uint32_t addr) { return !strcmp(game_faction_defs[faction].search_key, gtext(addr)); }
+
+void vehdraw_marker_rect(int x, int y, int zoom, int num, int den, int flags, int32_t r[4]) {
+    int right = x + vehdraw_zoom_scale(100, zoom, num, den), bottom = y + vehdraw_zoom_scale(50, zoom, num, den);
+    int left, top;
+    if (!(flags & 0x200)) {
+        int d = vehdraw_zoom_scale(8, zoom, num, den);
+        left = x + d, right -= d, top = y + d, bottom -= d;
+    } else {
+        left = x - 2, right += 2, top = y - 2, bottom += 2;
+    }
+    int q = (bottom - top) / 4;
+    top += q, bottom += q;
+    int h = (right - left - bottom + top) / 2;
+    r[0] = left + h, r[1] = top, r[2] = right - h, r[3] = bottom;
+}
+
+void basedraw_marker_rect(int x, int y, int zoom, int num, int den, int flags, int32_t r[4]) {
+    int bottom = y + vehdraw_zoom_scale(50, zoom, num, den), right = x + vehdraw_zoom_scale(100, zoom, num, den);
+    int left, top, e;
+    if (!(flags & 0x200)) {
+        int d = vehdraw_zoom_scale(4, zoom, num, den);
+        left = x + d, right -= d, bottom -= d, top = y + d;
+        e = d;
+    } else {
+        left = x - 2, right += 2, top = y - 2, bottom += 2;
+        e = 2;
+    }
+    int h = (right - bottom - left + top) / 2;
+    left += h, right -= h;
+    int g = vehdraw_zoom_scale(6, zoom, num, den) - e;
+    r[0] = left, r[1] = top + g, r[2] = right, r[3] = bottom + g;
+}
+
+int vehdraw_health_colour(int max, int damage) {
+    int c = 0xf9;
+    if (damage < max * 2 / 3) c = 0xfb;
+    if (damage < max / 3 || !damage) c = 0xfa;
+    return c;
+}
+
+int basedraw_size(int pop, int rule1, int rule2) {
+    if (pop < 4) return 0;
+    if (pop < (rule1 + 1 > 7 ? rule1 + 1 : 7)) return 1;
+    if (pop < (rule2 + 1 > 10 ? rule2 + 1 : 10)) return 2;
+    return 3;
+}
+
+// The box of a unit or base drawn as a small marker (zoomed far out): a frame, in colour 0x2c for one faction's file
+// name and 0 for the rest, around the faction's colour.
+static int marker(struct game_buffer *buf, int32_t r[4], int faction, int frame) {
+    buffer_box_rect(buf, r, frame, frame);
+    r[0]++, r[2]--, r[1]++, r[3]--;
+    return buffer_fill_rect(buf, r, ((int32_t *)game_at(FACTION_FILL))[faction]);
+}
+
+struct fontcache {
+    struct font fonts[3];
+    int32_t size[3], flags[3];
+    int32_t order[3];  // the slots from least to most recently used
+};
+_Static_assert(sizeof(struct fontcache) == 0x9c, "layout of the map's font cache");
+
+// The cache's font of the size a zoom gives (num / den of the zoom's, 11 for 10) and `flags`: a slot holding it is
+// made the most recently used; else the least recently used one is set up anew (font_init) for it.
+struct font *UI_THIS fontcache_get(struct fontcache *fc, int zoom, int num, int den, int flags) {
+    int size = zscale(50, zoom) * num / den;
+    if (size == 10) size = 11;
+    int i;
+    for (i = 0; i < 3; i++)
+        if (fc->size[i] == size && fc->flags[i] == flags) break;
+    if (i == 3) {
+        int slot = fc->order[0];
+        fc->order[0] = fc->order[1], fc->order[1] = fc->order[2];
+        fc->order[2] = slot;
+        fc->size[slot] = size, fc->flags[slot] = flags;
+        font_init(&fc->fonts[slot], *(const char **)game_at(FONT_FACE), size, flags);
+        return &fc->fonts[slot];
+    }
+    int j;
+    for (j = 0; j < 3; j++)
+        if (fc->order[j] == i) break;
+    for (; j < 2; j++) fc->order[j] = fc->order[j + 1];
+    fc->order[2] = i;
+    return &fc->fonts[i];
+}
+
+// The unit of `veh`'s stack the map shows: the active unit if it is the player's, not on hold or sentry (state 0x4200)
+// and the blink is on; else the one scoring most (its picture row's score, 4 more for the player's), the first of
+// equals from the top, leaving out the unit the move animation draws.
+int veh_draw_pick(int veh) {
+    if (veh < 0) return veh;
+    int v = veh, best = -99;
+    while (game_vehs[v].prev_in_stack >= 0) v = game_vehs[v].prev_in_stack;
+    int player = *game_current_faction;
+    for (; v >= 0; v = game_vehs[v].next_in_stack) {
+        int hidden = gword(HIDDEN_VEH);
+        if (hidden != -1 && v == hidden) continue;
+        const struct veh *p = &game_vehs[v];
+        if (v == gword(SELECTED_VEH) && p->faction == player && !(p->state & 0x4200) && gword(BLINK_A) && gword(BLINK_B))
+            return v;
+        int score = gbyte(PICK_SCORE + game_protos[p->proto].chassis * SPRITE_ROW) + (p->faction == player ? 4 : 0);
+        if (score > best) best = score, veh = v;
+    }
+    return veh;
+}
+
+// A unit drawn on the map (and in the screens that show one) at (x, y), the top left of its square, at `zoom`. Flags:
+// 1 the stack's drawn unit instead (none if it is the animated one), 2 the stack's flag behind when more than one unit
+// is there, 8 or 0x800 the picture even zoomed far out (below -8, or 0x100), 0x10 a frame of the turn and 0x20 the
+// mid-move draw (at `c`) instead of the standing one, 0x40 no flag or label, 0x80 no 3D model, 0x200 the larger marker,
+// 0x400 nothing but the picture, 0x800 nothing but the flag and label, 0x1000 no picture offset. Another faction's
+// probe team is drawn only with the whole map shown. The answer is 1 when a 3D model was drawn.
+int veh_draw(void *b, int veh, int x, int y, int zoom, int flags, int c) {
+    struct game_buffer *buf = b;
+    if (flags & 1) {
+        veh = veh_draw_pick(veh);
+        int hidden = gword(HIDDEN_VEH);
+        if (hidden != -1 && hidden == veh) return 0;
+    }
+    const struct veh *vp = &game_vehs[veh];
+    int faction = vp->faction, player = *game_current_faction;
+    int hidden_probe = faction != player && game_protos[vp->proto].plan == PLAN_PROBE && !(*game_state & 0x80);
+    if ((zoom < -8 || flags & 0x100) && !(flags & 8) && !(flags & 0x800)) {
+        if (hidden_probe || flags & 0x400) return 0;
+        int32_t r[4];
+        vehdraw_marker_rect(x, y, zoom, gword(ZOOM_NUM), gword(ZOOM_DEN), flags, r);
+        marker(buf, r, faction, faction_is(faction, STR_FAC_A) ? 0x2c : 0);
+        return 0;
+    }
+    zoom_sprite_scale(zoom);
+    const struct unit_proto *pr = &game_protos[vp->proto];
+    int row = pr->chassis;
+    int8_t icon = game_weapons[pr->weapon].icon;
+    if (icon >= 0 && !row) row = icon + 9;
+    if ((int8_t)pr->icon >= 0) row = (int8_t)pr->icon + 9;
+    int morale = faction ? morale_veh(veh, 0, 0) : morale_alien(veh, *game_current_faction);
+    int frame = 0;
+    if (row == 12 || row == 10 || row == 13 || row == 14) frame = morale;
+    else if (row == 15) {
+        if (vp->proto == 0x11) frame = 1;
+        if (vp->proto == 0x12) frame = 2;
+    }
+    // The picture is drawn at (x, y); the flag, health bar and label are moved by the picture row's offset.
+    int px = x, py = y;
+    if (!(flags & 0x1000)) {
+        x += zscale(gbyte(SPRITE_DX + row * SPRITE_ROW + frame), zoom);
+        y += zscale(gbyte(SPRITE_DY + row * SPRITE_ROW + frame), zoom);
+    }
+    int labels_only = flags & 0x800;
+    if (!labels_only) {
+        if (row >= 9) {
+            struct game_sprite *s = sprite_at(UNIT_SPRITES + (uint32_t)(row * 8 + frame) * sizeof(struct game_sprite));
+            sprite_draw_dest(s, buf, s->key, px, py, game_at(SPRITE_TABLE));
+        }
+        unit_sprite_scale();
+        if (!(flags & 0x80) && row < 9) {
+            if (flags & 0x10) vehdraw_draw_turn(buf, px, py, c, zoom);
+            else if (flags & 0x20) vehdraw_draw(buf, px, py, c, zoom);
+            else vehdraw_draw_tilt(buf, veh, px, py, flags, zoom, c);
+        }
+    }
+    zoom_sprite_scale(zoom);
+    if (((flags & 0x40) || (flags & 0x400)) && !labels_only) goto done;
+    if (faction != player && game_protos[vp->proto].plan == PLAN_PROBE && !(*game_state & 0x80)) goto done;
+
+    // The flag, dimmed for a unit of the player's (or, in a network game, anyone's) with no moves left.
+    int dim = 0;
+    if (*game_net_multiplayer || faction == player) dim = veh_speed(veh, 0) - vp->moves_spent <= 0;
+    if (flags & 2 && stack_check(veh, 1, -1, -1, -1) > 1) {
+        if (gbyte(SPRITE_DX + row * SPRITE_ROW + frame) > 0x32) x -= zscale(6, zoom);
+        struct game_sprite *s = sprite_at(FLAG_SPRITES + (uint32_t)((faction * 7 + morale) * 2 + dim) * sizeof(struct game_sprite));
+        sprite_draw_mono_2(s, buf, s->key, x, y, ((int32_t *)game_at(FACTION_FLAG))[faction]);
+        x += zscale(6, zoom);
+    }
+    struct game_sprite *flag = sprite_at(FLAG_SPRITES + (uint32_t)((faction * 7 + morale) * 2 + dim) * sizeof(struct game_sprite));
+    sprite_draw_3(flag, buf, flag->key, x, y);
+
+    // The health bar.
+    int32_t r[4];
+    r[1] = y + zscale(6, zoom), r[0] = x + zscale(6, zoom);
+    r[2] = r[0] + zscale(2, zoom), r[3] = r[1] + zscale(21, zoom);
+    buffer_fill_rect(buf, r, 0);
+    int max = pr->plan == PLAN_ALIEN_HP ? 1 : (pr->reactor < 1 ? 1 : pr->reactor > 100 ? 100 : pr->reactor) * 10;
+    int damage = vp->damage;
+    if (max - damage > 0) {
+        int hp = max - damage > 9999 ? 9999 : max - damage;
+        r[3] = r[1] + (r[3] - r[1]) * hp / max;
+        buffer_fill_rect(buf, r, vehdraw_health_colour(max, damage));
+    }
+
+    // The label: the order's letter, or what the unit's state says.
+    struct font *font = fontcache_get(game_at(VEH_FONTS), zoom, 1, 4, 1);
+    *(struct font **)game_at(VEH_FONT) = font;
+    buffer_set_font(buf, font, 0, 0, 0);
+    buffer_set_text_color(buf, faction_is(faction, STR_FAC_B) ? 0x2c : 0, -1, 1, 1);
+    int order = (int8_t)vp->order;
+    order = order < 0 ? 0 : order > 29 ? 29 : order;
+    r[1] = y + zscale(5, zoom), r[0] = x + zscale(10, zoom);
+    r[2] = r[0] + zscale(11, zoom), r[3] = r[1] + zscale(14, zoom);
+    // The original copies each string into a 4-byte buffer and keeps its first letter.
+    const char *s = (const char *)(uintptr_t)strings_get((struct game_strings *)game_strings, *(uint32_t *)game_at(ORDER_LABELS + (uint32_t)order * 12));
+    if (vp->state & 0x4000) s = gtext(STR_LABEL_A);
+    if ((vp->state & 0x1000200) == 0x1000200) s = gtext(STR_LABEL_B);
+    if (vp->state & 0x200) {
+        if (vp->order_auto_type == 0xb) s = gtext(STR_LABEL_C);
+        if (vp->state & 0x200 && vp->order_auto_type == 0xa) s = gtext(STR_LABEL_D);
+    }
+    char label[4] = {s[0], 0, 0, 0};
+    uint8_t human = *game_human_factions;
+    if (faction == player && human & 1 << faction) goto brackets;
+    uint32_t st = *game_state;
+    if (!(st & 0x80) && human & 1 << player) {
+        label[0] = '-';
+        goto own;
+    }
+    if (st & 0x40 && st & 0x1000) label[0] = (char)vp->status_icon;
+    if (label[0] != '-' && vp->state & 0x40000)
+        buffer_set_text_color(buf, vp->state & 0x20000 ? 0xf8 : 0xfb, -1, 1, 1);
+brackets:
+    if (label[0] == '[' || label[0] == ']') label[1] = label[0];
+own:
+    if (faction == player) {
+        if (vp->state & 0x200) {
+            buffer_set_text_color(buf, ((int32_t *)game_at(FACTION_FLAG))[faction], -1, 1, 1);
+            if (label[0] == '-') label[0] = 'a';
+            st = *game_state;
+            if (st & 0x40 && st & 0x1000) label[0] = (char)vp->status_icon;
+        }
+        if (vp->state & 0x8000000) buffer_set_text_color(buf, player != 3 ? 0xff : 0xfa, -1, 1, 1);
+    }
+    buffer_write_cent_l_7(buf, label, r, (int)strlen(label));
+done:
+    unit_sprite_scale();
+    if (labels_only) return 0;
+    return row < 9;
+}
+
+// Whether a unit of some faction stands on (x, y), and whose: the faction in the square's owner nibble when its unit
+// bit is set.
+static int unit_owner(int x, int y) {
+    const struct map_tile *t = &(*game_map)[*game_map_half_width * y + (x >> 1)];
+    if (!(t->bits & MAP_UNIT)) return -1;
+    int f = t->owner_site & 0xf;
+    return f < 8 ? f : -1;
+}
+
+// Whether a base's label is drawn plain (a black frame, no fill, the faction's text colour): unless a unit stands in
+// it, for a base of the player's, or of a faction the player has a pact with or spies on, or with the whole map shown
+// or revealed to the player, or with a unit of the player's next to it.
+static int base_label_plain(const struct base *bp) {
+    int faction = bp->faction, player = *game_current_faction;
+    if (unit_owner(bp->x, bp->y) >= 0) return 0;
+    if (game_factions[faction].diplo_status[player] & 1) return 1;
+    if (game_spying(faction)) return 1;
+    if (*game_state & 0x80) return 1;
+    if (game_factions[player].flags & FACTION_FLAG_MAP_REVEALED) return 1;
+    if (faction == player) return 1;
+    int bx = bp->x, by = bp->y, w = *game_map_width, flat = *game_map_flat & 1;
+    for (int i = 0; i < 8; i++) {
+        int nx = ((int32_t *)game_at(NEIGHBOUR_DX))[i] + bx;
+        if (!flat) {
+            if (nx < 0) nx += w;
+            else if (nx >= w) nx -= w;
+        }
+        int ny = ((int32_t *)game_at(NEIGHBOUR_DY))[i] + by;
+        if (ny < 0 || ny >= *game_map_height || nx < 0 || nx >= w) continue;
+        if (unit_owner(nx, ny) == *game_current_faction) return 1;
+    }
+    return 0;
+}
+
+// A base drawn on the map (and in the screens that show one) at (x, y), the top left of its square, at `zoom`. Flags:
+// 8 or 0x800 the picture even zoomed far out (below -8, or 0x100), 0x200 the larger marker, 0x800 no picture, 0x40 no
+// label. The picture is chosen by size (the population against two rules, one larger with the headquarters), the
+// walls (perimeter defense, or the Citizens' Defense Force; the tachyon field), water and the founding faction; the
+// label is the population in a box as wide as one or two digits of the font, and a riot adds its picture.
+int base_draw(void *b, int base, int x, int y, int zoom, int flags) {
+    struct game_buffer *buf = b;
+    const struct base *bp = &game_bases[base];
+    int faction = bp->faction;
+    if ((zoom < -8 || flags & 0x100) && !(flags & 8) && !(flags & 0x800)) {
+        int32_t r[4];
+        basedraw_marker_rect(x, y, zoom, gword(ZOOM_NUM), gword(ZOOM_DEN), flags, r);
+        return marker(buf, r, faction, faction_is(faction, STR_FAC_C) ? 0x2c : 0);
+    }
+    zoom_sprite_scale(zoom);
+    int size = basedraw_size(bp->pop_size, gword(POP_RULE_1), gword(POP_RULE_2));
+    int off;
+    uint32_t mask;
+    bitmask(1, &off, &mask);  // headquarters
+    if (bp->facilities_built[off] & (uint8_t)mask) size = size + 1 > 3 ? 3 : size + 1;
+    int walls = 0;
+    bitmask(4, &off, &mask);  // perimeter defense
+    if (bp->facilities_built[off] & (uint8_t)mask) walls = 1;
+    else if (game_secret_projects[5] >= 0 && game_bases[game_secret_projects[5]].faction == faction) walls = 1;
+    bitmask(5, &off, &mask);  // tachyon field
+    if (bp->facilities_built[off] & (uint8_t)mask) walls = 2;
+    if (!(flags & 0x800)) {
+        const struct map_tile *t = &(*game_map)[*game_map_half_width * bp->y + (bp->x >> 1)];
+        int water = (t->climate & 0xe0) < 0x60;
+        int k = size + (water + bp->faction_former * 2) * 4;
+        struct game_sprite *s = ((struct game_sprite **)game_at(BASE_SPRITES))[k * 3 + walls];
+        sprite_draw_dest(s, buf, s->key, x, y, game_at(SPRITE_TABLE));
+    }
+    struct font *font = fontcache_get(game_at(BASE_FONTS), zoom, 1, 3, 1);
+    *(struct font **)game_at(BASE_FONT) = font;
+    if (flags & 0x40) goto done;
+    char digits[16], width[80] = "";
+    snprintf(digits, sizeof digits, "%d", bp->pop_size);  // the original's _itoa
+    strcat(width, gtext(STR_POP_ONE));
+    if (bp->pop_size >= 10) strcat(width, gtext(STR_POP_TWO));
+    int32_t r[4] = {x, y, x + font_width(font, width) + 5, y + font->height + 4};
+    if (!base_label_plain(bp)) {
+        int frame = faction_is(faction, STR_FAC_D) ? ((int32_t *)game_at(FACTION_FLAG))[faction] : 0;
+        marker(buf, r, faction, frame);
+        buffer_set_font(buf, font, 0, 0, 0);
+        buffer_set_text_color(buf, faction_is(faction, STR_FAC_E) ? 0x2c : 0, -1, 1, 1);
+    } else {
+        buffer_box_rect(buf, r, 0, 0);
+        r[0]++, r[2]--, r[1]++, r[3]--;
+        buffer_set_font(buf, font, 0, 0, 0);
+        buffer_set_text_color(buf, ((int32_t *)game_at(FACTION_TEXT))[faction], -1, 1, 1);
+    }
+    buffer_write_l_3(buf, digits, r[0] + 2, r[1] + 1, (int)strlen(digits));
+    r[0]--, r[2]++, r[1]--, r[3]++;
+    if (bp->state & 2) {  // drone riots
+        int rx = x + (r[2] - r[0]) + 2;
+        if (game_faction_defs[bp->faction].rule_flags & RULE_FLAG_ALIEN) {
+            struct game_sprite *s = sprite_at(RIOT_SPRITE_ALIEN);
+            sprite_draw_3(s, buf, s->key, rx + 2, y - 6);
+        } else {
+            struct game_sprite *s = sprite_at(RIOT_SPRITE);
+            sprite_draw_3(s, buf, s->key, rx, y);
+        }
+    }
+done:
+    unit_sprite_scale();
+    return 1;
 }
 
 // ---- Shadow mode -----------------------------------------------------------------------------------------
@@ -1006,6 +1410,8 @@ SHADOW_WRITER(&vehdraw_module, void, model_build_reactor, (int a, int b, int c, 
 SHADOW_WRITER(&vehdraw_module, void, vehdraw_mat_from_up, (const float *a, float *b), (a, b),
               (WRITES(b, 9 * sizeof(float)), WRITES(game_at(MAT_ANGLES), 3 * sizeof(float))), "%a, %a, %a", (double)a[0],
               (double)a[1], (double)a[2])
+
+SHADOW1(&vehdraw_module, int, veh_draw_pick, int)
 
 // Up vectors for the sweep: level ground and every tilt the map's slopes give (components from a small set, with
 // zeros, which the original tests for, signed zeros, a NaN, an infinity and a denormal).
@@ -1113,6 +1519,13 @@ static void vehdraw_sweep(void) {
     memcpy(game_at(VIEW_NEAR), view_save, sizeof view_save);
     memcpy(game_at(VIEW_MIDDLE), middle_save, 12);
 
+    // The stack's drawn unit for every unit (and none), with the hidden unit set to one of them or to none.
+    int32_t *hidden = g32(HIDDEN_VEH), hidden_save = *hidden;
+    *hidden = (s & 1) && *game_veh_count ? (int32_t)(s % (unsigned)*game_veh_count) : -1;
+    check_veh_draw_pick(-1);
+    for (int veh = 0; veh < *game_veh_count; veh++) check_veh_draw_pick(veh);
+    *hidden = hidden_save;
+
     *part_count(m) = count;
     *anim_clock() = clock;
     hooks_sweeping = sweeping;
@@ -1138,6 +1551,11 @@ static const struct hook vehdraw_hooks[] = {
     {0x4c1d10, (const uint8_t[]){0xe9, 0xfb, 0xfd, 0xff, 0xff}, 5, (void *)vehdraw_projection,
      (void *)shadow_vehdraw_projection, &(void *){0}, &(struct hook_stats){"vehdraw_projection_thunk"}, 0, 1},
     HOOK(0x4bf740, vehdraw_mat_from_up, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x6c),        // ...; sub esp, 0x6c
+    HOOK(0x5593e0, veh_draw_pick, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),              // ...; mov eax, [ebp+8]
+    // The map's unit and base drawing: pixels and text, checked by tests/scenes/mapdraw.scene's hashes.
+    UI_HOOK(0x5594f0, veh_draw, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x2c),                                // ...; sub esp, 0x2c
+    UI_HOOK(0x55af20, base_draw, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x18, 0x01, 0x00, 0x00),             // ...; sub esp, 0x118
+    UI_HOOK(0x5592d0, fontcache_get, 0x55, 0x8b, 0xec, 0xa1, 0x6c, 0x1e, 0x69, 0x00),               // ...; mov eax, [0x691e6c]
 };
 // The unit text module is swept along with this one: the game calls its functions only to draw the player's units.
 extern struct hook_module unittext_module;

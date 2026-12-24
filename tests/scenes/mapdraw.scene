@@ -1,0 +1,46 @@
+# The map's unit and base drawing (vehdraw.c: veh_draw, its stack pick, base_draw and the label font cache). The md_units and
+# md_bases steps draw the newest unit or a base by the game's addresses into the Console's Buffer, many times over with its
+# design, faction, orders, damage and state (or the base's size, facilities, riot, founder and label conditions) changed and
+# at every zoom and flag, and hash each draw into a state region md_PASS that snapcheck compares (one slot per draw). The map
+# itself is snapped with units of several kinds stacked on the player's base and a foreign base far off (status_base), and
+# zoomed in and out (at -9 and below the map draws the small markers). Leave 1.5 s between host steps.
+25 load
+42 open tut_off
+44 click 362 734         # the note's Close
+44.5 poke 0x7ad34c 1      # the info panel's clock held and its typing cleared (CLAUDE.md)
+45 poke 0x7ad320 0
+45.5 open info_state_0
+46 poke 0x7ad320 1
+46.5 open info_state_0
+47 poke 0x9a64c0 0x80
+48 host veh_init 2 1 0 0   # a Scout Patrol on the base: the stack
+49.5 host veh_init 12 1 0 0   # a Chopper on top
+51 host veh_init 8 0 -3 2   # Mind Worms
+52.5 host status_base 10 -4 2 7   # the second faction's base far off
+54 host veh_init 16 2 10 -2   # a Battle Ogre beside it
+55.5 host veh_init 6 2 12 -4   # and a probe team
+57 open map_redraw
+60 snap units
+63.5 open mw_zoom_out
+65 open mw_zoom_out
+66.5 open mw_zoom_out
+69 snap zoom-out
+72.5 open mw_zoom_in
+74 open mw_zoom_in
+75.5 open mw_zoom_in
+77 open mw_zoom_in
+80 snap zoom-in
+83.5 open mw_zoom_out
+85 host veh_init 2 1 0 0   # the drawn unit for the md_ steps, on the base's stack
+86.5 host md_units 0
+89 host md_units 1
+92 host md_units 2
+95 host md_bases 3 -2
+97 host md_bases 4 -2
+99 host md_bases 5 -2
+101 host md_bases 3 -1 1
+103 host md_bases 4 -1 1
+105 host md_bases 5 -1 1
+107 open map_redraw
+110 snap hashes
+113.5 close

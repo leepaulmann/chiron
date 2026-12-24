@@ -23,6 +23,18 @@ void vehdraw_draw_turn(void *buf, int x, int y, int step, int zoom);
 // The matrix that stands a model on ground whose up vector is `up` (three floats); `out` is a 3 by 3 matrix.
 void vehdraw_mat_from_up(const float *up, float *out);
 
+// The map's unit and base drawing.
+int veh_draw_pick(int veh);
+int veh_draw(void *buf, int veh, int x, int y, int zoom, int flags, int c);
+int base_draw(void *buf, int base, int x, int y, int zoom, int flags);
+// What they work out: a size of k pixels at zoom 0 at another zoom (num / den when num is positive, else zoom + 16
+// sixteenths); a unit's and a base's small marker; a health bar's colour; a base picture's size class.
+int vehdraw_zoom_scale(int k, int zoom, int num, int den);
+void vehdraw_marker_rect(int x, int y, int zoom, int num, int den, int flags, int32_t r[4]);
+void basedraw_marker_rect(int x, int y, int zoom, int num, int den, int flags, int32_t r[4]);
+int vehdraw_health_colour(int max, int damage);
+int basedraw_size(int pop, int rule1, int rule2);
+
 // The Model object's fields these functions touch.
 enum {
     MODEL_SCALE = 0xd5,      // float, unaligned
