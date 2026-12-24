@@ -7,10 +7,15 @@
 // Coordinates are signed throughout, as in the original: it halves x with
 // an arithmetic shift and does no range checks of its own, so callers keep
 // squares on the map.
+//
+// map_init (0x590ed0), which sizes the map and makes it and the abstract map on the heap, is hooked without a shadow
+// check, like a screen's functions (it allocates): tests/scenes/mapinit.scene (the load calls it), the Start Game scenes
+// and the soaks check it. map_shutdown (0x590e90) stays the original's.
 #include "map.h"
 
 #include <string.h>
 
+#include "../ui/ui.h"
 #include "base.h"
 #include "game.h"
 #include "shadow.h"
@@ -1380,12 +1385,53 @@ static void map_sweep(void) {
     *game_base_find_dist = find_dist;
 }
 
+// ---- The map's allocation ----------------------------------------------------
+
+// map_init (0x590ed0): the map's file name for the size set (the folder 0x68fb84, label 676, 0x68fb8c and the extension
+// at 0x691b3c, built in the string buffer and kept at 0x94a2bc), the half width, area and its root, and the map (44
+// bytes a square) and the abstract map (5 by 5 squares to a block, half as many bytes as blocks across, rounded up)
+// made on the heap; then the map windows' terrain caches made again (0x471240). It frees no map that is there
+// (map_shutdown does). When the map cannot be made the abstract map there before is freed; when the abstract map cannot,
+// the new map is. Answers 0, or 1 with both pointers 0. It allocates, so it has no shadow check (as a screen's
+// functions): the game's calls run it in shadow mode too.
+static int map_init(void) {
+    char *buf = game_at(0x9b86a0);
+    buf[0] = 0;
+    strcat(buf, game_at(0x68fb84));
+    strcat(buf, game_label(676));
+    strcat(buf, game_at(0x68fb8c));
+    strcpy(game_at(0x94a2bc), buf);
+    strcat(game_at(0x94a2bc), *(char **)game_at(0x691b3c));
+    *game_map_half_width = *game_map_width / 2;
+    *game_map_area = *game_map_half_width * *game_map_height;
+    *game_map_area_sqrt = ((int (*)(int))(uintptr_t)game_va(0x6290e0))(*game_map_area);
+    *game_map = NULL;
+    *game_map = game_mem_get((size_t)*game_map_area * 44);
+    if (*game_map) {
+        *game_abstract_width = (*game_map_width + 4) / 5;
+        *game_abstract_height = (*game_map_height + 4) / 5;
+        *game_abstract_area = (*game_abstract_width + 1) / 2 * *game_abstract_height;
+        *game_abstract_map = game_mem_get((size_t)*game_abstract_area);
+        if (*game_abstract_map) {
+            ((void (*)(void))(uintptr_t)game_va(0x471240))();
+            return 0;
+        }
+        game_free(*game_map);
+    }
+    if (*game_abstract_map) game_free(*game_abstract_map);
+    *game_map = NULL;
+    *game_abstract_map = NULL;
+    return 1;
+}
+
 // The first bytes of each original: whole instructions, no relative jumps.
 // Some read a global; the trampoline copies those as they are, which holds
 // as terranx.exe always loads at its preferred base.
 #define PUSH_EBP_MOV_EBP_ESP 0x55, 0x8b, 0xec
 #define LOAD_HALF_WIDTH 0xa1, 0xf0, 0xfa, 0x68, 0x00  // mov eax, [0x68faf0]
 static const struct hook map_hooks[] = {
+    // map_init: the abstract map's width one more, after its area (mapinit.scene: state abstract)
+    UI_HOOK(0x590ed0, map_init, 0x53, 0x57, 0x33, 0xdb, 0x68, 0x84, 0xfb, 0x68, 0x00),  // push ebx; push edi; xor ebx, ebx; push 0x68fb84
     HOOK(0x4712a0, on_map, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x0c),                          // mov eax, [ebp+12]
     HOOK(0x48bee0, xrange, PUSH_EBP_MOV_EBP_ESP, 0xf6, 0x05, 0x8c, 0x98, 0x94, 0x00, 0x01),  // test byte [0x94988c], 1
     HOOK(0x5591c0, bad_reg, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x08),                         // mov eax, [ebp+8]

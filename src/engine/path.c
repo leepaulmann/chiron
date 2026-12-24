@@ -4,9 +4,14 @@
 // map and two coordinate lists it uses as a queue. Reimplemented from
 // terranx.exe 2.0's disassembly; names follow Thinker (MIT), which calls
 // these methods of a class Path.
+//
+// path_init (0x59a220), which makes the tables again for the map's area, allocates: it is hooked without a shadow
+// check, like a screen's functions (the same code in on and shadow mode), and is checked by tests/scenes/mapinit.scene
+// (the load calls it) and the soaks. The path shutdown (0x59a2d0, at exit only) stays the original's.
 #include <stdlib.h>
 #include <string.h>
 
+#include "../ui/ui.h"
 #include "base.h"
 #include "game.h"
 #include "map.h"
@@ -1146,8 +1151,26 @@ static void path_sweep(void) {
     hooks_sweeping = sweeping;
 }
 
+// path_init (0x59a220): the path finder's three tables (0x0: a word a square, 0x4 and 0x8: two bytes a square) freed and
+// made again for the map's area, the first cleared, and the two fields at 0x18 and 0x1c put to -1. Answers the first table.
+// It allocates, so it has no shadow check: the game's calls run it in shadow mode too (new games, loads, the editor).
+static void *__attribute__((thiscall)) path_init(void *path) {
+    void **t = path;
+    if (t[0]) game_free(t[0]);
+    if (t[1]) game_free(t[1]);
+    if (t[2]) game_free(t[2]);
+    t[0] = NULL, t[2] = NULL, t[1] = NULL;
+    ((int32_t *)path)[6] = -1, ((int32_t *)path)[7] = -1;
+    t[0] = game_mem_get((size_t)*game_map_area * 4);
+    t[1] = game_mem_get((size_t)*game_map_area * 2);
+    t[2] = game_mem_get((size_t)*game_map_area * 2);
+    return memset(t[0], 0, (size_t)*game_map_area * 4);
+}
+
 #define PUSH_EBP_MOV_EBP_ESP 0x55, 0x8b, 0xec
 static const struct hook path_hooks[] = {
+    // path_init: the word at 0x1c left 0 (mapinit.scene: state path_words)
+    UI_HOOK(0x59a220, path_init, 0x56, 0x8b, 0xf1, 0x8b, 0x06),  // push esi; mov esi, ecx; mov eax, [esi]
     HOOK(0x59a370, path_zoc_path, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x08),     // sub esp, 8
     HOOK(0x59a530, path_find, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x6c),         // sub esp, 108
     HOOK(0x59bc10, path_move, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x38),         // sub esp, 56
