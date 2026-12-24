@@ -803,6 +803,15 @@ static const struct open_entry open_table[] = {
     {"diplo_redraw", 0, {0}, .host = diplo_redraw},
     // MultiWin (the Commlink panel): the mouse left the panel (the host sends no such event).
     {"multiwin_leave", 0x477ee0, {0, 0}, 0x7fd648, .discard = 1},
+    // The Commlink's front (src/ui/commlink.c): communicate_with(faction), the call the panel's rows make; comm_blocked(1, faction |
+    // 0x10), the notice for a faction never reached; battle_routine(base), the talks' base lists' callback that draws the planet
+    // window's lines to the base (the factions from 0x93f7bc and 0x93f810); diplomacy_ends(1, 2).
+    {"comm_call_2", 0x558c60, {2}, .discard = 1},
+    {"comm_call_3", 0x558c60, {3}, .discard = 1},
+    {"comm_blocked_2", 0x5589e0, {1, 0x12}},
+    {"comm_blocked_6", 0x5589e0, {1, 0x16}},
+    {"battle_routine_0", 0x54b140, {0}, .discard = 1},
+    {"diplo_ends", 0x53e470, {1, 2}, .discard = 1},
 };
 
 // ---- Steps for the status panel (src/ui/statuswin.c) ----
