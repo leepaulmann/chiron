@@ -1,0 +1,42 @@
+# game_interlude (0x5230e0, src/ui/interlude.c) beyond the chapters interlude.scene shows: the notice a chapter can have first, the
+# variables it fills in, and the chapters it declines. On the loaded first turn: chapter 1 with the INTERLUDE notice (an x_pop2 message,
+# closed with its OK), then the chapter; chapter 2 with the EPILOGUE notice; chapter 3 with EPILOGUE3, faction 2's leader's name as
+# variable 5 and the second base left out; chapter 1 again (seen: nothing shows); the alien chapter 2 for a faction that is not alien
+# (declined); then with the player made alien, chapter 4 (a human one: declined) and the alien chapter 4 (INTERLUDE4 of INTERLUDEA;
+# the alien chapters share the seen bits with the others, so 1 to 3 would be declined here). The state regions are the chapters seen
+# and the message buffer the words are put together in.
+mask 275 588 595 651
+25 load
+42 state flags 0x9a64a4 4
+42 state textbuf 0x9b86a0 0x100
+44 click 362 735
+45 open tut_off
+46 snap map
+48 open interlude_1n
+53 snap notice1
+55 click 510 482
+59 snap chapter1
+61 key Left Shift
+64 snap closed1
+66 open interlude_2e
+71 snap notice2
+73 click 510 482
+77 snap chapter2
+79 key Left Shift
+82 open interlude_3t
+87 snap notice3
+89 click 510 482
+93 snap chapter3
+95 key Left Shift
+98 snap closed3
+100 open interlude_1n
+104 snap again1
+106 open interlude_a2
+110 snap declined_a2
+112 poke 0x9474f4 0x80 or
+113 open interlude_4
+117 snap declined4
+119 open interlude_a4
+124 snap alien4
+126 key Left Shift
+129 snap closed_alien4

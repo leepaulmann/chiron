@@ -124,6 +124,7 @@ add_executable(chiron
   src/ui/councwin.c
   src/ui/credits.c
   src/ui/interlude.c
+  src/ui/commlink.c
   src/ui/winmain.c
   src/ui/diplopop.c
   src/ui/socialwin.c

@@ -413,6 +413,14 @@ static const struct open_entry open_table[] = {
     {"interlude_0", 0x5230e0, {0, 0, 0, 0}, .discard = 1},
     {"interlude_21", 0x5230e0, {21, 0, 0, 0}, .discard = 1},
     {"interlude_a1", 0x5230e0, {0x21, 0, 0, 0}, .discard = 1},
+    // The same with a notice first (the third argument: 1 INTERLUDE, 2 to 4 EPILOGUE to EPILOGUE3) and, for interlude_3t, faction
+    // 2's leader's name (0x9475bc) as the text of variable 5 and the second base left out (the fourth argument).
+    {"interlude_1n", 0x5230e0, {1, 0, 1, 0}, .discard = 1},
+    {"interlude_2e", 0x5230e0, {2, 0, 2, 0}, .discard = 1},
+    {"interlude_3t", 0x5230e0, {3, 0x9475bc, 4, 1}, .discard = 1},
+    {"interlude_4", 0x5230e0, {4, 0, 0, 0}, .discard = 1},
+    {"interlude_a2", 0x5230e0, {0x22, 0, 0, 0}, .discard = 1},
+    {"interlude_a4", 0x5230e0, {0x24, 0, 0, 0}, .discard = 1},
     {"votes_all", 0, {1111111, 0, 0, 0}, .host = give_votes},     // everyone equal: all seven may stand
     {"votes_two", 0, {7654321, 0, 0, 0}, .host = give_votes},     // distinct: the two with the most may stand
     {"votes_three", 0, {7665432, 0, 0, 0}, .host = give_votes},   // a tie for second: three may stand
@@ -812,6 +820,15 @@ static const struct open_entry open_table[] = {
     {"replay_found_c", 0x5ade80, {0, 40, 20, 3}, .discard = 1},
     {"replay_capture", 0x5ade80, {1, 20, 30, 1}, .discard = 1},
     {"replay_destroy", 0x5ade80, {2, 40, 20, 3}, .discard = 1},
+    // The Commlink's front (src/ui/commlink.c): communicate_with(faction), the call the panel's rows make; comm_blocked(1, faction |
+    // 0x10), the notice for a faction never reached; battle_routine(base), the talks' base lists' callback that draws the planet
+    // window's lines to the base (the factions from 0x93f7bc and 0x93f810); diplomacy_ends(1, 2).
+    {"comm_call_2", 0x558c60, {2}, .discard = 1},
+    {"comm_call_3", 0x558c60, {3}, .discard = 1},
+    {"comm_blocked_2", 0x5589e0, {1, 0x12}},
+    {"comm_blocked_6", 0x5589e0, {1, 0x16}},
+    {"battle_routine_0", 0x54b140, {0}, .discard = 1},
+    {"diplo_ends", 0x53e470, {1, 2}, .discard = 1},
 };
 
 // ---- Steps for the status panel (src/ui/statuswin.c) ----
