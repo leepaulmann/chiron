@@ -1,0 +1,33 @@
+# The popup core's sprite box (src/ui/basepop.c, kind 8): the PICKUNIT list of the first unit's stack, made two units
+# by make_veh. In the small style the second unit's picture right-clicked, the first unit's clicked, then OK; in the
+# large style the second right-clicked and the first taken by a double click (which wakes the unit and opens the base
+# screen, closed by its OK). The units are state in the default regions.
+mask 266 625 310 678
+mask 702 624 760 680
+25 load
+26 state strbuf 0x9b86a0 0x100
+26 state lastbutton 0x9bc070 4
+48 click 362 734           # the note's Close
+49 poke 0x7ad34c 1         # the info panel's typing stopped and its boxes emptied
+49.5 poke 0x7ad320 0
+50 open info_state_0
+50.5 poke 0x7ad320 1
+51 open info_state_0
+53 host make_veh 0 1
+54 host pf_pick 1
+59 snap pick
+61 rclick 232 400          # the second unit's picture
+63 snap pick-rclick
+65 click 232 362           # the first unit's picture
+67 snap pick-clicked
+69 click 360 449           # OK
+72 snap pick-ok
+75 host pf_pick 0
+80 snap pick2
+82 rclick 232 400
+84 snap pick2-rclick
+86 dblclick 232 362        # the first unit's picture: taken
+89 snap pick2-taken
+91 click 648 523           # the base screen's OK
+94 snap closed
+97 close

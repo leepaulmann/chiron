@@ -1764,6 +1764,41 @@ static int pf_pop3(int label, int b, int c, int d) {
     (void)b, (void)c, (void)d;
     return game_pop3(game_at(label), NULL, 0, 0, 0);
 }
+// The popup core (src/ui/basepop.c), called at its game addresses on the questions' popup (0x9bc074), as the game's
+// own code fills its popups: `bp_pop label flags items width` inits it with the flags (1 check boxes, 2 a list, 4 edit
+// boxes, 0x40 a Cancel button), starts it from the script label at `label` (keeping what init set), sets the widget's
+// width (0 leaves the label's), adds four lines of text with 0 to 3 '^' marks and two buttons (the game's labels 0x10
+// to 0x15), `items` items (labels 0x20 on) when the label adds none, and runs it. The answer, the button that ended it
+// and the answer word are state `bp`. Close it by a button.
+static struct {
+    int32_t answer, result, check;
+} bp_state;
+static int bp_pop(int label, int flags, int items, int width) {
+    typedef void(__attribute__((thiscall)) * m1)(void *, void *);
+    uint8_t *pop = *(uint8_t **)game_at(0x9bc074);
+    scene_live_state("bp", &bp_state, sizeof(bp_state));
+    ((int(__attribute__((thiscall)) *)(void *, int, int))game_at(0x6015b0))(pop, flags, 0);
+    if (((int(__attribute__((thiscall)) *)(void *, char *, char *, int, char *, int, void *))game_at(0x601bf0))(
+            pop, *game_script_file, game_at((uint32_t)label), -1, NULL, flags | 0x80, NULL))
+        return -3;
+    if (width) ((void(__attribute__((thiscall)) *)(void *, int))game_at(0x601b20))(pop, width);
+    static char lines[4][0x100];
+    for (int i = 0; i < 4; i++) {
+        snprintf(lines[i], sizeof(lines[i]), "%.*s%s", i, "^^^", game_label(0x10 + i));
+        ((m1)game_at(0x601980))(pop, lines[i]);
+    }
+    ((m1)game_at(0x6019f0))(pop, game_label(0x14));
+    ((m1)game_at(0x6019f0))(pop, game_label(0x15));
+    uint8_t *w = pop + 0x21d0;
+    int32_t *count = (int32_t *)(w + (*(int32_t **)w)[2] + 0xcc);
+    if (!*count)
+        for (int i = 0; i < items; i++) ((int(__attribute__((thiscall)) *)(void *, char *, int))game_at(0x612a70))(w, game_label(0x20 + i), i);
+    int r = ((int(__attribute__((thiscall)) *)(void *, int, int))game_at(0x602600))(pop, 0, 0);
+    bp_state.answer = r, bp_state.result = *(int32_t *)(pop + 0x3100), bp_state.check = *(int32_t *)(pop + 0xa40);
+    ((void(__attribute__((thiscall)) *)(void *))game_at(0x600f00))(pop);
+    return r;
+}
+
 // The script popups' front ends (src/ui/popups.c) and the script menu, called at their game addresses: `xp WHICH LABEL A B`,
 // with WHICH one of the calls below (A the flags, B a number asked for; for the script menu, 16, the point (A, B) and the
 // label with "1" after it, as QUEUE1), the answer put in a region `xp` of every later snap with a hash of the asked text
@@ -1921,7 +1956,7 @@ static const struct {
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},
     // The popup front ends (popups.c)
     {"pf_popp", pf_popp}, {"pf_popb", pf_popb}, {"pf_popt", pf_popt}, {"pf_parse_it", pf_parse_it}, {"pf_pick", pf_pick}, {"pf_unit", pf_unit},
-    {"pf_pop2", pf_pop2}, {"pf_pop3", pf_pop3},
+    {"pf_pop2", pf_pop2}, {"pf_pop3", pf_pop3}, {"bp_pop", bp_pop},
     // the script popups' front ends and the preferences
     {"xp", xp_call}, {"xp_alien", xp_alien}, {"prefs", host_prefs},
     // MessageWin

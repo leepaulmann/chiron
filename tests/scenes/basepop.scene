@@ -1,0 +1,68 @@
+# The popup core (src/ui/basepop.c) on the questions' popup, filled by the script host's `bp_pop` steps with the game's
+# labels: GOVOPTIONS (check boxes: one switched, OK), PICKAPROJ as a list with Cancel (a right click, an item, the Down
+# key, OK), EDITORUNIT as a wide list of 20 items under its own three buttons (the scroll bar's arrow, a double click),
+# the template's name (an edit box: typed into, Tab, CANCEL) and PICKAPROJ again as radio buttons (an item, a right
+# click, the mouse moved out, OK); then the script's text and number questions (the `xp` steps: an edit box's default text,
+# pop_ask_number_4). The answers are state `bp` and `xp`. The wheel is not used: the script's wheel step reaches
+# the game with a different notch count in each run.
+mask 266 625 310 678
+mask 702 624 760 680
+25 load
+26 state strbuf 0x9b86a0 0x100
+48 click 362 734           # the note's Close
+49 poke 0x7ad34c 1         # the info panel's typing stopped and its boxes emptied
+49.5 poke 0x7ad320 0
+50 open info_state_0
+50.5 poke 0x7ad320 1
+51 open info_state_0
+54 host bp_pop 0x682c4c 0 0 0
+59 snap check
+62 click 194 116           # the third box
+64 snap check-box
+67 click 732 498           # OK
+70 snap check-ok
+74 host bp_pop 0x682db4 0x42 6 0
+79 snap list
+82 rclick 500 414
+84 click 500 395           # Rainfall
+86 snap list-pick
+89 key Down              # the next item
+91 snap list-key
+93 click 588 498           # OK
+96 snap list-ok
+100 host bp_pop 0x689080 0x2 20 500
+105 snap list2
+107 click 922 486         # the scroll bar's down arrow, twice
+108.5 click 922 486
+110 snap list2-scroll
+113 dblclick 500 300
+116 snap list2-dbl
+120 host bp_pop 0x682850 0x44 0 0
+125 snap edit
+128 click 330 385          # the edit box
+129 key End
+129.5 key BackSpace
+130 key BackSpace
+130.5 type C
+132 snap edit-typed
+135 key Tab               # the focus passed on to the buttons
+137 snap edit-tab
+139 click 760 419          # CANCEL
+142 snap edit-cancel
+146 host bp_pop 0x682db4 0x40 4 0
+151 snap radio
+154 click 500 421          # Physical
+156 rclick 500 440
+158 snap radio-pick
+161 move 760 467           # out of the list, onto CANCEL
+162.5 snap radio-leave
+165 click 588 467          # OK
+168 snap radio-ok
+172 host xp 11 0x682850 0  # x_pop_ask: the template's name, with a default text
+177 snap ask
+179 click 344 342          # OK
+182 host xp 13 0x68aab0 0 3   # x_pop_ask_number: pop_ask_number_4 with the number 3
+187 snap ask-number
+189 click 344 342          # OK
+192 snap ask-done
+196 close
