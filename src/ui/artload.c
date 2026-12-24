@@ -131,8 +131,8 @@ static void tex(uint32_t t, int x, int y, int w, int h) { texture_extract_2(tex_
 
 // ---- 0x453710: a faction's art ------------------------------------------------------------------------------------
 
-// Loads the faction's sheet (its file name with .pcx, or faction.pcx when that fails) after its palette tables
-// (0x423000), reads its four colours off the sheet, and cuts its 37 sprites. Called for each faction at the start, by
+// Loads the faction's sheet (its file name with .pcx, or faction.pcx when that fails) after its colour tables
+// (0x423000, src/ui/colortables.c), reads its four colours off the sheet, and cuts its 37 sprites. Called for each faction at the start, by
 // the rules reader and whenever a faction is set up.
 static void UI_CDECL load_faction_art(int f) {
     CDECL_FN(int, 0x423000, int)(f);
@@ -839,8 +839,8 @@ static void UI_CDECL load_gamma(void) {
 // builds it inline.
 static void faction_ptrs(void) { artload_ptr_table(game_at(FACTION_PTRS), va(FACTION_SHEET)); }
 
-// The first part (0x58f168): gamma, named pictures, iface.pcx and interface.pcx, models, the Datalink's shade tables
-// (0x423570, still the original's), the text config.
+// The first part (0x58f168): gamma, named pictures, iface.pcx and interface.pcx, models, the colour tables (0x423570,
+// src/ui/colortables.c, called by its address so that CHIRON_SKIP=colortables gives it back), the text config.
 static void UI_CDECL load_art_1(void) {
     load_gamma();
     load_named();

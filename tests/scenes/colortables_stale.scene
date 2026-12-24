@@ -1,0 +1,31 @@
+# The colour tables (src/ui/colortables.c) made again: a stale palcheck.tmp (zeros) makes the palette look changed, so
+# the start builds every table and writes every cache file; the first faction call then finds the palette as cached.
+# Stale or short faction files (<name>vals.tmp zeros, <name>.tmp too short), for the factions of both games, make
+# those factions' tables again. The tables (art_colors) and the files (tmp_files) are compared at the title screen and
+# after a game's load.
+file palcheck.tmp 1024
+file GAIANSvals.tmp 12
+file HIVE.tmp 16
+file UNIVvals.tmp 12 0x55
+file MORGAN.tmp 0xc0ff
+file SPARTANSvals.tmp 12
+file BELIEVE.tmp 64
+file PEACEvals.tmp 12
+file ANGELSvals.tmp 12
+file CARETAKE.tmp 16
+file CYBORGvals.tmp 12
+file DRONE.tmp 16
+file FUNGBOYvals.tmp 12
+file PIRATES.tmp 16
+file USURPERvals.tmp 12
+mask 266 625 310 678     # the base screen's leader portraits
+mask 702 624 760 680
+mask 255 575 770 680     # the info panel (its text cycles on a clock)
+18 host art_hash 0
+19 host tmp_hash 0
+20 snap title
+25 load
+42 host art_hash 0
+43 host tmp_hash 0
+44 snap loaded
+47 close

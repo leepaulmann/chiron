@@ -1,0 +1,14 @@
+# The colour tables (src/ui/colortables.c) as the start leaves them, with the game folder's own cache files: the tables
+# (art_colors, through `host art_hash`) and the cache files as the game then sees them (tmp_files, `host tmp_hash`), at
+# the title screen and again after a game's load, which builds each faction's tables again for the game's factions.
+mask 266 625 310 678     # the base screen's leader portraits
+mask 702 624 760 680
+mask 255 575 770 680     # the info panel (its text cycles on a clock)
+18 host art_hash 0
+19 host tmp_hash 0
+20 snap title
+25 load
+42 host art_hash 0
+43 host tmp_hash 0
+44 snap loaded
+47 close

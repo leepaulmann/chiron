@@ -1,0 +1,10 @@
+# The colour tables (src/ui/colortables.c) with the palette as cached but a stale colorvals.tmp (zeros): the start
+# writes colorvals.tmp and makes the explosion, territory, body, armor and overlay tables again. Stale contents in the
+# fixed tables' files (shadow.tmp, fade.tmp) are read as they are, as the original does.
+file colorvals.tmp 1808
+file shadow.tmp 256 0x21
+file fade.tmp 2048 0x22
+18 host art_hash 0
+19 host tmp_hash 0
+20 snap title
+22 close

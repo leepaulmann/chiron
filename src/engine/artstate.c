@@ -16,19 +16,19 @@
 
 void scene_live_state(const char *name, const void *p, size_t size);
 
-enum { SPR, TEX, BUF, RAW, PAL_RGB, PAL_CYCLES, MODEL, WIN9D4 };
+enum { SPR, TEX, BUF, RAW, RAWS, PAL_RGB, PAL_CYCLES, MODEL, WIN9D4 };
 
 struct ent {
     uint8_t region;    // index into regions[]
     uint8_t kind;
     uint32_t addr;     // the game's address
-    int count;         // objects (bytes for RAW)
+    int count;         // objects (bytes for RAW, blocks for RAWS)
     int stride;        // bytes from one object to the next (0: the object's size)
 };
 
-enum { R_GAMMA, R_NAMED, R_IFACE, R_INTERFACE, R_ICONS, R_CURSOR, R_UNITS, R_FACTION, R_TEXT, R_TEX, R_MODELS, N_REGIONS };
+enum { R_GAMMA, R_NAMED, R_IFACE, R_INTERFACE, R_ICONS, R_CURSOR, R_UNITS, R_FACTION, R_TEXT, R_TEX, R_MODELS, R_COLORS, N_REGIONS };
 static const char *const region_names[N_REGIONS] = {"art_gamma", "art_named", "art_iface", "art_interface", "art_icons", "art_cursor",
-                                                    "art_units", "art_faction", "art_text", "art_tex", "art_models"};
+                                                    "art_units", "art_faction", "art_text", "art_tex", "art_models", "art_colors"};
 
 #define S(r, a, n) {r, SPR, a, n, 0}
 #define SS(r, a, n, st) {r, SPR, a, n, st}
@@ -90,6 +90,12 @@ static const struct ent ents[] = {
     // 0x451030 (the 3-D models): the vectors and the shade table it builds. The models are listed by artload.c.
     W(R_MODELS, 0x7ac1b0, 12), W(R_MODELS, 0x79a618, 12), W(R_MODELS, 0x798c30, 12), W(R_MODELS, 0x789b48, 12), W(R_MODELS, 0x687ad8, 12),
     W(R_MODELS, 0x7a81a0, 0x1800),
+    // The colour tables (src/ui/colortables.c): territory, reddish, shadow, red tint, fade, blue tint, the 13 explosion
+    // sets, spotlight, then the gradients (eight factions' bodies, four armors, the armor overlay) and the overlay's rows.
+    W(R_COLORS, 0x6f077c, 0x800), W(R_COLORS, 0x6f0f7c, 0x100), W(R_COLORS, 0x6f107c, 0x100), W(R_COLORS, 0x6f117c, 0x100),
+    W(R_COLORS, 0x6f127c, 0x800), W(R_COLORS, 0x6f1a7c, 0x100), {R_COLORS, RAWS, 0x6f1b7c, 13, 0x1000}, W(R_COLORS, 0x6feb7c, 0x100),
+    {R_COLORS, RAWS, 0x79a7ec, 8, 0x1800}, {R_COLORS, RAWS, 0x792664, 4, 0x1800}, W(R_COLORS, 0x6eef7c, 0x1800),
+    W(R_COLORS, 0x788250, 0x1800),
 };
 
 // The model objects 0x451030 loads (three words: a flag, the file while it is open, the model).
@@ -184,6 +190,9 @@ int artstate_hash(void) {
             break;
         case RAW:
             if (*k < MAX_HASHES) out[(*k)++] = fnv(2166136261u, p, (size_t)e->count);
+            break;
+        case RAWS:
+            for (int j = 0; j < e->count && *k < MAX_HASHES; j++) out[(*k)++] = fnv(2166136261u, p + j * e->stride, (size_t)e->stride);
             break;
         case PAL_RGB:
             if (*k < MAX_HASHES) out[(*k)++] = fnv(2166136261u, p, 0x400);

@@ -20,7 +20,10 @@ seconds after a snap before the next step. Some pictures animate on a clock
 slower than a burst (the leaders' portraits in the base screen hold a frame for
 seconds), so they can be caught in different frames by the two runs: a scene
 line "mask X0 Y0 X1 Y1" leaves that rectangle (corners included) out of every
-snap's comparison, counted as masked.
+snap's comparison, counted as masked. A line "file NAME SIZE [BYTE]" makes
+NAME in each run's user folder before the run, SIZE bytes of BYTE (0 by
+default), for what the game reads at its start (a stale cache file of the
+colour tables, say).
 
 A scene whose first step is "<seconds> load" starts from a saved game instead
 of a new one: the tool first runs Quick Start once with the original's code to
@@ -63,16 +66,19 @@ FIXED_TIME = "946728000"  # 2000-01-01 12:00 UTC
 
 
 def read_scene(path):
-    """The scene's steps, and the rectangles its mask lines leave out."""
-    steps, masks = [], []
+    """The scene's steps, the rectangles its mask lines leave out, and the files its file lines make."""
+    steps, masks, files = [], [], []
     with open(path) as f:
         for line in f:
             line = line.split("#", 1)[0].strip()
             if line.startswith("mask "):
                 masks.append(tuple(int(v) for v in line.split()[1:5]))
+            elif line.startswith("file "):
+                w = line.split()
+                files.append((w[1], int(w[2], 0), int(w[3], 0) if len(w) > 3 else 0))
             elif line:
                 steps.extend(s.strip() for s in line.split(";") if s.strip())
-    return steps, masks
+    return steps, masks, files
 
 
 def read_state(path):
@@ -203,10 +209,13 @@ def make_save(out, binary):
     return path
 
 
-def run(mode, steps, out, binary, timeout, save=None):
+def run(mode, steps, out, binary, timeout, save=None, files=()):
     user = os.path.join(out, f"user-{mode}")
     shutil.rmtree(user, ignore_errors=True)
     os.makedirs(user)
+    for name, size, byte in files:
+        with open(os.path.join(user, name), "wb") as f:
+            f.write(bytes([byte]) * size)
     if save:
         os.makedirs(os.path.join(user, "saves"))
         shutil.copy(save, os.path.join(user, "saves", "scene.SAV"))
@@ -247,10 +256,10 @@ def run(mode, steps, out, binary, timeout, save=None):
     return r.returncode
 
 
-def attempt(a, steps, snaps, modes, save, masks):
+def attempt(a, steps, snaps, modes, save, masks, files):
     """Run every mode and compare the snaps; returns {snap: problem or None}."""
     for m in modes:
-        status = run(m, steps, a.out, a.bin, a.timeout, save)
+        status = run(m, steps, a.out, a.bin, a.timeout, save, files)
         print(f"{m}: exit status {status}")
     results = {}
     for name in snaps:
@@ -282,20 +291,20 @@ def main():
     p.add_argument("--timeout", type=int, help="seconds a run may take (default: 300, or the last step's time plus 60)")
     p.add_argument("--retries", type=int, default=1, help="rerun once when snaps differ (0 to report the first attempt)")
     a = p.parse_args()
-    steps, masks = read_scene(a.scene)
+    steps, masks, files = read_scene(a.scene)
     if a.timeout is None:
         a.timeout = max([300] + [int(float(s.split()[0])) + 60 for s in steps])
     snaps = [s.split("snap", 1)[1].strip() for s in steps if s.partition(" ")[2].startswith("snap ")]
     os.makedirs(a.out, exist_ok=True)
     modes = a.modes.split(",")
     save = make_save(a.out, a.bin) if steps and steps[0].split()[1:] == ["load"] else None
-    results = attempt(a, steps, snaps, modes, save, masks)
+    results = attempt(a, steps, snaps, modes, save, masks, files)
     if any(r for r in results.values()) and a.retries:
         # A scene runs on wall-clock time, so a slow load now and then puts a
         # click on the wrong thing. A real difference shows up again.
         print("differences found; running the scene again")
         first = results
-        results = attempt(a, steps, snaps, modes, save, masks)
+        results = attempt(a, steps, snaps, modes, save, masks, files)
         for name, r in results.items():
             if first[name] and not r:
                 print(f"{name}: differed only on the first attempt (timing), matches now")
