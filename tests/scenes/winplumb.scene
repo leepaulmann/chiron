@@ -1,0 +1,61 @@
+# The Win class's plumbing (src/engine/winplumb.c): the cursor a window asks for (update_cursor, the software cursor
+# drawn over the back buffer with its overlay, the system cursor's id and show count as the host has them: a region
+# `cursor`), a window's set_cursor with a map cursor sprite (the go-to and patrol picks) and set_cursor_3 (the arrow put
+# back), the mouse over a popup's frame (the hit test's arrow, the "moved" word), showing and hiding popups and menus, the
+# keys (on_key: the shift bits, the keypad's dropped characters) and characters (on_char: a key click with the last key).
+# The software cursor's words (sprite, place, hot spot, size, dirty rectangle) and the moved word are state.
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+43.5 poke 0x7ad34c 1   # the info panel's clock held and its boxes emptied (its typing drifts between runs)
+44 poke 0x7ad320 0
+44.5 open info_state_0
+45.5 poke 0x7ad320 1
+46 open info_state_0
+48 host cursor_state 0
+48.5 state cursor_words 0x9b7a2c 0x1c   # the software cursor: sprite, place, hot spot, size
+48.5 state cursor_dirty 0x9b6ee8 0x10   # what it left to flip
+48.5 state cursor_moved 0x9b7b3c 4
+48.5 state map_cursor 0x9345fc 8        # the main map's cursor picture and shape
+49 move 600 300          # the mouse over the map, no pick: the arrow
+50 move 640 320
+51 snap hover
+53.2 click 240 728       # the Scout Patrol in the base's unit bar: unit mode
+56.2 snap scout
+58.4 down 512 330        # a press held on the map: the go-to arms after a second, with its map cursor (set_cursor)
+60.9 move 470 320
+61.9 move 420 330
+66.9 snap goto-drag
+67.9 move 430 335        # the software cursor follows the mouse
+70.4 snap goto-moved
+71.1 move 420 330
+71.6 up 420 330          # let go: the scout goes there, the arrow comes back (set_cursor_3)
+76.6 snap goto-done
+79.6 key p
+79.8 type p              # a patrol pick: the patrol's map cursor
+81.6 snap patrol-pick
+83 move 560 340
+85.5 snap patrol-moved
+87 key Escape            # no pick is up (the scout is on its go-to), so this is the quit question: a modal popup
+89.5 snap patrol-off
+90.5 click 510 429       # its "no" line
+91.5 click 510 482       # OK: the question hidden, the arrow back
+95.5 key Shift+Up        # a key with a shift bit
+98 snap shift-key
+100.5 key Keypad 5        # a keypad key: its characters dropped
+103 snap keypad
+105.5 rclick 600 300      # the map's popup menu (shown), the mouse over it and its frame
+108 move 640 312
+109 move 600 290
+111.5 snap rmenu
+113.5 key Escape         # the menu hidden, and the key goes on to the quit question
+116 snap rmenu-closed
+117 click 510 429        # its "no" line
+118 click 510 482        # OK
+122 key Ctrl+L           # the load dialog (a modal window), the mouse over it and its frame
+126 move 512 400
+127 move 300 260
+129.5 snap load-box
+131.5 click 586 512      # its CANCEL
+134 snap load-closed
+136 close

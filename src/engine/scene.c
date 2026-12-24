@@ -1719,6 +1719,15 @@ static int flic_play(int name, int mode, int key, int offset) {
 }
 // `menu ID`: a menu command given as the menu bar gives it, through the main menu's callback (Console menu_daemon,
 // 0x51d720, which passes it to menu_proc), for the commands whose menu lines a scene cannot easily reach.
+// `cursor_state`: the mouse cursor as the host's USER32 has it (the id of the system cursor set, a bitmap
+// cursor's size and hot spot, and the ShowCursor count), put in a region `cursor` written at every later snap, so
+// that the cursor a window asks for (winplumb.c's update_cursor, which no frame shows) is compared.
+extern int32_t user32_cursor_info[2];
+static int host_cursor_state(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    scene_live_state("cursor", user32_cursor_info, sizeof(user32_cursor_info));
+    return 0;
+}
 // `menu_state`: the Console's menu bar (0x9380dc) as it is now, put in a region `menu_state` written at every later snap: for
 // each title its id, flags, text and key, and its PullDown's counts, width and selection and each line's id, flags, text, tail
 // and key (strings by a hash, so that heap addresses don't count). Run it before each snap that should compare the bar's lines.
@@ -2174,7 +2183,7 @@ static int host_time_controls(int a, int b, int c, int d) {
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"snd", host_snd}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"tmp_hash", host_tmp_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"flips_when", host_flips_when}, {"scoot", anim_scoot}, {"boom", anim_boom}, {"boom_units", anim_boom_units}, {"cursor_at", anim_cursor_at}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"snd", host_snd}, {"cursor_state", host_cursor_state}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"tmp_hash", host_tmp_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"flips_when", host_flips_when}, {"scoot", anim_scoot}, {"boom", anim_boom}, {"boom_units", anim_boom_units}, {"cursor_at", anim_cursor_at}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},

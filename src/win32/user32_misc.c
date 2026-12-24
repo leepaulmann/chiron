@@ -89,13 +89,25 @@ struct cursor {
     uint32_t *argb;
     int w, h, hot_x, hot_y;
     SDL_Cursor *sdl;
+    int id;  // the resource id a system cursor was loaded by
 };
 
 static struct cursor *current_cursor;
 static int cursor_count;  // ShowCursor display counter
 
+// What the cursor is, for a scene's state (scene.c's `cursor_state`): the id of the system cursor set
+// (the bitmap cursor's size and hot spot, or 0 for none) and the ShowCursor count. Kept up to date by
+// SetCursor and ShowCursor.
+int32_t user32_cursor_info[2];
+static void cursor_info_update(void) {
+    struct cursor *c = current_cursor;
+    user32_cursor_info[0] = !c ? 0 : c->system ? c->id : (int32_t)(0x40000000u | (uint32_t)(c->w << 20 | c->h << 10 | c->hot_x << 5 | c->hot_y));
+    user32_cursor_info[1] = cursor_count;
+}
+
+// One per resource id (the sizing cursors share SDL's arrow but keep their own id).
 static struct cursor *system_cursor(int id) {
-    static struct cursor cache[SDL_NUM_SYSTEM_CURSORS];
+    static struct cursor cache[0x100];
     int sys;
     switch (id) {
     case 32513: sys = SDL_SYSTEM_CURSOR_IBEAM; break;
@@ -106,9 +118,10 @@ static struct cursor *system_cursor(int id) {
     case 32650: sys = SDL_SYSTEM_CURSOR_WAITARROW; break;
     default: sys = SDL_SYSTEM_CURSOR_ARROW;
     }
-    struct cursor *c = &cache[sys];
+    struct cursor *c = &cache[(unsigned)(id - 32512) < 0x100 ? id - 32512 : 0];
     c->magic = CURSOR_MAGIC;
     c->system = sys + 1;
+    c->id = (unsigned)(id - 32512) < 0x100 ? id : 32512;
     return c;
 }
 
@@ -185,12 +198,14 @@ void *WINAPI SetCursor(void *h) {
     } else {
         user32_apply_cursor(h);
     }
+    cursor_info_update();
     return prev;
 }
 
 int WINAPI ShowCursor(BOOL show) {
     cursor_count += show ? 1 : -1;
     if (current_cursor) sdl_host_set_cursor(current_cursor->sdl, cursor_count >= 0);
+    cursor_info_update();
     return cursor_count;
 }
 
