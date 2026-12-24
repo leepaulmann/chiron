@@ -1,0 +1,13 @@
+# The colour tables (src/ui/colortables.c) read from cache files with stale contents but matching numbers: the
+# explosions, territory, armor and overlay files are copied into the tables as they are, as the original does, and
+# so is a faction's <name>.tmp of the right size (its territory table and the first 0x100 bytes of its body gradient).
+file explosions5.tmp 4096 0x33
+file territory.tmp 2048 0x44
+file armorgrads.tmp 24576 0x45
+file armorgrads_trans.tmp 6144 0x46
+file CYBORG.tmp 49408 0x47
+file GAIANS.tmp 49408 0x48
+18 host art_hash 0
+19 host tmp_hash 0
+20 snap title
+22 close

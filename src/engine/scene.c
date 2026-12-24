@@ -1852,6 +1852,51 @@ static int host_art_hash(int a, int b, int c, int d) {
     (void)a, (void)b, (void)c, (void)d;
     return artstate_hash();
 }
+// `tmp_hash`: a hash of each cache file of the colour tables (src/ui/colortables.c) as the game sees it (the user
+// folder's copy over the game folder's), size and bytes, as the region tmp_files of every later snap: the fixed tables'
+// files, colorvals.tmp, the 13 explosions files, territory, body and armor files, then each faction's <name>vals.tmp
+// and <name>.tmp (faction 0 to 7, names from the faction table). A missing file hashes as 0. Answers the files found.
+// A <name>.tmp holds 0xc000 bytes of memory from the faction's own body gradient on, which runs past the last faction's
+// into objects with heap pointers: only its bytes up to the end of the gradients are hashed (the size counts whole).
+int path_to_host(const char *winpath, char *out, size_t outlen);
+static uint32_t tmp_hashes[64];
+static int host_tmp_hash(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    static const char *const fixed[] = {"palcheck.tmp", "shadow.tmp", "spotlight.tmp", "reddish.tmp", "redtint.tmp",
+                                        "bluetint.tmp", "fade.tmp", "colorvals.tmp", "territory.tmp", "bodygrads.tmp",
+                                        "armorgrads.tmp", "armorgrads_trans.tmp"};
+    char names[64][64];
+    long limit[64];
+    int n = 0;
+    for (int i = 0; i < 64; i++) limit[i] = -1;
+    for (size_t i = 0; i < sizeof(fixed) / sizeof(fixed[0]); i++) snprintf(names[n++], 64, "%s", fixed[i]);
+    for (int j = 0; j < 13; j++) snprintf(names[n++], 64, "explosions%d.tmp", j);
+    for (int f = 0; f < 8; f++) {
+        const char *stem = game_at(0x946a54 + 0x59c * f);
+        snprintf(names[n++], 64, "%.40svals.tmp", stem);
+        limit[n] = 0x100 + (8 - f) * 0x1800;
+        snprintf(names[n++], 64, "%.40s.tmp", stem);
+    }
+    int found = 0;
+    for (int i = 0; i < n; i++) {
+        char host[4096];
+        tmp_hashes[i] = 0;
+        FILE *fp = path_to_host(names[i], host, sizeof(host)) ? NULL : fopen(host, "rb");
+        if (!fp) continue;
+        uint32_t h = 2166136261u;
+        long size = 0;
+        int ch;
+        while ((ch = fgetc(fp)) != EOF) {
+            if (limit[i] < 0 || size < limit[i]) h = (h ^ (uint32_t)ch) * 16777619u;
+            size++;
+        }
+        fclose(fp);
+        tmp_hashes[i] = (h ^ (uint32_t)size) | 1;
+        found++;
+    }
+    scene_live_state("tmp_files", tmp_hashes, (size_t)n * 4);
+    return found;
+}
 // `credits_at POS`: the credits screen (src/ui/credits.c) held still at a step of its scroll: its Time (the one the game lets
 // alone post while the screen is up, 0x9b90d0) stopped, the scroll set to POS - 1 and one step made through the Time's
 // function (0x428dd0), so that the text stands where POS steps put it whatever the clock did before; a POS past the end of
@@ -2094,7 +2139,7 @@ static int host_time_controls(int a, int b, int c, int d) {
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"snd", host_snd}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"flips_when", host_flips_when}, {"scoot", anim_scoot}, {"boom", anim_boom}, {"boom_units", anim_boom_units}, {"cursor_at", anim_cursor_at}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"snd", host_snd}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"tmp_hash", host_tmp_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"flips_when", host_flips_when}, {"scoot", anim_scoot}, {"boom", anim_boom}, {"boom_units", anim_boom_units}, {"cursor_at", anim_cursor_at}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},
