@@ -504,7 +504,11 @@ static void run_action(const char *step) {
     } else if (sscanf(step, " wheel %d", &x) == 1) {
         // Notches of the wheel (positive away from the user), at the mouse's last place.
         SDL_Event e = {.type = SDL_MOUSEWHEEL};
+        // sdl2-compat (SDL 2.32 over SDL3) rebuilds a pushed wheel event from its float amount, so preciseY and
+        // the direction must be set too, or the game sees a different notch count in each run.
         e.wheel.y = x;
+        e.wheel.preciseY = (float)x;
+        e.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
         SDL_PushEvent(&e);
     } else if (sscanf(step, " move %d %d", &x, &y) == 2) {
         SDL_Event e = {.type = SDL_MOUSEMOTION};
