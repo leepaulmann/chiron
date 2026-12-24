@@ -411,6 +411,14 @@ static const struct open_entry open_table[] = {
     {"interlude_0", 0x5230e0, {0, 0, 0, 0}, .discard = 1},
     {"interlude_21", 0x5230e0, {21, 0, 0, 0}, .discard = 1},
     {"interlude_a1", 0x5230e0, {0x21, 0, 0, 0}, .discard = 1},
+    // The same with a notice first (the third argument: 1 INTERLUDE, 2 to 4 EPILOGUE to EPILOGUE3) and, for interlude_3t, faction
+    // 2's leader's name (0x9475bc) as the text of variable 5 and the second base left out (the fourth argument).
+    {"interlude_1n", 0x5230e0, {1, 0, 1, 0}, .discard = 1},
+    {"interlude_2e", 0x5230e0, {2, 0, 2, 0}, .discard = 1},
+    {"interlude_3t", 0x5230e0, {3, 0x9475bc, 4, 1}, .discard = 1},
+    {"interlude_4", 0x5230e0, {4, 0, 0, 0}, .discard = 1},
+    {"interlude_a2", 0x5230e0, {0x22, 0, 0, 0}, .discard = 1},
+    {"interlude_a4", 0x5230e0, {0x24, 0, 0, 0}, .discard = 1},
     {"votes_all", 0, {1111111, 0, 0, 0}, .host = give_votes},     // everyone equal: all seven may stand
     {"votes_two", 0, {7654321, 0, 0, 0}, .host = give_votes},     // distinct: the two with the most may stand
     {"votes_three", 0, {7665432, 0, 0, 0}, .host = give_votes},   // a tie for second: three may stand

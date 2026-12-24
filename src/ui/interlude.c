@@ -1,7 +1,7 @@
 // The interlude player: the screen that tells a chapter of the story (the first native attack on a base, the first mind
-// worms, a base taken, the turn-75 tech, the alien factions' own chapters and the rest). game_interlude (0x5230e0, the
-// engine's, left with the original) decides whether a chapter is due and puts its words together, and holds the player
-// on an object of this class built on its stack: a GraphicWin over the whole screen with a string list and a Buffer
+// worms, a base taken, the turn-75 tech, the alien factions' own chapters and the rest). game_interlude (0x5230e0, rebuilt
+// here too) decides whether a chapter is due and puts its words together, and holds the player on an object of this class
+// built on its stack: a GraphicWin over the whole screen with a string list and a Buffer
 // for the picture. The show reads the chapter's text into the list (the alien factions' from the file INTERLUDEA, the
 // others' from the game's script file, the section the label names), loads the credits' picture (credits.pcx, or
 // credits2.pcx when the screen is not 800 wide), lays out the rectangle the text is written in and runs the window's
@@ -19,9 +19,15 @@
 // destructors are reached only through the vtable and the exception unwinding, which nothing reaches for an object on the
 // stack.
 //
-// Checked by tests/scenes/interlude.scene (open entries interlude_0, interlude_21, interlude_a1 in scene.c).
+// Checked by tests/scenes/interlude.scene (open entries interlude_0, interlude_21, interlude_a1 in scene.c), and
+// interlude_vars.scene (a chapter's words: the variables game_interlude fills in, a notice before the chapter, the
+// chapters it declines).
 //
-// In shadow mode quiet.c's held hook on game_interlude stays in front of all of this.
+// In shadow mode quiet.c's held hook on game_interlude stays in front of all of this (hooks_apply chains it), so a check
+// holds the call and makes it after, as it did the original's.
+//
+// The code after game_interlude's end (0x523b50 to 0x523c57: turn 75's chapter and the Ascent's message) is a piece of
+// the turn's phase that nothing calls by address; turn.c has it.
 //
 // Odd things the original does that are kept: the redraw tests its object for null before it takes the Buffer's address
 // (it cannot be); the list's head saved by the constructor is put back only by the destructor, which the game's inlined
@@ -34,12 +40,15 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "../engine/buffer.h"
 #include "../engine/bufimg.h"
 #include "../engine/bufobj.h"
+#include "../engine/base.h"
 #include "../engine/game.h"
+#include "../engine/score.h"
 #include "../engine/strlist.h"
 #include "../engine/text.h"
 #include "../engine/win.h"
@@ -190,7 +199,206 @@ static void UI_THIS interlude_on_left_down(struct game_interlude *il, int x, int
     UI_VCALL(void(UI_THIS *)(void *), il, VT_RELEASE_MODAL);
 }
 
+// ---- game_interlude ---------------------------------------------------------------------------------------------
+
+enum {
+    NET_GAME = 0x93f660,
+    DIPLO_BUSY = 0x93fab4,        // non-zero while the talks are on (diplomacy_ends clears it)
+    SKIP_RULE = 0x200000,         // a rules bit (0x9a649c): no chapters at all
+    SKIP_PREF = 0x40000,          // a preferences bit: the chapter is marked seen but not shown
+    STATE_NO_CHAPTERS = 0x10,     // a game_state bit (the scenario editor's)
+    TEXT_BUF = 0x9b86a0,
+    S_FUNGBOY = 0x68b52c,         // the faction file whose players never see a chapter
+    S_EPILOGUE = 0x68b534, S_EPILOGUE2 = 0x68b540, S_EPILOGUE3 = 0x68b54c, S_INTERLUDE_NOTICE = 0x68b558,
+    S_CARETAKE = 0x68b564,        // the faction (search key) whose Planet names are the second pair
+    S_INTERLUDE = 0x68b570,
+    L_PLANET_A = 1127, L_PLANET_B = 1128, L_PLANET_C = 1129, L_PLANET_D = 1130,
+    CLOSE = 0x45f640,             // the player's close (left with the original)
+    VB_DTOR = 0x4066c0,           // the string list's virtual base's destructor
+    CHAPTER_ALIEN = 0x20,         // chapter numbers from here on are the alien factions'
+};
+
+typedef char *(__attribute__((stdcall)) * case_fn)(char *);
+static void upper(char *s) { (*(case_fn *)game_at(0x66931c))(s); }  // CharUpperA, through the game's import
+static void lower(char *s) { (*(case_fn *)game_at(0x669344))(s); }  // CharLowerA
+
+// The destructor game_interlude inlines on each of its ways out, in the three forms its paths take. Each starts with the
+// window's and Buffer's vtables put back, the close and the picture's destructor, and ends with the list's virtual base's
+// vtable and the string head the constructor saved put back, and the GraphicWin's destructor.
+static void end_begin(struct game_interlude *il) {
+    il->win.vtable = (void **)(uintptr_t)game_va(VTABLE_WIN);
+    il->buf.vtable = (void **)(uintptr_t)game_va(VTABLE_BUF);
+    ((void(UI_THIS *)(void *))(uintptr_t)game_va(CLOSE))(il);
+    game_buffer_dtor(&il->pic);
+}
+static void end_tail(struct game_interlude *il) {
+    *(uint32_t *)(il->list + 0x28) = game_va(SL_VB_VTABLE);
+    *(uint32_t *)game_at(SL_HEAD) = *(uint32_t *)(il->list + 0x2c);
+    game_graphic_win_dtor(&il->win);
+}
+// The way out before anything is shown: the virtual base's destructor.
+static void end_early(struct game_interlude *il) {
+    end_begin(il);
+    ((void(UI_THIS *)(void *))(uintptr_t)game_va(VB_DTOR))(il->list + 0x28);
+    end_tail(il);
+}
+// The list emptied as its own class, then (`base_too`) as its base class, or closed (strlist_close, given the virtual
+// base's place 0x1c into the list).
+static void end_list(struct game_interlude *il, int base_too) {
+    struct game_strlist *l = list_of(il);
+    end_begin(il);
+    l->vtable = (void **)(uintptr_t)game_va(SL_VTABLE);
+    list_set_part(il, game_va(SL_PART_VTABLE));
+    strlist_remove_all(l);
+    l->idx = 0;
+    if (base_too) {
+        l->vtable = (void **)(uintptr_t)game_va(SL_BASE_VTABLE);
+        list_set_part(il, game_va(SL_BASE_PART));
+        strlist_remove_all(l);
+        l->idx = 0;
+    } else {
+        strlist_close(il->list + 0x1c);
+    }
+    end_tail(il);
+}
+
+static int is_alien(int faction) { return (game_faction_defs[faction].rule_flags & RULE_FLAG_ALIEN) != 0; }
+
+// game_interlude (0x5230e0): chapter `id` of the story, if it is due. Chapters below 0x20 are the human factions', those
+// from 0x20 the alien factions' (Alien Crossfire); each is shown once a game (a bit of game_interlude_state, chapter 6
+// marking 1 and 4 seen too, the alien chapter 3 marking 4) and never in a network game, during the talks, to a player of
+// the other kind, with the scenario editor's state bit or the rules' bit set, or to a faction whose file is FUNGBOY. With
+// the preferences' bit set the chapter is marked seen without showing. `notice` (1 to 4) puts up a message first
+// (INTERLUDE, or EPILOGUE, EPILOGUE2 or EPILOGUE3); `text` fills variable 5. The variables: 0 to 2 the year, 1 then the
+// years since landing (in hundreds for chapter 20), 0 and 1 the leader's title and name, 8 and 9 the Assistant's and the
+// scientist's names, 3 the leader's name in lower case, 2 the faction's best base (its size, 999 more with the
+// headquarters), 4 unless `no_second` the best other (size and twice its energy surplus, the best base counting 1), 6
+// and 7 two of Planet's names (another pair for the Caretakers). The chapter shown is INTERLUDE<n> (n less 0x20 for the
+// alien chapters).
+static void game_interlude_impl(int id, char *text_5, int notice, int no_second) {
+    struct game_interlude il;
+    interlude_ctor(&il);
+    int32_t *seen = game_interlude_state;
+    if (word(NET_GAME) || word(DIPLO_BUSY)) {
+        end_early(&il);
+        return;
+    }
+    int me = *game_current_faction;
+    if (id < CHAPTER_ALIEN ? (*seen & (1 << id)) || is_alien(me) : (*seen & (1 << (id - CHAPTER_ALIEN))) || !is_alien(me)) {
+        end_early(&il);
+        return;
+    }
+    if ((*game_state & STATE_NO_CHAPTERS) || (*game_rules & SKIP_RULE)) {
+        end_early(&il);
+        return;
+    }
+    char *buf = text(TEXT_BUF);
+    buf[0] = 0;
+    strcat(buf, game_faction_defs[me].filename);
+    upper(buf);
+    if (!strcmp(buf, text(S_FUNGBOY))) {
+        end_early(&il);
+        return;
+    }
+    if (id < CHAPTER_ALIEN) *seen |= 1 << id;
+    if (id == 6) *seen |= 0x12;
+    if (*game_preferences & SKIP_PREF) {
+        end_early(&il);
+        return;
+    }
+    int turn = *game_turn;
+    game_parse_num(0, game_year(turn));
+    game_parse_num(1, game_year(turn));
+    game_parse_num(2, game_year(turn));
+    buf[0] = 0;
+    if (notice) {
+        uint32_t label = notice == 2 ? S_EPILOGUE : notice == 3 ? S_EPILOGUE2 : notice == 4 ? S_EPILOGUE3 : S_INTERLUDE_NOTICE;
+        strcat(buf, text(label));
+        game_x_pop2(*(char **)game_at(SCRIPT_FILE), buf, 0);
+    }
+    game_parse_num(1, game_year(turn) - game_year(0));
+    if (id == 20) game_parse_num(1, (game_year(turn) - game_year(0)) / 100);
+
+    struct faction_def *def = &game_faction_defs[*game_current_faction];
+    *game_parse_plural = 0, *game_parse_gender = def->leader_female;
+    game_parse_says(0, def->leader_title, -1, -1);
+    def = &game_faction_defs[*game_current_faction];
+    *game_parse_plural = 0, *game_parse_gender = def->leader_female;
+    game_parse_says(1, def->leader_name, -1, -1);
+    game_parse_says(8, game_faction_defs[*game_current_faction].assistant_name, -1, -1);
+    game_parse_says(9, game_faction_defs[*game_current_faction].scientist_name, -1, -1);
+    def = &game_faction_defs[*game_current_faction];
+    buf[0] = 0;
+    *game_parse_plural = 0, *game_parse_gender = def->leader_female;
+    strcat(buf, def->leader_name);
+    lower(buf);
+    game_parse_says(3, buf, -1, -1);
+
+    // The faction's best base. (The original leaves the best one's number unset until a base is found; the second
+    // loop only reads it for the faction's own bases, so one has always been found by then.)
+    int best = 0, best_base = -1;
+    for (int i = 0; i < *game_base_count; i++) {
+        struct base *b = &game_bases[i];
+        if (b->faction != *game_current_faction) continue;
+        int score = b->pop_size;
+        int off;
+        uint32_t mask;
+        bitmask(FAC_HEADQUARTERS, &off, &mask);
+        if (b->facilities_built[off] & mask) score += 999;
+        if (score > best) {
+            best = score, best_base = i;
+            game_parse_says(2, b->name, -1, -1);
+        }
+    }
+    if (!no_second) {
+        int top = 0;
+        for (int i = 0; i < *game_base_count; i++) {
+            struct base *b = &game_bases[i];
+            if (b->faction != *game_current_faction) continue;
+            int score = b->pop_size + b->surplus[RESOURCE_ENERGY] * 2;
+            if (i == best_base) score = 1;
+            if (score >= top) {
+                top = score;
+                game_parse_says(4, b->name, -1, -1);
+            }
+        }
+    }
+    if (text_5) game_parse_says(5, text_5, -1, -1);
+    buf[0] = 0;
+    strcat(buf, game_faction_defs[*game_current_faction].search_key);
+    upper(buf);
+    if (strcmp(buf, text(S_CARETAKE))) {
+        game_parse_says(6, game_label(L_PLANET_A), -1, -1);
+        game_parse_says(7, game_label(L_PLANET_D), -1, -1);
+    } else {
+        game_parse_says(6, game_label(L_PLANET_B), -1, -1);
+        game_parse_says(7, game_label(L_PLANET_C), -1, -1);
+    }
+
+    me = *game_current_faction;
+    if (id >= CHAPTER_ALIEN) {
+        if (!is_alien(me)) {
+            end_list(&il, 0);
+            return;
+        }
+        id -= CHAPTER_ALIEN;
+        if (id == 3) *seen |= 0x10;
+    } else if (is_alien(me)) {
+        end_early(&il);
+        return;
+    }
+    *seen |= 1 << id;
+    char num[0x50];
+    buf[0] = 0;
+    strcat(buf, text(S_INTERLUDE));
+    snprintf(num, sizeof num, "%d", id);
+    strcat(buf, num);
+    interlude_show(&il, buf);
+    end_list(&il, 1);
+}
+
 static const struct hook interlude_hooks[] = {
+    UI_HOOK(0x5230e0, game_interlude_impl, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // push ebp; mov ebp, esp; mov eax, fs:0
     UI_HOOK(0x45f200, interlude_ctor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x16, 0x58, 0x65, 0x00),  // push -1; push handler
     UI_HOOK(0x45f2e0, interlude_show, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x56, 0x57),                    // push ecx; push ebx; ...
     UI_HOOK(0x45f5c0, interlude_on_redraw, 0x56, 0x8b, 0xf1, 0x85, 0xf6),                            // push esi; mov esi, ecx; test esi, esi
