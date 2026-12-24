@@ -19,13 +19,17 @@
 // passes (100 for a go-to). turn_hints (0x511800) puts up the tutorial's notes about the turn: the first base on turn
 // 1, more colony pods by turn 20, more bases every 24 turns, and a pact's first contact.
 //
+// wait_loop (0x51f200) and pump (0x51f2c0) are one pass of the message pump for the turn's waits and the modal base
+// screen: do_all_tasks outside a network game, the network daemon's pump (and, for wait_loop, the AI's pending talks)
+// in one.
+//
 // All of it is the game's own flow: popups, the message pump, windows and the heap. The functions are hooked as a
 // screen is (UI_HOOK, no shadow check: the same code runs in on and shadow mode), and checked by soaks (an AI soak
 // runs every round through control_turn and human_turn and every unit of the player's through veh_turn) and scenes.
 // Every function the original calls is called at its game address, so Chiron's hooks (and shadow mode's checks and
 // quiet hooks) on them stay in front, in the same order.
 //
-// STATUS. All five hooked (CHIRON_SKIP=turnflow gives them back), each proven by a planted wrong value that a scene
+// STATUS. Six hooked (CHIRON_SKIP=turnflow gives them back), each proven by a planted wrong value that a scene
 // caught:
 // - turn_hints: the turn-1 note's label 0x68a5f8 for 0x68a5e0 (first_turn.scene's note frame). The note's mode and
 //   second square (0x100, -1) planted as 0 and 3 changed nothing visible.
@@ -40,7 +44,12 @@
 // - run_game: 0x68f21c left at 1 before the desktop (first_turn.scene's note, map and menu frames); the more rules'
 //   bit 0x20 set before control_turn (every first_turn snap: the hand-over popup comes up for the player). The
 //   Console's ready unit (0x23be0) set to 0 in place of -1 changed nothing.
-// Not walked by a scene or a soak: the network game's paths (net_control_turn, the network words in veh_turn), the
+// - wait_loop (0x51f200, the turn's waits' pump pass): the pump left out outside a network game (first_turn.scene: the game
+//   hangs at the first wait and no snap is taken).
+// Written but NOT hooked: pump (0x51f2c0, the modal base screen's pump): leaving the pump out changed nothing in
+// basewin.scene nor popups_front.scene (their base screens never wait in the modal loop that calls it).
+// Not walked by a scene or a soak: the network game's paths (net_control_turn, the network words in veh_turn, the network
+// branches of wait_loop and pump, written from the disassembly), the
 // e-mail game, the hand-over's password checks (a scene presses Return with no password), its save and exit, its
 // news (battles, tampering, earned techs, diplomacy, the Council), run_game's reload path (a scene's load opens
 // the save from the title screen) and the opening movie's registry check.
@@ -912,6 +921,38 @@ close:
     call(0x58f250);
 }
 
+// ---- The waits ---------------------------------------------------------------------------------------------------
+
+enum { QUITTING = 0x93a934, TURN_DONE = 0x93e8ec, T_DIPLO_PENDING = 0x68b064 };
+
+// wait_loop (0x51f200): one pass of the message pump, which every modal wait of the turn makes. Outside a network
+// game it is the pump's do_all_tasks (0x5fc700). In one, the daemon's pump (0x530360); then, unless the game is
+// quitting (0x93a934, 0x93a938) or the player's turn is marked done (0x93e8ec), each other faction that is not human
+// and has a request waiting (0x93f67c, a word for factions 1 to 7) is logged and talked to (the daemon's 0x5304a0),
+// and if that fails 0x54ffd0 is told. Written from the disassembly; no scene walks the network path.
+static void UI_CDECL turnflow_wait_loop(void) {
+    if (!*word(NET_GAME)) {
+        call(0x5fc700);
+        return;
+    }
+    method(0x530360, game_at(NET_STATE));
+    if (*word(QUITTING) || *word(CONTROL_C)) return;
+    if (*word(TURN_DONE) & (1 << *word(PLAYER))) return;
+    for (int f = 1; f < 8; f++) {
+        int player = *word(PLAYER);
+        if (f == player || (*(uint8_t *)game_at(FACTION_STATUS) & (uint8_t)(1 << f)) || !word(DIPLO_A)[f - 1]) continue;
+        ((void(UI_CDECL *)(const char *, int, int, int))game_at(0x6262f0))(text(T_DIPLO_PENDING), player, f, 0);
+        int done = method2(0x5304a0, game_at(NET_STATE), *word(PLAYER), f);
+        if (!done) call3(0x54ffd0, *word(PLAYER), f, 0);
+    }
+}
+
+// pump (0x51f2c0): the daemon's pump in a network game, else do_all_tasks.
+static void UI_CDECL __attribute__((unused)) turnflow_pump(void) {
+    if (*word(NET_GAME)) method(0x530360, game_at(NET_STATE));
+    else call(0x5fc700);
+}
+
 // ---- Hooks ------------------------------------------------------------------------------------------------------
 
 #define PROLOGUE 0x55, 0x8b, 0xec
@@ -924,6 +965,10 @@ static const struct hook turnflow_hooks[] = {
     UI_HOOK(0x514050, turnflow_human_turn, PROLOGUE, 0x83, 0xec, 0x08),
     UI_HOOK(0x5275b0, turnflow_control_turn, PROLOGUE, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
     UI_HOOK(0x52aa30, turnflow_run_game, PROLOGUE, 0x83, 0xec, 0x1c),
+    UI_HOOK(0x51f200, turnflow_wait_loop, 0xa1, 0x60, 0xf6, 0x93, 0x00),  // mov eax, [net_game]
+    // Not hooked: no plant showed (the pump left out changed nothing in basewin.scene nor popups_front.scene, whose base
+    // screens never wait in the modal loop that calls it).
+    // UI_HOOK(0x51f2c0, turnflow_pump, 0xa1, 0x60, 0xf6, 0x93, 0x00),
 };
 
 struct hook_module turnflow_module = {"turnflow", turnflow_hooks, UI_HOOK_COUNT(turnflow_hooks), NULL, NULL, -1};

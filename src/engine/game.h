@@ -1111,6 +1111,7 @@ extern void (*game_draw_map)(int unk);
 extern void (*game_draw_tile)(int x, int y, int unk);
 extern void (*game_do_checksums)(int stage);
 extern void (*game_log_say)(char *text, int a, int b, int c);
+extern void (*game_log_say_hex_2)(char *text, int a, int b, int c);
 extern void (*game_reset_territory)(void);
 extern int (*game_world_site)(int x, int y, int unk);  // how good a place for a base, 0 to 15
 // The AI's sites (goals of one type at a square): add one, or find one.
