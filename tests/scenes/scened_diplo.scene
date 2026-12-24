@@ -1,0 +1,43 @@
+# The scenario editor's diplomacy editor (menu_proc's 0x611, editor_diplomacy): the faction picker, then the window for
+# the player's faction: check boxes switched (a treaty bit on both sides, one on this side, the agenda's pair bit), another
+# faction picked from the list (the boxes applied to the first pair, the second shown), the Clear button (the pair reset),
+# the integrity number and the atrocity counts asked (each popup cancelled, then answered), and OK (the boxes applied again). The faction
+# records are state.
+mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+45 poke 0x9a64c0 0x40 or  # the scenario editor
+48 host menu 0x611
+51 snap who
+54 click 361 484         # OK: the player's faction
+57 snap open
+60 click 525 253         # Vendetta
+62.5 click 525 349       # I have infiltrator
+65 click 525 517         # Fix current status as permanent
+67.5 snap checked
+70 click 165 243         # Drones
+72.5 snap picked
+75 click 525 277         # Truce
+77.5 click 605 568       # Clear
+80 snap cleared
+83 click 417 568         # Integrity: the number asked
+86 snap integrity
+88.5 key Escape
+91 snap integrity-off
+94 click 417 568         # Integrity again: a number typed, OK
+96.5 type 3
+98 click 360 418
+100.5 snap integrity-ok
+103 click 229 568        # Atrocity: the two counts asked
+106 snap atrocity
+108.5 key Escape
+111 snap atrocity-off
+114 click 229 568        # Atrocity again: a count typed, OK
+116.5 click 450 370
+117.5 type 2
+119 click 390 430
+121.5 snap atrocity-ok
+124 click 793 568        # OK
+127 snap closed
+131 close

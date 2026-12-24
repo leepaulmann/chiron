@@ -1,0 +1,60 @@
+# The base screen's editor (EDIT BASE in the scenario editor: base_editor_menu at the mouse), loaded from the game's
+# autosave with the base founded: population up and down, the objective flag, the facility list (a facility switched with
+# Toggle, then Done), the project list (a project picked, then built at the base), every facility the
+# base can build added, every facility cleared, facilities copied from another base (picked, OK), and last the copy to
+# another base asked and cancelled with Escape, which closes the base screen too. The base table is state.
+mask 266 625 310 678     # the leaders' portraits animate on their own slow clock
+mask 310 625 420 680     # the citizens' faces: each of the two looks is chosen at random, seeded from the clock
+mask 702 624 760 680
+mask 318 98 708 295      # the map of the base screen, whose terrain can come out in two looks
+25 load
+48 click 362 734         # the note's Close
+50 poke 0x9a64c0 0x40 or  # the scenario editor
+55 key b                 # the colony pod founds a base
+64 key Return            # its base screen
+68 snap base
+71 click 778 306         # EDIT BASE
+74 snap menu
+76.5 click 600 318       # Increase base population
+79.5 snap pop-up
+82 click 778 306
+85 click 600 337         # Decrease base population
+88 snap pop-down
+90.5 click 778 306
+93.5 click 600 470       # Mark base as OBJECTIVE
+96.5 snap objective
+99 click 778 306
+102 click 600 508        # Edit base facilities
+105 snap fac
+107.5 click 400 297      # the second facility
+109 click 316 520        # Toggle
+112 snap fac-toggled
+114.5 click 704 520      # Done
+117.5 snap fac-done
+120 click 778 306
+123 click 600 527        # Edit secret projects
+126 snap proj
+128.5 click 400 278      # the first project
+130 click 354 520        # OK: where it stands
+133 snap proj-where
+135.5 click 400 373      # Alpha Prime
+137 click 320 463        # OK: the project built there
+140 snap proj-built
+143.5 click 778 306
+146.5 click 600 432        # Add all available facilities
+149.5 snap all-fac
+152 click 778 306
+155 click 600 413      # Clear all facilities
+158 snap clear
+160.5 click 778 306
+163.5 click 600 375        # Copy base facilities (from another base)
+166.5 snap copy-from
+169 click 400 374      # the second base
+170.5 click 320 444        # OK
+173.5 snap copied
+176 click 778 306
+179 click 600 394      # Copy base facilities (to another base)
+182 snap copy-to
+184.5 key Escape
+187.5 snap copy-to-esc
+191.5 close

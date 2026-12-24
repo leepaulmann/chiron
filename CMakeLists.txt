@@ -135,6 +135,7 @@ add_executable(chiron
   src/ui/battlewin.c
   src/ui/setupwin.c
   src/ui/setupdlg.c
+  src/ui/scened.c
   src/ui/messagewin.c
   src/ui/planwin.c
   src/ui/datalink.c

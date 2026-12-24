@@ -1,0 +1,129 @@
+# The scenario editor's map and faction commands (menu_proc's 0x608..0x60c, 0x618/0x619 and 0xa10..0xa54), loaded from the
+# game's autosave: a faction's energy (editor_who, then the number, OK), the year (OK), the paint modes (each mode's
+# button picture), the minor landmarks' list (Dune), the terrain items' list (Soil Enricher), the brush (Radius 2), light
+# fungus spread over what there is (its second question: leave it), rocks laid again (Yes), a natural landmark placed at
+# the cursor (Mount Planet) and named (0x60c), then removed; the map made flat and round again (each told), the editor's
+# protection switched on and off (NetMsgs), the climate, the seed and the seeded items, the map's items stripped, undo
+# and redo, the map's ownership cleared, the generator's question cancelled, a faction's file read again (OK on
+# its own name) and last a faction without bases eliminated (the security chief's notice). The fungus question's other
+# answer (clear it first) is left out: its loop counts in the Console's word 0x939284, the player's faction, which it
+# leaves at 8, and Chiron's council_votes then reads past the faction tables. So are the commands that build the world
+# again (9, 0, 0xa50: world_build is not repeatable between runs). The map, factions, bases and units are state, and so
+# are the paint words, the paint button's picture and the undo counter.
+mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
+25 load
+26 state paint 0x945ae0 8     # the paint mode and the brush
+26 state paint_pics 0x7cd244 4   # the paint button's picture (in the masked info panel)
+26 state undo 0x690d7c 4      # the undo files' counter (undo and redo read a map file back, 0x5abe40)
+42 click 362 734         # the note's Close
+43 open tut_off
+45 poke 0x9a64c0 0x40 or  # the scenario editor
+48 host menu 0x608     # energy
+51 snap energy-who
+53.5 click 360 484   # OK: the player's faction
+56.5 snap energy
+59 click 346 361   # OK
+62 snap energy-ok
+65 host menu 0x609     # year
+68 snap year
+70.5 click 346 341   # OK
+73.5 snap year-ok
+76.5 host menu 0xa10
+79 snap mode-0
+81.5 host menu 0xa11
+84 snap mode-1
+86.5 host menu 0xa12
+89 snap mode-2
+91.5 host menu 0xa13
+94 snap mode-3
+96.5 host menu 0xa14
+99 snap mode-4
+101.5 host menu 0xa16
+104 snap mode-5
+107 host menu 0xa19     # minor landmarks
+110 snap minor
+112.5 click 500 324   # Dune
+114 click 390 406   # OK
+117 snap minor-ok
+120 host menu 0xa15     # terrain items
+123 snap terrain
+125.5 click 240 326   # Soil Enricher
+127 click 510 496   # OK
+130 snap terrain-ok
+133 host menu 0xa24     # brush
+136 snap brush
+138.5 click 352 348   # Radius 2
+140 click 344 516   # OK
+143 snap brush-ok
+146 host menu 0xa36     # fungus
+149 snap fungus
+151.5 click 376 325   # Light Fungus
+153 click 346 404   # OK
+156 snap fungus-ask
+158.5 click 346 361   # OK: leave the fungus there is in place
+161.5 snap fungus-ok
+164.5 host menu 0xa37     # rocks
+167.5 snap rocks
+170 click 200 348   # Yes
+171.5 click 344 384   # OK
+174.5 snap rocks-ok
+177.5 host menu 0xa17     # a natural landmark placed
+180.5 snap natplace
+183 click 352 326   # Mount Planet
+184.5 click 390 494   # OK
+187.5 snap natplace-ok
+190.5 host menu 0x60c     # the landmark named
+193.5 snap landmark
+196.5 host menu 0xa18     # and removed
+199.5 snap natremove
+202 click 336 326   # Mount Planet
+203.5 click 390 494   # OK
+206.5 snap natremove-ok
+209.5 host menu 0xa48     # flat
+212.5 snap flat
+215 click 510 332   # OK
+218 host menu 0xa48     # round
+221 snap round
+223.5 click 510 332
+226.5 host menu 0xa54     # protection on
+228 snap protect-on
+232 host menu 0xa54     # off
+233.5 snap protect-off
+237.5 host menu 0xa51
+240.5 snap climate
+244.5 host menu 0xa40
+247.5 snap seed-all
+251.5 host menu 0xa41
+254.5 snap seed-off
+258.5 host menu 0xa41
+261.5 snap seed-on
+265.5 host menu 0xa53
+268.5 snap strip
+272.5 poke 0x945ae4 1   # a brush of one square
+273 poke 0x945ae0 0   # elevation, painted at the cursor, for undo to take back
+273.5 host menu 0xa20
+275.5 snap painted
+279 host menu 0x618
+282 snap undo
+286 host menu 0x619
+289 snap redo
+293 host menu 0xa52
+296 snap reset-map
+300 host menu 0xa30     # the generator
+303 snap generate
+305.5 click 712 384   # CANCEL
+308.5 snap generate-cancel
+311.5 host menu 0x60b     # a faction's file read again
+314.5 snap reload
+317 click 360 484   # OK: the first faction
+320 snap reload-file
+322.5 click 346 361   # OK
+325.5 snap reload-ok
+328.5 host menu 0x60a     # a faction eliminated
+331.5 snap elim
+334 click 400 448   # Usurpers
+335.5 click 360 484   # OK
+339.5 snap elim-ok
+342 click 512 430   # the security chief's OK
+345 snap elim-told
+349 close

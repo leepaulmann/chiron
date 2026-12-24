@@ -1,0 +1,44 @@
+# The scenario editor's rules questions, loaded from the game's autosave, each answered by its buttons: the game rules
+# (menu_proc's 0x614, editor_rules: a box switched and OK; then Standard Rules, which sets the defaults and asks again, and
+# CANCEL), the scenario's special rules (0x615: a box switched, OK), its parameters (0x616: OK) and its
+# victory conditions (0x617: a box switched, OK); last the editor switched off and on (0x600, editor_on: its notice,
+# a NetMsg, snapped 1.5 seconds after). The rules words are in the globals' state.
+mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+45 poke 0x9a64c0 0x40 or  # the scenario editor
+46 state rules 0x9a6490 0x40
+48 host menu 0x614       # the game rules
+51 snap rules
+53.5 click 600 548       # Intense Rivalry
+56 snap rules-box
+58.5 click 670 738       # OK
+61 snap rules-ok
+64 host menu 0x614
+67 snap rules-again
+69.5 click 448 738       # Standard Rules: the defaults, asked again
+72 snap rules-standard
+74.5 click 890 738       # CANCEL
+77 snap rules-cancel
+80 host menu 0x615       # the scenario's special rules
+83 snap scen
+85.5 click 600 153       # No native life
+88 snap scen-box
+90.5 click 345 497       # OK
+93 snap scen-ok
+96 host menu 0x616       # the scenario's parameters
+99 snap param
+101.5 click 351 475      # OK
+110 snap param-ok
+113 host menu 0x617      # the victory conditions
+116 snap victory
+118.5 click 509 197      # objective units must reach a friendly objective base
+121 snap victory-box
+123.5 click 352 497      # OK
+126 snap victory-ok
+129 host menu 0x600       # the editor switched off (editor_on): its notice
+130.5 snap editor-off
+136.5 host menu 0x600     # and on again
+138 snap editor-on
+144 close
