@@ -33,8 +33,11 @@
 // flat or round, the climate, the generator, the seed and the seeded items, the map's ownership cleared, its items
 // stripped, fungus, rocks, the natural landmarks placed or removed, undo and redo, and the editor's protection. They are
 // the Console's methods. A quirk kept: editor_fungus counts the seven sight copies of each square in a Console word
-// (+0x23bd4) that is the game's player faction (0x939284), so clearing the fungus leaves the player at 8;
-// scened_mapcmd.scene takes the other answer, since Chiron's council_votes then reads past the faction tables.
+// (+0x23bd4) that is the game's player faction (0x939284), so clearing the fungus leaves the player at 8. The original
+// then crashes, and so does Chiron, at the same read: council_votes (0x52ad30, called by the info panel) takes the
+// "faction 8" bonus count from 0x949c3c, which is past the faction tables in the landmark names, and on the autosave's
+// map walks text's worth of bonuses until it reads off the image's end (0xa0c000). scened_mapcmd.scene takes the other
+// answer for that reason.
 //
 // Not hooked: 0x4da760 (a two-sided treaty switch by check box, the twin of 0x4da7e0 for the treaty word) has no caller in
 // the game; it is rebuilt and left unhooked, since no scene can reach it. Of the map commands, editor_map_save (0xa00,

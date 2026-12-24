@@ -7,7 +7,7 @@
 # and redo, the map's ownership cleared, the generator's question cancelled, a faction's file read again (OK on
 # its own name) and last a faction without bases eliminated (the security chief's notice). The fungus question's other
 # answer (clear it first) is left out: its loop counts in the Console's word 0x939284, the player's faction, which it
-# leaves at 8, and Chiron's council_votes then reads past the faction tables. So are the commands that build the world
+# leaves at 8; the original then crashes in council_votes, as Chiron does. So are the commands that build the world
 # again (9, 0, 0xa50: world_build is not repeatable between runs). The map, factions, bases and units are state, and so
 # are the paint words, the paint button's picture and the undo counter.
 mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
