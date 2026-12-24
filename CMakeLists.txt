@@ -173,6 +173,8 @@ add_executable(chiron
   ${KERNEL32_SOURCES}
   ${USER32_SOURCES}
   ${GDI32_SOURCES}
+  src/ui/filewidget.c
+  src/engine/fileutil.c
   ${SHIM_EXPORT_SOURCES})
 target_include_directories(chiron PRIVATE src/win32)
 target_link_libraries(chiron PRIVATE Threads::Threads PkgConfig::SDL2 PkgConfig::FREETYPE PkgConfig::FONTCONFIG m)
