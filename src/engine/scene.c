@@ -1556,6 +1556,93 @@ static int md_bases(int pass, int base, int second, int d) {
     md_publish(region);
     return 0;
 }
+// ---- The FLIC player (src/engine/flic.c) ----
+// `flic_play NAME MODE KEY OFFSET` plays a movie frame by frame with a player of the host's own, by the game's addresses (so the
+// mode's code runs), into the Console's Buffer at (FL_X, FL_Y), and hashes what each step leaves into a slot of the state region
+// `flic` (and of flic.txt in the user folder): the step's answer, the pixels under the movie, the player's saved background and
+// its fields (the file pointer only as set or not, the Palette without its serial number). NAME is the game's address of a file
+// name, 1 to 7 that faction's leader portrait (its file name and ".flc", as the comm window builds it), or 0 for none. MODE bit 0
+// loads it transparent; KEY and OFFSET go into the player after the load (which clears them). The target is filled with one
+// pattern before the load (the background the player saves) and another after, so that a pixel taken from the background shows.
+// The step plays the movie's frames and three more (past the ring frame), rewinding half-way, and asks a frame of a player that
+// is not loaded before and after.
+enum { FL_X = 120, FL_Y = 120, FL_MAX_W = 400, FL_MAX_H = 400, FL_SLOTS = 1024, FL_SIZE = 0xae4 };
+static uint8_t fl_obj[FL_SIZE] __attribute__((aligned(8)));
+static int fl_built, fl_n;
+static uint32_t fl_state[FL_SLOTS];
+static void fl_fill(int seed) {
+    struct game_buffer *b = vd_buffer();
+    uint8_t *px = b->bits ? b->bits : b->base;
+    int h = b->neg_height < 0 ? -b->neg_height : b->neg_height;
+    if (!px || b->pitch <= 0) return;
+    for (int y = FL_Y; y < FL_Y + FL_MAX_H && y < h; y++)
+        for (int x = FL_X; x < FL_X + FL_MAX_W && x < b->width; x++) px[(size_t)y * (size_t)b->pitch + x] = (uint8_t)(x * 7 + y * 13 + seed);
+}
+static void fl_record(int answer) {
+    struct game_buffer *b = vd_buffer(), *back = (struct game_buffer *)(fl_obj + 4);
+    uint8_t *px = b->bits ? b->bits : b->base;
+    int h = b->neg_height < 0 ? -b->neg_height : b->neg_height;
+    uint32_t hp = vd_fnv(2166136261u, &answer, 4);
+    if (px && b->pitch > 0)
+        for (int y = FL_Y; y < FL_Y + FL_MAX_H && y < h; y++)
+            hp = vd_fnv(hp, px + (size_t)y * (size_t)b->pitch + FL_X, b->width > FL_X + FL_MAX_W ? FL_MAX_W : 0);
+    uint8_t *bp = back->bits ? back->bits : back->base;
+    int bh = back->neg_height < 0 ? -back->neg_height : back->neg_height;
+    if (bp && back->pitch > 0)
+        for (int y = 0; y < bh; y++) hp = vd_fnv(hp, bp + (size_t)y * (size_t)back->pitch, (size_t)back->width);
+    int file = *(void **)(fl_obj + 0x5b8) != NULL;
+    hp = vd_fnv(hp, &file, 4);
+    hp = vd_fnv(hp, fl_obj, 1);                    // the key
+    hp = vd_fnv(hp, fl_obj + 0x58c, 0x1c);         // the rectangle, size, offset
+    hp = vd_fnv(hp, fl_obj + 0x5ac, 0xc);          // place, flags
+    hp = vd_fnv(hp, fl_obj + 0x5bc, 0x400);        // the Palette's colours
+    for (int s = 0; s < 5; s++) hp = vd_fnv(hp, fl_obj + 0x5bc + 0x404 + 16 * s, 4), hp = vd_fnv(hp, fl_obj + 0x5bc + 0x40c + 16 * s, 2);
+    hp = vd_fnv(hp, fl_obj + 0xa10, FL_SIZE - 0xa10);  // the frame, the headers
+    if (fl_n < FL_SLOTS) fl_state[fl_n] = hp;
+    fl_n++;
+}
+static int flic_play(int name, int mode, int key, int offset) {
+    typedef void(__attribute__((thiscall)) * fn0)(void *);
+    typedef int(__attribute__((thiscall)) * fn_frame)(void *, int, int);
+    typedef int(__attribute__((thiscall)) * fn_load)(void *, void *, const char *, int, int, int);
+    if (!fl_built) ((fn0)game_at(0x629d60))(fl_obj), fl_built = 1, fl_record(0);  // the new player as built
+    int start = fl_n;
+    char file[64];
+    const char *path = NULL;
+    if (name >= 0x400000) {
+        path = game_at((uint32_t)name);
+    } else if (name > 0 && name < 8) {
+        snprintf(file, sizeof file, "%s%s", game_faction_defs[name].filename, (const char *)game_at(0x683958));
+        path = file;
+    }
+    ((fn0)game_at(0x629df0))(fl_obj);
+    fl_record(((fn_frame)game_at(0x62a070))(fl_obj, FL_X, FL_Y));
+    fl_fill(0);
+    int r = ((fn_load)game_at(0x629e50))(fl_obj, vd_buffer(), path, FL_X, FL_Y, mode & 1);
+    fl_record(r);
+    if (!r) {
+        fl_obj[0] = (uint8_t)key;
+        *(int32_t *)(fl_obj + 0x5a4) = offset;
+        fl_fill(0x55);
+        int frames = *(uint16_t *)(fl_obj + 0xa1a);
+        for (int i = 0; i < frames + 3; i++) {
+            if (i == frames / 2) fl_record(((int(__attribute__((thiscall)) *)(void *))game_at(0x62a280))(fl_obj));
+            fl_record(((fn_frame)game_at(0x62a070))(fl_obj, FL_X, FL_Y));
+        }
+        ((fn0)game_at(0x629df0))(fl_obj);
+        fl_record(((fn_frame)game_at(0x62a070))(fl_obj, FL_X, FL_Y));
+    }
+    fprintf(stderr, "chiron: script: flic_play %s: load %d, %d steps\n", path ? path : "(none)", r, fl_n - start);
+    const char *dir = getenv("CHIRON_USER_DIR");
+    char out[512];
+    FILE *f = dir && snprintf(out, sizeof out, "%s/flic.txt", dir) < (int)sizeof out ? fopen(out, "a") : NULL;
+    if (f) {
+        for (int i = start; i < fl_n && i < FL_SLOTS; i++) fprintf(f, "%s %d %08x\n", path ? path : "-", i, fl_state[i]);
+        fclose(f);
+    }
+    scene_live_state("flic", fl_state, sizeof fl_state);
+    return r;
+}
 // `menu ID`: a menu command given as the menu bar gives it, through the main menu's callback (Console menu_daemon,
 // 0x51d720, which passes it to menu_proc), for the commands whose menu lines a scene cannot easily reach.
 // `menu_state`: the Console's menu bar (0x9380dc) as it is now, put in a region `menu_state` written at every later snap: for
@@ -1940,6 +2027,8 @@ static const struct {
     {"set_word", set_word},
     // vehdraw
     {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand}, {"vd_turn", vd_turn}, {"md_units", md_units}, {"md_bases", md_bases},
+    // the FLIC player
+    {"flic_play", flic_play},
     // NetMsg
     {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close},
     // the credits

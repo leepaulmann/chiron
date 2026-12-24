@@ -4,18 +4,36 @@
 // Reimplemented from terranx.exe 2.0's disassembly; the class is called
 // Palette in OpenSMACX (GPL-3.0-or-later).
 //
-// What is left to the original: Palette_ctor, _init, _close and the cycle
-// set-up (they allocate from the game's heap, make Time objects, and call GDI
-// and DirectDraw, none of which a check can put back). Palette_set (the palette
-// Windows is showing) and the cycle's timer callback are in screen.c, with the
-// rest of what reaches the window. The tables made by hue call the game's own
-// sin and cos.
+// The class's life (Palette_ctor, _init, _close, the cycles' set-up and the
+// GDI palette the class makes at start) allocates from the game's heap, makes
+// Time objects and calls GDI, none of which a check can put back: those
+// functions are a module of their own, palette_life, with no shadow checks
+// (the same code runs in on and shadow mode), checked by scenes (flic.scene
+// hashes the Palette of a FLIC player as built and as each load makes it
+// anew; artload.scene sees the GDI palette's flags in the colours the game's
+// palette animation reaches). Written but left unhooked, since no plant in
+// them showed: the destructor (0x5fe2e0, a jump to _close: the palettes it
+// closes are never read again), the cycles' set-up and start (0x5fe700,
+// 0x5fe8b0: the art loader is their only caller, and system.txt's #CYCLING
+// asks for no cycle) and the class's close at exit (0x5fecf0). Palette_set
+// (the palette Windows is showing) and the cycle's timer callback are in
+// screen.c, with the rest of what reaches the window. The tables made by hue
+// call the game's own sin and cos.
+//
+// Left to the original: the window's palette function (0x5fe4f0, a lone ret),
+// the cycle's stop and removal (0x5fe900, 0x5fe950: nothing calls them), the
+// movie device that follows the class (0x5ffd80 to 0x600320: an MCI player
+// with a Palette of its own, which only the movie front end uses, and no scene
+// plays a movie) and the HSV conversion the network and DirectDraw code use
+// (0x628f30).
 #include "palette.h"
 
 #include <stdio.h>
 #include <string.h>
 
+#include "../ui/ui.h"
 #include "shadow.h"
+#include "strlist.h"
 
 extern struct hook_module palette_module;
 #define PALETTE (&palette_module)
@@ -556,3 +574,152 @@ static const struct hook palette_hooks[] = {
     HOOK(0x628db0, rgb_to_hsv, 0x55, 0x8b, 0xec, 0x83, 0xe4, 0xf8, 0x83, 0xec, 0x18),
 };
 struct hook_module palette_module = {"palette", palette_hooks, HOOK_COUNT(palette_hooks), palette_sweep, NULL, -1};
+
+// ---- The class's life --------------------------------------------------------
+
+enum {
+    ERR_BAD_CYCLE = 3, ERR_NO_MEMORY = 4, ERR_NO_CYCLE = 11,
+    FLAG_RESERVED = 5,   // PC_RESERVED | PC_NOCOLLAPSE: the colours a window may change
+    FLAG_STATIC = 4,     // PC_NOCOLLAPSE: the twenty static colours
+    FLAG_EXPLICIT = 2,   // PC_EXPLICIT: an index into the system palette
+    STATIC_COLOURS = 0x67022c,  // the static colours, ten at each end, as RGBQUADs (blue, green, red, 0)
+    CYCLE_CALLBACK = 0x5fead0,  // the cycle's timer callback (screen.c)
+};
+
+// The ten static colours at each end of a palette, from the game's table, as red, green, blue and a flag.
+static void static_colours(uint8_t (*rgb)[4], uint8_t flag) {
+    const uint8_t *q = game_at(STATIC_COLOURS);
+    for (int i = 0; i < 10; i++) {
+        rgb[i][0] = q[i * 4 + 2], rgb[i][1] = q[i * 4 + 1], rgb[i][2] = q[i * 4], rgb[i][3] = flag;
+        const uint8_t *e = q + 40 + i * 4;
+        rgb[246 + i][0] = e[2], rgb[246 + i][1] = e[1], rgb[246 + i][2] = e[0], rgb[246 + i][3] = flag;
+    }
+}
+// Colours 8, 9, 246 and 247 name system palette entries (8, 9, 245 and 246).
+static void explicit_colours(uint8_t (*rgb)[4]) {
+    for (int i = 0; i < 2; i++) {
+        rgb[8 + i][0] = (uint8_t)(8 + i), rgb[8 + i][1] = 0, rgb[8 + i][2] = 0, rgb[8 + i][3] = FLAG_EXPLICIT;
+        rgb[246 + i][0] = (uint8_t)(i - 0xb), rgb[246 + i][1] = 0, rgb[246 + i][2] = 0, rgb[246 + i][3] = FLAG_EXPLICIT;
+    }
+}
+
+static void cycle_free(struct palette_cycle *c) {
+    if (c->timer) {
+        time_dtor(c->timer);
+        game_operator_delete(c->timer);
+        c->timer = NULL;
+    }
+    if (c->saved) {
+        game_free(c->saved);
+        c->saved = NULL;
+    }
+}
+
+// Every cycle stopped and freed.
+void UI_THIS palette_close(struct palette *p) {
+    for (int s = 0; s < 5; s++) {
+        p->cycle[s].id = -1;
+        cycle_free(&p->cycle[s]);
+        p->cycle[s].start = 0, p->cycle[s].count = 0;
+    }
+}
+
+// The colours anew: the system palette's while the game holds it (a 256-colour display mode, 0x9b8188), else the static
+// colours at the ends and a grey ramp of the index between, which windows may change; then a new serial number.
+int UI_THIS palette_init(struct palette *p) {
+    palette_close(p);
+    if (*game_palette_hold) {
+        void *dc = game_get_dc(NULL);
+        game_get_system_palette_entries(dc, 0, 0x100, p);
+        game_release_dc(NULL, dc);
+    } else {
+        static_colours(p->rgb, FLAG_STATIC);
+        for (int i = DIB_FIRST; i < DIB_LAST; i++)
+            p->rgb[i][0] = p->rgb[i][1] = p->rgb[i][2] = (uint8_t)i, p->rgb[i][3] = FLAG_RESERVED;
+        explicit_colours(p->rgb);
+    }
+    palette_reseed(p);
+    return 0;
+}
+
+void *UI_THIS palette_ctor(struct palette *p) {
+    p->serial = 0;
+    for (int s = 0; s < 5; s++) {
+        struct palette_cycle *c = &p->cycle[s];
+        c->id = -1, c->timer = NULL, c->start = 0, c->count = 0, c->saved = NULL;
+    }
+    palette_init(p);
+    return p;
+}
+
+void UI_THIS palette_dtor(struct palette *p) { palette_close(p); }
+
+// A cycle of count colours from start (10 or above, ending by 246) under an id, stepped every `speed` ms by a Time object
+// that is made here (and started by palette_start_cycle); the colours as they are now are kept. A cycle under the same id is
+// replaced. 3 for a bad range or the id -1, 7 with no GDI palette, 4 when out of memory. With all five slots taken by other ids
+// the original writes the slot past the end of the object, as here.
+int UI_THIS palette_init_cycle(struct palette *p, int id, int start, int count, int speed) {
+    start &= 0xff;
+    if (start < DIB_FIRST || count > DIB_LAST - start || id == -1) return ERR_BAD_CYCLE;
+    if (!*game_palette_handle) return ERR_NO_PALETTE;
+    struct palette_cycle *c = (struct palette_cycle *)((uint8_t *)p->cycle + 16 * palette_get_pos(p, id));
+    if (c->id == id) cycle_free(c);
+    c->id = id, c->count = (uint8_t)count, c->start = (uint8_t)start;
+    c->saved = game_mem_get((size_t)count * 4);
+    if (!c->saved) return ERR_NO_MEMORY;
+    memcpy(c->saved, p->rgb[start], (size_t)count * 4);
+    void *t = game_operator_new(0x28);
+    c->timer = t ? time_ctor(t) : NULL;
+    if (!c->timer) return ERR_NO_MEMORY;
+    time_init_2(c->timer, game_at(CYCLE_CALLBACK), (void *)(intptr_t)id, (int)(intptr_t)p, (uint32_t)speed, 5);
+    return 0;
+}
+
+// Starts the cycle of an id: 0, or 11 when there is none.
+int UI_THIS palette_start_cycle(struct palette *p, int id) {
+    struct palette_cycle *c = (struct palette_cycle *)((uint8_t *)p->cycle + 16 * palette_get_pos(p, id));
+    if (c->id != id) return ERR_NO_CYCLE;
+    time_start_3(c->timer);
+    return 0;
+}
+
+// The GDI palette the game draws with (0x9b8178), made once at start: the system palette's colours when `hold` (the game
+// then holds the palette, 0x9b8188), else the static colours at the ends and, between, entries Windows may change whose colours
+// are what the heap block held (the original never sets them).
+void palette_class_init(int hold) {
+    if (*game_palette_handle) {
+        game_delete_object((void *)(uintptr_t)*game_palette_handle);
+        *game_palette_handle = 0;
+    }
+    uint8_t *lp = game_mem_get(0x404);
+    if (!lp) return;
+    lp[0] = 0, lp[1] = 3, lp[2] = 0, lp[3] = 1;  // version 0x300, 256 entries
+    *game_palette_hold = (uint32_t)hold;
+    uint8_t(*e)[4] = (uint8_t(*)[4])(lp + 4);
+    if (hold) {
+        void *dc = game_get_dc(NULL);
+        game_get_system_palette_entries(dc, 0, 0x100, e);
+        game_release_dc(NULL, dc);
+    } else {
+        static_colours(e, 0);
+        for (int i = DIB_FIRST; i < DIB_LAST; i++) e[i][3] = FLAG_RESERVED;
+        explicit_colours(e);
+    }
+    *game_palette_handle = (uint32_t)(uintptr_t)game_create_palette(lp);
+    game_free(lp);
+}
+
+void palette_class_close(void) {
+    if (*game_palette_handle) {
+        game_delete_object((void *)(uintptr_t)*game_palette_handle);
+        *game_palette_handle = 0;
+    }
+}
+
+static const struct hook palette_life_hooks[] = {
+    UI_HOOK(0x5fe2a0, palette_ctor, 0x56, 0x8b, 0xf1, 0x33, 0xc9, 0xba, 0x05, 0x00, 0x00, 0x00),  // push esi; mov esi, ecx; xor ecx, ecx; mov edx, 5
+    UI_HOOK(0x5fe330, palette_init, 0x51, 0x53, 0x56, 0x57, 0x8b, 0xf1),                          // push ecx; push ebx; push esi; push edi; mov esi, ecx
+    UI_HOOK(0x5fe500, palette_close, 0x53, 0x55, 0x56, 0x57, 0x8d, 0xb1, 0x08, 0x04, 0x00, 0x00),  // push ebx..edi; lea esi, [ecx+0x408]
+    UI_HOOK(0x5febb0, palette_class_init, 0xa1, 0x78, 0x81, 0x9b, 0x00),                           // mov eax, [0x9b8178]
+};
+struct hook_module palette_life_module = {"palette_life", palette_life_hooks, UI_HOOK_COUNT(palette_life_hooks), NULL, NULL, -1};
