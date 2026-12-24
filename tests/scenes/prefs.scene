@@ -1,0 +1,68 @@
+# The preferences file's functions (src/engine/prefs.c), called by the script host's `prefs` steps: each snap compares the
+# file's section as read back (key by key), the line buffer, the call's answer, the settings' words, the factions' file
+# names and the scratch text. In the run's own user folder (snapcheck's), whose file starts as the game folder's.
+# Loaded from the game's autosave; the steps open no window, so the frames only show the map.
+mask 266 625 310 678
+mask 702 624 760 680
+25 load
+26 state words 0x94b350 0x150
+26.5 state language 0x9bc054 4
+27 state factions 0x946a50 0x2ce0
+27.5 state strbuf 0x9b86a0 0x100
+48 click 362 734           # the note's Close
+49 poke 0x7ad34c 1         # the info panel's typing stopped and its boxes emptied
+49.2 poke 0x7ad320 0
+49.5 open info_state_0
+49.7 poke 0x7ad320 1
+50.2 open info_state_0
+51 host prefs 1 0          # prefs_load from the file as it is
+52 snap load
+55 host prefs 1 1          # prefs_load's defaults
+57 snap load-default
+60 host prefs 0 0          # prefs_save
+62 snap save
+65 host prefs 1 0          # read back (format 12 now)
+67 snap reload
+70 host prefs 2 0x690218 3          # prefs_put Difficulty=3
+71 host prefs 1 0
+73 snap put
+76 host prefs 3 0x690244 0x12345 1  # prefs_put_2 Preferences as binary
+77 host prefs 3 0x690284 -7 0       # Customize as a number
+78 host prefs 1 0
+80 snap put2
+83 host prefs 4 0x690284 5 0        # prefs_get
+85 snap get
+88 host prefs 4 0x690284 5 1        # its default
+90 snap get-default
+93 host prefs 4 0x69019c 5 0        # a key the file has
+95 snap get-semaphore
+98 host prefs 5 0x690284 9 0        # prefs_get_2
+100 snap get2
+103 host prefs 5 0x690284 9 1
+105 snap get2-default
+108 host prefs 7                    # the default preference words
+110 snap default
+113 host prefs 8
+115 snap default2
+118 host prefs 3 0x690110 1 0       # Laptop=1
+119 host prefs 7
+121 snap default-laptop
+124 host prefs 8
+126 snap default2-laptop
+129 host prefs 1 1                  # prefs_load's defaults, the laptop's
+131 snap load-default-laptop
+134 host prefs 2 0x690100 11        # an older format: prefs_load reads the defaults, prefs_get too
+135 host prefs 1 0
+137 snap load-old-format
+140 host prefs 4 0x690284 5 0
+142 snap get-old-format
+145 poke 0x9a6488 1                 # Alien Crossfire: the factions' files
+145.5 poke 0x947b28 0x44434241      # faction 3's file name starts "ABCD"
+146 host prefs 0 1                  # prefs_save with the factions' files
+148 snap save-factions
+150 poke 0x947b28 0x5a595857        # "WXYZ" in memory, then read back from the file
+151 host prefs 6                    # prefs_fac_load
+153 snap fac-load
+156 host prefs 0 0
+158 snap save-again
+161 close

@@ -1764,6 +1764,134 @@ static int pf_pop3(int label, int b, int c, int d) {
     (void)b, (void)c, (void)d;
     return game_pop3(game_at(label), NULL, 0, 0, 0);
 }
+// The script popups' front ends (src/ui/popups.c) and the script menu, called at their game addresses: `xp WHICH LABEL A B`,
+// with WHICH one of the calls below (A the flags, B a number asked for; for the script menu, 16, the point (A, B) and the
+// label with "1" after it, as QUEUE1), the answer put in a region `xp` of every later snap with a hash of the asked text
+// and of the text reader's line. `xp_alien M` makes the player an alien faction in an Alien Crossfire game (M 1) or
+// faction 2 the alien rival in the talks (M 2) for the later calls, and puts things back with M 0, as pf_popp does for
+// one call. Close each message by its button.
+static struct {
+    int32_t which, answer;
+    uint32_t text, line;
+} xp_state;
+static char xp_buf[0x100] = "Chiron";
+static struct {
+    int32_t mode, exp, rival, who;
+    uint32_t rules;
+} xp_saved;
+static int xp_alien(int mode, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    if (xp_saved.mode) {
+        *game_expansion = xp_saved.exp;
+        game_faction_defs[xp_saved.who].rule_flags = xp_saved.rules;
+        *game_diplo_second = xp_saved.rival;
+        xp_saved.mode = 0;
+    }
+    if (!mode) return 0;
+    int who = mode == 1 ? *game_current_faction : 2;
+    xp_saved.mode = mode, xp_saved.exp = *game_expansion, xp_saved.rival = *game_diplo_second, xp_saved.who = who;
+    xp_saved.rules = game_faction_defs[who].rule_flags;
+    *game_expansion = 1;
+    game_faction_defs[who].rule_flags |= RULE_FLAG_ALIEN;
+    if (mode == 2) *game_diplo_second = 2;
+    return mode;
+}
+static int xp_call(int which, int label_addr, int a, int b) {
+    char *label = game_at((uint32_t)label_addr), *script = *game_script_file;
+    typedef int (*f2)(void *, int);
+    typedef int (*f3)(void *, void *, int);
+    typedef int (*f4)(void *, int, int, int);
+    typedef int (*f5)(void *, void *, int, int, int);
+    typedef int (*f6)(void *, void *, int, int, int, int);
+    typedef int (*f9)(void *, void *, int, int, int, int, int, int, int);
+    scene_live_state("xp", &xp_state, sizeof(xp_state));
+    int r;
+    switch (which) {
+    case 0: r = ((f2)game_at(0x5bf310))(label, 0); break;
+    case 1: r = ((f3)game_at(0x5bf330))(script, label, 0); break;
+    case 2: r = ((f4)game_at(0x5bf390))(label, -1, a, 0); break;
+    case 3: r = ((f5)game_at(0x5bf3c0))(script, label, -1, a, 0); break;
+    case 4: r = ((int (*)(void *, int, int))game_at(0x5bf3f0))(label, a, 0); break;
+    case 5: r = ((int (*)(void *, void *, int, int))game_at(0x5bf420))(script, label, a, 0); break;
+    case 6: r = ((f6)game_at(0x5bf480))(script, label, -1, 0, a, 0); break;
+    case 7: r = ((int (*)(void *, int, int))game_at(0x5bf5d0))(label, 0, 0); break;
+    case 8: r = ((f4)game_at(0x5bf7d0))(label, a, 0, 0); break;
+    case 9: r = ((f5)game_at(0x5bf830))(script, label, a, 0, 0); break;
+    case 10: r = ((f9)game_at(0x5bf930))(script, label, -1, 0, a, 0, 1, 1, 0); break;
+    case 11: r = ((int (*)(void *, int, void *, int, int))game_at(0x5bfab0))(label, 0x17, xp_buf, a, 0); break;
+    case 12: r = ((f6)game_at(0x5bfbc0))(script, label, 0x17, (int)(intptr_t)xp_buf, a, 0); break;
+    case 13: r = ((int (*)(void *, int, int))game_at(0x5bfd10))(label, b, 0); break;
+    case 14: r = ((int (*)(void *, void *, int, int))game_at(0x5bfd70))(script, label, b, 0); break;
+    case 15:
+        r = ((int (*)(void *, void *))game_at(0x5beca0))(script, label);
+        if (!r) game_text_get();
+        break;
+    case 16:  // the label with "1" after it in the game's scratch text, as the base screen's queue menu builds it
+        strcpy(game_str_buffer, label);
+        strcat(game_str_buffer, "1");
+        r = ((int (*)(char *, int, int, int))game_at(0x59d690))(game_str_buffer, a, b, 0);
+        break;
+    default: return -2;
+    }
+    xp_state.which = which, xp_state.answer = r;
+    xp_state.text = fnv((const uint8_t *)game_parse_text, 0x100, 2166136261u) ^ fnv((const uint8_t *)xp_buf, sizeof xp_buf, 0);
+    xp_state.line = *game_text_line ? fnv((const uint8_t *)*game_text_line, 0x100, 2166136261u) : 0;
+    return r;
+}
+// The preferences file's functions (src/engine/prefs.c), called at their game addresses: `prefs WHICH A B C` with WHICH
+// 0 prefs_save(A), 1 prefs_load(A), 2 prefs_put(key A, the number B as text), 3 prefs_put_2(key A, B, binary C),
+// 4 prefs_get(key A, default B as text, use_default C), 5 prefs_get_2(key A, B, C), 6 prefs_fac_load, 7 and 8 the two
+// default preference words; keys are addresses of the game's strings. A region `prefs` of every later snap holds the
+// answer (a string's by a hash), a hash of the line buffer and of every key and value in the file's section, read back
+// through GetPrivateProfileStringA (in the run's own user folder, which snapcheck makes).
+static struct {
+    int32_t which, answer;
+    uint32_t line, ini, keys;
+} prefs_state;
+typedef uint32_t(__attribute__((stdcall)) * profile_get_fn)(const char *, const char *, const char *, char *, uint32_t,
+                                                             const char *);
+static void prefs_hash_ini(void) {
+    profile_get_fn get = *(profile_get_fn *)game_at(0x669108);
+    const char *section = *(char **)game_at(0x6900d0), *file = *(char **)game_at(0x6900cc);
+    static char keys[8192], value[0x400];
+    get(section, NULL, "", keys, sizeof keys, file);
+    uint32_t h = 2166136261u, n = 0;
+    for (const char *k = keys; *k; k += strlen(k) + 1, n++) {
+        get(section, k, "", value, sizeof value, file);
+        h = fnv((const uint8_t *)k, strlen(k) + 1, h);
+        h = fnv((const uint8_t *)value, strlen(value) + 1, h);
+    }
+    prefs_state.ini = h, prefs_state.keys = n;
+}
+static int host_prefs(int which, int a, int b, int c) {
+    char *key = game_at((uint32_t)a);
+    char num[16];
+    snprintf(num, sizeof num, "%d", b);
+    scene_live_state("prefs", &prefs_state, sizeof(prefs_state));
+    int r = 0;
+    switch (which) {
+    case 0: ((void (*)(int))game_at(0x59e5d0))(a); break;
+    case 1: ((void (*)(int))game_at(0x59dcf0))(a); break;
+    case 2: r = ((int (*)(char *, char *))game_at(0x59e510))(key, num); break;
+    case 3: r = ((int (*)(char *, int, int))game_at(0x59e530))(key, b, c); break;
+    case 4: {
+        char *s = ((char *(*)(char *, char *, int))game_at(0x59d980))(key, num, c);
+        r = s ? (int)fnv((const uint8_t *)s, strlen(s), 2166136261u) : 0;
+        break;
+    }
+    case 5: r = ((int (*)(char *, int, int))game_at(0x59db40))(key, b, c); break;
+    case 6: ((void (*)(void))game_at(0x59dbd0))(); break;
+    case 7: r = ((int (*)(void))game_at(0x59da20))(); break;
+    case 8: r = ((int (*)(void))game_at(0x59daa0))(); break;
+    default: break;
+    }
+    prefs_state.which = which, prefs_state.answer = r;
+    prefs_state.line = *game_text_line ? fnv((const uint8_t *)*game_text_line, 0x100, 2166136261u) : 0;
+    prefs_hash_ini();
+    fprintf(stderr, "chiron: script: prefs %d: answer %d, line %08x, ini %08x (%u keys)\n", which, r, prefs_state.line,
+            prefs_state.ini, prefs_state.keys);
+    return r;
+}
 // `snd WHICH a b c`: a call into the sound front end by its game address (sound_log_call's list in sound.c), with the
 // calls it makes into the sound engine logged into a state region `sound` (their count and a hash of each call's
 // function, object, arguments and answer, and of the front end's words after it), the engine's "playing" questions
@@ -1794,6 +1922,8 @@ static const struct {
     // The popup front ends (popups.c)
     {"pf_popp", pf_popp}, {"pf_popb", pf_popb}, {"pf_popt", pf_popt}, {"pf_parse_it", pf_parse_it}, {"pf_pick", pf_pick}, {"pf_unit", pf_unit},
     {"pf_pop2", pf_pop2}, {"pf_pop3", pf_pop3},
+    // the script popups' front ends and the preferences
+    {"xp", xp_call}, {"xp_alien", xp_alien}, {"prefs", host_prefs},
     // MessageWin
     {"mw_message", mw_message},
     {"mw_many", mw_many},
