@@ -443,6 +443,54 @@ static void test_turn(void) {
     turn_case(__LINE__, 3.0f, 3.0f, 4, 0, NAN);         // no turn
 }
 
+// The map drawing's arithmetic (veh_draw, base_draw), worked out from the disassembly.
+static void rect_case(int line, const int32_t *got, int l, int t, int r, int b) {
+    if (got[0] != l || got[1] != t || got[2] != r || got[3] != b) {
+        printf("FAIL line %d: rect %d %d %d %d, want %d %d %d %d\n", line, got[0], got[1], got[2], got[3], l, t, r, b);
+        failures++;
+    }
+}
+static void int_case(int line, int got, int want) {
+    if (got != want) {
+        printf("FAIL line %d: %d, want %d\n", line, got, want);
+        failures++;
+    }
+}
+static void test_mapdraw(void) {
+    int_case(__LINE__, vehdraw_zoom_scale(100, 0, 0, 1), 100);
+    int_case(__LINE__, vehdraw_zoom_scale(100, -8, 0, 1), 50);
+    int_case(__LINE__, vehdraw_zoom_scale(50, -9, 0, 1), 21);    // 350 / 16, truncated
+    int_case(__LINE__, vehdraw_zoom_scale(50, -20, 0, 1), -12);  // -200 / 16, towards zero
+    int_case(__LINE__, vehdraw_zoom_scale(100, 0, 3, 4), 75);    // the zoom pair
+    int_case(__LINE__, vehdraw_zoom_scale(8, 99, 3, 4), 6);
+    int32_t r[4];
+    vehdraw_marker_rect(0, 0, -12, 0, 1, 0, r);
+    rect_case(__LINE__, r, 8, 4, 17, 12);
+    vehdraw_marker_rect(0, 0, -12, 0, 1, 0x200, r);
+    rect_case(__LINE__, r, 4, 2, 21, 18);
+    vehdraw_marker_rect(100, 50, -12, 0, 1, 0, r);
+    rect_case(__LINE__, r, 108, 54, 117, 62);
+    basedraw_marker_rect(0, 0, -12, 0, 1, 0, r);
+    rect_case(__LINE__, r, 7, 1, 18, 11);
+    basedraw_marker_rect(0, 0, -12, 0, 1, 0x200, r);
+    rect_case(__LINE__, r, 4, -3, 21, 13);
+    int_case(__LINE__, vehdraw_health_colour(10, 0), 0xfa);
+    int_case(__LINE__, vehdraw_health_colour(10, 2), 0xfa);
+    int_case(__LINE__, vehdraw_health_colour(10, 3), 0xfb);
+    int_case(__LINE__, vehdraw_health_colour(10, 6), 0xf9);
+    int_case(__LINE__, vehdraw_health_colour(10, 9), 0xf9);
+    int_case(__LINE__, vehdraw_health_colour(1, 0), 0xfa);
+    int_case(__LINE__, vehdraw_health_colour(30, 9), 0xfa);
+    int_case(__LINE__, vehdraw_health_colour(30, 10), 0xfb);
+    int_case(__LINE__, basedraw_size(3, 0, 0), 0);
+    int_case(__LINE__, basedraw_size(4, 0, 0), 1);
+    int_case(__LINE__, basedraw_size(7, 0, 0), 2);
+    int_case(__LINE__, basedraw_size(10, 0, 0), 3);
+    int_case(__LINE__, basedraw_size(8, 8, 0), 1);
+    int_case(__LINE__, basedraw_size(12, 8, 12), 2);
+    int_case(__LINE__, basedraw_size(13, 8, 12), 3);
+}
+
 int main(void) {
     image = calloc(0x5ca000, 1);
     game_test_image = image;
@@ -475,6 +523,7 @@ int main(void) {
     test_view();
     test_mat();
     test_turn();
+    test_mapdraw();
     if (failures) return 1;
     printf("engine_vehdraw: ok\n");
     return 0;

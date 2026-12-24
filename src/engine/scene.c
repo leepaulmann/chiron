@@ -1323,6 +1323,222 @@ static int vd_stand(int flags, int zoom, int tilt, int d) {
                                                                        tilt);
     return vd_hash("vd_stand");
 }
+// ---- Steps for the map's unit and base drawing (veh_draw, base_draw in src/engine/vehdraw.c) ----
+// Each draw goes into the Console's Buffer at (MD_X, MD_Y), cleared first over the hashed box, by the game's address (so the
+// mode's code runs), and its pixels, answer and globals are hashed into a slot of a state region `md_PASS` that snapcheck
+// compares. The step changes the drawn unit's or base's fields for each draw and puts them back after.
+enum { MD_X = 300, MD_Y = 300, MD_X0 = 150, MD_Y0 = 150, MD_X1 = 650, MD_Y1 = 550, MD_SLOTS = 2048 };
+static uint32_t md_state[9][MD_SLOTS];
+static int md_n;
+static void md_clear(void) {
+    struct game_buffer *b = vd_buffer();
+    uint8_t *px = b->bits ? b->bits : b->base;
+    int h = b->neg_height < 0 ? -b->neg_height : b->neg_height;
+    if (px && b->width > MD_X1 && b->pitch > 0)
+        for (int y = MD_Y0; y < MD_Y1 && y < h; y++) memset(px + (size_t)y * (size_t)b->pitch + MD_X0, 0, MD_X1 - MD_X0);
+}
+static void md_record(int pass, int answer) {
+    struct game_buffer *b = vd_buffer();
+    uint8_t *px = b->bits ? b->bits : b->base;
+    int h = b->neg_height < 0 ? -b->neg_height : b->neg_height;
+    uint32_t hp = vd_fnv(2166136261u, &answer, 4);
+    if (px && b->width > MD_X1 && b->pitch > 0)
+        for (int y = MD_Y0; y < MD_Y1 && y < h; y++) hp = vd_fnv(hp, px + (size_t)y * (size_t)b->pitch + MD_X0, MD_X1 - MD_X0);
+    // The sprite scale, the fonts each draw took, the font caches' sizes, flags and order, the clock.
+    static const uint32_t globals[][2] = {{0x696d18, 8}, {0x93fae0, 4}, {0x93fc24, 4}, {0x93fb88 + 0x78, 0x24},
+                                          {0x93fae8 + 0x78, 0x24}, {0x8e9f50, 4}};
+    for (size_t i = 0; i < sizeof globals / sizeof globals[0]; i++) hp = vd_fnv(hp, game_at(globals[i][0]), globals[i][1]);
+    if (md_n < MD_SLOTS) md_state[pass][md_n] = hp;
+    md_n++;
+}
+static int md_veh(int pass, int veh, int zoom, int flags, int c) {
+    md_clear();
+    int r = ((int (*)(void *, int, int, int, int, int, int))game_at(0x5594f0))(vd_buffer(), veh, MD_X, MD_Y, zoom, flags, c);
+    md_record(pass, r);
+    return r;
+}
+static int md_base(int pass, int base, int zoom, int flags) {
+    md_clear();
+    int r = ((int (*)(void *, int, int, int, int, int))game_at(0x55af20))(vd_buffer(), base, MD_X, MD_Y, zoom, flags);
+    md_record(pass, r);
+    return r;
+}
+static void md_publish(int pass) {
+    static const char *names[9] = {"md_0", "md_1", "md_2", "md_3", "md_4", "md_5", "md_6", "md_7", "md_8"};
+    fprintf(stderr, "chiron: script: md pass %d: %d draws\n", pass, md_n);
+    // Each draw's hash also goes to md.txt in the user folder, to find a differing draw by its index.
+    const char *dir = getenv("CHIRON_USER_DIR");
+    char path[512];
+    FILE *f = dir && snprintf(path, sizeof path, "%s/md.txt", dir) < (int)sizeof path ? fopen(path, "a") : NULL;
+    if (f) {
+        for (int i = 0; i < md_n && i < MD_SLOTS; i++) fprintf(f, "%d %d %08x\n", pass, i, md_state[pass][i]);
+        fclose(f);
+    }
+    scene_live_state(names[pass], md_state[pass], sizeof md_state[pass]);
+}
+// `md_units PASS`: draws of the newest unit, made with its design and faction changed. Pass 0: each basic design (0..20) and
+// each of faction 1's own as each faction, at zoom 0 with the stack flag and without. Pass 1: four designs (land, sea, air,
+// native, a flat picture) at zooms -12..12 with every flag. Pass 2: its orders, damage and states, as the player's unit
+// and another faction's, with the whole map shown or not, in the editor or not, as the moving unit or not.
+static int md_units(int pass, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    if (pass < 0 || pass > 2 || *game_veh_count < 1) return -1;
+    int veh = *game_veh_count - 1;
+    struct veh *v = &game_vehs[veh], save = *v;
+    uint32_t state_save = *game_state;
+    uint8_t human_save = *game_human_factions;
+    int32_t *hidden = game_at(0x689f30), hidden_save = *hidden;
+    memset(md_state[pass], 0, sizeof md_state[pass]);
+    md_n = 0;
+    if (pass == 0) {
+        int protos[64], n = 0;
+        for (int p = 0; p <= 20; p++) protos[n++] = p;
+        for (int p = 64; p < 128 && n < 64; p++)
+            if (game_protos[p].name[0]) protos[n++] = p;
+        for (int i = 0; i < n; i++)
+            for (int f = 0; f < 8; f++) {
+                v->proto = (int16_t)protos[i], v->faction = (uint8_t)f;
+                md_veh(pass, veh, 0, 2, 0);
+                md_veh(pass, veh, -4, 0x41, 0);
+            }
+    } else if (pass == 1) {
+        static const int protos[] = {2, 13, 12, 8, 9, 10, 15, 17};
+        static const int zooms[] = {-12, -9, -8, -4, 0, 6, 12};
+        static const int flags[] = {0, 1, 2, 3, 8, 0x10, 0x20, 0x40, 0x80, 0x100, 0x102, 0x108, 0x300, 0x400, 0x500,
+                                    0x800, 0x900, 0x1000, 0x1002, 0x42, 0x82};
+        for (size_t i = 0; i < sizeof protos / sizeof protos[0]; i++) {
+            v->proto = (int16_t)protos[i];
+            v->faction = (uint8_t)(protos[i] >= 8 && protos[i] <= 10 ? 0 : save.faction);
+            for (size_t z = 0; z < sizeof zooms / sizeof zooms[0]; z++)
+                for (size_t k = 0; k < sizeof flags / sizeof flags[0]; k++) md_veh(pass, veh, zooms[z], flags[k], (int)(k % 4));
+        }
+    } else {
+        static const uint32_t states[] = {0, 0x4000, 0x1000200, 0x200, 0x40000, 0x60000, 0x8000000, 0x8000200, 0x40200};
+        static const uint8_t orders[] = {0, 1, 2, 3, 5, 8, 0x10, 0x14, 0x19, 29, 30, 0xff};
+        static const int damage[] = {0, 1, 3, 4, 6, 7, 9, 10, 11};
+        int player = *game_current_faction;
+        for (int who = 0; who < 3; who++) {  // the player's, another faction's, the other's probe team
+            v->faction = (uint8_t)(who ? 2 : player);
+            v->proto = (int16_t)(who == 2 ? 6 : save.proto);
+            for (int g = 0; g < 4; g++) {
+                *game_state = (state_save & ~0x10c0u) | (g & 1 ? 0x80u : 0) | (g & 2 ? 0x1040u : 0);
+                *game_human_factions = (uint8_t)(g == 3 ? human_save & ~(1u << player) : human_save);
+                for (size_t i = 0; i < sizeof states / sizeof states[0]; i++) {
+                    v->state = save.state & ~0x9064200u;
+                    v->state |= states[i];
+                    v->order_auto_type = (uint8_t)(i & 1 ? 0xa : 0xb);
+                    v->status_icon = (uint8_t)"F1-[]aZ"[i % 7];
+                    md_veh(pass, veh, 0, 2, 0);
+                }
+                v->state = save.state;
+                for (size_t i = 0; i < sizeof orders / sizeof orders[0]; i++) {
+                    v->order = orders[i];
+                    md_veh(pass, veh, -2, 0, 0);
+                }
+                v->order = save.order;
+                for (size_t i = 0; i < sizeof damage / sizeof damage[0]; i++) {
+                    v->damage = (uint8_t)damage[i];
+                    v->moves_spent = (uint8_t)(i & 1 ? 0 : 255);
+                    md_veh(pass, veh, 2, 2, 0);
+                }
+                v->damage = save.damage, v->moves_spent = save.moves_spent;
+            }
+        }
+        *game_state = state_save, *game_human_factions = human_save;
+        *v = save;
+        // The stack's pick: with each of its units the moving one (which the pick leaves out), as the player's or another
+        // faction's, and with the drawn unit the active one, blinking or not.
+        int top = veh;
+        while (game_vehs[top].prev_in_stack >= 0) top = game_vehs[top].prev_in_stack;
+        for (int f = 0; f < 2; f++) {
+            v->faction = (uint8_t)(f ? 2 : save.faction);
+            *hidden = -1;
+            md_veh(pass, veh, 0, 3, 0);
+            for (int u = top, n = 0; u >= 0 && n < 64; u = game_vehs[u].next_in_stack, n++) {
+                *hidden = u;
+                md_veh(pass, veh, 0, 3, 0);
+                md_veh(pass, veh, 0, 1, 0);
+            }
+        }
+        *hidden = -1;
+        v->faction = save.faction;
+        int32_t *sel = game_at(0x93928c), *blink_a = game_at(0x939288), *blink_b = game_at(0x939294);
+        int32_t sel_save = *sel, a_save = *blink_a, b_save = *blink_b;
+        for (int k = 0; k < 8; k++) {
+            *sel = k & 1 ? veh : top;
+            *blink_a = k & 2 ? 1 : 0, *blink_b = k & 4 ? 1 : 0;
+            v->state = k == 7 ? save.state | 0x4000 : save.state & ~0x4200u;
+            md_veh(pass, veh, 0, 3, 0);
+        }
+        *sel = sel_save, *blink_a = a_save, *blink_b = b_save;
+    }
+    *v = save;
+    *game_state = state_save, *game_human_factions = human_save, *hidden = hidden_save;
+    md_publish(pass);
+    return 0;
+}
+// `md_bases PASS BASE SECOND`: draws of base BASE (-1 the newest, -2 the player's first; in region md_PASS, or md_PASS+3 with
+// SECOND set) with its size, facilities, riot and founding faction changed (pass 3), at zooms
+// -12..12 with every flag (pass 4), and its label's branches: a unit in it or next to it, a pact, the map revealed (pass 5).
+static int md_bases(int pass, int base, int second, int d) {
+    (void)d;
+    if (base == -1) base = *game_base_count - 1;
+    if (base == -2)
+        for (base = 0; base < *game_base_count && game_bases[base].faction != *game_current_faction; base++) {}
+    if (pass < 3 || pass > 5 || base < 0 || base >= *game_base_count) return -1;
+    int region = pass + (second ? 3 : 0);
+    struct base *b = &game_bases[base], save = *b;
+    struct map_tile *t = &(*game_map)[*game_map_half_width * b->y + (b->x >> 1)];
+    struct map_tile tsave = *t;
+    int32_t cdf_save = game_secret_projects[5];
+    uint32_t state_save = *game_state;
+    int player = *game_current_faction;
+    uint32_t pact_save = game_factions[b->faction].diplo_status[player], flags_save = game_factions[player].flags;
+    memset(md_state[region], 0, sizeof md_state[region]);
+    md_n = 0;
+    if (pass == 3) {
+        static const int pops[] = {1, 3, 4, 6, 7, 9, 10, 12, 15, 25, -1};
+        for (size_t i = 0; i < sizeof pops / sizeof pops[0]; i++)
+            for (int fac = 0; fac < 16; fac++) {
+                b->pop_size = (int8_t)pops[i];
+                memcpy(b->facilities_built, save.facilities_built, sizeof b->facilities_built);
+                b->facilities_built[0] = (uint8_t)((b->facilities_built[0] & ~0x32u) | (fac & 1 ? 0x02 : 0) |
+                                                   (fac & 2 ? 0x10 : 0) | (fac & 4 ? 0x20 : 0));
+                b->state = fac & 8 ? save.state | 2 : save.state & ~2u;
+                b->faction_former = (uint8_t)(fac & 8 ? (i % 3) : save.faction_former);
+                md_base(region, base, 0, 0);
+            }
+        *b = save;
+        for (int f = 0; f < 8; f++) {
+            b->faction = (uint8_t)f, b->state |= 2;
+            md_base(region, base, 0, 0);
+            game_secret_projects[5] = base;
+            md_base(region, base, 0, 0);
+            game_secret_projects[5] = cdf_save;
+        }
+    } else if (pass == 4) {
+        static const int zooms[] = {-12, -9, -8, -4, 0, 6, 12};
+        static const int flags[] = {0, 8, 0x40, 0x100, 0x108, 0x200, 0x300, 0x800, 0x900, 0x840};
+        for (size_t z = 0; z < sizeof zooms / sizeof zooms[0]; z++)
+            for (size_t k = 0; k < sizeof flags / sizeof flags[0]; k++) md_base(region, base, zooms[z], flags[k]);
+    } else {
+        for (int g = 0; g < 32; g++) {
+            *game_state = g & 1 ? state_save | 0x80 : state_save & ~0x80u;
+            game_factions[b->faction].diplo_status[player] = g & 2 ? pact_save | 1 : pact_save & ~1u;
+            game_factions[player].flags = g & 4 ? flags_save | 0x200 : flags_save & ~0x200u;
+            t->bits = g & 8 ? tsave.bits | MAP_UNIT : tsave.bits & ~(uint32_t)MAP_UNIT;
+            t->owner_site = (uint8_t)((tsave.owner_site & 0xf0) | (g & 16 ? player : 0xf));
+            md_base(region, base, 0, 0);
+            md_base(region, base, -6, 0);
+        }
+    }
+    *b = save, *t = tsave;
+    game_secret_projects[5] = cdf_save;
+    *game_state = state_save;
+    game_factions[save.faction].diplo_status[player] = pact_save, game_factions[player].flags = flags_save;
+    md_publish(region);
+    return 0;
+}
 // `menu ID`: a menu command given as the menu bar gives it, through the main menu's callback (Console menu_daemon,
 // 0x51d720, which passes it to menu_proc), for the commands whose menu lines a scene cannot easily reach.
 // `menu_state`: the Console's menu bar (0x9380dc) as it is now, put in a region `menu_state` written at every later snap: for
@@ -1478,7 +1694,7 @@ static const struct {
     // BaseWin's expenses
     {"set_word", set_word},
     // vehdraw
-    {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand}, {"vd_turn", vd_turn},
+    {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand}, {"vd_turn", vd_turn}, {"md_units", md_units}, {"md_bases", md_bases},
     // NetMsg
     {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close},
     // the credits
