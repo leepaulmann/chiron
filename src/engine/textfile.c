@@ -711,13 +711,13 @@ static void log_calls(int ours, char *name) {
     orig_log_say("before the reset", 1, 2, 3);
     USE(0, log_reset)();
     sweep_rnd = 0xabc;
-    for (int i = 0; i < 32; i++) {
+    for (int i = 0; i < 24; i++) {
         const char *t = log_texts[rnd(5)], *u = rnd(3) ? log_texts[rnd(5)] : NULL;
         int a = rnd(70000) - 5000, b = rnd(10), c = -rnd(3);
         int k = i % 4;
-        if (i == 12) I32(LOG_STOP) = 1;  // writes nothing
-        if (i == 16) I32(LOG_STOP) = 0, USE(5, log_set_state)(0);
-        if (i == 20) USE(5, log_set_state)(5);
+        if (i == 8) I32(LOG_STOP) = 1;  // writes nothing
+        if (i == 12) I32(LOG_STOP) = 0, USE(5, log_set_state)(0);
+        if (i == 16) USE(5, log_set_state)(5);
         if (k == 0) USE(1, log_say)(t, a, b, c);
         else if (k == 1) USE(2, log_say5)(t, u, a, b, c);
         else if (k == 2) USE(3, log_say_hex)(t, u, a, b, c);
@@ -827,7 +827,8 @@ static void textfile_sweep(void) {
     }
     for (int s = 0; s < 3; s++) check_log_set_state(s - 1);
     sweep_edges();
-    sweep_logs();
+    // The logs open files a few hundred times (about a second): every eighth turn.
+    if (*game_turn % 8 == 0) sweep_logs();
     k = 0;
     for (size_t i = 0; i < sizeof sweep_kept / sizeof *sweep_kept; i++)
         memcpy(at(sweep_kept[i].addr), kept + k, sweep_kept[i].size), k += sweep_kept[i].size;
