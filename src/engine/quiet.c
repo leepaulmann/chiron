@@ -251,8 +251,7 @@ HELD(void, interlude, (void)0, (int id, char *text, int unk1, int unk2), (id, te
 HELD(int, pop2, 0, (char *label, char *picture, int base), (label, picture, base),
      (hooks_ui_text(&c_, 0, label), hooks_ui_text(&c_, 1, picture), c_.arg[0] = base),
      orig_pop2(TEXT(0), TEXT(1), a_[0]))
-HELD(void, boom, (void)0, (int x, int y, int flags), (x, y, flags), (c_.arg[0] = x, c_.arg[1] = y, c_.arg[2] = flags),
-     orig_boom(a_[0], a_[1], a_[2]))
+// The explosion (boom) is held by its own module, vehanim.c.
 HELD(void, clock_wait, (void)0, (int ms), (ms), (c_.arg[0] = ms), orig_clock_wait(a_[0]))
 HELD(int, ambience, 0, (int sound), (sound), (c_.arg[0] = sound), orig_ambience(a_[0]))
 // A sound at a square, as a missile's launch: held, it answers 0.
@@ -404,27 +403,9 @@ HELD_THIS(base_win_check_veh, (void *self, int veh), (self, veh), c_.arg[0] = ve
 HELD_THIS(netmsg_pop, (void *self, char *label, int delay, int unk, char *sound), (self, label, delay, unk, sound),
           (hooks_ui_text(&c_, 0, label), hooks_ui_text(&c_, 1, sound), c_.arg[0] = delay, c_.arg[1] = unk),
           orig_netmsg_pop(SELF, TEXT(0), a_[0], a_[1], TEXT(1)))
-// Combat: an interceptor shown flying to its target, which waits on the
-// clock, and a sound effect (a planet buster's). An attacker's step
-// towards its target is dropped instead while combat.c sets
-// quiet_drop_scoot: the battle takes the unit out of its stack for it,
-// which the step expects, so shown afterwards it would fail.
-int quiet_drop_scoot;
-static void (*orig_veh_scoot)(int veh, int x, int y, int dir, int unk);
-static struct hook_stats stats_veh_scoot = {"(held veh_scoot)"};
-static void replay_veh_scoot(const struct hook_ui_call *c) {
-    orig_veh_scoot(c->arg[0], c->arg[1], c->arg[2], c->arg[3], c->arg[5]);
-}
-static void shadow_veh_scoot(int veh, int x, int y, int dir, int unk) {
-    if (!hooks_protecting()) {
-        orig_veh_scoot(veh, x, y, dir, unk);
-        return;
-    }
-    stats_veh_scoot.calls++;
-    if (quiet_drop_scoot) return;
-    struct hook_ui_call c = {.name = "veh_scoot", .replay = replay_veh_scoot, .arg = {veh, x, y, dir, 0, unk}};
-    hooks_ui_hold(&c);
-}
+// Combat: a sound effect (a planet buster's). The unit's move animation
+// (veh_scoot), held in a check and dropped for an attacker's step while
+// combat.c sets quiet_drop_scoot, is in its own module, vehanim.c.
 HELD_THIS(fx_play, (void *self, int id), (self, id), c_.arg[0] = id, orig_fx_play(SELF, a_[0]))
 // Pods and monoliths: a sound faded out or stopped, and a square drawn with
 // its radar range.
@@ -685,7 +666,6 @@ static const struct hook quiet_hooks[] = {
     QUIET_HOOK(0x44c7f0, help_tech_info_2, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x4d, 0x10, 0x8b, 0x55, 0x0c),  // mov ecx, [ebp+16]; mov edx, [ebp+12]
     QUIET_HOOK(0x44c9e0, help_project, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x08),                // mov eax, [ebp+8]
     QUIET_HOOK(0x405140, pop2, SEH_PROLOGUE),
-    QUIET_HOOK(0x504aa0, boom, PUSH_EBP_MOV_EBP_ESP, 0x81, 0xec, 0x44, 0x01, 0x00, 0x00),   // sub esp, 0x144
     QUIET_HOOK(0x50dd90, clock_wait, PUSH_EBP_MOV_EBP_ESP, 0x53, 0x56, 0x8b, 0x35, 0x68, 0x93, 0x66, 0x00),  // push ebx; push esi; mov esi, [0x669368]
     QUIET_HOOK(0x41e790, base_win_on_redraw, 0xa1, 0x2c, 0x39, 0x7d, 0x00, 0x56, 0x8b, 0xf1),  // mov eax, [0x7d392c]; push esi; mov esi, ecx
     QUIET_HOOK(0x41a920, base_win_zoom, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x10, 0x53, 0x56),  // sub esp, 16; push ebx; push esi
@@ -694,7 +674,6 @@ static const struct hook quiet_hooks[] = {
     QUIET_HOOK(0x41a620, base_win_base_killed, PUSH_EBP_MOV_EBP_ESP, 0x53, 0x56, 0x57, 0x8b, 0xf1),  // push ebx, esi, edi; mov esi, ecx
     QUIET_HOOK(0x41a7e0, base_win_check_loc, PUSH_EBP_MOV_EBP_ESP, 0x53, 0x8b, 0xd9),        // push ebx; mov ebx, ecx
     QUIET_HOOK(0x47a890, netmsg_pop, SEH_PROLOGUE),
-    QUIET_HOOK(0x55a150, veh_scoot, SEH_PROLOGUE),
     QUIET_HOOK(0x446a00, fx_play, PUSH_EBP_MOV_EBP_ESP, 0xa1, 0x90, 0x64, 0x9a, 0x00),  // mov eax, [0x9a6490]
     QUIET_HOOK(0x476b70, mon_colony_founded, MON_PROLOGUE),
     QUIET_HOOK(0x476a50, monument, PUSH_EBP_MOV_EBP_ESP, 0xa1, 0x84, 0x92, 0x93, 0x00, 0x56),  // mov eax, [0x939284]; push esi

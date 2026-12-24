@@ -1,0 +1,73 @@
+# The map's unit move animation and explosions (vehanim.c: veh_scoot and boom). Their frames are copied to the window in busy
+# waits that no snap can fall inside, so `flips_when` hashes every row copied to the window while the move's moving square
+# (0x68e564) is set or the explosion's busy word (0x915620) is, into the state region `flips` at each snap. The `scoot` steps
+# run the animation by the game's address for a unit (a negative number counts back from the newest), towards a direction,
+# with its flags (8 or more keeps the moving square; 1 the turn alone, as an attacker's lunge; 0x4000 the squares redrawn and
+# the facing set), at the three FastUnitAnim settings (0x94581c), for land, sea and air units (the sea and air units' steps
+# are quicker). The `boom` steps blow up the square (dx, dy) from the first unit's with boom's flags: 1 a unit in combat (the
+# victim's weapon's sprites and sound, the attacker and defender set by `boom_units`, swapped unless 8 is set or the battle
+# was psionic), 0 the other sprites (row by the victim's reactor), 0x80 and 0x100 their other rows, 2 the map redrawn under
+# it halfway (a native victim adds 0x100), and the planet buster's flic: 0x20 and 0x40 copy the map, 0x11 plays it and 0x12
+# plays it again and closes it (the reach from 0x90f7d4). The explosions are made far from the base, whose cursor frame
+# blinks, and the cursor's own blink is moved to the map's top and left out. Shift is never down, so each frame waits
+# its 25 or 50 ms. Leave 1.5 s between host steps (2 s for the first ones after the load, which lost steps).
+mask 480 283 574 336     # the base's cursor frame, which blinks
+mask 456 0 600 60        # the cursor's own blink, moved to the map's top
+25 load
+42 open tut_off
+44 click 362 734         # the note's Close
+46 poke 0x9a64c0 0x80
+46.5 poke 0x9abac8 0x50000 or
+47 poke 0x7ad34c 1       # the info panel's clock held and its boxes emptied
+48 poke 0x7ad320 0
+48.5 open info_state_0
+49.5 poke 0x7ad320 1
+50 open info_state_0
+51 host cursor_at 0 -12  # the cursor's blink at the map's top, left out of the hash
+52 host set_word 0x93928c -1
+53.5 host flips 1
+55 host flips_when 0x68e564 -1
+57 host flips_when 0x915620 0
+59 host flips_mask 0 0 1023 120
+61 host flips_mask 496 584 726 676   # the info panel
+63 host flips_mask 780 570 1023 600  # the ticker
+65 host map_center 0 0
+68 snap start
+70 host scoot 0 2 0
+72 host scoot 0 6 0
+74 host scoot 0 11 0
+76 host scoot 0 4 1
+78 host scoot 0 1 0x4000
+80 snap scoots
+82 host set_word 0x94581c -1
+83.5 host scoot 0 3 0
+85 host set_word 0x94581c 2
+86.5 host scoot 0 7 0
+88 host set_word 0x94581c 0
+89.5 host veh_init 13 1 1 5   # a Foil
+91 host scoot -1 0 0
+92.5 host veh_init 12 1 2 -1   # a Chopper
+94 host scoot -1 5 0
+95.5 host veh_init 16 1 -2 1   # a Battle Ogre
+97 host scoot -1 2 0
+99 snap kinds
+101 host map_center 24 0   # the explosions far from the base, whose cursor frame blinks
+103 host boom_units 0 -1
+104.5 host boom 24 0 1
+106.5 host boom_units -1 0
+108 host boom 22 2 1
+110 host boom_units -2 -3
+111.5 host boom 26 -2 9
+113.5 host boom 24 -4 0
+115.5 host boom 20 0 0x80
+117.5 host boom 28 0 0x100
+119.5 host boom 24 4 2
+123 snap booms
+125 host set_word 0x90f7d4 2
+126.5 host boom_units -1 0
+128 host boom 24 0 0x20
+129.5 host boom 24 0 0x40
+131 host boom 24 0 0x11
+134 host boom 24 0 0x12
+138 snap buster
+140 close
