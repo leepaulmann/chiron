@@ -2,10 +2,15 @@
 
 Reads your own copy of terranx.exe (the path given, else the game folder
 from ~/.config/chiron/chiron.conf, else ~/.local/share/chiron/game) and
-the HOOK and UI_HOOK tables in src/*/*.c, and prints, for each 64 KB block of
-the code, how many bytes the hooked functions cover. A function runs from
-its address to the next function start; starts are found as the usual
-`push ebp; mov ebp, esp` after padding, so the totals are estimates.
+the hook tables in src/*/*.c, and prints, for each 64 KB block of the code, how
+many bytes the hooked functions cover. A function runs from its address to the
+next function start, so the totals are estimates. Starts are hook table
+addresses and, after padding or a `ret`: the usual `push ebp; mov ebp, esp` on
+a 16-byte boundary, the targets of direct calls, and 16-byte-aligned code
+addresses in the data sections (vtables, the CRT's tables).
+
+Shadow-only hooks (QUIET_HOOK, entries with no replacement, REC_HOOK) leave the
+game's code in place, so they mark a start but don't count as hooked.
 
     python3 tools/coverage.py [terranx.exe]
 
@@ -40,40 +45,73 @@ def find_exe():
     sys.exit('terranx.exe not found; give its path')
 
 
-def text_section(path):
+def sections(path):
+    """The .text section's address and bytes, and the bytes of the data sections."""
     data = open(path, 'rb').read()
     pe = struct.unpack_from('<I', data, 0x3C)[0]
     count = struct.unpack_from('<H', data, pe + 6)[0]
     opt = struct.unpack_from('<H', data, pe + 20)[0]
     base = struct.unpack_from('<I', data, pe + 24 + 28)[0]
+    text, others = None, []
     for i in range(count):
         name, _, va, size, raw = struct.unpack_from('<8sIIII', data, pe + 24 + opt + 40 * i)
-        if name.rstrip(b'\0') == b'.text':
-            return base + va, data[raw:raw + size]
-    sys.exit('no .text section')
+        name = name.rstrip(b'\0')
+        if name == b'.text':
+            text = base + va, data[raw:raw + size]
+        elif name not in (b'.rsrc', b'.reloc'):
+            others.append(data[raw:raw + size])
+    if not text:
+        sys.exit('no .text section')
+    return text[0], text[1], others
 
 
 def hooked():
-    found = set()
+    """Addresses of the replaced functions, and of those only hooked for shadow mode."""
+    replaced, shadow_only = set(), set()
     for path in glob.glob(os.path.join(ROOT, 'src', '*', '*.c')):
         src = open(path).read()
-        for m in re.finditer(r'^\s*(?:UI_)?HOOK(?:_CALL)?\((0x[0-9a-fA-F]+)', src, re.M):
-            found.add(int(m.group(1), 16))
-        # Hook table entries written out in full: {0xaddr, (const uint8_t[]){...expected bytes}, ...}
-        for m in re.finditer(r'^\s*\{\s*(0x[0-9a-fA-F]+),\s*\(const uint8_t\[\]\)', src, re.M):
-            found.add(int(m.group(1), 16))
-    return found
+        for m in re.finditer(r'^\s*(?:UI_|PREFS_)?HOOK(?:_CALL)?\((0x[0-9a-fA-F]+)', src, re.M):
+            replaced.add(int(m.group(1), 16))
+        for m in re.finditer(r'^\s*(?:QUIET_HOOK\(|REC_HOOK\(\s*\d+,\s*)(0x[0-9a-fA-F]+)', src, re.M):
+            shadow_only.add(int(m.group(1), 16))
+        # Hook table entries written out in full:
+        # {0xaddr, (const uint8_t[]){...expected bytes}, length, replacement or NULL, ...}
+        full = r'^\s*\{\s*(0x[0-9a-fA-F]+),\s*\(const uint8_t\[\]\)\s*\{[^{}]*\}\s*,[^,]*,\s*([^,]*),'
+        for m in re.finditer(full, src, re.M):
+            (shadow_only if m.group(2).strip() == 'NULL' else replaced).add(int(m.group(1), 16))
+    return replaced, shadow_only - replaced
+
+
+def function_starts(base, text, others):
+    """Likely function starts in .text, by how each was found."""
+    def padded(off):  # after nop or int3 padding, or a ret or ret n
+        return text[off - 1] in (0x90, 0xCC, 0xC3) or text[off - 3] == 0xC2
+
+    prologues = {base}
+    for off in range(16, len(text) - 3, 16):
+        if padded(off) and text[off:off + 3] == b'\x55\x8b\xec':
+            prologues.add(base + off)
+    calls = set()
+    for off in range(len(text) - 4):
+        if text[off] == 0xE8:
+            target = off + 5 + struct.unpack_from('<i', text, off + 1)[0]
+            if 16 <= target < len(text) and padded(target):
+                calls.add(base + target)
+    tables = set()
+    for data in others:
+        for off in range(0, len(data) - 3, 4):
+            target = struct.unpack_from('<I', data, off)[0] - base
+            if 16 <= target < len(text) and target % 16 == 0 and padded(target):
+                tables.add(base + target)
+    return prologues, calls, tables
 
 
 def main():
-    start, text = text_section(find_exe())
+    start, text, others = sections(find_exe())
     end = start + len(text)
-    starts = {start}
-    for off in range(16, len(text) - 3, 16):
-        if text[off - 1] in (0x90, 0xCC, 0xC3, 0xC2) and text[off:off + 3] == b'\x55\x8b\xec':
-            starts.add(start + off)
-    hooks = hooked()
-    bounds = sorted(starts | hooks | {LIBRARY})
+    prologues, calls, tables = function_starts(start, text, others)
+    hooks, shadow_only = hooked()
+    bounds = sorted(prologues | calls | tables | hooks | shadow_only | {LIBRARY})
 
     def size(a):
         i = bisect.bisect_right(bounds, a)
@@ -90,6 +128,12 @@ def main():
         if a in hooks:
             b[2] += 1
             b[3] += s
+    game = {a for a in bounds if a < LIBRARY}
+    by_prologue = game & prologues
+    by_call = game & calls - by_prologue
+    by_table = game & tables - by_prologue - by_call
+    print('starts: %d by prologue, %d more by direct call, %d by data table, %d only from hook tables'
+          % (len(by_prologue), len(by_call), len(by_table), len(game - prologues - calls - tables)))
     print('block      functions   KB   hooked   KB  share')
     totals = {'logic': [0, 0, 0, 0], 'all': [0, 0, 0, 0]}
     for k in sorted(blocks):
