@@ -1,0 +1,56 @@
+# The file box's file widget (src/ui/filewidget.c) and the file utilities (src/engine/fileutil.c), loaded from the game's
+# autosave with three copies of it in the run's own user folder (host copy_saves). The filefind globals (the CD, alternate,
+# found and current folders and the start-up name, 0x9b8198..0x9b8698) are kept as state. Save (the menu's 0x59): ".."
+# double clicked (the game folder listed, folders first), a folder double clicked (only ".." in it), ".." again, OK with ".."
+# in the name line (the same folder again), the saves folder double clicked, copy01.SAV chosen and OK (the overwrite
+# question, cancelled at its CANCEL), "=" typed after the name and OK (the illegal character warning, closed at its OK),
+# CANCEL. Load (0x5a): "x" typed after the offered name and OK (the missing file's message, closed at its OK), CANCEL.
+# The popups are closed by their buttons, since Return and Escape go on to the box and the map. The scroll bar is left
+# alone (see filebox.scene). The class text (0x9b90a8) is a heap pointer, so it is no use as state.
+mask 275 588 595 651   # the main screen's ticker strip
+25 load
+41 state filefind 0x9b8198 0x500
+42 click 362 734         # the note's Close
+43 open tut_off
+44 host copy_saves 3
+46 host menu 0x59
+50 snap save-open
+53 dblclick 450 193      # ".."
+58 snap save-up
+61 dblclick 450 215      # the first folder
+66 snap save-folder
+69 dblclick 450 193      # ".." again
+74 snap save-up-again
+77 click 437 513         # OK, with ".." in the name line
+82 snap save-up-ok
+85 dblclick 450 391      # saves
+90 snap save-saves
+93 click 450 281         # copy01.SAV
+96 snap save-copy01
+98 click 437 513         # OK: copy01.SAV is there
+103 snap save-exists
+106 click 632 331        # the question's CANCEL
+110 snap save-not-overwritten
+112 click 600 485        # the name line
+113 key End
+114 type =
+117 snap save-equals
+120 click 437 513        # OK: an illegal character
+125 snap save-illegal
+128 click 389 348        # the warning's OK
+132 snap save-illegal-ok
+135 click 585 513        # CANCEL
+139 snap save-cancel
+141 host menu 0x5a
+145 snap load-open
+148 click 600 485        # the name line
+149 key End
+150 type x
+153 snap load-typed
+155 click 437 513        # OK: no such file
+160 snap load-missing
+163 click 510 332        # the message's OK
+167 snap load-missing-ok
+170 click 585 513        # CANCEL
+174 snap load-cancel
+180 close
