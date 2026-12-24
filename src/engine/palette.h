@@ -36,3 +36,14 @@ int __attribute__((thiscall)) palette_table_from_color(struct palette *p, int in
 int __attribute__((thiscall)) palette_table_from_palette(struct palette *p, struct palette *target, uint8_t *table,
                                                          int start, int count);
 int __attribute__((thiscall)) palette_table_to_dib(struct palette *p, uint8_t *bitmap_info, int start, int count);
+
+// The class's life (module palette_life): construction, the colours anew, the cycles freed, a cycle made and started, and the
+// GDI palette the class makes at start and frees at the end.
+void *__attribute__((thiscall)) palette_ctor(struct palette *p);
+void __attribute__((thiscall)) palette_dtor(struct palette *p);
+int __attribute__((thiscall)) palette_init(struct palette *p);
+void __attribute__((thiscall)) palette_close(struct palette *p);
+int __attribute__((thiscall)) palette_init_cycle(struct palette *p, int id, int start, int count, int speed);
+int __attribute__((thiscall)) palette_start_cycle(struct palette *p, int id);
+void palette_class_init(int hold);
+void palette_class_close(void);

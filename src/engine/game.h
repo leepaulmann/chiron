@@ -2418,6 +2418,12 @@ extern int(GAME_STD *game_line_to)(void *dc, int x, int y);
 extern void *(GAME_STD *game_select_palette)(void *dc, void *palette, int background);
 extern unsigned(GAME_STD *game_realize_palette)(void *dc);
 extern int(GAME_STD *game_animate_palette)(void *palette, unsigned start, unsigned n, const void *entries);
+// CreatePalette and GetSystemPaletteEntries as imported (the Palette class's set-up, palette.c); the C runtime's ftell
+// (0x647920) and operator delete (0x64557f).
+extern void *(GAME_STD *game_create_palette)(const void *logpalette);
+extern unsigned(GAME_STD *game_get_system_palette_entries)(void *dc, unsigned start, unsigned n, void *entries);
+extern long (*game_ftell)(void *fp);
+extern void (*game_operator_delete)(void *p);
 extern int(GAME_STD *game_invalidate_rect)(void *hwnd, const int32_t *rect, int erase);
 // The window's device context is counted: the first user gets it (from the DirectDraw surface if the
 // game has one, else for the window `hwnd`) and the last gives it back.
