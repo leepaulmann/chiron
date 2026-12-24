@@ -1206,7 +1206,11 @@ static uint32_t rec_call_real(int fn, uint32_t ecx, const uint32_t *a) {
 }
 
 int sndrec_enter(int fn, uint32_t ecx, const uint32_t *a, uint32_t *answer);
+int (*sound_rec_divert)(int is_new, const uint32_t *args, uint32_t *answer);
 int sndrec_enter(int fn, uint32_t ecx, const uint32_t *a, uint32_t *answer) {
+    if (rec_mode == REC_OFF && sound_rec_divert && (fn == R_NEW || fn == R_DELETE) &&
+        sound_rec_divert(fn == R_NEW, a, answer) == 0)
+        return rec_fns[fn].pops;
     if (rec_mode == REC_OFF || !pthread_equal(pthread_self(), rec_thread)) return -1;
     const struct rec_fn *f = &rec_fns[fn];
     if (!f->this_) ecx = 0;
@@ -1373,6 +1377,14 @@ void sound_log_install(void) {
         const uint8_t *p = rec_prologue[i] + 1;
         int n = rec_prologue[i][0];
         uint8_t *at = game_at(rec_fns[i].addr);
+        if (at[0] == 0xe9) {
+            // Already replaced (the sound engine's hooks, soundeng.c): the log goes in front of the replacement.
+            int32_t rel;
+            memcpy(&rel, at + 1, 4);
+            rec_tramp[i] = at + 5 + rel;
+            code_put_rel32(at, 0xe9, (uint32_t)(uintptr_t)rec_stubs[i]);
+            continue;
+        }
         if (memcmp(at, p, (size_t)n)) {
             fprintf(stderr, "chiron: sound log: %s (0x%x) has unexpected code; not logged\n", rec_fns[i].name, rec_fns[i].addr);
             continue;

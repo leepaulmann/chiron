@@ -36,6 +36,10 @@ struct sound_log {
     uint32_t calls, hash, state;
 };
 void sound_log_install(void);
+// While set, the recorder hands the C runtime's operator new (is_new 1, args[0] the size) and delete (args[0] the
+// pointer) to this function when it is not recording itself; an answer of 0 means taken (*answer is what new returns),
+// -1 passes the call on. The sound engine's sweep (soundeng.c) uses it.
+extern int (*sound_rec_divert)(int is_new, const uint32_t *args, uint32_t *answer);
 void sound_log_start(struct sound_log *log);
 void sound_log_stop(void);
 // A call into the front end by number (see sound.c), logged, with the engine's questions answered no and the clock
