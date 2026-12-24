@@ -120,3 +120,18 @@ int console_key_dir(int key);
 
 // Shift and a scrolling key (an arrow, or the keypad's 8, 6, 2, 4): 0 up, 1 right, 2 down, 3 left; -1 for any other key.
 int console_key_scroll(int key);
+
+// The edge-scroll timer's step (0x50ea40) for one map window. The mouse at (px, py) in screen coordinates on a screen of
+// screen_w x screen_h; the window's centre (cx, cy), the squares it shows across and down (cols, rows: its words 0x1ddcc and
+// 0x1ddd0), its top tile row (top, 0x1dda8) and its other row count (rows_b, 0x1ddd8); the map's size and whether it is flat.
+struct console_edge {
+    int px, py, screen_w, screen_h, cx, cy, cols, rows, top, rows_b, width, height, flat;
+};
+
+// The new centre in (nx, ny): a third of the columns (rounded up from cols + 2) to the left at the screen's left edge (x 0) and
+// to the right within 10 pixels of its right edge, the column wrapped round the map unless it is flat (both can apply); a third
+// of the rows up at the top edge (y 0, when top > -2), no more than top + 2; and down within 10 pixels of the bottom edge while
+// top + 2 * rows_b - 2 is below height + 2, no more than height + 4 - 2 * rows_b - top (a negative step or limit moves
+// nothing). Then x is made to share y's parity the original's way: an odd x one less, and one more for an odd y. Answers
+// whether the centre changed.
+int console_edge_scroll(const struct console_edge *e, int *nx, int *ny);
