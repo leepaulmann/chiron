@@ -13,12 +13,12 @@
 // "labels" section of labels.txt into the string table, which the game happens to keep with the Model's code).
 // Reimplemented from terranx.exe 2.0's disassembly.
 //
-// The Caviar engine itself (0x6381f0..0x63ffe0: model loading, the transforms, the rasterizer) stays the original's
-// and is called by address, as are the C runtime's _open and _close. The engine's class set-up (0x6185a0, at start,
-// which also hands the engine the colour-table callback and its memory and file callbacks 0x618e10..0x618e90) and
-// tear-down (0x618d20, at exit) stay the original's, and so do the methods no code calls (0x616b20..0x616bb5,
-// 0x616c80, 0x616d40..0x616d90, 0x617080, 0x617670..0x617800, 0x617c30, 0x617db0, 0x6181d0..0x618290, 0x618320,
-// 0x618340, 0x6183a0, 0x6183d0, 0x618520, 0x618560).
+// The Caviar engine (model loading, the transforms, the rasterizer) is caviar.c's, called directly, but for its
+// model free (0x638430), which is called by address, as are the C runtime's _open and _close. The engine's class
+// set-up (0x6185a0, at start, which also hands the engine the colour-table callback and its memory and file
+// callbacks 0x618e10..0x618e90) and tear-down (0x618d20, at exit) stay the original's, and so do the methods no
+// code calls (0x616b20..0x616bb5, 0x616c80, 0x616d40..0x616d90, 0x617080, 0x617670..0x617800, 0x617c30, 0x617db0,
+// 0x6181d0..0x618290, 0x618320, 0x618340, 0x6183a0, 0x6183d0, 0x618520, 0x618560).
 //
 // The Model object (0x13d0 bytes; the fields this file names are listed in the enum below, many unaligned) has no
 // vtable. Its part slots are 200 entries of three heap blocks (1, 12 and 36 bytes: a colour index, an offset and a
@@ -56,6 +56,7 @@
 #include "bufdraw.h"
 #include "buffer.h"
 #include "bufobj.h"
+#include "caviar.h"
 #include "game.h"
 #include "hooks.h"
 #include "shadow.h"
@@ -105,11 +106,7 @@ enum {
     LABELS_FILE = 0x69720c,    // "labels"
     LABELS_SECTION = 0x697204, // "labels"
 
-    // The engine's entry points this file calls.
-    CAVIAR_RENDER = 0x639e60,  // (context, scene, eye, 0)
-    CAVIAR_BOUNDS = 0x63a6f0,  // (scene, 0, low, high)
-    CAVIAR_FILL16 = 0x63af60,  // (row, value, count)
-    CAVIAR_LOAD = 0x6381f0,    // (file handle): a model, or 0
+    // The engine's model free, which stays the original's (caviar.c).
     CAVIAR_FREE = 0x638430,    // (model)
     CRT_OPEN = 0x64cf73,       // _open(path, flags)
     CRT_CLOSE = 0x6493c6,      // _close(handle)
@@ -315,7 +312,7 @@ void MODEL_THIS model_flush(void *m, int keep) {
     buffer_fill(gbuf(MODEL_BUF), left, top, w, h, 9);
     buffer_fill_all(gbuf(SHADOW_BUF), 0);
     if (keep) return;
-    for (; h > 0; h--, row += 0x100) ((void (*)(void *, int, int))game_at(CAVIAR_FILL16))(row, 0xffff, w);
+    for (; h > 0; h--, row += 0x100) caviar_fill16(row, 0xffff, w);
     memset(r, 0, 16);
     memset(g32(SHADOW_DIRTY), 0, 16);
 }
@@ -365,7 +362,7 @@ int MODEL_THIS model_draw(void *m, struct game_buffer *buf, int x, int y, int fl
             static const float ident[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
             memcpy(light, ident, 36);
         }
-        ((void (*)(void *, int, float *, float *))game_at(CAVIAR_BOUNDS))((char *)m + M_SCENE, 0, lo, hi);
+        caviar_bounds((char *)m + M_SCENE, 0, lo, hi);
         float half = getf(game_at(HALF), 0);
         float mid0 = rf(((ld)hi[0] + lo[0]) * half);
         memcpy(light, saved, 36);
@@ -377,7 +374,7 @@ int MODEL_THIS model_draw(void *m, struct game_buffer *buf, int x, int y, int fl
     }
 
     *(void **)game_at(DRAWING_MODEL) = m;
-    ((void (*)(void *, void *, void *, int))game_at(CAVIAR_RENDER))(cv, (char *)m + M_SCENE, (char *)m + M_VIEW_POS, 0);
+    caviar_render(cv, (char *)m + M_SCENE, (char *)m + M_VIEW_POS, 0);
     *(void **)game_at(DRAWING_MODEL) = NULL;
     cv = caviar();
     int32_t *c = (int32_t *)cv;
@@ -465,7 +462,7 @@ int MODEL_THIS caviar_data_init(int32_t *d, const char *path) {
     caviar_data_close(d);
     d[1] = ((int (*)(const char *, int))game_at(CRT_OPEN))(path, 0x8000);
     if (d[1] == -1) return 6;
-    d[2] = ((int32_t(*)(int32_t))game_at(CAVIAR_LOAD))(d[1]);
+    d[2] = (int32_t)(uintptr_t)caviar_load(d[1]);
     if (!d[2]) return 0x17;
     if (d[1]) {
         ((int (*)(int32_t))game_at(CRT_CLOSE))(d[1]);
