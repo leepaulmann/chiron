@@ -1,0 +1,25 @@
+# The load dialog (load_game, src/ui/savedlg.c) over the main screen, loaded from the game's autosave with three copies of it in
+# the run's own user folder (host copy_saves). Load (the menu's 0x5a): the box with the latest save offered; a copy double
+# clicked: the game's summary (LOADGAME: difficulty, faction, leader, year); backed out of with CANCEL, which sets the box up
+# again over its destroyed widget and runs it once more; a copy double clicked again and the summary's OK: loaded. Load again
+# and CANCEL.
+mask 275 588 595 651   # the main screen's ticker strip
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 host copy_saves 3
+46 host menu 0x5a
+50 snap load-open
+53 dblclick 450 281      # copy01
+58 snap load-ask
+61 click 668 468         # the summary's CANCEL
+65 snap load-again
+68 dblclick 450 259      # copy00
+73 snap load-ask-2
+76 click 356 468         # the summary's OK
+81 snap loaded
+84 host menu 0x5a
+88 snap load-last
+91 click 585 513         # CANCEL
+95 snap cancelled
+99 close

@@ -1,0 +1,25 @@
+# The replay (src/ui/replay.c, the editor menu's 0x60d), loaded from the game's autosave with the scenario editor on. The script
+# host writes replay records as the game does (replay_base): bases founded at turns 1, 3 and 5, one changing hands at 5 and one
+# destroyed at 7; the turn is set to 9.
+# The replay steps through turns 1, 3, 5, 7 and 8 a tenth of a second apart and waits at 9: snapped once it waits (the caption
+# "Replay: " and the year of turn 8, the bases left drawn on the planet with their territory). The window's Close button ends it,
+# and the game saved before the replay is loaded back.
+mask 275 588 595 651   # the main screen's ticker strip
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 poke 0x9a64c0 0x40 or   # the scenario editor on (its commands need it)
+45 open replay_found_a
+47 poke 0x9a64d4 3
+48 open replay_found_b
+50 poke 0x9a64d4 5
+51 open replay_found_c
+52.5 open replay_capture
+54 poke 0x9a64d4 7
+55 open replay_destroy
+57 poke 0x9a64d4 9
+59 host menu 0x60d
+65 snap replay
+69 click 512 671         # the button
+74 snap closed
+78 close

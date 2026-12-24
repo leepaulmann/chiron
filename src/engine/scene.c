@@ -16,6 +16,7 @@
 // game.c binds, never copied.
 #include <SDL.h>
 #include <limits.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -797,6 +798,20 @@ static const struct open_entry open_table[] = {
     // MultiWin (the Commlink panel): the mouse left the panel (the host sends no such event).
     {"multiwin_leave", 0x477ee0, {0, 0}, 0x7fd648, .discard = 1},
     {"tech_selection", 0x5be380, {1, 0, 0, 0}},  // int tech_selection(faction): faction 1 chooses its next research (after the tutorial note and the research priorities; blind research has no picker), the choice in open_result and the faction's record
+    // The autosaves and the editor's undo files (src/ui/savedlg.c): auto_save(), the undo step taken (undo_save), read back going
+    // back (undo_restore(1)) and forward (undo_back: undo_restore(-1)), and wipe_undo(). Only in a run's own user folder.
+    {"auto_save", 0x5abd20, {0}, .discard = 1},
+    {"undo_save", 0x5abf20, {0}, .discard = 1},
+    {"undo_restore", 0x5abe40, {1}, .discard = 1},
+    {"undo_back", 0x5abe40, {-1}, .discard = 1},
+    {"wipe_undo", 0x5abec0, {0}, .discard = 1},
+    // The replay's records (src/ui/replay.c): replay_base(kind, x, y, faction) at the current turn: bases founded on three squares,
+    // one changing hands and one destroyed.
+    {"replay_found_a", 0x5ade80, {0, 10, 10, 1}, .discard = 1},
+    {"replay_found_b", 0x5ade80, {0, 20, 30, 2}, .discard = 1},
+    {"replay_found_c", 0x5ade80, {0, 40, 20, 3}, .discard = 1},
+    {"replay_capture", 0x5ade80, {1, 20, 30, 1}, .discard = 1},
+    {"replay_destroy", 0x5ade80, {2, 40, 20, 3}, .discard = 1},
 };
 
 // ---- Steps for the status panel (src/ui/statuswin.c) ----
@@ -1593,6 +1608,48 @@ static int host_netmsg_close(int which, int b, int c, int d) {
     game_netmsg_close(game_at(which ? 0x7fff80 : 0x805338));
     return which;
 }
+// The run's own user folder (CHIRON_USER_DIR), or NULL when none is set or it is the developer's own folder
+// (~/.local/share/chiron/user): the steps that write files (map_write, undo_file) write nothing then.
+static const char *scratch_user_dir(void) {
+    const char *user = getenv("CHIRON_USER_DIR"), *home = getenv("HOME");
+    char path[1024], real_user[PATH_MAX], real_dev[PATH_MAX];
+    if (!user || !*user || !realpath(user, real_user)) return NULL;
+    if (home) {
+        snprintf(path, sizeof path, "%s/.local/share/chiron/user", home);
+        if (realpath(path, real_dev) && !strcmp(real_dev, real_user)) return NULL;
+    }
+    return user;
+}
+// `map_write 0`: the map written as maps\\scene.MP by the game's map writer (0x5a9b20, src/ui/savedlg.c), for the map loader to
+// read back.
+static int map_write(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    if (!scratch_user_dir()) return -1;
+    static char name[] = "maps\\scene";
+    return ((int (*)(char *))game_at(0x5a9b20))(name);
+}
+// `undo_file N`: the scene's save (saves/scene.SAV) copied as saves/auto/"Scenario Editor Undo N", with no extension: the names
+// the editor's undo code renames, removes and loads (src/ui/savedlg.c; only its save adds the extension).
+static int undo_file(int n, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    const char *user = scratch_user_dir();
+    if (!user || n < 1 || n > 9) return -1;
+    char path[1024];
+    snprintf(path, sizeof path, "%s/saves/scene.SAV", user);
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    snprintf(path, sizeof path, "%s/saves/auto", user);
+    mkdir(path, 0755);
+    snprintf(path, sizeof path, "%s/saves/auto/Scenario Editor Undo %d", user, n);
+    FILE *o = fopen(path, "wb");
+    int copied = 0;
+    char buf[65536];
+    size_t got;
+    while (o && (got = fread(buf, 1, sizeof buf, f)) > 0) copied += (int)fwrite(buf, 1, got, o);
+    if (o) fclose(o);
+    fclose(f);
+    return copied;
+}
 // `copy_saves N`: N copies of the scene's save (saves/scene.SAV in the run's user folder) as saves/copy00.SAV and on, so that the
 // file box's list (src/ui/filebox.c) is longer than it shows and scrolls. Only with CHIRON_USER_DIR set, the scratch folder
 // snapcheck makes for each run, and never when that is the developer's own folder (~/.local/share/chiron/user): nothing is
@@ -1758,7 +1815,7 @@ static const struct {
     // the credits
     {"credits_at", credits_at},
     // the file box
-    {"copy_saves", copy_saves}};
+    {"copy_saves", copy_saves}, {"map_write", map_write}, {"undo_file", undo_file}};
 static int host_pending = -1, host_args[4];
 
 void scene_host(const char *name, int a, int b, int c, int d) {

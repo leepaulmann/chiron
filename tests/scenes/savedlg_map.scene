@@ -1,0 +1,27 @@
+# The map files and the map loader (src/ui/savedlg.c), loaded from the game's autosave with the scenario editor on: the script
+# host has the game's map writer write the map as maps\scene.MP in the run's own user folder; the editor's Load Map (the menu's
+# 0xa01) opens the file box in the maps folder (the game's four Planet maps and scene.MP); scene.MP double clicked and read (the
+# game left with no units or bases, the map drawn again); Load Map again (the box offers the last map read), planet.MP read;
+# Load Map again, its ".." entered; CANCEL. The map write is given four seconds before the menu step, since a host step still
+# pending when the next falls due is lost.
+mask 275 588 595 651   # the main screen's ticker strip
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 poke 0x9a64c0 0x40 or   # the scenario editor on (its commands need it)
+45 host map_write 0
+49 host menu 0xa01
+53 snap map-open
+56 dblclick 450 259      # scene.MP
+61 snap map-loaded
+64 host menu 0xa01
+68 snap map-again
+71 dblclick 450 215      # planet.MP
+76 snap planet-loaded
+79 host menu 0xa01
+83 snap map-third
+86 dblclick 450 193      # ..
+90 snap map-up
+93 click 585 513         # CANCEL
+97 snap cancelled
+101 close

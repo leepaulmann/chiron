@@ -1,0 +1,30 @@
+# The autosaves (auto_save, src/ui/savedlg.c), called by the script host as the turn's end calls it, in the run's own user folder:
+# three times at turn 1 (autosave 1 written, then the older ones moved up one and 1 written again), and once with the turn set to
+# 10 (the 10-turn copy written too). The load dialog (the menu's 0x5a) shows them: its auto folder double clicked; autosave 10
+# double clicked (its summary: the year of turn 10) and backed out of, which brings the box back; a double click on autosave 1
+# there only selects it (in both runs); CANCEL. The game's own folder may hold older autosaves under the same names (the list
+# shows both folders), and a move onto a name the game's folder holds fails, so the summary, which reads the run's own file,
+# is what shows the writes.
+mask 275 588 595 651   # the main screen's ticker strip
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+45 open auto_save
+47 open auto_save
+49 open auto_save
+51 poke 0x9a64d4 10
+53 open auto_save
+56 host menu 0x5a
+60 snap load-open
+63 dblclick 450 215      # the auto folder
+67 snap auto-list
+70 dblclick 450 237      # autosave 10
+75 snap auto-10
+78 click 668 468         # the summary's CANCEL
+82 snap auto-back
+85 dblclick 450 215      # autosave 1
+90 snap auto-1
+93 click 668 468         # the summary's CANCEL
+97 click 585 513         # CANCEL
+101 snap cancelled
+105 close

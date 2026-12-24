@@ -1,0 +1,43 @@
+# The scenario editor's undo files (src/ui/savedlg.c), called by the script host as the editor calls them, in the run's own user
+# folder. The undo code removes, renames and loads its files by names without an extension ("saves\auto\Scenario Editor Undo N");
+# only its save adds ".SAV" (through save_daemon). The host puts the autosave's game (turn 1) there as the bare "Undo 1" and
+# "Undo 3" (host undo_file). With the preferences' undo bit (0x9a6490 bit 2) set and the turn set to 8, an undo step: "Undo 9"
+# removed, then each file renamed one number down (the original's argument order), which succeeds only for 3 (to the missing 2),
+# and the game saved as "Undo 1.SAV". Restores going back (Undo) read 1 (turn 1 again) and 2 (the former 3, turn 1), then 3,
+# which is missing (the turn stays 8). Going forward (Redo) the count steps back first: 3 again (missing), then 2 (turn 1). The
+# undo files wiped and a restore going forward reads 1, which is gone. Before each restore the turn is set to 8, so the state
+# snaps (the turn is in the globals) show whether a file was read. Last, the load dialog's auto folder lists "Undo 1.SAV".
+mask 275 588 595 651   # the main screen's ticker strip
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+45 poke 0x9a6490 2 or
+46 host undo_file 1
+47 host undo_file 3
+48 poke 0x9a64d4 8
+50 open undo_save
+53 snap saved
+55 open undo_restore
+58 snap undo-1
+60 poke 0x9a64d4 8
+61 open undo_restore
+64 snap undo-2
+66 poke 0x9a64d4 8
+67 open undo_restore
+70 snap undo-3
+72 poke 0x9a64d4 8
+73 open undo_back
+76 snap redo-3
+78 open undo_back
+81 snap redo-2
+83 open wipe_undo
+84 poke 0x9a64d4 8
+85 open undo_back
+88 snap wiped
+91 host menu 0x5a
+95 snap load-open
+98 dblclick 450 215      # the auto folder
+102 snap auto-list
+105 click 585 513        # CANCEL
+109 snap cancelled
+113 close
