@@ -2893,6 +2893,7 @@ extern int(__attribute__((stdcall)) * game_get_cursor_pos)(int32_t *point);
 extern int(__attribute__((stdcall)) * game_show_window)(uint32_t hwnd, int cmd);
 extern int(__attribute__((stdcall)) * game_get_system_metrics)(int index);
 extern unsigned(__attribute__((stdcall)) * game_map_virtual_key)(unsigned code, unsigned type);
+extern int(__attribute__((stdcall)) * game_release_capture)(void);  // ReleaseCapture, as bound (journaled)
 extern intptr_t(__attribute__((stdcall)) * game_def_window_proc)(uint32_t hwnd, unsigned msg, uintptr_t wparam, intptr_t lparam);
 extern int(__attribute__((stdcall)) * game_is_zoomed)(uint32_t hwnd);
 extern int(__attribute__((stdcall)) * game_get_window_rect)(uint32_t hwnd, int32_t *rect);

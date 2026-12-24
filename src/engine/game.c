@@ -262,6 +262,7 @@ int32_t *game_win_moved;
 void **game_time_current;
 int(__attribute__((thiscall)) * game_spot_check)(void *list, int x, int y, int *field14, int *field10);
 unsigned(__attribute__((stdcall)) * game_map_virtual_key)(unsigned code, unsigned type);
+int(__attribute__((stdcall)) * game_release_capture)(void);
 intptr_t(__attribute__((stdcall)) * game_def_window_proc)(uint32_t hwnd, unsigned msg, uintptr_t wparam, intptr_t lparam);
 const uint8_t **game_win_tint;
 int(__attribute__((stdcall)) * game_set_cursor_pos)(int x, int y);
@@ -2032,6 +2033,7 @@ void game_bind(struct pe_image *exe) {
     game_get_cursor_pos = *(void **)code_at(exe, 0x669284);
     game_show_window = *(void **)code_at(exe, 0x669320);
     game_get_system_metrics = *(void **)code_at(exe, 0x669334);
+    game_release_capture = *(void **)code_at(exe, 0x6692e0);
     game_is_zoomed = *(void **)code_at(exe, 0x669270);
     game_get_window_rect = *(void **)code_at(exe, 0x6692a8);
     game_say_special = (void *)code_at(exe, 0x58f610);

@@ -11,13 +11,12 @@
 // (calculate_dimensions) and its drawing (on_redraw and draw_item); and two of StringBox's. Where the original calls through a vtable (a screen subclasses a bar's parent to hear
 // of it; the redraw is slot 0xf8) or through a function pointer a screen set, so does this.
 //
-// Left to the original: the constructors, destructors, close and init functions (they build
-// objects on the game's heap and keep an exception frame; the init_vert, init_horz and _nc ones
-// only call init), on_mouse_move and on_button_pressed (the first reads timeGetTime and posts a
-// message, the second also sleeps: timing no check can put back), on_left_click (which does
-// nothing). ListBox: attach and item (the heap), and on_scrolling, on_mouse_move, on_left_down,
-// on_key_down and UNK1, which draw or read the keyboard through Windows. StringBox:
-// everything but on_scrolled and on_link_clicked (its strings are on the heap).
+// Rebuilt in src/ui/listui.c (module listui, without shadow checks, checked by scenes): Scroll's
+// init and its wrappers; ListBox's attach, item, update_changes, on_scrolling, on_mouse_move,
+// on_left_down, on_key_down and the entries through its other parts; StringBox's init, adding,
+// removing, add_fixup and redraw; StringList's load. Left to the original: Scroll's on_mouse_move
+// and on_button_pressed (the first reads timeGetTime and posts a message, the second also sleeps:
+// timing no check can put back) and on_left_click (which does nothing).
 //
 // Differences from OpenSMACX and Thinker: neither lays the Scroll out; the inventory's UNK1 and UNK2
 // are the pictures for the up and down arrows (this file's set_sprite_up and set_sprite_down). A

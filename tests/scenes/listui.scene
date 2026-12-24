@@ -1,0 +1,60 @@
+# The list box's and the string box's input and filling (src/ui/listui.c), in the Datalinks (F1) and the main screen's
+# ticker. The Datalinks open on Tech Advances, a list with a scroll bar: its down arrow (the bar tells the list, whose
+# on_scrolled hands it to on_scrolling), the thumb dragged (no wheel: after keys a wheel step leaves the two modes at
+# different rows, outside this module, since a trimmed prodpicker_many shows it with listui skipped); the mouse over a row (its light), a
+# row clicked, right-clicked and double-clicked; Down, Up, a letter (the next row starting with it) and Tab; another
+# category (the list filled again, update_changes); Basic Concepts, whose pages are text read into the string box; the
+# window closed. Then two ticker lines (iface_ticker: a StringBox
+# line of kind 2 that lives 10000 ms, aged 150 ms a tick by the main screen's timer, clip_ids), whose own list's count
+# and index are state, snapped as they come and after the first has gone. The ticker strip scrolls on the clock: masked.
+mask 275 588 595 651
+25 load
+41 poke 0x7ad34c 1       # the info panel's clock held still
+42 key F1
+47 snap open
+49 click 328 477         # the list's down arrow
+53 snap arrow-down
+55 move 230 300
+62 down 328 100          # the thumb, dragged down
+63 move 328 160
+64 move 328 220
+65 up 328 220
+69 snap dragged
+71 move 200 182
+76 snap hover
+78 click 200 214
+82 snap clicked
+84 rclick 200 246
+88 snap right-clicked
+90 key Down
+94 snap key-down
+96 key Up
+100 snap key-up
+102 key c
+108 snap key-letter
+110 key Tab
+114 snap key-tab
+116 click 120 629        # All Categories
+121 snap category
+123 move 200 150
+127 snap category-hover
+129 dblclick 200 166
+134 snap double-clicked
+136 click 120 581        # Basic Concepts: pages of text (a string list read from the file into the box)
+141 snap concepts
+143 key Down
+147 snap concepts-1
+149 key Down
+153 snap concepts-2
+155 key Down
+159 snap concepts-3
+161 key Escape
+166 snap closed
+168 state sbt 0x7cfe6c 8   # the ticker's own list: count and index
+169 open iface_ticker
+172 snap ticker
+174 open iface_ticker_1
+177 snap ticker-two
+195 snap ticker-later
+210 snap ticker-gone
+213 close
