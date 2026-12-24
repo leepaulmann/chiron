@@ -405,7 +405,7 @@ static void UI_CDECL faction_blurb(int f) {
     struct faction_def *d = &game_faction_defs[f];
     if (*game_expansion) {
         game_graphic_win_redraw(game_at(PICKWIN));
-        if (strcmp(d->filename, text(0x68f5b8))) {
+        if (!strcmp(d->filename, text(0x68f5b8))) {  // that one faction's pick closes the popup; any other shows the blurb
             game_popup_close(game_at(TOP_POPUP));
             return;
         }
