@@ -1,0 +1,74 @@
+# The menu bar's lines as its update (alphamenu_update) sets them, from the game's autosave. The update is made by the host's
+# `menu_update`, the Console's menu_update (0x51d740), which passes the Console's unit word (0x93928c; unit 0, the Scout Patrol,
+# after the load, while the unit the panel shows is another) when unit mode (0x939288) is on; the scene pokes both words. In
+# turn: as loaded; in unit mode with the scout; with the preference that shows the extra lines cleared and then set; with the
+# scenario editor's bit (the Scenario and Edit lines); with the rules that swap the network lines and hide the save line; with
+# a Former made by the host's veh_init two squares west (unit 6: the terraforming lines renamed with its turns); with that
+# unit's design byte set to the Colony Pod's (`veh_byte`: found a base), and the scout's too (in the base: join it); out of unit
+# mode. The bar's titles and lines are state (`menu_state` before each snap). At the end a second Former (unit 7) is the unit,
+# the column is brought up and the Terraform and Action PullDowns opened, so the renamed lines are seen.
+mask 266 625 310 678
+mask 702 624 760 680
+mask 266 580 701 660   # the info panel's two boxes: they type their text out a letter at a time on the clock
+25 load
+42 click 362 734            # the note's Close
+43 open tut_off
+44 state con_sel 0x939278 0x1c   # the Console's screen size, player, unit mode, unit, ready unit
+44.5 host menu_state 0
+46 snap start
+49 click 240 728            # the Scout Patrol in the base's unit bar
+50 poke 0x939288 1          # unit mode, with unit 0 (the scout)
+51 host menu_update 0
+52 host menu_state 0
+53.5 snap scout
+56.5 poke 0x9a6494 0        # the more preferences cleared: the extra lines hidden
+57.5 host menu_update 0
+58.5 host menu_state 0
+60 snap prefs_off
+63 poke 0x9a6494 0x200000   # the preference that shows the extra lines
+64 host menu_update 0
+65 host menu_state 0
+66.5 snap prefs_on
+69.5 poke 0x9a64c0 0x40 or  # the scenario editor's bit: the Scenario and Edit lines
+70.5 host menu_update 0
+71.5 host menu_state 0
+73 snap editor
+76 poke 0x9a649c 0x600 or   # the rules: the other network line, and no saving
+77 host menu_update 0
+78 host menu_state 0
+79.5 snap rules
+82.5 host veh_init 1 1 -2 0   # a Former two squares west (unit 6)
+83.5 poke 0x93928c 6
+84.5 host menu_update 0
+85.5 host menu_state 0
+87 snap former
+90 host veh_byte 10 0       # its design made the Colony Pod's (outside the base: found one)
+91 host menu_update 0
+92 host menu_state 0
+93.5 snap pod
+96.5 poke 0x93928c 0
+97.5 host veh_byte 10 0     # the scout's too (in the base: join it)
+98.5 host menu_update 0
+99.5 host menu_state 0
+101 snap pod_base
+104 poke 0x939288 0         # out of unit mode
+105 host menu_update 0
+106 host menu_state 0
+107.5 snap view
+110.5 host veh_init 1 1 -2 0  # a second Former (unit 7)
+111.5 poke 0x939288 1
+112.5 poke 0x93928c 7
+113.5 host menu_update 0
+114.5 click 62 538          # MENU: the column slides up
+117.5 click 40 448          # TERRAFORM
+118.5 move 300 448
+119.5 host menu_state 0
+121 snap terraform
+124 click 40 430            # ACTION
+125 move 300 430
+126 host menu_state 0
+127.5 snap action
+130.5 click 600 150         # on the map: the PullDown closes
+132.5 click 62 538          # the column slides away
+135.5 snap closed
+138.5 close

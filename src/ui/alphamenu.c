@@ -10,8 +10,9 @@
 //    and the PullDown's place (0x403620), reached by virtual call; and the bar brought up (0x403680) and put away (0x403830),
 //    each sliding in six steps, which the main screen's MENU button and its going behind another window call (game.c names
 //    them window_closing and window_opening).
-//
-// Left to the original: the PullDowns' two drawing functions the init installs (0x403af0, 0x403b70), and 0x403610 (answers 0).
+//  - the PullDowns' two drawing functions the init installs (0x403af0, 0x403b70: the button frames behind the lines) and the
+//    nonclient height (slot 0x16c, 0x403610: 0; the bar is the Console window's menu, which asks it when it places its client
+//    area).
 //
 // Checks. alphamenu_update is a shadow writer over the PullDowns of the Menu it is given and the game's string buffer it builds
 // the lines' names in. Its renames free and allocate on the game's heap, so a check holds them (menu_rename_menu_item in
@@ -19,7 +20,8 @@
 // the module's sweep checks it on the Console's bar for a sample of units of every faction, with the options it reads
 // changed at random. (The other screens' modules have no sweep; this one has, for this function.) The rest are UI hooks (no
 // shadow check), checked by tests/scenes/menubar_popup.scene, whose `menu_state` host step puts the bar's titles and lines in
-// the state compared.
+// the state compared; tests/scenes/menubar_update.scene runs the update in normal mode for the options and units it reads (the
+// host's `menu_update`). The bar is built once, from system_init, before any scene step: every menu_state covers the build.
 //
 // Differences from OpenSMACX and Thinker: neither has the bodies. Quirks kept: a terraforming line a former can't use is named
 // from the land form of its name even at sea; a former's line shows one turn more than action_terraform answers, but says
@@ -425,6 +427,7 @@ enum {
     EDIT_PRESS = 0x9b7abc, EDIT_PRESS_2 = 0x9b7ac0,
     PD_DRAW_A = 0x403af0, PD_DRAW_B = 0x403b70,  // the PullDowns' drawing functions (game_pd_hooks)
     S_MENU_PCX = 0x682730, S_MENU2_PCX = 0x68273c,
+    FRAME_PLAIN = 0x78d960, FRAME_LIT = 0x78d9b0,  // the button frames a PullDown's background and selected line are drawn with
 };
 static void put_word(uint32_t addr, int32_t v) { *(int32_t *)game_at(addr) = v; }
 static int is_small_screen(void) { return *game_win_screen_w == 800; }
@@ -652,6 +655,38 @@ void UI_THIS alphamenu_put_away(struct game_alpha_menu *am) {
     UI_VCALL(void(UI_THIS *)(void *), game_at(MENU_OTHER_WIN), VT_REDRAW);
 }
 
+// The band a PullDown's line background is clipped to (alphamenu.h).
+void alphamenu_line_clip(const int32_t *line, int32_t right, int32_t *clip) {
+    clip[0] = 1, clip[1] = line[1], clip[2] = right - 1, clip[3] = line[3];
+}
+
+// The PullDowns' line background (game_pd_hooks[0], 0x403af0, cdecl; called with the PullDown, whether the line is the selected
+// one, and its rectangle): the button frame drawn over the whole PullDown, clipped to the line's band from x 1 to one pixel short
+// of the right edge (the lit frame for the selected line, the plain one for the others), and the clip put back to the whole
+// Buffer. Answers 1.
+int UI_CDECL alphamenu_pd_line(struct game_pulldown *pd, int selected, int32_t *r) {
+    struct game_buffer *buf = &pd->buf;
+    int32_t clip[4];
+    alphamenu_line_clip(r, buf->full[2], clip);
+    buffer_set_clip(buf, clip);
+    buffer_box_sprite(buf, buf->full, game_at(selected ? FRAME_LIT : FRAME_PLAIN));
+    buffer_set_clip(buf, buf->full);
+    return 1;
+}
+
+// The PullDowns' background and frame (game_pd_hooks[1], 0x403b70, cdecl): the plain button frame over the whole Buffer. Answers 1.
+int UI_CDECL alphamenu_pd_frame(struct game_pulldown *pd) {
+    buffer_box_sprite(&pd->buf, pd->buf.full, game_at(FRAME_PLAIN));
+    return 1;
+}
+
+// The nonclient height (slot 0x16c, 0x403610): the bar is the Console window's menu (its word 0xf0), and a window adds its menu's
+// nonclient height to its client area's offset; the bar, a column of its own, adds none. Answers 0.
+int UI_THIS alphamenu_nc_height(struct game_alpha_menu *am) {
+    (void)am;
+    return 0;
+}
+
 // ---- Building the bar -----------------------------------------------------------------------------------------
 
 // top_menu (0x45fb20): the bar's titles and lines, read section by section from the game's text file (the file named at
@@ -833,9 +868,12 @@ static const struct hook alphamenu_hooks[] = {
     UI_HOOK(0x4032a0, alphamenu_adjust, 0x56, 0x8b, 0xf1, 0x57, 0x6a, 0x00),  // push esi; mov esi, ecx; push edi; push 0
     UI_HOOK(0x403340, alphamenu_draw, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x18, 0x01, 0x00, 0x00),
     UI_HOOK(0x403550, alphamenu_mouse_move, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x08),
+    UI_HOOK(0x403610, alphamenu_nc_height, 0x33, 0xc0, 0xc3, 0x90, 0x90),  // xor eax, eax; ret; nop; nop
     UI_HOOK(0x403620, alphamenu_pulldown_pos, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),
     UI_HOOK(0x403680, alphamenu_bring_up, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x20),
     UI_HOOK(0x403830, alphamenu_put_away, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x34),
+    UI_HOOK(0x403af0, alphamenu_pd_line, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),   // push ebp; mov ebp, esp; sub esp, 0x10
+    UI_HOOK(0x403b70, alphamenu_pd_frame, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push ebp; mov ebp, esp; mov eax, [ebp+8]
     UI_HOOK(0x45fb20, alphamenu_build, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08),  // push ebp; mov ebp, esp; sub esp, 8
     HOOK(0x460dd0, alphamenu_update, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x5c),  // push ebp; mov ebp, esp; sub esp, 0x5c
 };
