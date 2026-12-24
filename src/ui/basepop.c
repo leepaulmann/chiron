@@ -7,7 +7,9 @@
 // itself. exec_3 then runs it: it makes the window, places it, attaches the widget (the combined widget at 0x21d0), makes
 // the OK, extra and Cancel buttons, plays the opening sound, shows it and, unless told not to, runs its modal loop through
 // the window's slot 0xe4, plays the closing sound and hides it; on_button_clicked (slot) is how a button ends the loop.
-// pop_ask_number_4 is the run of the script's number question (the two popups init_class makes for the questions).
+// pop_ask_number_4 is the run of the script's number question (the two popups init_class makes for the questions); pops_18
+// and pop_ask_6 are the runs behind every popup, popups and popup_ask entry point (dialog.c) and the script popups' X_pops
+// and X_pop_ask (popups.c), on the same two popups.
 //
 // The combined widget (0x21d0 of a BasePop, 0x188 + 0xa18 + its Dialog's size: a ListBox, a RadioButton at +0x44, a CheckBox
 // at +0x58, a SpriteBox at +0x70 and an EditGroup at +0xf8, with a GraphicWin at +0x188 and a Dialog at +0xba0 as virtual
@@ -15,13 +17,16 @@
 // the radio buttons). attach (0x612970) stores the kind and attaches that part; the window's virtual functions (reached
 // from the BasePop's vtables through the adjustor thunks at 0x407150 on, with `this` the GraphicWin base) hand each event
 // to the part the kind says, at the offset the part's own method expects; the item function (0x612a70) adds a line to the
-// list or to the Dialog. The parts' own methods are the toolkit's (button.c, edit.c, the list box) and are called at their
-// game addresses.
+// list or to the Dialog; the layout (0x6132a0) is the part's layout, the count (0x613740) the part's items, and the set-up
+// init gives it (0x6134a0) closes every part and makes their Dialog again. The parts' own methods are the toolkit's
+// (button.c, edit.c, the list box) and are called at their game addresses.
 //
 // Rebuilt as one module (`basepop`, CHIRON_SKIP=basepop gives it back); no shadow checks: the popups are run outside any
 // check (quiet.c holds base_pop_init, base_pop_string, base_pop_set_width, base_pop_exec_3 and dialogs_item while state is
 // protected, and its hooks stay chained in front of these: hooks_apply puts a shadow-only hook on a function another
-// module replaced in front of that module's entry). Every function the originals call is called at its game address, so
+// module replaced in front of that module's entry). dialog.c's stand-ins for pops_18, pop_ask_6 and the widget's layout
+// (which log the calls while dialog.c checks the entry points and the popup's layout) are likewise chained in front: they
+// are in their own module, dialog_logs, listed after this one in hooks.c. Every function the originals call is called at its game address, so
 // that the quiet holds and the engine modules' shadow checks (parse_string, the strings list, pop_close ...) stay in
 // front of them as they were for the original's calls.
 //
@@ -36,7 +41,9 @@
 // box's right-button and double-click slots 0x5c, 0x58, 0x60, 0x74 and its left-button-up slot 0x54 (they do nothing a
 // snap sees), the list's slots 0xc4 and 0x3c (the wheel: the script's wheel step reaches the game with a different notch
 // count in each run, so no scene can use it), the focus slots 0xcc and 0x100, the scroll bar's slot 0x1c and the attach
-// from the Dialog base (0x612fe0, which no scene reaches). close_class (0x604680, run only as the game exits) and
+// from the Dialog base (0x612fe0, which no scene reaches), and the widget's set-up with an arena (0x6136b0: only a
+// BasePop_init given a size reaches it, and the game's only such calls are the network game's, 0x62c910 and the Jackal
+// lobby). close_class (0x604680, run only as the game exits) and
 // pops_close (0x6272f0, called only by the network game's file sender) are reached by no scene. Left to the original: the
 // deleting destructor and the thunks around the combined widget's constructor (0x612700 to 0x612820).
 //
@@ -721,6 +728,58 @@ static int bp_ask_number(char *file, char *label, int number, int arg) {
     return r;
 }
 
+// The popup the runs below use: the first of init_class's two, or the second while the first is up.
+static uint8_t *ask_pop(void) {
+    void *first = *(void **)game_at(G_ASK_POP);
+    return win_is_visible_(first) ? *(uint8_t **)game_at(G_ASK_POP2) : (uint8_t *)first;
+}
+
+// pops_18 (0x6276a0): the run behind every popup and popups entry point (dialog.c) and X_pops. Reads the label from the
+// file (with the item selected first, the edit box's text and the flags), puts it where the last set_loc asked (0x6973dc,
+// 0x6973e0, put back to 0x2000 after), shows the picture given (scaled by num/den when they differ; as the Popup's own only
+// while the sprite box is empty, and added to the box), sets the check boxes from 0x9bc06c and runs it. Without flag
+// 0x8000 the check boxes and the button are kept (0x9bc06c, 0x9bc070) and, without 0x100 or 0x200, the popup closed; with
+// it (the popup not run) the window's rectangle is left in 0x9bc058..0x9bc064. Answers -1 when the label or the picture
+// could not be had, else the run's answer.
+static int bp_pops(char *file, char *label, int active, char *edit, uint32_t flags, void *picture, int num, int den, int arg) {
+    uint8_t *p = ask_pop();
+    if (pop_start_(p, file, label, active, edit, (int)flags, NULL)) return -1;
+    THIS_FN(int, 0x601b80, void *, int, int)(p, GW(0x6973dc), GW(0x6973e0));
+    GW(0x6973e0) = 0x2000, GW(0x6973dc) = 0x2000;
+    if (picture) {
+        if (num != den) W(0x3104) = num, W(0x3108) = den;
+        PTR(BP_PICTURE) = W(BP_SPRITE_COUNT) ? NULL : (uint8_t *)picture;
+        if (THIS_FN(int, 0x6108e0, void *, void *, int, int)(p + 0x2240, picture, 0, 0)) return -1;
+    }
+    pop_write_check_(p, GW(G_ASK_CHECK));
+    int r = pop_exec_(p, 0, arg);
+    if (!W(BP_EXT)) do_all_draws();
+    if (flags & BPF_NO_RUN) {
+        GW(0x9bc05c) = W(BP_SCREEN_Y), GW(0x9bc058) = W(BP_SCREEN_X);
+        GW(0x9bc064) = W(BP_SCREEN_Y) + W(BP_H), GW(0x9bc060) = W(BP_W) + W(BP_SCREEN_X);
+        return r;
+    }
+    GW(G_ASK_CHECK) = THIS_FN(int, 0x601bd0, void *)(p);
+    GW(G_ASK_RESULT) = W(BP_RESULT);
+    if (!(flags & 0x300)) pop_close_(p);
+    return r;
+}
+
+// pop_ask_6 (0x627910): the run behind popup_ask and its kin and X_pop_ask: the label read with flags 0x44 added (edit
+// boxes and Cancel), the check boxes set from 0x9bc06c; when the widget's Dialog has no items the popup is left as it is
+// and the answer is -1 (as when the label cannot be read). Otherwise the run's answer, with the button in 0x9bc070.
+static int bp_ask(char *file, char *label, int active, char *edit, int arg, uint32_t flags) {
+    uint8_t *p = ask_pop();
+    if (pop_start_(p, file, label, active, edit, (int)(flags | 0x44), NULL)) return -1;
+    pop_write_check_(p, GW(G_ASK_CHECK));
+    if (!*(int32_t *)(widget_vbase(p, 2) + 0xcc)) return -1;
+    int r = pop_exec_(p, 0, arg);
+    if (!W(BP_EXT)) do_all_draws();
+    GW(G_ASK_RESULT) = W(BP_RESULT);
+    pop_close_(p);
+    return r;
+}
+
 // EditGroup_set_default (0x6120d0): edit box i's default text (a copy on the heap); no text empties the one it has.
 static __attribute__((unused)) int UI_THIS editgroup_set_default(uint8_t *g, char *text, int i) {
     char **slot = (char **)(g + 0x2c) + i;
@@ -768,6 +827,51 @@ static int UI_THIS wg_item(uint8_t *w, char *text, int id) {
     if (kind == 2) return THIS_FN(int, 0x60c920, void *, char *, int)(w, text, id);
     if (wg_index(kind) < 0) return 0;
     return THIS_FN(int, 0x609990, void *, char *, int)(w + ((int32_t *)*(uint8_t **)w)[2], text, id);
+}
+
+// The layout (0x6132a0): the layout of the part the kind says (the radio buttons', the list's, the check boxes', the sprite
+// box's or the edit boxes'), answering what it does; for another kind the Dialog's size (0x5c, 0x60) is put to 0, and 0.
+static const int32_t WG_PART_OFF[5] = {0x58, 0, 0xf8, 0x70, 0x44};
+static int UI_THIS wg_calc(uint8_t *w) {
+    static const uint32_t fn[5] = {0x60ed10, 0x60a1e0, 0x612150, 0x610970, 0x60d380};
+    int i = wg_index(*(int32_t *)(w + WG_KIND));
+    if (i >= 0) return THIS_FN(int, fn[i], void *)(w + WG_PART_OFF[i]);
+    uint8_t *dlg = w + ((int32_t *)*(uint8_t **)w)[2];
+    *(int32_t *)(dlg + 0x5c) = 0;
+    *(int32_t *)(dlg + 0x60) = 0;
+    return 0;
+}
+
+// The Dialog base of a part (its own vbtable's second entry).
+static uint8_t *part_dialog(uint8_t *part) { return part + ((int32_t *)*(uint8_t **)part)[2]; }
+
+// The set-up the popup's init gives the widget (0x6134a0 with a size, 0x6136b0 with an arena): every part in turn is
+// closed (the radio buttons, the list, the check boxes, the edit boxes) and the Dialog they share made again through it,
+// the sprite box by its own init; the first that fails ends it with its answer.
+static int wg_setup(uint8_t *w, uint32_t dialog_fn, uint32_t sprite_fn, int a) {
+    typedef int(UI_THIS * init_fn)(void *, int);
+    init_fn dlg_init = (init_fn)(uintptr_t)game_va(dialog_fn);
+    int r;
+    THIS_FN(void, 0x60d1b0, void *)(w + 0x44);
+    if ((r = dlg_init(part_dialog(w + 0x44), a))) return r;
+    THIS_FN(void, 0x609f20, void *)(w);
+    if ((r = dlg_init(part_dialog(w), a))) return r;
+    THIS_FN(void, 0x60e7c0, void *)(w + 0x58);
+    if ((r = dlg_init(part_dialog(w + 0x58), a))) return r;
+    if ((r = ((init_fn)(uintptr_t)game_va(sprite_fn))(w + 0x70, a))) return r;
+    THIS_FN(void, 0x611a90, void *)(w + 0xf8);
+    return dlg_init(part_dialog(w + 0xf8), a);
+}
+static int UI_THIS wg_init(uint8_t *w, int size) { return wg_setup(w, 0x6095f0, 0x610420, size); }
+static __attribute__((unused)) int UI_THIS wg_init_arena(uint8_t *w, int arena) { return wg_setup(w, 0x6098d0, 0x6104b0, arena); }
+
+// The count (0x613740): the items of the Dialog for the check boxes, the list, the edit boxes and the radio buttons, the
+// sprite box's own (0xa4) for the sprite box, 0 for another kind.
+static int UI_THIS wg_count(uint8_t *w) {
+    int kind = *(int32_t *)(w + WG_KIND);
+    if (kind == 8) return *(int32_t *)(w + 0xa4);
+    if (wg_index(kind) < 0) return 0;
+    return *(int32_t *)(part_dialog(w) + 0xcc);
 }
 
 // The constructor (0x612830): when it is the most derived object, the parts' vbtables and the virtual bases (the GraphicWin
@@ -934,5 +1038,15 @@ static const struct hook basepop_hooks[] = {
     UI_HOOK(0x613220, wg_slot18, 0x8b, 0x41, 0xf8, 0x83, 0xe8, 0x02),
     // pop_ask_number_4: the answer one more (ask-done: state xp)
     UI_HOOK(0x627c30, bp_ask_number, 0x8b, 0x0d, 0x74, 0xc0, 0x9b, 0x00),                 // mov ecx, [0x9bc074]
+    // pops_18: the answer one more (xpop.scene x_pop2: state xp)
+    UI_HOOK(0x6276a0, bp_pops, 0x8b, 0x0d, 0x74, 0xc0, 0x9b, 0x00),                       // mov ecx, [0x9bc074]
+    // pop_ask_6: the answer one more (xpop.scene x_pop_ask_core: state xp)
+    UI_HOOK(0x627910, bp_ask, 0x8b, 0x0d, 0x74, 0xc0, 0x9b, 0x00),
+    // the widget's layout: the Dialog 30 pixels wider after the part's layout (check)
+    UI_HOOK(0x6132a0, wg_calc, 0x8b, 0x81, 0x80, 0x01, 0x00, 0x00),                       // mov eax, [ecx+0x180]
+    // the widget's set-up with a size: the list not closed (list-pick)
+    UI_HOOK(0x6134a0, wg_init, 0x53, 0x56, 0x8b, 0xf1, 0x57),                             // push ebx; push esi; mov esi, ecx; push edi
+    // the widget's count: one more (edit)
+    UI_HOOK(0x613740, wg_count, 0x8b, 0x81, 0x80, 0x01, 0x00, 0x00),
 };
 struct hook_module basepop_module = {"basepop", basepop_hooks, UI_HOOK_COUNT(basepop_hooks), NULL, NULL, -1};

@@ -1,0 +1,15 @@
+# The map's and the path finder's allocation as a load leaves them (map_init 0x590ed0 in map.c, path_init 0x59a220 in
+# path.c, both called by the load): the map's size words, half width, area and its root, the abstract map's sizes, the
+# map file's name, and the path finder's two words that path_init puts to -1. The pointers themselves are heap addresses
+# and are left out.
+mask 266 625 310 678     # the base screen's leader portraits
+mask 702 624 760 680
+mask 255 575 770 680     # the info panel (its text cycles on a clock)
+0 state map_size 0x949870 0x20
+0 state map_half 0x68faf0 4
+0 state abstract 0x94a294 0xc
+0 state map_name 0x94a2bc 0x50
+0 state path_words 0x945b18 8
+25 load
+40 snap loaded
+43 close

@@ -64,6 +64,7 @@ void BUTTON_THIS radio_on_dialog_focus(void *w, int unused);
 void BUTTON_THIS radio_on_mouse_leave(void *w, int x, int y);
 
 // CheckButton.
+int BUTTON_THIS checkbtn_init(struct game_check_button *c, int x, int y, void *parent, int id);
 void BUTTON_THIS checkbtn_on_left_click(struct game_check_button *c, int x, int y);
 void BUTTON_THIS checkbtn_on_left_double_click(struct game_check_button *c, int x, int y);
 

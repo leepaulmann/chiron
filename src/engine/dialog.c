@@ -23,7 +23,7 @@
 //
 // The popup's layout and drawing: BasePop's calculate_dimensions (the size of the popup, its picture, its lines of text and the
 // widget it holds) and on_redraw (the background, the frame picture, the picture or the screen's function for it, and the text). The
-// widget's own layout (0x6132a0, which picks the part its kind says) stays with the original.
+// widget's own layout (0x6132a0, which picks the part its kind says) is basepop.c's.
 //
 // The popup engine's text half: parse_string (fills the text variables into a line, with the choices by
 // gender and number and the French articles) and findnum; the script text's number readers stoi, btoi and
@@ -43,10 +43,12 @@
 //    "BasePop: layout and drawing"), runs the popup (BasePop_start and exec_3, which quiet.c already holds while state is protected)
 //    or calls a function that is not ours to run on a scratch object (BasePop_on_button_clicked calls
 //    Dialogs_UNK at 0x613740, the SpriteBox's attach and sprite, Dialog's UNK2, a window procedure);
-//  - the runs of a popup: pops_18 (0x6276a0), pop_ask_6 (0x627910), pop_ask_number and its three
-//    kin, BasePop_start and exec_3 (they open a window and run its loop, with the heap, the script file
-//    and the Font and Buffer in use; the entry points above call them, and a check of one keeps a log
-//    instead of calling them), the X_ functions that call the entry points, text_get and the other readers of the script's lines (they read a file with the C
+//  - the runs of a popup: pops_18 (0x6276a0), pop_ask_6 (0x627910), pop_ask_number_4, BasePop_start and
+//    exec_3 are basepop.c's, rebuilt screen-style (they open a window and run its loop, with the heap, the
+//    script file and the Font and Buffer in use; the entry points above call them, and a check of one keeps
+//    a log instead of calling them: those stand-ins are the module dialog_logs at the end of this file,
+//    chained in front of basepop's entries); pop_ask_number's three kin (0x6279c0, 0x627a90, 0x627b60) have
+//    no caller and stay the original's; the X_ functions that call the entry points, text_get and the other readers of the script's lines (they read a file with the C
 //    runtime's fgets), text_item_string (it adds the text to the string table, on the game's heap), and
 //    the make and close of the text indexes (they read the whole file and allocate);
 //  - set_width, BasePop_init and string, Dialogs_item and SpriteBox_sprite, which the quiet hooks
@@ -447,7 +449,7 @@ int text_search_index(const char *name, const char *label) {
 // popups_7 and popups_8, popup_ask_4 and popup_ask_5) pass its length too, and answer -1 at once when it
 // is a null pointer. popup_ask and its kin do the same for pop_ask_6
 // (0x627910), whose popup takes a number typed in. A run of the popup itself (pops_18, pop_ask_6,
-// pop_ask_number_4 and the others that call BasePop_start and exec_3) stays with the original.
+// pop_ask_number_4) is basepop.c's.
 int popup(int a0, int a1) { return game_pops_18((int)(intptr_t)game_pop_file, a0, -1, 0, 0, 0, 1, 1, a1); }
 int popup_2(int a0, int a1, int a2) { return game_pops_18(a0, a1, -1, 0, 0, 0, 1, 1, a2); }
 int popup_3(int a0, int a1, int a2, int a3, int a4) {
@@ -1431,8 +1433,9 @@ static void writes_pop_draw(struct hook_writes *w, struct game_base_pop *p) {
 SWEEP_ONLY(void, pop_on_redraw, (struct game_base_pop * p), (p), writes_pop_draw(&w_, p), "%d", P(p))
 SWEEP_ONLY(int, pop_calculate_dimensions, (struct game_base_pop * p), (p), writes_pop_draw(&w_, p), "%d", P(p))
 
-// The widget's layout (0x6132a0) is not ours: in a check of the two above it is a stand-in that logs the call and answers from its count
-// (the same for both runs), and gives the widget a size of its own half the time. Otherwise it is the original.
+// The widget's layout (0x6132a0, basepop.c's): in a check of the two above it is a stand-in that logs the call and answers from its count
+// (the same for both runs), and gives the widget a size of its own half the time. Otherwise it is basepop's (or the original with
+// CHIRON_SKIP=basepop).
 static int px_logging;
 static int(THISCALL *orig_dialog_calc)(void *);
 static struct hook_stats stats_dialog_calc = {"(logged dialog_calc)"};
@@ -2795,14 +2798,8 @@ static const struct hook dialog_hooks[] = {
     HOOK(0x627860, popup_ask_3, 0x8b, 0x44, 0x24, 0x10, 0x8b, 0x4c, 0x24, 0x0c),
     HOOK(0x627890, popup_ask_4, 0x8b, 0x44, 0x24, 0x0c, 0x85, 0xc0),
     HOOK(0x6278d0, popup_ask_5, 0x8b, 0x44, 0x24, 0x08, 0x85, 0xc0),
-    {0x6276a0, (const uint8_t[]){0x8b, 0x0d, 0x74, 0xc0, 0x9b, 0x00, 0x53, 0x56, 0x57}, 9, NULL, (void *)shadow_pops_18,
-     (void **)&orig_pops_18, &stats_pops_18, 1, 0},
-    {0x627910, (const uint8_t[]){0x8b, 0x0d, 0x74, 0xc0, 0x9b, 0x00, 0x56}, 7, NULL, (void *)shadow_pop_ask_6,
-     (void **)&orig_pop_ask_6, &stats_pop_ask_6, 1, 0},
     HOOK(0x604ab0, pop_on_redraw, 0x51, 0x53, 0x55, 0x56, 0x8b, 0xf1),
     HOOK(0x603800, pop_calculate_dimensions, 0x83, 0xec, 0x08, 0x53, 0x55, 0x56, 0x8b, 0xf1),
-    {0x6132a0, (const uint8_t[]){0x8b, 0x81, 0x80, 0x01, 0x00, 0x00}, 6, NULL, (void *)shadow_dialog_calc, (void **)&orig_dialog_calc,
-     &stats_dialog_calc, 1, 0},
     HOOK(0x601ac0, pop_set_height, 0x8b, 0x81, 0x14, 0x0a, 0x00, 0x00),
     HOOK(0x601b80, pop_set_loc, 0x8b, 0x44, 0x24, 0x04, 0x3d, 0x00, 0x20, 0x00, 0x00),
     HOOK(0x601bd0, pop_read_check, 0x8b, 0x81, 0x28, 0x22, 0x00, 0x00),
@@ -2866,3 +2863,16 @@ static const struct hook dialog_hooks[] = {
     HOOK(0x611330, sprite_box_on_right_double_click, 0x8b, 0x54, 0x24, 0x04, 0x56, 0x8b, 0xf1),
 };
 struct hook_module dialog_module = {"dialog", dialog_hooks, HOOK_COUNT(dialog_hooks), dialog_sweep, NULL, -1};
+
+// The stand-ins for the popup runs and the widget's layout, which basepop.c rebuilt: shadow-only hooks that go in front of
+// basepop's entries (hooks_apply chains a shadow-only hook in front of an entry made before it), so this module is listed
+// after basepop's in hooks.c. Their "original" is then basepop's run, or the game's with CHIRON_SKIP=basepop.
+static const struct hook dialog_logs_hooks[] = {
+    {0x6276a0, (const uint8_t[]){0x8b, 0x0d, 0x74, 0xc0, 0x9b, 0x00, 0x53, 0x56, 0x57}, 9, NULL, (void *)shadow_pops_18,
+     (void **)&orig_pops_18, &stats_pops_18, 1, 0},
+    {0x627910, (const uint8_t[]){0x8b, 0x0d, 0x74, 0xc0, 0x9b, 0x00, 0x56}, 7, NULL, (void *)shadow_pop_ask_6,
+     (void **)&orig_pop_ask_6, &stats_pop_ask_6, 1, 0},
+    {0x6132a0, (const uint8_t[]){0x8b, 0x81, 0x80, 0x01, 0x00, 0x00}, 6, NULL, (void *)shadow_dialog_calc, (void **)&orig_dialog_calc,
+     &stats_dialog_calc, 1, 0},
+};
+struct hook_module dialog_logs_module = {"dialog_logs", dialog_logs_hooks, HOOK_COUNT(dialog_logs_hooks), NULL, NULL, -1};

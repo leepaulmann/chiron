@@ -15,6 +15,9 @@
 // here, and the CheckBox's and RadioButton's layout (calculate_dimensions), item drawing (draw_item)
 // and redraw, whose text comes from the Dialog's string list (the list box's are in scroll.c).
 //
+// CheckButton's init (0x6337e0) makes its window, so it is hooked without a shadow check (the same code in on and
+// shadow mode) and checked by the socialwin scenes, whose locks are CheckButtons.
+//
 // Left to the original: init (it copies text onto the heap; the constructors, destructors and the name and
 // bubble text setters are in the life cycle below), the timer callback and its daemon (the callback draws
 // the bubble text) and right_click; the FlatButton's mouse functions (they start the bubble's timer) and
@@ -46,6 +49,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../ui/ui.h"
 #include "buffer.h"
 #include "bufobj.h"
 #include "bufimg.h"
@@ -658,6 +662,22 @@ void BUTTON_THIS checkbtn_on_left_click(struct game_check_button *c, int x, int 
 void BUTTON_THIS checkbtn_on_left_double_click(struct game_check_button *c, int x, int y) {
     (void)x, (void)y;
     if (c->on_double_click) c->on_double_click(c->id);
+}
+
+// CheckButton init (0x6337e0): the window made at (x, y) as large as its pictures (the "on" picture's width, the "off"
+// one's height), with style 0x1020 in the parent and no title, the id kept, and the window's slot 1 called with 0.
+// Answers 3 without a parent, else what the window's init answers (0 when made). It makes a window (a Buffer on the heap
+// and a device context), so it has no shadow check: the game's calls (the Social Engineering window's locks, socialwin.c)
+// run it in shadow mode too, and the socialwin scenes check it.
+int BUTTON_THIS checkbtn_init(struct game_check_button *c, int x, int y, void *parent, int id) {
+    if (!parent) return 3;
+    int r = ((int(BUTTON_THIS *)(void *, int, int, int, int, char *, uint32_t, void *, void *, void *))(uintptr_t)game_va(0x5d4ef0))(
+        c, x, y, ((struct game_sprite *)c->pic_on)->full_w, ((struct game_sprite *)c->pic_off)->full_h, NULL, 0x1020, parent, NULL,
+        NULL);
+    if (r) return r;
+    c->id = id;
+    vcall1(c, 4, 0);
+    return 0;
 }
 
 // ---- Drawing -------------------------------------------------------------------------------------------
@@ -2501,6 +2521,8 @@ static void life_sweep_checkbox(void) {
 // ---- Hooks ------------------------------------------------------------------------------------------------
 
 static const struct hook button_hooks[] = {
+    // CheckButton init: 5 pixels to the right (socialwin.scene: open)
+    UI_HOOK(0x6337e0, checkbtn_init, 0x8b, 0x54, 0x24, 0x0c, 0x56),  // mov edx, [esp+12]; push esi
     HOOK(0x60e670, checkbox_ctor, 0x6a, 0xff, 0x68, 0x7a, 0x2f, 0x66, 0x00),  // push -1; push handler
     // mov eax, [ecx-0x1c]; push esi; lea esi, [ecx-0x1c]; mov edx, [eax+4]
     HOOK(0x60e740, checkbox_dtor, 0x8b, 0x41, 0xe4, 0x56, 0x8d, 0x71, 0xe4, 0x8b, 0x50, 0x04),
