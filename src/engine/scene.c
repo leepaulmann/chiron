@@ -1234,7 +1234,8 @@ static int set_word(int addr, int value, int c, int d) {
 // number of rows). The window transitions (src/ui/transitions.c) draw their frames in a busy wait that no scene step can
 // fall inside; the hash compares every frame of them all the same. A frame also shows what lies under the sliding
 // window, the map with its blinking unit cursor: `flips_mask X0 Y0 X1 Y1` leaves a rectangle of the screen (corners
-// included, as a scene's mask line) out of the hash.
+// included, as a scene's mask line) out of the hash, and a row that lies wholly in masks is not counted either (a blink's
+// copy, which comes at a different moment in each run).
 extern void (*gdi_window_drawn)(int x, int y, const uint8_t *row, int pixels, int size);
 static struct {
     uint32_t hash, rows;
@@ -1243,14 +1244,29 @@ static struct {
     int x0, y0, x1, y1;
 } flip_masks[8];
 static int nflip_masks;
+// `flips_when ADDR VALUE` adds another time to hash the copies: while the word at ADDR is not VALUE (the move animation's
+// moving square, 0x68e564, is -1 outside it, and the explosion's busy word, 0x915620, 0), up to four of them.
+static struct {
+    uint32_t addr;
+    int32_t idle;
+} flip_whens[4];
+static int nflip_whens;
+static int flip_on(void) {
+    if (*(int32_t *)game_at(0x9b7ad8)) return 1;
+    for (int i = 0; i < nflip_whens; i++)
+        if (*(int32_t *)game_at(flip_whens[i].addr) != flip_whens[i].idle) return 1;
+    return 0;
+}
 static void flip_drawn(int x, int y, const uint8_t *row, int pixels, int size) {
-    if (!*(int32_t *)game_at(0x9b7ad8)) return;
+    if (!flip_on()) return;
+    int seen = 0;
     for (int i = 0; i < pixels; i++) {
         int masked = 0;
         for (int m = 0; m < nflip_masks && !masked; m++)
             masked = x + i >= flip_masks[m].x0 && x + i <= flip_masks[m].x1 && y >= flip_masks[m].y0 && y <= flip_masks[m].y1;
-        if (!masked) flips.hash = fnv(row + i * size, (size_t)size, flips.hash);
+        if (!masked) flips.hash = fnv(row + i * size, (size_t)size, flips.hash), seen = 1;
     }
+    if (!seen) return;  // a row wholly masked is not counted either
     flips.rows++;
 }
 static int host_flips(int a, int b, int c, int d) {
@@ -1258,6 +1274,12 @@ static int host_flips(int a, int b, int c, int d) {
     gdi_window_drawn = flip_drawn;
     scene_live_state("flips", &flips, sizeof(flips));
     return 0;
+}
+static int host_flips_when(int addr, int idle, int c, int d) {
+    (void)c, (void)d;
+    if (nflip_whens == 4) return -1;
+    flip_whens[nflip_whens].addr = (uint32_t)addr, flip_whens[nflip_whens].idle = idle;
+    return ++nflip_whens;
 }
 static int host_flips_mask(int x0, int y0, int x1, int y1) {
     if (nflip_masks == 8) return -1;
@@ -1356,6 +1378,41 @@ static int vd_stand(int flags, int zoom, int tilt, int d) {
     ((void (*)(void *, int, int, int, int, int, int))game_at(0x4c12a0))(vd_buffer(), *game_veh_count - 1, 200, 200, flags, zoom,
                                                                        tilt);
     return vd_hash("vd_stand");
+}
+// ---- Steps for the map's animations (src/engine/vehanim.c) ----
+// A unit by number, a negative one counting back from the newest (-1 the newest).
+static int anim_veh(int v) { return v < 0 ? *game_veh_count + v : v; }
+// `scoot veh dir flags`: the move animation (veh_scoot, 0x55a150, by the game's address) of unit `veh` from its square towards
+// direction `dir` (8 or more: modulo 8, the moving square left at the start), with veh_scoot's flags (1 the turn alone, 0x4000
+// the squares redrawn and the facing set). The unit stays where it is.
+static int anim_scoot(int veh, int dir, int flags, int d) {
+    (void)d;
+    veh = anim_veh(veh);
+    if (veh < 0 || veh >= *game_veh_count) return -1;
+    ((void (*)(int, int, int, int, int))game_at(0x55a150))(veh, game_vehs[veh].x, game_vehs[veh].y, dir, flags);
+    return game_vehs[veh].unk_29;
+}
+// `boom_units a b`: the battle's attacker and defender (0x689f28, 0x689f2c) that boom reads, as units (`anim_veh`; -1000
+// for none).
+static int anim_boom_units(int a, int b, int c, int d) {
+    (void)c, (void)d;
+    *game_veh_draw_att = a == -1000 ? -1 : anim_veh(a);
+    *game_veh_draw_def = b == -1000 ? -1 : anim_veh(b);
+    return 0;
+}
+// `cursor_at dx dy`: the player's map cursor (0x9392c0 and 0x939340, by the player's number at 0x9392b8) put on the square
+// (dx, dy) from the first unit's without a redraw, so that its blink stays out of the way of a frame hash.
+static int anim_cursor_at(int dx, int dy, int c, int d) {
+    (void)c, (void)d;
+    int pl = *(int32_t *)game_at(0x9392b8);
+    *(int32_t *)game_at(0x9392c0 + 4 * (uint32_t)pl) = game_vehs[0].x + dx;
+    *(int32_t *)game_at(0x939340 + 4 * (uint32_t)pl) = game_vehs[0].y + dy;
+    return pl;
+}
+// `boom dx dy flags`: an explosion (boom, 0x504aa0, by the game's address) on the square (dx, dy) from the first unit's.
+static int anim_boom(int dx, int dy, int flags, int d) {
+    (void)d;
+    return ((int (*)(int, int, int))game_at(0x504aa0))(game_vehs[0].x + dx, game_vehs[0].y + dy, flags);
 }
 // ---- Steps for the map's unit and base drawing (veh_draw, base_draw in src/engine/vehdraw.c) ----
 // Each draw goes into the Console's Buffer at (MD_X, MD_Y), cleared first over the hashed box, by the game's address (so the
@@ -1950,7 +2007,7 @@ static int host_time_controls(int a, int b, int c, int d) {
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"snd", host_snd}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"snd", host_snd}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"flips_when", host_flips_when}, {"scoot", anim_scoot}, {"boom", anim_boom}, {"boom_units", anim_boom_units}, {"cursor_at", anim_cursor_at}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},
