@@ -11,6 +11,7 @@
 # panel), its right-click menu (right_menu's world-map menu), Zoom in, and a click in it. The Console's map words, its
 # selection and pick and the map's words are state; the units, map and bases are in every snap's state.
 mask 255 575 770 680     # the info panel (its text cycles on a clock)
+mask 548 284 574 288     # one row over the bombing pick's square (550..572, 286) animates on its own: the original against itself differs there too
 25 load
 42 click 362 734         # the note's Close
 43 open tut_off
