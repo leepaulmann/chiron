@@ -10,7 +10,7 @@
 
 #include "../loader/modules.h"
 #include "../loader/thunks.h"
-#include "gdi.h"
+#include "gdi32.h"
 #include "user32.h"
 
 #define DD_OK 0
@@ -83,6 +83,8 @@ struct ddsurface {
     struct ddpalette *palette;
     DWORD src_colorkey;
     int has_colorkey;
+    HDC dc;               // the memory DC GetDC handed out over the pixels, until ReleaseDC
+    struct bitmap *dc_bitmap;
 };
 
 struct ddraw {
@@ -462,6 +464,59 @@ static DWORD WINAPI surf_GetColorKey(struct ddsurface *s, DWORD flags, DWORD *ke
 
 static DWORD WINAPI surf_SetClipper(struct ddsurface *s, void *clipper) { return DD_OK; }
 
+// A GDI device context over the surface's own pixels (the movie player's closing text is written into the primary surface
+// with GDI fonts): a memory DC with a bitmap whose surface is the DirectDraw surface's memory in its pixel format.
+HDC WINAPI CreateCompatibleDC(HDC hdc);
+HGDIOBJ WINAPI SelectObject(HDC hdc, HGDIOBJ h);
+BOOL WINAPI DeleteDC(HDC hdc);
+
+// GDI drawing through the primary surface's DC shows at once, as on Windows: the movie player's closing text is typed a
+// letter at a time while the game thread waits in a busy loop. A scene can hash each such frame (scene.c's `flips`).
+extern void (*gdi_memory_drawn)(void *bitmap);
+void (*ddraw_gdi_frame)(const uint8_t *pixels, int width, int height, int stride);
+static void gdi_drawn(void *bitmap) {
+    if (!primary || !primary->dc_bitmap || bitmap != primary->dc_bitmap) return;
+    present_primary();
+    if (ddraw_gdi_frame) ddraw_gdi_frame(screen.bits, screen.width, screen.height, screen.stride);
+}
+
+static DWORD WINAPI surf_GetDC(struct ddsurface *s, HDC *out) {
+    gdi_memory_drawn = gdi_drawn;
+    if (s->dc) {
+        *out = s->dc;
+        return DD_OK;
+    }
+    struct bitmap *b = calloc(1, sizeof(*b));
+    b->obj = (struct gdiobj){GDIOBJ_MAGIC, GDI_BITMAP, 0};
+    b->s.width = s->width, b->s.height = s->height, b->s.bpp = s->bpp, b->s.stride = s->pitch;
+    b->s.bits = s->bits;
+    DDPIXELFORMAT f;
+    fill_format(&f, s->bpp);
+    b->s.masks[0] = f.rmask, b->s.masks[1] = f.gmask, b->s.masks[2] = f.bmask;
+    if (s->bpp == 8) {
+        struct ddpalette *p = s->palette ? s->palette : primary ? primary->palette : NULL;
+        b->s.ncolors = 256;
+        for (int i = 0; i < 256; i++)
+            b->s.colors[i] = p ? (uint32_t)p->entries[i].r << 16 | p->entries[i].g << 8 | p->entries[i].b : 0;
+        surface_colors_changed(&b->s);
+    }
+    HDC dc = CreateCompatibleDC(NULL);
+    SelectObject(dc, b);
+    s->dc = dc, s->dc_bitmap = b;
+    *out = dc;
+    return DD_OK;
+}
+
+static DWORD WINAPI surf_ReleaseDC(struct ddsurface *s, HDC dc) {
+    if (!s->dc || dc != s->dc) return DDERR_INVALIDPARAMS;
+    DeleteDC(s->dc);
+    free(s->dc_bitmap->s.inverse);
+    free(s->dc_bitmap);
+    s->dc = NULL, s->dc_bitmap = NULL;
+    if (s == primary) present_primary();
+    return DD_OK;
+}
+
 static const struct {
     int slot;
     const char *name;
@@ -484,7 +539,7 @@ static const struct {
     {14, "GetCaps", surf_GetCaps},
     {15, "GetClipper", NULL},
     {16, "GetColorKey", surf_GetColorKey},
-    {17, "GetDC", NULL},
+    {17, "GetDC", surf_GetDC},
     {18, "GetFlipStatus", surf_GetFlipStatus},
     {19, "GetOverlayPosition", NULL},
     {20, "GetPalette", surf_GetPalette},
@@ -493,7 +548,7 @@ static const struct {
     {23, "Initialize", NULL},
     {24, "IsLost", surf_IsLost},
     {25, "Lock", surf_Lock},
-    {26, "ReleaseDC", NULL},
+    {26, "ReleaseDC", surf_ReleaseDC},
     {27, "Restore", surf_Restore},
     {28, "SetClipper", surf_SetClipper},
     {29, "SetColorKey", surf_SetColorKey},

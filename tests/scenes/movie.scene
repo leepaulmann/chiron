@@ -1,0 +1,27 @@
+# The movie front end (src/ui/movie.c). A secret project's movie through amovie_project (12, the Supercollider: the shortest)
+# played to its end, then its closing text typed into the DirectDraw screen a letter at a time and held; the screen given
+# back. The game thread waits in busy loops while the text is typed and held, so no snap can land there: `flips 1` hashes
+# every frame of GDI drawing into the primary surface (each letter), and the snap after compares the hash. Then the logo
+# (a movie with no text) played to its end, the Supercollider's movie stopped with Escape (no text), a name with only a .avi
+# (the MCI window made and shown, both opens failing: Chiron has no MCI) and a name with no file at all. State: the EA
+# player's two globals (stopped; the player playing, 0 after).
+file movies/scene.avi 16
+mask 266 580 701 665   # the info panel's two boxes: they type their text out a letter at a time on the clock
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state ea 0x8cc250 8
+44.5 host flips 1
+45 open amovie_12
+80 snap project
+83 host amovie 3         # the logo
+100 snap logo
+103 host amovie 0        # the Supercollider's movie again, stopped
+106 key Escape
+110 snap stopped
+112 state strbuf 0x9b86a0 0x100  # the MCI window's second open writes k:\game\<name> here
+113 host amovie 1        # movies\scene.avi
+117 snap avi
+120 host amovie 2        # no file
+124 snap none
+127 close
