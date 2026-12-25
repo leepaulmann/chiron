@@ -479,6 +479,7 @@ static const struct open_entry open_table[] = {
     {"cw_iface_s9", 0x427110, {0, 0, 0, 0}, 0x6ff694},
     {"cw_iface_s10", 0x427120, {0, 0, 0, 0}, 0x6ff694},
     {"cw_close", 0x427160, {0}, 0x6fec80},
+    {"splash_close", 0x589b20, {0}, .discard = 1},  // the title window taken down and input given to the Console (frontend.c)
     {"hall_of_fame", 0x44ae50, {0}},  // void hall_of_fame(int final): 0 only shows the list
     {"purge_rivals", 0x588f90, {0}, 0, 0, 0, 1},  // purge_rivals() (src/ui/setupdlg.c): config_game's last step, which no scene reaches with a turn 0 and a faction to purge (a scene pokes both)
     // Console_give_veh(veh): the one order whose key (Ctrl+Shift+U) the script host cannot send without the game
@@ -698,6 +699,12 @@ static const struct open_entry open_table[] = {
     {"hall_of_fame_new", 0x44ae50, {1}},  // hall_of_fame(1): as at a game's end, the loaded game is added to the list, with a picture of the screen
     // The reports (src/ui/reportwin.c, reportif.c), opened with F2: methods no click reaches, called by hand on the two objects.
     {"report_done", 0x4a3930, {0}, 0x885f38, .discard = 1},             // ReportIf's done: the report closed (as Return does)
+    // ReportWin's on_selected (slot 0xd4, 0x49d490), which the energy report's panel lists would call: a facility, a base,
+    // and the window's own list's last row
+    {"report_select_fac", 0x49d490, {3, 0}, 0x876478},
+    {"report_select_base", 0x49d490, {0x400, 0}, 0x876478},
+    {"report_select_last", 0x49d490, {0x5f5e0fe, 0}, 0x876478},
+    {"win_flip_iface", 0x5d5890, {0}, 0x7ae820},  // GraphicWin_soft_update_2: the main interface's Buffer put on screen as it is
     {"report_scroll", 0x498110, {2, 0, 9, 3}, 0x876478, .discard = 1},  // ReportWin's set_scroll(pos, lo, hi, page)
     {"report_scrolled", 0x498180, {0, 1}, 0x876478, .discard = 1},      // ReportWin's on_scrolled(id, pos): the report redrawn
     {"report_scrolling", 0x498200, {0, 0}, 0x876478, .discard = 1},     // on_scrolling(id, pos)
@@ -805,6 +812,11 @@ static const struct open_entry open_table[] = {
     {"diplo_open", 0x444d90, {1, 2}, .discard = 1},
     {"diplo_open_3", 0x444d90, {1, 3}, .discard = 1},
     {"diplo_redraw", 0, {0}, .host = diplo_redraw},
+    // the trade window's records' helpers (setup_game's calls) and its chat box's colour callback
+    {"diplo_clear_offers", 0x441250, {0}, .discard = 1},
+    {"diplo_clear_chat", 0x440f80, {0}, .discard = 1},
+    {"diplo_line_color_3", 0x4412a0, {3}, .discard = 1},
+    {"diplo_line_color_5", 0x4412a0, {5}, .discard = 1},
     // MultiWin (the Commlink panel): the mouse left the panel (the host sends no such event).
     {"multiwin_leave", 0x477ee0, {0, 0}, 0x7fd648, .discard = 1},
     {"tech_selection", 0x5be380, {1, 0, 0, 0}},  // int tech_selection(faction): faction 1 chooses its next research (after the tutorial note and the research priorities; blind research has no picker), the choice in open_result and the faction's record
@@ -1415,6 +1427,207 @@ static int anim_cursor_at(int dx, int dy, int c, int d) {
 static int anim_boom(int dx, int dy, int flags, int d) {
     (void)d;
     return ((int (*)(int, int, int))game_at(0x504aa0))(game_vehs[0].x + dx, game_vehs[0].y + dy, flags);
+}
+// `draw_tile WHICH dx dy arg`: one of MapWin's square redraws (src/ui/mapwin.c) called by the game's address for the square
+// (dx, dy) from the first unit's, after a scene has changed what stands there without a redraw (status_tile, status_stack):
+// 0 the cdecl draw_tile (0x46af40, flag `arg`), 1 draw_tiles (0x46b140, flag `arg`), 2 draw_tile_fixup (0x46af90; arg bit 0
+// `wide`, the rest the flag), 3 draw_tile_fixup_2 (0x46b040; the second square three squares east, or none with arg bit 1; bit 0
+// `wide`, arg >> 2 the flag), 4 the Console's method draw_tile (0x46a4a0, flag `arg`), 5 the Console's draw_cursor (0x46ad60), 6 the Console's
+// main_caption (0x46fb10) with a text put in the game's string buffer (0x9b86a0), 7 the Console's on_redraw
+// (0x46b1d0, the Win part's virtual slot).
+static int host_draw_tile(int which, int dx, int dy, int arg) {
+    int x = game_vehs[0].x + dx, y = game_vehs[0].y + dy;
+    typedef void(__attribute__((thiscall)) * tile_method)(void *, int, int, int);
+    typedef void(__attribute__((thiscall)) * cursor_method)(void *);
+    switch (which) {
+    case 0: ((void (*)(int, int, int))game_at(0x46af40))(x, y, arg); break;
+    case 1: ((void (*)(int, int, int))game_at(0x46b140))(x, y, arg); break;
+    case 2: ((void (*)(int, int, int, int))game_at(0x46af90))(x, y, arg & 1, arg >> 1); break;
+    case 3:
+        ((void (*)(int, int, int, int, int, int))game_at(0x46b040))(x, y, arg & 2 ? -1 : x + 6, y, arg & 1, arg >> 2);
+        break;
+    case 4: ((tile_method)game_at(0x46a4a0))(game_at(0x9156b0), x, y, arg); break;
+    case 5: ((cursor_method)game_at(0x46ad60))(game_at(0x9156b0)); break;
+    case 6:
+        strcpy(game_at(0x9b86a0), "Caption of the scene");
+        ((cursor_method)game_at(0x46fb10))(game_at(0x9156b0));
+        break;
+    case 7: ((cursor_method)game_at(0x46b1d0))((uint8_t *)game_at(0x9156b0) + 0x21a6c); break;
+    default: return -1;
+    }
+    return 0;
+}
+// `mfile 0`: the game's mapped-file object (src/engine/fileutil.c) run through its life on a scratch file in the run's user
+// folder, by the game's addresses: constructed; created at 300 bytes, filled, cut at 200 (finish), released and closed;
+// opened for reading and writing and a byte changed, released; opened for reading, closed twice; a missing file opened. The
+// object's fields (handles as unset, invalid or set), the answers and a hash of each view go into a state region `mfile`.
+static uint32_t mfile_state[32];
+static int mfile_n;
+static void mfile_note(uint32_t v) {
+    if (mfile_n < 32) mfile_state[mfile_n++] = v;
+}
+static uint32_t mfile_handle(void *h) { return !h ? 0 : h == (void *)-1 ? 1 : 2; }
+static void mfile_fields(struct game_mfile *f) {
+    mfile_note(f->view ? 1 : 0);
+    mfile_note(mfile_handle(f->handle));
+    mfile_note(f->mapping ? 1 : 0);
+    mfile_note(f->size);
+}
+static uint32_t mfile_hash(const uint8_t *p, uint32_t n) {
+    uint32_t h = 2166136261u;
+    for (uint32_t i = 0; p && i < n; i++) h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+static int host_mfile(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    static const char name[] = "mfscene.tmp";
+    struct game_mfile f;
+    memset(&f, 0x5a, sizeof f);
+    mfile_n = 0;
+    game_mfile_ctor(&f);
+    mfile_fields(&f);
+    uint8_t *p = game_mfile_create(&f, name, 300, 1);
+    mfile_note(p ? 1 : 0);
+    mfile_fields(&f);
+    mfile_note(mfile_hash(p, 300));
+    if (p)
+        for (int i = 0; i < 300; i++) p[i] = (uint8_t)(i * 7 + 3);
+    game_mfile_finish(&f, p ? p + 200 : NULL);
+    game_mfile_release(&f);
+    mfile_fields(&f);
+    game_mfile_close(&f);
+    p = game_mfile_open_rw(&f, name, 0);
+    mfile_note(p ? 1 : 0);
+    mfile_fields(&f);
+    mfile_note(mfile_hash(p, f.size));
+    if (p) p[5] = 0xaa;
+    game_mfile_release(&f);
+    mfile_fields(&f);
+    p = game_mfile_open(&f, name, 1);
+    mfile_note(p ? 1 : 0);
+    mfile_fields(&f);
+    mfile_note(mfile_hash(p, f.size));
+    game_mfile_close(&f);
+    mfile_fields(&f);
+    game_mfile_close(&f);
+    mfile_fields(&f);
+    p = game_mfile_open(&f, "mfscene.none", 1);
+    mfile_note(p ? 1 : 0);
+    mfile_fields(&f);
+    scene_live_state("mfile", mfile_state, sizeof mfile_state);
+    return mfile_n;
+}
+// `pal_cycle 0`: the Palette's colour cycles (src/engine/palette.c) set up and started on a scratch Palette by the game's
+// addresses (the constructor 0x5fe2a0, init_cycle 0x5fe700, start_cycle 0x5fe8b0): refused ranges and ids, two cycles, one
+// replaced, a start with no such cycle. The answers, each slot (id, range, a hash of the colours kept) and each slot's Time
+// object (flags, whether it has a timer, callbacks, argument, delay, resolution) go into a state region `pal_cycle`; the
+// Palette is then closed (0x5fe500), which stops and frees its cycles, within the step, so no cycle ever steps.
+static uint32_t pal_state[64];
+static int host_pal_cycle(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    static struct palette pal __attribute__((aligned(16)));
+    typedef int(__attribute__((thiscall)) * cyc_init)(void *, int, int, int, int);
+    typedef int(__attribute__((thiscall)) * cyc_start)(void *, int);
+    typedef void *(__attribute__((thiscall)) * pal_call)(void *);
+    cyc_init init = (cyc_init)game_at(0x5fe700);
+    cyc_start start = (cyc_start)game_at(0x5fe8b0);
+    int n = 0;
+    memset(pal_state, 0, sizeof pal_state);
+    ((pal_call)game_at(0x5fe2a0))(&pal);
+    pal_state[n++] = (uint32_t)init(&pal, -1, 20, 5, 100);
+    pal_state[n++] = (uint32_t)init(&pal, 7, 5, 5, 100);
+    pal_state[n++] = (uint32_t)init(&pal, 7, 240, 10, 100);
+    pal_state[n++] = (uint32_t)init(&pal, 7, 20, 8, 150);
+    pal_state[n++] = (uint32_t)init(&pal, 9, 0x130, 4, 60);
+    pal_state[n++] = (uint32_t)init(&pal, 7, 30, 6, 90);
+    pal_state[n++] = (uint32_t)start(&pal, 7);
+    pal_state[n++] = (uint32_t)start(&pal, 8);
+    for (int s = 0; s < 5; s++) {
+        struct palette_cycle *cy = &pal.cycle[s];
+        pal_state[n++] = (uint32_t)cy->id;
+        pal_state[n++] = (uint32_t)cy->start | (uint32_t)cy->count << 8 | (cy->timer ? 1u << 16 : 0) | (cy->saved ? 1u << 17 : 0);
+        uint32_t h = 2166136261u;
+        for (int i = 0; cy->saved && i < cy->count * 4; i++) h = (h ^ ((uint8_t *)cy->saved)[i]) * 16777619u;
+        pal_state[n++] = h;
+        struct game_time *t = cy->timer;
+        if (!t) continue;
+        pal_state[n++] = t->flags | (t->id ? 0x80000000u : 0);
+        pal_state[n++] = (uint32_t)((uintptr_t)t->cb ^ (uintptr_t)t->cb2);
+        pal_state[n++] = (uint32_t)t->arg2 ^ (uint32_t)(uintptr_t)t->arg;
+        pal_state[n++] = t->delay ^ (uint32_t)t->resolution << 20;
+    }
+    ((pal_call)game_at(0x5fe500))(&pal);
+    scene_live_state("pal_cycle", pal_state, sizeof pal_state);
+    return n;
+}
+// `model_life 0`: the Model's constructor (0x616da0) and close (0x617020), and CaviarData's constructor (0x616bc0) and
+// close (0x616c60), which the game reaches only from window constructors, destructors and exit handlers, run on scratch
+// objects by the game's addresses: a Model constructed, reset (its slots' blocks allocated), closed; a CaviarData
+// constructed, loaded from AA.cvr (0x616bd0) and closed. The fields (pointers as set or not) go into a state region
+// `model_life`.
+static uint32_t model_life_state[24];
+static int host_model_life(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    enum { M_SIZE = 0x13d0, M_SLOTS = 0x74c, M_COUNT = 0x13cc, M_DEPTH = 0x108, M_FLAGS = 4 };
+    static uint8_t m[M_SIZE] __attribute__((aligned(16)));
+    typedef void *(__attribute__((thiscall)) * call0)(void *);
+    typedef int(__attribute__((thiscall)) * load_call)(void *, const char *);
+    int n = 0;
+    memset(model_life_state, 0, sizeof model_life_state);
+    memset(m, 0x77, sizeof m);
+    uint32_t *w = (uint32_t *)m;
+    model_life_state[n++] = ((call0)game_at(0x616da0))(m) == m;
+    uint32_t set = 0;
+    for (int i = 0; i < 600; i++) set += *(uint32_t *)(m + M_SLOTS + 4 * i) != 0;
+    model_life_state[n++] = set;
+    model_life_state[n++] = w[0], model_life_state[n++] = w[M_DEPTH / 4], model_life_state[n++] = w[M_COUNT / 4];
+    ((call0)game_at(0x616de0))(m);
+    w[M_FLAGS / 4] |= 0x30;
+    ((call0)game_at(0x617020))(m);
+    set = 0;
+    for (int i = 0; i < 600; i++) set += *(uint32_t *)(m + M_SLOTS + 4 * i) != 0;
+    model_life_state[n++] = set;
+    model_life_state[n++] = w[0], model_life_state[n++] = w[M_FLAGS / 4], model_life_state[n++] = w[M_COUNT / 4];
+    int32_t cd[3] = {0x55, 0x55, 0x55};
+    model_life_state[n++] = ((call0)game_at(0x616bc0))(cd) == cd;
+    model_life_state[n++] = (uint32_t)cd[0], model_life_state[n++] = (uint32_t)cd[1], model_life_state[n++] = (uint32_t)cd[2];
+    model_life_state[n++] = (uint32_t)((load_call)game_at(0x616bd0))(cd, "AA.cvr");
+    model_life_state[n++] = (uint32_t)cd[1], model_life_state[n++] = cd[2] != 0;
+    ((call0)game_at(0x616c60))(cd);
+    model_life_state[n++] = (uint32_t)cd[1], model_life_state[n++] = (uint32_t)cd[2];
+    scene_live_state("model_life", model_life_state, sizeof model_life_state);
+    return n;
+}
+// `ri_spot K`: ReportIf's own left click in its panel (0x4a5f40, on ReportIf 0x885f38) at the middle of the K-th spot of the
+// panel's spot list (+0x1e1bc), as no scene's click reaches it (the panel's tabs are buttons). Answers the spot's id.
+static int host_ri_spot(int k, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    uint8_t *ri = game_at(0x885f38);
+    struct game_spot *spot = (struct game_spot *)(ri + 0x1e1bc);
+    if (k < 0 || k >= spot->count) return -1;
+    const int32_t *r = spot->rects[k].rect;
+    typedef void(__attribute__((thiscall)) * click_call)(void *, int, int);
+    ((click_call)game_at(0x4a5f40))(ri, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2);
+    return spot->rects[k].id;
+}
+// `bw_call WHICH a b c`: one of the base screen's small methods (src/ui/basewin.c) the rest of the game calls, by the game's
+// address on the screen (0x6a7628): 0 check_base(a) (0x41a7a0), 1 check_loc (0x41a7e0) of the square (a, b) from the screen's
+// base with range c, 2 base_killed(a) (0x41a620), 3 focus (0x415dd0), 4 gov_activate (0x415f00, cdecl).
+static int host_bw_call(int which, int a, int b, int c) {
+    void *bw = game_at(0x6a7628);
+    struct base *base = &game_bases[*(int32_t *)((uint8_t *)bw + 0x40b0c)];
+    typedef void(__attribute__((thiscall)) * m0)(void *);
+    typedef void(__attribute__((thiscall)) * m1)(void *, int);
+    typedef void(__attribute__((thiscall)) * m3)(void *, int, int, int);
+    switch (which) {
+    case 0: ((m1)game_at(0x41a7a0))(bw, a); break;
+    case 1: ((m3)game_at(0x41a7e0))(bw, base->x + a, base->y + b, c); break;
+    case 2: ((m1)game_at(0x41a620))(bw, a); break;
+    case 3: ((m0)game_at(0x415dd0))(bw); break;
+    case 4: ((void (*)(void))game_at(0x415f00))(); break;
+    default: return -1;
+    }
+    return *(int32_t *)((uint8_t *)bw + 0x40b0c);
 }
 // ---- Steps for the map's unit and base drawing (veh_draw, base_draw in src/engine/vehdraw.c) ----
 // Each draw goes into the Console's Buffer at (MD_X, MD_Y), cleared first over the hashed box, by the game's address (so the
@@ -2318,7 +2531,7 @@ static int host_time_controls(int a, int b, int c, int d) {
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"snd", host_snd}, {"cursor_state", host_cursor_state}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"tmp_hash", host_tmp_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"flips_when", host_flips_when}, {"scoot", anim_scoot}, {"boom", anim_boom}, {"boom_units", anim_boom_units}, {"cursor_at", anim_cursor_at}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"snd", host_snd}, {"cursor_state", host_cursor_state}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"tmp_hash", host_tmp_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"flips_when", host_flips_when}, {"scoot", anim_scoot}, {"boom", anim_boom}, {"boom_units", anim_boom_units}, {"cursor_at", anim_cursor_at}, {"draw_tile", host_draw_tile}, {"bw_call", host_bw_call}, {"mfile", host_mfile}, {"pal_cycle", host_pal_cycle}, {"model_life", host_model_life}, {"ri_spot", host_ri_spot}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},

@@ -7,9 +7,11 @@
 // Rebuilt from the original (see "Rebuilding a screen" in CLAUDE.md); CHIRON_SKIP=mapwin gives every function here back.
 // STATUS (M1). Hooked, with the plant that changed a snap: clear (0x462870; the view centred four rows lower changed the "back"
 // snap of tests/scenes/planwin.scene, where PlanWin_init clears the plan window, at the main panel's right).
-// Written but NOT hooked: on_redraw (0x46b1d0) and main_caption (0x46fb10). Planted wrong values (the map not drawn again; the
-// caption one character short) changed no snap of tests/scenes/first_turn.scene or basewin_hurry.scene (which path draws the
-// main map there and where the caption shows, if at all, is not yet known). They stay with the original.
+// on_redraw (0x46b1d0) and main_caption (0x46fb10) are hooked since tests/scenes/mapwin_tiles.scene calls them by hand (host
+// step `draw_tile 7` and `draw_tile 6`): on_redraw left out kept the squares the scene had turned unexplored ("on-redraw"), and
+// main_caption without its call of MainInterface's set_date (which ignores the text it is given and draws the date box from
+// the turn) changed the date box in every snap from "start" on (the game's own calls after the load reach it; first_turn and
+// basewin_hurry had shown nothing for a planted text, which set_date never reads).
 // Hooked by their bytes, as tiny helpers that no plant can show: is_console (0x462960, the object compared with the Console's
 // address), unk2 (0x462970, returns 0), the empty handlers on_left_double_click (0x46ebd0) and on_left_up (0x46eff0), both
 // `ret 8`, do_image_buttons (0x46fb80) and 0x467960, each a lone `ret`, and on_resize (0x46fa00), which calls only
@@ -40,11 +42,16 @@
 // In tests/scenes/mapwin_legend.scene (drawing flags 0x22000 poked into the Console's map): draw_legend (0x469720; left out:
 // the numbers round the cursor), gen_overlays (0x4688e0; left out: the AI goal label "f1" by the base) and, with flag
 // 0x100000 and the view scrolled, draw_wars (0x4698d0; left out: the table of factions and treaties at the top left).
-// Written but NOT hooked (no plant changed a snap of these scenes): the cdecl draw_tile (0x46af40), draw_tiles (0x46b140),
-// draw_tile_fixup (0x46af90) and draw_tile_fixup_2 (0x46b040) (a scout's move, the turn's end and the other factions' moves
-// draw through the cdecl draw_radius here; the fixups are the battle's), the method draw_tile (0x46a4a0, called only by the
-// battle animation) and the method draw_cursor (0x46ad60; leaving it out changed no snap of input.scene or a scene in the view
-// mode). The cursor frame that draw_radius draws over the cursor square (the Texture call at the game words
+// The square redraws are hooked since tests/scenes/mapwin_tiles.scene calls them by hand (host step `draw_tile WHICH dx dy arg`,
+// scene.c) after the map is drawn with every square shown and the view flag cleared, so that what they draw again turns
+// unexplored: the cdecl draw_tile (0x46af40; radius 1 for 0: "tile"), draw_tiles (0x46b140; radius 0 for 1: "tiles"),
+// draw_tile_fixup (0x46af90; without option bit 0 the flag 0: "fixup-off"; with it the radius one less: "fixup-wide"),
+// draw_tile_fixup_2 (0x46b040; without option bit 0 nothing drawn: "fixup2-off"; with it the second square left out:
+// "fixup2-on"), the method draw_tile (0x46a4a0; radius 1 for 0: "method", pixels and the map state) and the method
+// draw_cursor (0x46ad60, with the cursor's blink held by its word 0x9392b0; nothing drawn: "cursor", the map state, whose
+// squares' drawn bits it leaves). quiet.c's holds of draw_tile, draw_tiles and the fixups stay chained in front. MapWin's
+// in-view test (0x4216f0, mapwin_in_view_method) is hooked too: answering 0 kept the base screen's exit from centring the
+// map (tests/scenes/basewin_calls.scene, "killed-own"). The cursor frame that draw_radius draws over the cursor square (the Texture call at the game words
 // 0x939288..0x9392b0) was planted out with no snap changing: written from the disassembly but not yet shown.
 // Still the original's: draw_radius_2 (unreferenced).
 // STATUS (M5). gen_terrain_poly (0x4632d0, mapwin_terrain_poly) is hooked; checked by mapwin_terrain.scene (9 snaps, all
@@ -404,6 +411,11 @@ static int in_view_margin(uint8_t *mw, int x, int y, int margin) {
 }
 
 static int in_view(uint8_t *mw, int x, int y) { return in_view_margin(mw, x, y, 0); }
+
+// The method itself (0x4216f0), which the base screen's exit and the scenario editor call by address.
+static int UI_THIS mapwin_in_view_method(uint8_t *mw, int x, int y, int margin) {
+    return in_view_margin(mw, x, y, margin);
+}
 
 // Where square (x, y) lies on the window: its column counted from the view's left (across the map's edge when the map wraps,
 // the nearer way round for a square outside the view), the height of the ground there (the mean of the four corners' offsets,
@@ -2459,7 +2471,8 @@ static void UI_THIS mapwin_nothing_2(void *win, int a, int b) {
 
 // ---- Methods (this = the object) ----------------------------------------------------------------------------
 
-// The main screen's caption set to the text in the game's string buffer.
+// The main screen's caption set to the text in the game's string buffer: MainInterface's set_date, which ignores the text it is
+// given and draws the date box from the turn.
 static void UI_THIS mapwin_main_caption(void *mw) {
     (void)mw;
     game_main_interface_set_date(game_main_interface, (int)(intptr_t)game_at(STR_BUFFER));
@@ -3866,7 +3879,8 @@ static void UI_THIS mapwin_on_button_clicked(uint8_t *win, int id) {
 
 static const struct hook mapwin_hooks[] = {
     UI_HOOK(0x46a2a0, mapwin_draw_radius, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),  // push ebp; mov ebp, esp; sub esp, 0x10
-    // NOT HOOKED (no plant showed, see the header): UI_HOOK(0x46ad60, mapwin_draw_cursor, 0xa1, 0xb8, 0x92, 0x93, 0x00),  // mov eax, [player]
+    UI_HOOK(0x4216f0, mapwin_in_view_method, 0x55, 0x8b, 0xec, 0x8b, 0x55, 0x10),  // push ebp; mov ebp, esp; mov edx, [ebp+16]
+    UI_HOOK(0x46ad60, mapwin_draw_cursor, 0xa1, 0xb8, 0x92, 0x93, 0x00),  // mov eax, [player]
     UI_HOOK(0x46ae00, mapwin_draw_cursor_all, 0x55, 0x8b, 0xec, 0x51, 0xa1, 0xb0, 0x92, 0x93, 0x00),  // ...; mov eax, [0x9392b0]
     UI_HOOK(0x462870, mapwin_clear, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0x7d, 0x08),  // push ebp; mov ebp, esp; push esi; push edi; mov edi, [ebp+8]
     UI_HOOK(0x462f00, mapwin_tile_to_pixel, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x45, 0x08),  // push ebp; mov ebp, esp; push ebx; mov eax, [ebp+8]
@@ -3880,19 +3894,19 @@ static const struct hook mapwin_hooks[] = {
     UI_HOOK(0x462960, mapwin_is_console, 0x33, 0xc0, 0x81, 0xf9, 0xb0, 0x56, 0x91, 0x00),  // xor eax, eax; cmp ecx, the Console
     UI_HOOK(0x462970, mapwin_unk2, 0x33, 0xc0, 0xc3, 0x90, 0x90),                         // xor eax, eax; ret
     UI_HOOK(0x467960, mapwin_nothing, LONE_RET),
-    // NOT HOOKED (no plant showed, see the header): UI_HOOK(0x46b1d0, mapwin_on_redraw, 0x8b, 0x81, 0x98, 0xe5, 0xfd, 0xff),  // mov eax, [ecx-0x21a68]
+    UI_HOOK(0x46b1d0, mapwin_on_redraw, 0x8b, 0x81, 0x98, 0xe5, 0xfd, 0xff),  // mov eax, [ecx-0x21a68]
     UI_HOOK(0x46ebd0, mapwin_nothing_2, RET8),                                // on_left_double_click
     UI_HOOK(0x46eff0, mapwin_nothing_2, RET8),                                // on_left_up
     UI_HOOK(0x46fa00, mapwin_on_resize, 0xf7, 0x81, 0x04, 0xc3, 0xff, 0xff, 0x00, 0x00, 0x00, 0x80),  // test [ecx-0x3cfc], ...
-    // NOT HOOKED (no plant showed, see the header): UI_HOOK(0x46fb10, mapwin_main_caption, 0x68, 0xa0, 0x86, 0x9b, 0x00),     // push the string buffer
+    UI_HOOK(0x46fb10, mapwin_main_caption, 0x68, 0xa0, 0x86, 0x9b, 0x00),     // push the string buffer
     UI_HOOK(0x46fb80, mapwin_nothing, LONE_RET),                              // do_image_buttons
     UI_HOOK(0x46aef0, mapwin_draw_radius_all, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x10),  // push ebp; mov ebp, esp; push ebx; mov ebx, [ebp+16]
-    // NOT HOOKED (no plant showed, see the header): UI_HOOK(0x46af40, mapwin_draw_tile_all, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x0c),    // ...; mov ebx, [ebp+12]
-    // NOT HOOKED (no plant showed, see the header): UI_HOOK(0x46b140, mapwin_draw_tiles_all, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x0c),
-    // NOT HOOKED (no plant showed, see the header): UI_HOOK(0x46af90, mapwin_draw_tile_fixup, 0x55, 0x8b, 0xec, 0xa0, 0x94, 0x64, 0x9a, 0x00),  // ...; mov al, [0x9a6494]
-    // NOT HOOKED (no plant showed, see the header): UI_HOOK(0x46b040, mapwin_draw_tile_fixup_2, 0x55, 0x8b, 0xec, 0xa0, 0x94, 0x64, 0x9a, 0x00),
+    UI_HOOK(0x46af40, mapwin_draw_tile_all, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x0c),    // ...; mov ebx, [ebp+12]
+    UI_HOOK(0x46b140, mapwin_draw_tiles_all, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x0c),
+    UI_HOOK(0x46af90, mapwin_draw_tile_fixup, 0x55, 0x8b, 0xec, 0xa0, 0x94, 0x64, 0x9a, 0x00),  // ...; mov al, [0x9a6494]
+    UI_HOOK(0x46b040, mapwin_draw_tile_fixup_2, 0x55, 0x8b, 0xec, 0xa0, 0x94, 0x64, 0x9a, 0x00),
     UI_HOOK(0x46b190, mapwin_draw_map_all, 0x55, 0x8b, 0xec, 0x56, 0x57),                   // ...; push esi; push edi
-    // NOT HOOKED (no plant showed, see the header): UI_HOOK(0x46a4a0, mapwin_draw_tile, 0x55, 0x8b, 0xec, 0x8b, 0x91, 0xa8, 0xdd, 0x01, 0x00),  // ...; mov edx, [ecx+0x1dda8]
+    UI_HOOK(0x46a4a0, mapwin_draw_tile, 0x55, 0x8b, 0xec, 0x8b, 0x91, 0xa8, 0xdd, 0x01, 0x00),  // ...; mov edx, [ecx+0x1dda8]
     UI_HOOK(0x46b1f0, mapwin_set_center, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x56, 0x8b, 0xf1),  // ...; push ecx, ebx, esi; mov esi, ecx
     UI_HOOK(0x46b310, mapwin_focus, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x14),                  // ...; sub esp, 0x14
     UI_HOOK(0x466ca0, mapwin_draw_vehicles, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x14),          // ...; sub esp, 0x14
@@ -3933,9 +3947,5 @@ static const struct hook mapwin_hooks[] = {
     UI_HOOK(0x471240, mapwin_terrain_fixup_all, 0x56, 0xbe, 0x3c, 0x3c, 0x7d, 0x00),            // push esi; mov esi, the windows
 };
 
-// Written but not hooked (kept compiled).
-void *mapwin_unhooked[] = {(void *)mapwin_on_redraw,         (void *)mapwin_main_caption,      (void *)mapwin_draw_cursor,
-                           (void *)mapwin_draw_tile_all,     (void *)mapwin_draw_tiles_all,    (void *)mapwin_draw_tile_fixup,
-                           (void *)mapwin_draw_tile_fixup_2, (void *)mapwin_draw_tile};
 
 struct hook_module mapwin_module = {"mapwin", mapwin_hooks, UI_HOOK_COUNT(mapwin_hooks), NULL, NULL, -1};
