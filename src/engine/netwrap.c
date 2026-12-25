@@ -32,16 +32,30 @@
 // them, so the sweep compares ours with the code at the game's address instead. 0x590500 is a static initializer
 // (a jump to the lock table's constructor).
 //
+// Also here: the Console's turn tests not_my_turn (0x52dc70, asked before every order) and net_is_host (0x52dba0),
+// the hotseat password's number (0x5390c0, checksum_password) and the e-mail game's tamper check (0x51e110, on every
+// load: a record of the game's id and turn kept in values under the game's HKEY_LOCAL_MACHINE key, and the
+// other humans warned when a turn is loaded twice). The tamper check's registry calls go through the import table;
+// the sweep swaps those slots for recorders whose answers it sets (a missing key, a record found or not). The
+// NetDaemon's synch (0x532e00) is netsynch.c's; its check is here: outside a network game the plain one, and the
+// network sweep sends a random block and takes the packet it sent back as received, with mem_get and free mocked
+// (a static block, which quiet.c's heap guard lets through: quiet_heap_exempt). 0x51dcc0 (a bit of the questions'
+// check-box word) is written but not hooked: only the original on_key_click called it, and console.c's writes the
+// word itself; the sweep compares it with the code at the game's address. The network object's own functions
+// (reset, ticks, talk keys) are jackalnet.c's, whose sweep is chained from this module's.
+//
 // quiet.c's SCRUBBED entries for net_loan (0x539510) and net_maps (0x539580) stay where they were: quiet's hooks are
 // installed last, and a shadow-only hook on a function another module has taken is chained in front of that
 // module's entry, so in shadow mode the game's calls still run on a cleared stack, now into these checks.
 #include "netwrap.h"
+#include "netsynch.h"
 
 #include <stdio.h>
 #include <string.h>
 
 #include "game.h"
 #include "hooks.h"
+#include "quiet.h"
 #include "shadow.h"
 
 enum {
@@ -70,7 +84,19 @@ enum {
     MAP_HALF_WIDTH = 0x68faf0,
     RADIUS_X = 0x66efbc, RADIUS_Y = 0x66f440,  // offsets of the squares around one
     NEAR_X = 0x66ef50, NEAR_Y = 0x66ef74,      // the eight neighbours and the square itself
+    NET_HOST = 0x93e8c0,
+    POP_CHECKS = 0x9bc06c,
+    EMAIL = 0x93a95c,      // an e-mail game
+    GAME_ID = 0x93a9ac,    // the e-mail game's two id words, then its save's (0x93a9b4)
+    TAMPER_TABLE = 0x93a060, TAMPER_NEXT = 0x93a9f8, TAMPER_WHO = 0x93a9bc, TAMPER_COUNT = 0x93a9dc,
+    TAMPER_CLASS_R = 0x93a9fc, TAMPER_CLASS_W = 0x93aa00,
+    T_TAMPER_KEY_R = 0x68ad88, T_TAMPER_NEXT_R = 0x68add0, T_TAMPER_TABLE_R = 0x68add4,
+    T_TAMPER_KEY_W = 0x68add8, T_TAMPER_NEXT_W = 0x68ae20, T_TAMPER_TABLE_W = 0x68ae24, T_TAMPERED = 0x68ae28,
+    HKLM = 0x80000002,
+    IMP_REG_QUERY = 0x669000, IMP_REG_CREATE = 0x669004, IMP_REG_SET = 0x669008, IMP_REG_CLOSE = 0x669010,
+    IMP_CHAR_UPPER = 0x66931c,
 };
+#define STD __attribute__((stdcall))
 
 // The daemon's words.
 enum {
@@ -1041,6 +1067,103 @@ int synch_17(int a) { return net_synch(0x17, a); }                    // 0x59348
 int synch_18(int a) { return net_synch(0x18, a); }                    // 0x5934b0
 int synch_23(int a) { return net_synch(0x23, a); }                    // 0x5934e0
 
+// ---- The small questions (0x52dc70, 0x52dba0, 0x5390c0, 0x51dcc0) and the tamper check (0x51e110) ----
+
+// 0x52dc70: whether the player must wait (the Console refuses an order): only in a network game with simultaneous
+// turns (the flags' bit 0x10), while another player's turn is being run.
+int not_my_turn(void) {
+    if (!*word(NET)) return 0;
+    if (!(*(uint8_t *)game_at(NET_FLAGS) & 0x10)) return 0;
+    return *word(NET_PLAYER) != *word(PLAYER);
+}
+
+// 0x52dba0: whether this player runs the turn. With simultaneous turns and no network wait, the player whose
+// turn it is (1) or not (0); otherwise the word 0x93e8c0 (set for the host).
+int net_is_host(void) {
+    int simultaneous = *word(NET_FLAGS) & 0x10, waiting = *word(NET_WAIT);
+    if (simultaneous && !waiting) return *word(NET_PLAYER) == *word(PLAYER);
+    return *word(NET_HOST);
+}
+
+// 0x5390c0: a hotseat password's check number: 0 for an empty password, else one more than the XOR of its bytes
+// in upper case (CharUpperA, through the import table). The original copies the password into a 0x108-byte frame
+// buffer first (a longer one overruns it); ours copies at most 0x3ff bytes.
+int checksum_password(const char *password) {
+    if (!strlen(password)) return 0;
+    char buf[0x400];
+    snprintf(buf, sizeof buf, "%s", password);
+    (*(char *(STD **)(char *))game_at(IMP_CHAR_UPPER))(buf);
+    uint8_t x = 0;
+    for (const char *p = buf; *p; p++) x ^= (uint8_t)*p;
+    return x + 1;
+}
+
+// 0x51dcc0: a bit of the questions' check-box word (0x9bc06c) set or cleared. The original on_key_click called it
+// for the go-to-base popup's boxes; console.c's on_key_click writes the word itself, so nothing reaches it.
+void console_check_bit(int bit, int on) {
+    if (on) *word(POP_CHECKS) |= 1 << bit;
+    else *word(POP_CHECKS) &= ~(1 << bit);
+}
+
+// The tamper check's registry calls, through the import table (the sweep swaps the slots for its mocks).
+typedef int32_t(STD *reg_create_fn)(uint32_t, const char *, uint32_t, const char *, uint32_t, uint32_t, void *,
+                                    uint32_t *, uint32_t *);
+typedef int32_t(STD *reg_query_fn)(uint32_t, const char *, uint32_t *, uint32_t *, void *, uint32_t *);
+typedef int32_t(STD *reg_set_fn)(uint32_t, const char *, uint32_t, uint32_t, const void *, uint32_t);
+typedef int32_t(STD *reg_close_fn)(uint32_t);
+static reg_create_fn reg_create(void) { return *(reg_create_fn *)game_at(IMP_REG_CREATE); }
+static reg_query_fn reg_query(void) { return *(reg_query_fn *)game_at(IMP_REG_QUERY); }
+static reg_set_fn reg_set(void) { return *(reg_set_fn *)game_at(IMP_REG_SET); }
+static reg_close_fn reg_close(void) { return *(reg_close_fn *)game_at(IMP_REG_CLOSE); }
+
+// The tamper table written back to the registry: its next slot and the 50 records.
+static void tamper_save(void) {
+    uint32_t key;
+    if (reg_create()(HKLM, text(T_TAMPER_KEY_W), 0, text(TAMPER_CLASS_W), 0, 0xf003f, NULL, &key, NULL)) return;
+    reg_set()(key, text(T_TAMPER_NEXT_W), 0, 3, word(TAMPER_NEXT), 4);
+    reg_set()(key, text(T_TAMPER_TABLE_W), 0, 3, word(TAMPER_TABLE), 0x4b0);
+    reg_close()(key);
+}
+
+// 0x51e110: in an e-mail game (0x93a95c, with the game's id 0x93a9ac set) on every load: the record of the loads
+// (50 records of 0x18 bytes at 0x93a060, the next slot at 0x93a9f8) is read from the registry, and if this game,
+// turn, player and save (0x93a9b4) have been loaded before, the record's count is raised, the other human
+// factions' words (0x93a9bc, 0x93a9dc) note the player and the count, the table goes back to the registry and the
+// tamper warning is shown; otherwise the load is recorded in the next slot and the table goes back. Outside an
+// e-mail game it returns at once.
+void check_tamper(void) {
+    if (!*word(EMAIL) || !*word(GAME_ID)) return;
+    uint32_t key, type, size;
+    if (!reg_create()(HKLM, text(T_TAMPER_KEY_R), 0, text(TAMPER_CLASS_R), 0, 0xf003f, NULL, &key, NULL)) {
+        size = 4;
+        reg_query()(key, text(T_TAMPER_NEXT_R), NULL, &type, word(TAMPER_NEXT), &size);
+        size = 0x4b0;
+        reg_query()(key, text(T_TAMPER_TABLE_R), NULL, &type, word(TAMPER_TABLE), &size);
+        reg_close()(key);
+    }
+    int32_t id = *word(GAME_ID), id2 = *word(GAME_ID + 4), turn = *game_turn;
+    for (int i = 0; i < 50; i++) {
+        int32_t *r = word(TAMPER_TABLE + 0x18 * i);
+        if (r[0] != id || r[1] != id2 || r[2] != turn || r[3] != *word(PLAYER) || r[5] != *word(GAME_ID + 8)) continue;
+        int32_t count = ++r[4];
+        int player = *word(PLAYER);
+        uint8_t *humans = (uint8_t *)game_at(HUMANS);
+        for (int f = 1; f < 8; f++) {
+            if (f == player || !(humans[0] & (1 << f)) || !(humans[1] & (1 << f))) continue;
+            word(TAMPER_WHO)[f - 1] = player;
+            word(TAMPER_COUNT)[f - 1] = count;
+        }
+        tamper_save();
+        ((int (*)(const char *, int))game_at(0x5bf310))(text(T_TAMPERED), 0);
+        return;
+    }
+    int next = *word(TAMPER_NEXT);
+    int32_t *r = word(TAMPER_TABLE + 0x18 * next);
+    r[0] = id, r[1] = id2, r[2] = turn, r[3] = *word(PLAYER), r[4] = 0, r[5] = *word(GAME_ID + 8);
+    *word(TAMPER_NEXT) = (next + 1) % 50;
+    tamper_save();
+}
+
 // ---- The lock table ----------------------------------------------------------------------------------------------
 
 // The squares a lock square covers: a radius of 25 squares (81 with flag 8) when flag 4 is set without 0x10, else
@@ -1300,6 +1423,8 @@ static char mock_diff[200];
 static int32_t mock_answer_base;
 static int mock_polls, mock_pumps, mock_poll_after, mock_pump_limit, mock_effect;
 static int mock_wide;  // a 0x90-byte packet with only its first 0x30 bytes set (message_wide)
+static uint8_t mock_last_packet[0x900];  // the last packet sent while mocking
+static int mock_last_size;
 
 static uint32_t mix(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
 
@@ -1457,8 +1582,90 @@ static int (THISCALL *orig_mock_send_raw)(void *d, void *p, int size, int to, in
 static struct hook_stats stats_mock_send_raw = {"(netwrap mock send)"};
 static int THISCALL shadow_mock_send_raw(void *d, void *p, int size, int to, int flag) {
     int32_t r, args[3] = {size, to, flag};
-    if (mock_enter(0x630080, args, 3, packet_hash(p, size), &r)) return r;
+    if (mock_enter(0x630080, args, 3, packet_hash(p, size), &r)) {
+        // (Kept, so that the synch's sweep can receive the packet it has just sent.)
+        mock_last_size = size < (int)sizeof mock_last_packet ? size : (int)sizeof mock_last_packet;
+        memcpy(mock_last_packet, p, (size_t)mock_last_size);
+        return r;
+    }
     return orig_mock_send_raw(d, p, size, to, flag);
+}
+// The synch's packets come from mem_get and go back to free: while mocking, a static block. quiet.c's heap guard,
+// chained in front of the free, lets this block through (quiet_heap_exempt).
+static uint8_t mock_heap[0x1000];
+static void *(*orig_mock_mem_get)(int n);
+static struct hook_stats stats_mock_mem_get = {"(netwrap mock mem_get)"};
+static void *shadow_mock_mem_get(int n) {
+    int32_t r, args[1] = {n};
+    if (!mock_enter(0x5d4510, args, 1, 0, &r)) return orig_mock_mem_get(n);
+    // (Filled alike for each run: the packet's header has words the synch never sets.)
+    memset(mock_heap, 0xa5, sizeof mock_heap);
+    return mock_heap;
+}
+static void (*orig_mock_free)(void *p);
+static struct hook_stats stats_mock_free = {"(netwrap mock free)"};
+static void shadow_mock_free(void *p) {
+    int32_t r;
+    if (p == mock_heap && mock_enter(0x644ef2, NULL, 0, 0, &r)) return;
+    orig_mock_free(p);
+}
+
+// The tamper check's registry: the import table's slots swapped for these while the sweep checks it. Each call is
+// recorded; the answers and the data read come from the sweep's knobs, the same for both runs.
+static int32_t reg_fail, reg_next, reg_hit, reg_seed;
+static uint32_t str_hash(const char *t) {
+    uint32_t h = 2166136261u;
+    if (t)
+        while (*t) h = mix(h, (uint8_t)*t++);
+    return h;
+}
+static int32_t STD mock_reg_create(uint32_t root, const char *sub, uint32_t res, const char *cls, uint32_t opt,
+                                   uint32_t sam, void *sa, uint32_t *key, uint32_t *disp) {
+    int32_t r, args[6] = {(int32_t)root, (int32_t)res, (int32_t)opt, (int32_t)sam, sa != NULL, disp != NULL};
+    mock_enter(IMP_REG_CREATE, args, 6, str_hash(sub) * 3 + str_hash(cls), &r);
+    *key = 0x4b1d;
+    return reg_fail;
+}
+static int32_t STD mock_reg_query(uint32_t key, const char *name, uint32_t *res, uint32_t *type, void *data,
+                                  uint32_t *size) {
+    int32_t r, args[5] = {(int32_t)key, res != NULL, type != NULL, (int32_t)*size, (int32_t)(intptr_t)data};
+    mock_enter(IMP_REG_QUERY, args, 5, str_hash(name), &r);
+    if (*size == 4) *(int32_t *)data = reg_next;
+    else {
+        int32_t *t = data;
+        uint32_t v = (uint32_t)reg_seed;
+        for (unsigned i = 0; i < *size / 4; i++) v = v * 1103515245u + 12345u, t[i] = (int32_t)(v >> 20);
+        if (reg_hit >= 0) {
+            int32_t *rec = t + 6 * reg_hit;
+            rec[0] = *word(GAME_ID), rec[1] = *word(GAME_ID + 4), rec[2] = *game_turn, rec[3] = *word(PLAYER);
+            rec[5] = *word(GAME_ID + 8);
+        }
+    }
+    *type = 3;
+    return 0;
+}
+static int32_t STD mock_reg_set(uint32_t key, const char *name, uint32_t res, uint32_t type, const void *data,
+                                uint32_t size) {
+    uint32_t h = str_hash(name);
+    for (uint32_t i = 0; i < size; i++) h = mix(h, ((const uint8_t *)data)[i]);
+    int32_t r, args[4] = {(int32_t)key, (int32_t)res, (int32_t)type, (int32_t)size};
+    mock_enter(IMP_REG_SET, args, 4, h, &r);
+    return 0;
+}
+static int32_t STD mock_reg_close(uint32_t key) {
+    int32_t r, args[1] = {(int32_t)key};
+    mock_enter(IMP_REG_CLOSE, args, 1, 0, &r);
+    return 0;
+}
+static void reg_swap(int on) {
+    static void *keep[4];
+    static const uint32_t slots[4] = {IMP_REG_CREATE, IMP_REG_QUERY, IMP_REG_SET, IMP_REG_CLOSE};
+    void *mocks[4] = {(void *)mock_reg_create, (void *)mock_reg_query, (void *)mock_reg_set, (void *)mock_reg_close};
+    for (int i = 0; i < 4; i++) {
+        void **slot = game_at(slots[i]);
+        if (on) keep[i] = *slot, *slot = mocks[i];
+        else *slot = keep[i];
+    }
 }
 static int (THISCALL *orig_mock_target)(void *d, int player);
 static struct hook_stats stats_mock_target = {"(netwrap mock target)"};
@@ -1599,6 +1806,34 @@ NW_WRITER(void, net_loan, (int a, int b, int c, int d), (a, b, c, d), faction_wr
 NW_WRITER(int, net_diplo_lock, (int p), (p), NETW, "%d", p)
 NW_WRITER(int, net_diplo_unlock, (void), (), NETW, "%s", "")
 
+// The small questions: pure functions of a few words (and the password).
+SHADOW_FN(NW, int, not_my_turn, (void), (), "%d", 0)
+SHADOW_FN(NW, int, net_is_host, (void), (), "%d", 0)
+SHADOW_FN(NW, int, checksum_password, (const char *s), (s), "%s", s)
+
+// The tamper check: in an e-mail game the registry would be read and written by both runs, so the game's calls then
+// run the original unchecked; the sweep walks that path with the registry mocked.
+static void tamper_writes(struct hook_writes *w) { hooks_writes_add(w, word(TAMPER_TABLE), 0x93aa04 - TAMPER_TABLE); }
+SHADOW_WRITER_CHECK(void, check_tamper, (void), (), orig_check_tamper(), tamper_writes(&w_), "%s", "")
+static void shadow_check_tamper(void) {
+    if (hooks_nested) {
+        orig_check_tamper();
+        return;
+    }
+    if (shadow_bypass()) {
+        check_tamper();
+        return;
+    }
+    stats_check_tamper.calls++;
+    shadow_tick(NW);
+    if (*word(EMAIL) && *word(GAME_ID)) orig_check_tamper();
+    else check_check_tamper();
+}
+
+// The synch: outside a network game it returns at once; the network sweep walks its sends and receives.
+NW_WRITER_T(int, net_daemon_synch, (void *d, int code, int a, int b, int c, void *p, int s, int t), (d, code, a, b, c, p, s, t),
+            NETW, "%#x, %d, %d, %d", code, a, b, s)
+
 // The packets and the notices.
 NW_WRITER(int, message_veh, (int t, int a, int b, int to), (t, a, b, to), NETW, "%#x, %d, %d, %d", t, a, b, to)
 NW_WRITER(int, message_base, (int t, int a, const char *s, int to), (t, a, s, to), NETW, "%#x, %d, %d", t, a, to)
@@ -1665,6 +1900,7 @@ NW_DECL_PLAIN(int, message_wide, (int t, int to, int a, int b, int c, int d, int
 NW_DECL_PLAIN(int, synch_all, (void), (), NETW, "%s", "")
 NW_DECL_PLAIN(int, synch_17, (int a), (a), NETW, "%d", a)
 NW_DECL_PLAIN(void, lock_map_clear, (void), (), MAPW, "%s", "")
+NW_DECL_PLAIN(void, console_check_bit, (int b, int on), (b, on), hooks_writes_add(&w_, word(POP_CHECKS), 4), "%d, %d", b, on)
 SHADOW_DECLARE_T(void, net_note, (void *d, int f, int v))
 SHADOW_WRITER_BODY(void, net_note, (void *d, int f, int v), (d, f, v), NETW, "%d, %d", f, v)
 SHADOW_DECLARE_T(int, lock_entry_take, (struct net_lock_entry * e, int f, int f1, int x1, int y1, int f2, int x2, int y2))
@@ -1794,6 +2030,61 @@ static void sweep_packets(void) {
         check_synch_proto(a), check_synch_obs(a), check_synch_18(a), check_synch_23(a), check_synch_pair(a, a + 1);
         check_synch_all(), check_synch_17(a);
     }
+}
+
+
+// The small questions over made-up words, the password's check number over made-up passwords, the check-box bit,
+// and the tamper check: outside an e-mail game, and in one with the registry mocked.
+static void tamper_run(void) {
+    struct hook_writes w_ = {0};
+    tamper_writes(&w_);
+    mock_answer_base = 0;
+    mock_start();
+    reg_swap(1);
+    hooks_writes_begin(&w_);
+    hooks_nested++;
+    orig_check_tamper();
+    hooks_nested--;
+    hooks_writes_middle(&w_);
+    mock_replay();
+    check_tamper();
+    const char *diff = hooks_writes_end(&w_, 0, 0);
+    reg_swap(0);
+    const char *calls = mock_end();
+    if (diff) hooks_mismatch(&stats_check_tamper, "(e-mail sweep: fail %d, next %d, hit %d) %s", reg_fail, reg_next, reg_hit, diff);
+    if (calls) hooks_mismatch(&stats_check_tamper, "(e-mail sweep: fail %d, next %d, hit %d) %s", reg_fail, reg_next, reg_hit, calls);
+    hooks_ui_release();
+}
+static void sweep_small(void) {
+    static const char *const words[] = {"", "a", "Password", "hotseat 2", "\xe9t\xe9", "ZZzz", "^~!@#", "x"};
+    for (int i = 0; i < 8; i++) {
+        *word(NET) = sweep_rand(2);
+        *(uint8_t *)game_at(NET_FLAGS) ^= (uint8_t)(sweep_rand(2) << 4);
+        *word(NET_PLAYER) = sweep_rand(2) ? *word(PLAYER) : sweep_rand(8);
+        *word(NET_WAIT) = sweep_rand(2);
+        *word(NET_HOST) = sweep_rand(3) - 1;
+        check_not_my_turn();
+        check_net_is_host();
+        char pw[64];
+        snprintf(pw, sizeof pw, "%s%d", words[i], sweep_rand(3) ? sweep_rand(100000) : 0);
+        check_checksum_password(i == 0 ? "" : pw);
+        check_checksum_password(words[i]);
+        check_console_check_bit(sweep_rand(32), sweep_rand(2));
+    }
+    *word(NET) = 0;
+    *word(EMAIL) = 0;
+    check_check_tamper();
+    for (int i = 0; i < 4; i++) {
+        *word(EMAIL) = 1;
+        *word(GAME_ID) = 1 + sweep_rand(1000), *word(GAME_ID + 4) = sweep_rand(1000), *word(GAME_ID + 8) = sweep_rand(9);
+        game_human_factions[0] = (uint8_t)sweep_rand(256), game_human_factions[1] = (uint8_t)sweep_rand(256);
+        reg_fail = sweep_rand(4) == 0 ? 2 : 0;
+        reg_next = sweep_rand(50);
+        reg_hit = sweep_rand(2) ? sweep_rand(50) : -1;
+        reg_seed = sweep_rand(0x10000);
+        tamper_run();
+    }
+    *word(EMAIL) = 0;
 }
 
 // The lock table filled with made-up locks, then its helpers run over it.
@@ -1949,6 +2240,45 @@ static void net_run_end(struct hook_writes *w, struct hook_stats *s, const char 
 #define NET_CALL_synch_23 NET_INT
 #define NET_CALL_lock_tick NET_VOID
 #define NET_CALL_lock_take NET_INT
+#define NET_CALL_net_daemon_synch NET_VOID  // (most exits answer a frame word only code 0x16 sets)
+
+
+// The synch, for a code: sent (each chunk built in mem_get's block, which is mocked, and sent through the mocked
+// library), then the last packet sent received back, now and then with its square changed (a unit's or base's record
+// that differs) or with the progress words and the popup switch made up. The codes left out: 0 and 2 (their ends
+// read the preferences and make the map again), 3 and those with no table (the original takes the chunk's offset
+// as an address) and 0x22 (its size is a game word that need not be one).
+static void sweep_synch(void *d, int effect, int after) {
+    static const int16_t codes[] = {1, 4, 5, 6, 7, 8, 9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf, 0x10, 0x11, 0x12, 0x13, 0x14,
+                                    0x15, 0x16, 0x17, 0x18, 0x19, 0x20, 0x21, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,
+                                    0x29, 0x30, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a,
+                                    0x8b, 0x8c, 0x8d};
+    static uint8_t packet[0x900];
+    int code = codes[sweep_rand((int)(sizeof codes / sizeof codes[0]))];
+    int a = sweep_rand(8), b = sweep_rand(8);
+    if (code == 0x11) a = a_veh();
+    if ((code == 0x13 || code == 0x23) && *game_base_count > 0) a = sweep_rand(*game_base_count);
+    if (code == 0xe || code == 0x10) a = sweep_rand(512);
+    if (code == 0xf) a = sweep_rand(500), b = 1 + sweep_rand(4);
+    if (code == 0x30) a = sweep_rand(16);
+    if (a < 0) return;
+    *field(d, 0x1b48) = sweep_rand(9) - 1, *field(d, 0x1b4c) = sweep_rand(7) - 1, *field(d, D_NOTE_B) = sweep_rand(2);
+    mock_last_size = 0;
+    int c = sweep_rand(3);  // (drawn once: NET_RUN's arguments are evaluated for each run)
+    NET_RUN(net_daemon_synch, effect, after, "synch send", (d, code, a, b, c, NULL, 1, 0x2101));
+    if (mock_last_size < 0x24) return;
+    int size = mock_last_size;
+    memcpy(packet, mock_last_packet, (size_t)size);
+    *(int32_t *)(packet + 4) = sweep_rand(8);
+    if ((code == 0x11 || code == 0x13) && sweep_rand(2)) packet[0x24 + sweep_rand(4)] ^= 1;
+    // (A packet as sent copies back what is already there: change a byte where a change is harmless, a base's name or
+    // a rules record in the staging buffer, so that a copy that is missing or misplaced shows.)
+    else if (code == 0x13 && size >= 0x24 + 0x20) packet[0x24 + 0x14 + sweep_rand(8)] ^= 0x20;
+    else if (code >= 0x80 && size > 0x24) packet[0x24 + sweep_rand(size - 0x24)] ^= 1;
+    *word(0x93a94c) = sweep_rand(2), *word(0x93e8c0) = sweep_rand(2);
+    *field(d, 0x1b48) = sweep_rand(9) - 1, *field(d, 0x1b4c) = sweep_rand(7) - 1, *field(d, D_NOTE_B) = sweep_rand(2);
+    NET_RUN(net_daemon_synch, effect, after, "synch receive", (d, code, a, b, 0, packet, 0, 0x2101));
+}
 
 static void sweep_network(void *d) {
     static int32_t veh_word;
@@ -2066,6 +2396,7 @@ static void sweep_network(void *d) {
         l->holder = a_faction(), l->pending = 1;
         NET_RUN(lock_tick, effect, after, "lock_tick", (l));
         NET_RUN(lock_take, effect, after, "lock_take", (l, l->holder, 2 | q18, 3, 3, 0, 4, 4));
+        for (int k = 0; k < 4; k++) sweep_synch(d, effect, after);
     }
 }
 
@@ -2130,6 +2461,8 @@ static void netwrap_sweep(void) {
     orig_lock_map_clear = game_at(0x590140), orig_net_note = game_at(0x5328c0);
     orig_lock_entry_take = game_at(0x590000), orig_lock_entry_take_second = game_at(0x5900a0);
     orig_net_agenda_on = game_at(0x539310), orig_net_withdrawal = game_at(0x5396d0);
+    orig_console_check_bit = game_at(0x51dcc0);
+    quiet_heap_exempt = mock_heap;
     if (!*word(NET)) {
         if (*game_turn % 4 == 1) log_compare(d);
         struct hook_writes outer = {.protect_only = 1};
@@ -2139,6 +2472,7 @@ static void netwrap_sweep(void) {
         sweep_senders();
         sweep_packets();
         sweep_locks(d);
+        sweep_small();
         hooks_writes_abandon(&outer);
         if (*game_turn % 2 == 0) {
             hooks_writes_begin(&outer);
@@ -2215,6 +2549,11 @@ static const struct hook netwrap_hooks[] = {
     HOOK(0x593450, synch_pair, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x45, 0x0c),
     HOOK(0x5934b0, synch_18, PUSH_EBP_MOV_EBP_ESP, ARG1),
     HOOK(0x5934e0, synch_23, PUSH_EBP_MOV_EBP_ESP, ARG1),
+    HOOK(0x532e00, net_daemon_synch, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x7c),
+    HOOK(0x52dc70, not_my_turn, LOAD_NET, 0x85, 0xc0),
+    HOOK(0x52dba0, net_is_host, 0xa1, 0x1c, 0x68, 0x9a, 0x00),
+    HOOK(0x5390c0, checksum_password, PUSH_EBP_MOV_EBP_ESP, 0x81, 0xec, 0x08, 0x01, 0x00, 0x00),
+    HOOK(0x51e110, check_tamper, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x0c),
     HOOK(0x58fd90, lock_square_release, PUSH_EBP_MOV_EBP_ESP, 0x51, 0x56),
     HOOK(0x58fe80, lock_square_take, PUSH_EBP_MOV_EBP_ESP, 0x8b, 0x55, 0x10),
     HOOK(0x58ff70, lock_entry_clear, 0x8d, 0x41, 0x08, 0xba, 0x02, 0x00, 0x00, 0x00),
@@ -2254,6 +2593,9 @@ static const struct hook netwrap_hooks[] = {
     MOCK(0x4e2660, target, PUSH_EBP_MOV_EBP_ESP, 0x56, 0x8b, 0x75, 0x08),
     MOCK(0x532e00, synch, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x7c),
     MOCK(0x47a7d0, netmsg_close, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x84, 0x53, 0x00, 0x00),
+    MOCK(0x5d4510, mem_get, 0x8b, 0x44, 0x24, 0x04, 0x50),
+    MOCK(0x644ef2, free, 0x56, 0x8b, 0x74, 0x24, 0x08),
 };
 
-struct hook_module netwrap_module = {"netwrap", netwrap_hooks, HOOK_COUNT(netwrap_hooks), netwrap_sweep, NULL, -1};
+extern struct hook_module jackalnet_module;
+struct hook_module netwrap_module = {"netwrap", netwrap_hooks, HOOK_COUNT(netwrap_hooks), netwrap_sweep, &jackalnet_module, -1};

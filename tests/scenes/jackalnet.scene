@@ -1,0 +1,22 @@
+# The network object's reset on a load (src/engine/jackalnet.c): load_game calls Alpha's close (0x4e25b0), which clears the
+# players' words at 0x78c and jumps to the Jackal reset (0x62e010). The daemon's words are kept as state, but for its critical
+# section (0x2c..0x43), the three message queues' (0xe8..0x153), whose contents are the host's, the word 0x24 (it differs
+# between two runs of one mode) and 0xa4 (it differs between the original and Chiron with module jackalnet skipped too).
+# Then the first turn's map, with the info panel's clock held (see first_turn.scene).
+0 state jn_head 0x93cd90 0x24
+0 state jn_made 0x93cdb8 4
+0 state jn_words 0x93cdd4 0x60
+0 state jn_list 0x93ce38 0x40
+0 state jn_players 0x93cee4 0x63c
+0 state jn_alpha 0x93d51c 0xb48
+0 state jn_globals 0x9be600 0xc
+25 load
+42 snap loaded
+44.5 poke 0x7ad34c 1
+45 poke 0x7ad320 0
+45.5 open info_state_0
+46.5 poke 0x7ad320 1
+47 open info_state_0
+48 click 362 734         # the note's Close
+51 snap map
+54 close

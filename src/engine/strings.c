@@ -12,7 +12,8 @@
 // Here are all of Time's functions that start, stop and set up the timer and the procedures the timers
 // call (TimerProc and MultimediaProc: they post the message), StringStruct's seek and walk functions,
 // StringList's sort and the string table's lookup. StringStruct's constructor, destructor, close, add and
-// remove_all and StringList's fill_entry, kill_entry and add_special, and Strings' constructor, init,
+// remove_all (and add's copy for the SpriteBox's sprite list, 0x402550, whose items are of
+// another class) and StringList's fill_entry, kill_entry and add_special, and Strings' constructor, init,
 // shutdown, put and destructor allocate or free on the game's heap and are checked on twins (life.c);
 // StringList's load reads a file and is left to the original.
 //
@@ -671,14 +672,16 @@ static void *strlist_new(struct game_strlist *l, int size, uint32_t vtable, int 
 // with a count of 0 starts a ring (its cursor is set after the entry function is called); the first node's links are to itself.
 // The index becomes the old count, and the count one more. A node that cannot be had is still stored: in an empty list as the head, and
 // otherwise as the old last node's next, where it is found missing and the call answers 4 (the ring is left broken, as the original's).
-int STR_THIS strlist_add(struct game_strlist *l, int id) {
+// The same for any list class: its items are `size` bytes, with the class's vtable, its virtual base at `vb_at` and the
+// part's vtable.
+static int list_add(struct game_strlist *l, int id, int size, uint32_t vtable, int vb_at, uint32_t part_vtable) {
     struct game_strnode *n;
     if (l->count == 0) {
         n = strlist_new(l, 0x1c, SL_NODE_VT, 0x14, SL_NODE_PART_VT);
         l->head = n;
         if (!n) return 4;
         n->id = id, n->next = n, n->prev = n;
-        void *item = strlist_new(l, 0x18, SL_ITEM_VT, 0x10, SL_ITEM_PART_VT);
+        void *item = strlist_new(l, size, vtable, vb_at, part_vtable);
         l->head->item = item;
         if (!item) return 4;
         ((void(STR_THIS *)(void *, void *))l->vtable[0])(l, item);
@@ -691,7 +694,7 @@ int STR_THIS strlist_add(struct game_strlist *l, int id) {
         n->prev = tail, n->next = l->head, l->head->prev = n;
         l->cur = n;
         n->id = id;
-        void *item = strlist_new(l, 0x18, SL_ITEM_VT, 0x10, SL_ITEM_PART_VT);
+        void *item = strlist_new(l, size, vtable, vb_at, part_vtable);
         l->cur->item = item;
         if (!item) return 4;
         ((void(STR_THIS *)(void *, void *))l->vtable[0])(l, item);
@@ -699,6 +702,17 @@ int STR_THIS strlist_add(struct game_strlist *l, int id) {
     l->idx = l->count;
     l->count++;
     return 0;
+}
+int STR_THIS strlist_add(struct game_strlist *l, int id) {
+    return list_add(l, id, 0x18, SL_ITEM_VT, 0x10, SL_ITEM_PART_VT);
+}
+
+// 0x402550: the same add for the sprite list a SpriteBox keeps at 0x24 (dlgwidget.c's sprite_box_sprite): a copy of
+// the add above whose items are 0x20 bytes of another class (vtable 0x669448, the virtual base at 0x18, the part's
+// vtable 0x669444). The code is otherwise the same, instruction for instruction.
+enum { SPL_ITEM_VT = 0x669448, SPL_ITEM_PART_VT = 0x669444 };
+int STR_THIS spritelist_add(struct game_strlist *l, int id) {
+    return list_add(l, id, 0x20, SPL_ITEM_VT, 0x18, SPL_ITEM_PART_VT);
 }
 
 // StringList: the list part is followed by the arena the text comes from (0x18, none for the game's heap),
@@ -807,6 +821,7 @@ SHADOW_PASS_T(STRINGS, int, strings_init, (struct game_strings * t, int size), (
 SHADOW_PASS_T(STRINGS, int, strings_shutdown, (struct game_strings * t), (t))
 SHADOW_PASS_T(STRINGS, char *, strings_put, (struct game_strings * t, const char *text), (t, text))
 SHADOW_PASS_T(STRINGS, int, strlist_add, (struct game_strlist * l, int id), (l, id))
+SHADOW_PASS_T(STRINGS, int, spritelist_add, (struct game_strlist * l, int id), (l, id))
 SHADOW_PASS_T(STRINGS, void, arena_close, (struct game_strings * a), (a))
 // (Strings' destructor is a jump in the original, which a hook's trampoline can't take: the original's run is the original's close.)
 static void(THISCALL *orig_strings_dtor)(struct game_strings *t);
@@ -831,6 +846,8 @@ static uint32_t hash_text(const char *s) {
 // its item (the vtables, the arena they were made in as set or not, the entry's numbers and text). It is read after the call,
 // so a node or an item that is not as the original's shows in the global the twin check compares.
 static uint32_t add_result;
+static uint32_t ring_item_vt = SL_ITEM_VT;  // the item class of the add being checked
+static int ring_item_vb = 0x10;               // and where its virtual base is
 static uint32_t hmix(uint32_t h, uint32_t v) { return (h * 31u + v) * 2654435761u + 7; }
 static uint32_t ring_hash(struct game_strlist *l, int ret) {
     uint32_t h = (uint32_t)ret;
@@ -848,8 +865,8 @@ static uint32_t ring_hash(struct game_strlist *l, int ret) {
     h = hmix(h, it != NULL);
     if (it) {
         h = hmix(h, *(const uint32_t *)it);
-        h = hmix(h, *(const uint32_t *)(it + 0x10));
-        h = hmix(h, *(const uint32_t *)(it + 0x14) != 0);
+        h = hmix(h, *(const uint32_t *)(it + ring_item_vb));
+        h = hmix(h, *(const uint32_t *)(it + ring_item_vb + 4) != 0);
         h = hmix(h, *(const uint32_t *)(it + 8));
         h = hmix(h, *(const uint32_t *)(it + 0xc));
         // (The entry's text is only set when the list has text to add; otherwise the block's word is whatever was there.)
@@ -858,7 +875,7 @@ static uint32_t ring_hash(struct game_strlist *l, int ret) {
             h = hmix(h, text != NULL);
             h = hmix(h, hash_text(text));
         }
-        h = hmix(h, *(const uint32_t *)(it + ((const int32_t *)game_at(SL_ITEM_VT))[1]));
+        h = hmix(h, *(const uint32_t *)(it + ((const int32_t *)game_at(ring_item_vt))[1]));
     }
     h = hmix(h, *(const uint32_t *)(n + ((const int32_t *)game_at(SL_NODE_VT))[1]));
     return hmix(h, *(uint32_t *)game_at(SL_HEAD));
@@ -899,6 +916,7 @@ LIFE_FN(stringlist_add_special, sl_result = (uint32_t)orig_stringlist_add_specia
     int r_ = call;   \
     add_result = ring_hash(SL_LIST(o), r_)
 LIFE_FN(strlist_add, SL_ADD(orig_strlist_add(SL_LIST(o), (int)(intptr_t)x)), SL_ADD(strlist_add(SL_LIST(o), (int)(intptr_t)x)))
+LIFE_FN(spritelist_add, SL_ADD(orig_spritelist_add(SL_LIST(o), (int)(intptr_t)x)), SL_ADD(spritelist_add(SL_LIST(o), (int)(intptr_t)x)))
 
 // The Dialog's data and cursor, its list's head and cursor, and the item's text.
 static const struct life_slot stringlist_slots[] = {{8, -1}, {0xc, -1}, {0xc4, -1}, {0xc8, -1}, {0x104, 0}};
@@ -956,7 +974,13 @@ static void life_sweep_stringlist(void) {
                     *(const char **)(o + 0xd8) = sl_texts[(round + add) % 3];  // (always text: an entry without it holds whatever the block did, which freeing it would trip on)
                     *(int32_t *)(o + 0xdc) = 3 + round, *(int32_t *)(o + 0xe0) = 7 - add;
                 }
-                life_run(&stats_strlist_add, &stringlist_class, life_orig_strlist_add, life_ours_strlist_add, (void *)(intptr_t)(round * 10 + add - 3), add_globals, 2);
+                // (Odd rounds add a sprite list's item, 0x402550, to the same list: the code is the same but for the item's class.)
+                if (round & 1) {
+                    ring_item_vt = SPL_ITEM_VT, ring_item_vb = 0x18;
+                    life_run(&stats_spritelist_add, &stringlist_class, life_orig_spritelist_add, life_ours_spritelist_add, (void *)(intptr_t)(round * 10 + add - 3), add_globals, 2);
+                    ring_item_vt = SL_ITEM_VT, ring_item_vb = 0x10;
+                } else
+                    life_run(&stats_strlist_add, &stringlist_class, life_orig_strlist_add, life_ours_strlist_add, (void *)(intptr_t)(round * 10 + add - 3), add_globals, 2);
                 game_dialog_dtor(life_a), game_dialog_dtor(life_b);
             }
         }
@@ -1030,6 +1054,7 @@ static const struct hook strings_hooks[] = {
     HOOK(0x5d45b0, arena_close, 0x53, 0x56, 0x8b, 0xf1, 0x33, 0xdb, 0x8b, 0x46, 0x04),  // push ebx; push esi; mov esi, ecx; xor ebx, ebx; mov eax, [esi+4]
     HOOK(0x6169c0, strings_dtor, 0xe9, 0xeb, 0xdb, 0xfb, 0xff),  // jmp arena_close
     HOOK(0x401100, strlist_add, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x56, 0x8b, 0xf1, 0x33, 0xdb),
+    HOOK(0x402550, spritelist_add, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x56, 0x8b, 0xf1, 0x33, 0xdb),
     HOOK(0x6167e0, time_timer_proc, 0x56, 0x8b, 0x74, 0x24, 0x10, 0x85, 0xf6),  // push esi; mov esi, [esp+0x10]; test esi, esi
     HOOK(0x616820, time_mm_proc, 0x56, 0x8b, 0x74, 0x24, 0x10, 0x85, 0xf6),
     HOOK(0x6169a0, strings_get, 0x8b, 0x41, 0x04, 0x8b, 0x54, 0x24, 0x04, 0x3b, 0xd0),

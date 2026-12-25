@@ -1,0 +1,28 @@
+# GAME > Retire (the Console's menu command 0x5b, retire_game 0x514b30 in src/ui/console.c). It ends the game, so it is the
+# scene's last step: the question ("Are you ready to retire?"), and on a yes the score report (0x4acb80), the Planetary
+# Archives (quayle), the Hall of Fame (written to the run's user folder) and the replay (which saves and reloads the
+# autosave in the run's user folder); the replay's Close then ends the program. The info panel's clock is held and its
+# boxes emptied first (see first_turn.scene).
+0 state net 0x93e8c0 0xac
+0 state quit 0x93a948 4
+0 state humans 0x9a64e8 4
+25 load
+42 click 362 734         # the note's Close
+44.5 poke 0x7ad34c 1
+45 poke 0x7ad320 0
+45.5 open info_state_0
+46.5 poke 0x7ad320 1
+47 open info_state_0
+49 host menu 0x5b
+54 snap question
+56 click 510 350         # Yes, open the pod bay doors!
+58 click 510 381         # OK
+62 snap report
+65 click 636 520         # the report's Close
+70 snap archives
+73 click 828 658         # the archives' Close
+79 snap fame
+82 click 776 646         # the Hall of Fame's Close
+88 snap replay
+92 click 512 671         # the replay's Close: the game ends
+100 close

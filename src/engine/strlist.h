@@ -50,6 +50,7 @@ int STR_THIS stringlist_fill_entry(struct game_strlist *l, void *item);
 int STR_THIS stringlist_kill_entry(struct game_strlist *l, void *item);
 int STR_THIS stringlist_add_special(struct game_strlist *l, const char *text);
 int STR_THIS strlist_add(struct game_strlist *l, int id);
+int STR_THIS spritelist_add(struct game_strlist *l, int id);  // 0x402550, the SpriteBox's sprite list
 void STR_THIS arena_close(struct game_strings *a);
 void STR_THIS strings_dtor(struct game_strings *t);
 void *STR_THIS strings_ctor(struct game_strings *t);

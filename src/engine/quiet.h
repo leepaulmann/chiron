@@ -12,6 +12,8 @@ struct quiet_heap_log {
     uint32_t malloc_size[32], freed[32];
 };
 void quiet_heap_log(struct quiet_heap_log *log);
+// A block the heap guard lets a free of through while state is protected (a mock takes it back: netwrap.c).
+extern void *quiet_heap_exempt;
 
 // The answer a held question gives (popp(), and a menu's choice in
 // base_pop_exec_3()): 0 unless a sweep sets it, around its own checks.
