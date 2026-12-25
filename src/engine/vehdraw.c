@@ -1500,8 +1500,13 @@ static void vehdraw_sweep(void) {
     *rs = rs0;
     memcpy(game_at(SLOPE_TABLES), tables, sizeof tables);
 
-    // The camera around a quarter of the units (another quarter each turn), off the map's top and bottom rows, at
-    // every facing and a few step counts, with and without the stack's drawn unit; its globals are put back after.
+    // The camera around a quarter of the units (another quarter each turn), at every facing and a few step counts,
+    // with and without the stack's drawn unit; its globals are put back after. The original reads the map square
+    // ahead without a bounds check, and facings 3 and 7 step two rows (the direction table's y is -1, 0, 1, 2, 1, 0,
+    // -1, -2), so units on the two top and two bottom rows are left out: from row 1 the original reads row -1, before
+    // the map's block, and from the second last row one row past its end, which faults when the block lies at the edge
+    // of a mapped region (it did at 0x4c00e2 in about one shadow soak in five). The game asks only for a move onto
+    // the map, so it never reads off it.
     uint8_t view_save[VIEW_EDGE + 12 - VIEW_NEAR], middle_save[12];
     int32_t veh_save = *g32(VIEW_VEH), facing_save = *g32(VIEW_FACING), dir_save = *g32(VIEW_DIRECTION);
     memcpy(view_save, game_at(VIEW_NEAR), sizeof view_save);
@@ -1509,7 +1514,7 @@ static void vehdraw_sweep(void) {
     int32_t lx = *game_veh_lift_x, ly = *game_veh_lift_y;
     static const int steps[] = {2, 8, 16, 1, 0, 5, -3, 9};
     for (int veh = (int)(s % 4); veh < *game_veh_count; veh += 4) {
-        if (game_vehs[veh].y < 1 || game_vehs[veh].y >= *game_map_height - 1) continue;
+        if (game_vehs[veh].y < 2 || game_vehs[veh].y >= *game_map_height - 2) continue;
         *game_veh_lift_x = game_vehs[veh].x, *game_veh_lift_y = game_vehs[veh].y;
         for (int facing = 0; facing < 8; facing++)
             check_vehdraw_view(veh, facing, steps[(s + (unsigned)facing) % 8], (facing & 3) == 3 ? 3 : 2);
