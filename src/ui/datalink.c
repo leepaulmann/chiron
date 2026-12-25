@@ -1705,7 +1705,8 @@ static const struct hook datalink_hooks[] = {
 // going back in on_button_clicked, the closing in the window's own paths, and the id arithmetic at each use), so
 // no scene can reach them. hide sits in the window's vtable, but every path that hides the window calls the base
 // Win::hide directly and never dispatches the override — a plant that skips its body changes no snap in any
-// close, reopen or other-window flow — so it stays off too. They are kept here as the written-out copies of what
+// close, reopen or other-window flow — so it stays off too. (A trace saw its only calls at start-up, from win_close
+// while the window is hidden; an interface rebuild with the Datalinks open did not show the plant either.) They are kept here as the written-out copies of what
 // those places do.
 static const struct hook datalink_unproven[] __attribute__((unused)) = {
     UI_HOOK(0x42a020, datalink_make_id_fn, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push; mov; mov
