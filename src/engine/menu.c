@@ -10,24 +10,21 @@
 // (slot 0x8 closes a PullDown, 0xc sizes a window, 0x50 and 0x54 take the mouse, 0xf8 redraws, 0x170
 // lays the titles out) or through the function a screen set, so does this.
 //
+// Elsewhere: the functions that allocate a line's text or a title's PullDown (PullDown_add_item,
+// rename_item, the line clearing UNK4, Menu_add_menu, add_menu_item, init), the handlers that take the
+// mouse and the keys (PullDown_show, hide, on_left_down, mouse_move, on_mouse_move, on_key_click;
+// Menu_on_left_down, on_left_up, mouse_move, on_mouse_move, on_key_click, menu_event, hide_menus),
+// Menu_compute and Menu_set_def_font are rebuilt in menuevt.c, hooked like screens (no checks; the
+// scenes check them). Menu's rename_menu_item is here, as the title's search and a call of rename_item at
+// its game address, and it is held while state is protected (see menu_rename_menu_item).
+//
 // Left to the original:
-//  - the constructors, destructors, init functions and everything that frees or allocates a line's
-//    text (PullDown_add_item, rename_item, the two that clear the lines (UNK1, UNK4), Menu_add_menu,
-//    add_menu_item, UNK1 and UNK10, Spot_init, Spot_shutdown and its twin Spot_dtor):
-//    a check puts the game's heap back wrongly, so none can be checked. Menu's rename_menu_item is
-//    here, as the title's search and a call of the original rename_item, and it is held while
-//    state is protected (see menu_rename_menu_item);
+//  - the constructors, destructors and the rest of what frees or allocates (PullDown's UNK1, Menu's
+//    UNK1 and UNK10, Spot_init, Spot_shutdown and its twin Spot_dtor): a check puts the game's heap back
+//    wrongly, so none can be checked;
 //  - everything that draws (PullDown_on_redraw and pulldown_update, Menu_on_redraw): text and lines
-//    need a Font and a device context a sweep cannot build as the game does;
-//  - the handlers that take the mouse and the keys (PullDown_show, hide, on_left_down, mouse_move,
-//    on_mouse_move, on_key_click; Menu_on_left_down, on_left_up, mouse_move, on_mouse_move,
-//    on_key_click, menu_event, hide_menus): they open and close windows and run do_all_tasks_2
-//    (0x5fc9f0, the screen's message loop) and the PullDown redraw (0x5f9f60), which no scratch
-//    object can stand in for. PullDown_on_left_up is here: it only closes the PullDown (slot 0x8) or
-//    redraws it;
-//  - Menu_compute (it calls Spot_add and the Font's widths on the Menu's own Spot list; it is next
-//    to what it needs but writes the list the Menu's heap block holds) and Menu_set_def_font (it ends
-//    in a jump to Win_adjust_menus, which redraws every Menu).
+//    need a Font and a device context a sweep cannot build as the game does.
+//    PullDown_on_left_up is here: it only closes the PullDown (slot 0x8) or redraws it.
 //
 // Differences from OpenSMACX and Thinker: neither lays the classes out; the inventory's UNK1 and
 // UNK4 of PullDown clear the lines, UNK2 and UNK3 answer 8, UNK5 and UNK6 answer 1; Menu's UNK6 to

@@ -1,0 +1,89 @@
+# The PullDown's and the Menu's keys and picks (src/engine/menuevt.c), which the menu bar scenes leave out. The map's
+# right-click menu (a top-level PullDown): Down and Up move the selection (with wrapping), Return picks it (the base
+# screen, closed by its OK), and Escape closes it (going on to the quit question, answered "no"); the mouse over its
+# lines selects the one under it, off them the selection is dropped, and a press outside closes it. The menu bar's
+# popup (the AlphaMenu): HQ's PullDown opened by a click, its selection moved by the keys, Right passed on, and a line
+# picked with Return (a report, closed by its Close); HQ's PullDown replaced by MAP's with a click on MAP, and MAP's
+# closed by Escape; the column put away by MENU. The bar's titles and lines are state (`menu_state`), with the title
+# under the mouse, the PullDown's and Menu's words (not the pointers to the PullDown shown, whose
+# address differs between the modes), the task loop's press words and the Console's map words.
+mask 496 584 726 676
+mask 255 575 770 680
+mask 120 700 150 720     # a pixel of the unit bar that blinks
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state menu_words 0x696e3c 4
+44 state pd_globals 0x9b7b6c 0xc  # moved by key, the two place words
+44 state menu_mouse 0x9b7b7c 0xc  # the Menu's last mouse place
+44 state task_press 0x9b7acc 8
+44 state menu_font 0x9b7b94 4
+44 state map_cursor 0x9345fc 8
+44 state con_sel 0x939278 0x1c
+45 host map_center 0 0
+47 rclick 523 291
+50 snap rmenu
+52 key Down
+53.5 key Down
+55 snap rmenu-down
+57 key Up
+59 snap rmenu-up
+61 key Up
+62.5 key Up
+64 snap rmenu-wrap
+66 key Escape
+69 snap rmenu-escape
+71 click 510 429         # the quit question's "no"
+72.5 click 510 482
+76 host map_center 0 0
+78 rclick 523 291
+81 key Down
+83 key Return            # the line under the first: the base screen opens
+86 snap rmenu-return
+87.5 click 648 523       # the base screen's OK
+90 host map_center 0 0
+92 rclick 523 291
+95 move 600 345          # over the lines: the one under the mouse is selected
+98 snap rmenu-hover
+100 move 600 420
+103 snap rmenu-hover2
+105 move 900 150         # off the lines: the selection is dropped
+108 snap rmenu-off
+110 click 900 150        # a press outside closes it
+113 snap rmenu-outside
+122 click 62 538          # MENU: the column slides up
+124 move 500 200
+126 host menu_state 0
+127 snap bar
+129 click 40 376          # HQ
+131 move 500 200
+132 host menu_state 0
+133 snap hq
+135 key Down
+136.5 key Down
+138 host menu_state 0
+139 snap hq-down
+141 key Right
+143 host menu_state 0
+144 snap hq-right
+146 key Up
+147.5 key Up
+149 key Return
+153 host menu_state 0
+154 snap hq-return
+157 click 636 520        # the report's Close
+161 host menu_state 0
+162 snap report-closed
+165 click 40 376         # HQ again
+168 click 40 412         # MAP, with HQ's PullDown down: HQ's closes and MAP's opens
+170 move 300 430
+172 host menu_state 0
+173 snap map
+175 key Escape
+178 host menu_state 0
+179 snap map-escape
+182 click 62 538         # MENU: the column slides away
+186 move 500 200
+188 host menu_state 0
+189 snap away
+192 close
