@@ -544,6 +544,7 @@ static struct hook_stats stats_heap_malloc = {"(heap guard: malloc)"}, stats_hea
 void heap_guard(int is_free, uint32_t esp);
 static struct quiet_heap_log *heap_log;
 void *quiet_heap_exempt;
+unsigned quiet_heap_exempt_size;
 void quiet_heap_log(struct quiet_heap_log *log) {
     if (log) memset(log, 0, sizeof *log);
     heap_log = log;
@@ -561,8 +562,11 @@ void heap_guard(int is_free, uint32_t esp) {
         }
     }
     if (!hooks_protecting()) return;
-    // (A mock's static block, which the mock behind this hook takes back without freeing: netwrap's synch sweep.)
-    if (is_free && quiet_heap_exempt && *(uint32_t *)(uintptr_t)(esp + 4) == (uint32_t)(uintptr_t)quiet_heap_exempt) return;
+    // (A mock's static arena, whose blocks the mock behind this hook takes back without freeing: the network sweeps.)
+    if (is_free && quiet_heap_exempt) {
+        uint32_t at = *(uint32_t *)(uintptr_t)(esp + 4), base = (uint32_t)(uintptr_t)quiet_heap_exempt;
+        if (at == base || at - base < quiet_heap_exempt_size) return;
+    }
     struct hook_stats *s = is_free ? &stats_heap_free : &stats_heap_malloc;
     s->calls++;
     if (++s->mismatches > 3) return;
