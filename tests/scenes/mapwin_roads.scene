@@ -1,0 +1,117 @@
+# Map paths the other mapwin scenes don't reach (MapWin, src/ui/mapwin.c), loaded from the game's autosave: gen_terrain_poly's
+# roads and mag tubes (made with status_tile in the global and the player's items words, a chain east of the first unit, the
+# tubes in its middle), drawn at two zooms; the outline of squares the player has not seen (the map centred far away, without
+# the whole map shown); the numbers of the "using faction" bits (drawing flag 0x80000 with byte 5's bits 0x38 set on a few
+# squares); the word OBJECTIVE by the base (its event bit 0x8000) with option 0x1000 of 0x9a6494 on as loaded, then off.
+# Then the console's picks clicked on the map (the pick kind poked into 0x9393c0 with formers active): a mag tube road-to (3),
+# a patrol (8), a bombing run (11) and a drop (4). Then a base's delivery route (click_base_dest): a second base, MAP's "Show
+# autoforward routes" (drawing flag 0x40000), and in the view mode a press held on the first base, dragged onto the second
+# and let go (the stale pick range 0x9393c4 cleared first, or the pick shows out of range and the release does nothing);
+# its popup's Air line and OK. Last, the spare map window 1 (a Shift click on the world map shows it in the bottom right
+# panel), its right-click menu (right_menu's world-map menu), Zoom in, and a click in it. The Console's map words, its
+# selection and pick and the map's words are state; the units, map and bases are in every snap's state.
+mask 255 575 770 680     # the info panel (its text cycles on a clock)
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state mw_mouse 0x93342c 0xbc
+44 state con_sel 0x939278 0x1c
+44 state con_pick 0x9393c0 0x18
+44 state mainmap 0x933420 0x40
+45 host status_tile 2 0 0x108 4      # roads: the global items word (+8) and the player's (+0x10)
+46 host status_tile 2 0 0x110 4
+47 host status_tile 4 0 0x108 0xc    # road and mag tube
+48 host status_tile 4 0 0x110 0xc
+49 host status_tile 5 1 0x108 0xc
+50 host status_tile 5 1 0x110 0xc
+51 host status_tile 6 2 0x108 4
+52 host status_tile 6 2 0x110 4
+53 host status_tile 8 2 0x108 4
+54 host status_tile 8 2 0x110 4
+55 host status_tile 3 -3 0x108 4     # a lone road (no neighbour with one)
+56 host status_tile 3 -3 0x110 4
+56.5 poke 0x9a64c0 0x80              # the whole map shown (the roads' squares are not yet seen)
+57 host map_center 4 0
+58 open map_redraw
+61 snap roads
+64 poke 0x933448 4
+65 open map_redraw
+68 snap roads-zoom
+71 poke 0x933448 0
+71.5 poke 0x9a64c0 0
+72 host map_center 30 10             # far from anything the player has seen
+73 open map_redraw
+76 snap unexplored
+79 host status_tile 1 1 0x105 0x18   # byte 5's bits 0x38 (the drawing flag 0x80000's numbers)
+80 host status_tile -1 1 0x105 0x08
+81 host status_tile 2 0 0x105 0x20
+82 poke 0x933420 0x60090ee3
+83 host map_center 0 0
+84 open map_redraw
+87 snap numbers
+90 poke 0x933420 0x60010ee3
+90.5 poke 0x97d074 0x8000             # the base's event bit: an objective
+91.5 open map_redraw
+94.5 snap objective
+97.5 poke 0x9a6494 0x2a6168             # option 0x1000 off (as loaded 0x2a7168)
+98.5 open map_redraw
+101.5 snap objective-plain
+104.5 poke 0x9a6494 0x2a7168
+105 poke 0x97d074 0
+106 host veh_init 2 1 1 -1             # a scout left without orders (so that the turn doesn't end)
+107.5 host veh_init 1 1 0 0            # formers on the base square
+109 poke 0x93928c 7                  # made the active unit (unit 7: the scene's units are 6 on)
+110 poke 0x939288 1
+112 snap formers
+115 poke 0x9393c0 3                    # a mag tube road-to pick
+116 host map_center 1 1
+117.5 click 523 291
+120.5 snap pick-tube
+123.5 host veh_init 2 1 0 0              # a scout
+125 poke 0x93928c 8                  # made the active unit (unit 8: the scene's units are 6 on)
+126 poke 0x939288 1
+127 poke 0x9393c0 8                    # a patrol pick
+128 host map_center -1 -1
+129.5 click 523 291
+132.5 snap pick-patrol
+135.5 host veh_init 22 1 0 0             # a Unity Gunship
+137 poke 0x93928c 9                  # made the active unit (unit 9: the scene's units are 6 on)
+138 poke 0x939288 1
+139 poke 0x9393c0 11                   # a bombing run pick
+140 host map_center 0 -2
+141.5 click 523 291
+144.5 snap pick-bomb
+147.5 host veh_init 2 1 0 0              # a scout
+149 poke 0x93928c 10                  # made the active unit (unit 10: the scene's units are 6 on)
+150 poke 0x939288 1
+151 poke 0x9393c0 4                    # a drop pick
+152 host map_center 2 2
+153.5 click 523 291
+156.5 snap pick-drop
+159.5 host status_base 8 0 1 1           # a second base of the player's, east
+160.5 poke 0x939288 0                    # view mode, no unit active
+161 poke 0x93928c -1
+162 host menu 0x20c                    # MAP: Show autoforward routes (the main map's drawing flag 0x40000)
+164 host map_center 0 0
+165 open map_redraw
+168 snap dest-view
+169 poke 0x9393c4 -1                   # the Console's pick range (left from an earlier pick) cleared
+170 down 523 291                       # pressed on the first base: a delivery route's pick after a second
+172.5 move 600 291
+173.5 move 905 293                       # dragged onto the second
+176.5 snap dest-drag
+179 up 905 293                       # let go: the route's popup (click_base_dest)
+182 snap dest-popup
+185 click 512 391                      # its third line, Air
+188 snap dest-air
+191 click 345 423                      # OK: the air route set
+194 snap dest-set
+198 host worldwin 6 120 60 1           # the spare map window shown in the world map's place
+201 snap spare
+204 rclick 900 650                     # its menu (right_menu for window 1)
+207 snap spare-menu
+210 click 750 546                      # Zoom in
+213 snap spare-zoom
+216 click 900 650                      # a left click on the spare window: centred there
+220 snap spare-click
+224 close

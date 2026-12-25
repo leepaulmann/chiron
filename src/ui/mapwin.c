@@ -51,15 +51,20 @@
 // matching the original). Plants that changed snaps: the texture variant flipped, the ground's lights, the masks, the sea,
 // the landmarks, the grid, growth, borders, coast, rivers, improvements, the landmark sprites, in-sight, the flat colours,
 // influence, resources, temperature, the lift, the shading limits, the sprite scale, goodies, site values, the cursor's
-// points (the plain snap). Planted out with no snap changing (written from the disassembly, not yet shown): roads (the
-// loaded map has none), tp_number, the outline of unexplored squares, the world map's early return, the sea farm. The texture variant is a draw of the game's little generator seeded with the map square's ADDRESS, so the
+// points (the plain snap). Roads, tp_number and the outline of unexplored squares are shown by mapwin_roads.scene (roads and
+// a magtube written into the map with `status_tile`, the square byte 5's bits 0x38 with drawing flag 0x80000, the view
+// scrolled past the explored land): plants that changed snaps there: the road's direction one off, the tube's texture, the
+// lone crossing's texture, the outline's colour, the number one higher. Planted out with no snap changing (written from
+// the disassembly, not yet shown): the world map's early return, the sea farm. The texture variant is a draw of the game's little generator seeded with the map square's ADDRESS, so the
 // map's place on the heap picks the look (the two terrain looks of the scenes); Chiron's HeapAlloc aligns large blocks to
 // 64 KB in test runs (CHIRON_FIXED_TIME) so that it is the same in every run. Called with drawing flag 0x10000000 the
 // original skips the ground and draws roads and the rest with points and lights it never set (its stack's leftovers, which
 // make large stray polygons); here the lights are 0, so that path differs and is not in the scene.
 // STATUS (M3b). draw_base_names (0x467de0, mapwin_draw_base_names) is hooked; checked by mapwin_names.scene (7 snaps, all
 // matching). Plants that changed snaps: the name's suffix, the debugging line, the governor's mode, the landmark names,
-// their size, the second line's place. The OBJECTIVE word is written from the disassembly but not shown (no objectives).
+// their size, the second line's place. The OBJECTIVE word (a base's event bit 0x8000) is shown by mapwin_roads.scene's
+// "objective" and "objective-plain" (with and without the second-line option 0x1000): each strcat's label one off changed
+// its snap.
 // STATUS (M6, M3c). The mouse handlers and the destination lines are hooked, checked by tests/scenes/mapwin_mouse.scene
 // (17 snaps, all matching the original), each with the plant (Chiron with it against Chiron without) that changed snaps:
 // on_left_click (0x46eba0; told it was a right click: the go-to's release, "goto-done" on), on_right_click (0x46ebe0;
@@ -84,14 +89,16 @@
 // ("r-activate"), info one square off ("r-info"), centre on the unit one square off ("r-centre"), the action menu's
 // title id ("r-action"), no disband ("r-disband"), no destroy ("r-destroy"), move here one square off ("r-move"), the
 // disband and road labels ("rmenu-unit"). Planted but changing no snap: the view flag and set_move of "move the cursor
-// here" (already in those states), a forced set_move after a go-to (0x939288 is clear). Not reached by any scene
-// (untested): click's delivery-route pick (click_base_dest: set_base, its popup's three lines, the port and region
-// check; the pick comes from the base screen, right_menu's "Set delivery route" opens the triad popup and the list of
-// bases instead); the drop (4), magtube (3), patrol (8; mapwin_mouse's patrol is on_left_down's) and bombing (11)
-// picks; the network-wait (0x93a938) and network-lock (0x93f660) paths; the console's edit lock; spare map windows
-// (+0x1dd78, flag 0x40000000), and so right_menu's world-map menu (window 1; the world map at the bottom right is
-// WorldWin, whose menu is its own); a right click while the press word +0x1dd7c is over 1; Shift+right with option
-// 0x100 off; right_menu's End turn, find unit, help, DISCOVER and CONQUER, name and erase landmark, the editor's unit
+// here" (already in those states), a forced set_move after a go-to (0x939288 is clear). mapwin_roads.scene shows the
+// magtube (3), patrol (8), bombing (11) and drop (4) picks (the Console's pick kind 0x9393c0 poked, then a click): each
+// pick's call left out or its order changed snaps from its own on (the unit's orders, the bombing refusal); click's
+// delivery-route pick (click_base_dest), reached by MAP's "Show autoforward routes" (drawing flag 0x40000) and a press
+// held on a base in the view mode, dragged onto another and let go (its popup's line text one character short changed
+// "dest-popup" and "dest-air"); and spare window 1 (a Shift click on the world map, `worldwin 6 120 60 1`, puts it in the
+// bottom right panel) with right_menu's world-map menu (its zoom-in label: "spare-menu"; zoom in by 4: "spare-zoom",
+// "spare-click"). Not reached by any scene (untested): click_base_dest's port and region refusals; the network-wait
+// (0x93a938) and network-lock (0x93f660) paths; the console's edit lock; a right click while the press word +0x1dd7c is
+// over 1; Shift+right with option 0x100 off; right_menu's End turn, find unit, help, DISCOVER and CONQUER, name and erase landmark, the editor's unit
 // lines, the air unit's home, the bombing run, network go-to and artillery lines and the terraform menu (0x66..0x6a).
 // The editor's UNK4 (0x46c020) is still the original's.
 // clear_terrain (0x46fd90) and get_relative_alt (0x46fe00) are hooked: the cells left zero changed "editor-ctrl" and

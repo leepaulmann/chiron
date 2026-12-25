@@ -51,6 +51,11 @@ the game thread's message pump (the table is in scene.c), for screens no click
 reaches; a modal screen keeps the script running inside it, so the scene's
 later steps (a snap, a key that closes it) go on as usual.
 
+A scene line "screen W H" runs both modes on a screen of that size (Chiron's
+--screen; the prepare run stays 1024x768). Only 800x600 is known: the game
+then lays its screens out for 800x600 (the base screen's narrow layout), and
+the load step's clicks move with the title menu and the Load dialog.
+
 Exit status: 0 when every snap matches, 1 when any differ or are missing.
 Needs the game set up (see README). Nothing it writes belongs in the repo.
 """
@@ -68,11 +73,16 @@ FIXED_TIME = "946728000"  # 2000-01-01 12:00 UTC
 def read_scene(path):
     """The scene's steps, the rectangles its mask lines leave out, and the files its file lines make."""
     steps, masks, files = [], [], []
+    global SCREEN
     with open(path) as f:
         for line in f:
             line = line.split("#", 1)[0].strip()
             if line.startswith("mask "):
                 masks.append(tuple(int(v) for v in line.split()[1:5]))
+            elif line.startswith("screen "):
+                SCREEN = tuple(int(v) for v in line.split()[1:3])
+                if SCREEN not in LOAD_CLICKS:
+                    sys.exit(f"screen {SCREEN[0]} {SCREEN[1]}: only " + ", ".join("%dx%d" % k for k in LOAD_CLICKS) + " known")
             elif line.startswith("file "):
                 w = line.split()
                 files.append((w[1], int(w[2], 0), int(w[3], 0) if len(w) > 3 else 0))
@@ -195,8 +205,10 @@ def compare(a_paths, b_paths, diff_path, masks=()):
     return f"{count} pixels differ in ({box[0]},{box[1]})-({box[2]},{box[3]}), see {diff_path}", note
 
 
-LOAD_GAME = (835, 512)       # title screen: Load Game
-SCENE_SAVE = (417, 269)      # Load dialog: the second file under saves/
+SCREEN = (1024, 768)         # the screen size the scene runs on ("screen W H")
+# The title screen's Load Game, and the Load dialog's second file under saves/ (scene.SAV), by screen size.
+LOAD_CLICKS = {(1024, 768): ((835, 512), (417, 269)), (800, 600): ((611, 344), (400, 308))}
+LOAD_GAME, SCENE_SAVE = LOAD_CLICKS[SCREEN]
 AUTOSAVE = os.path.join("saves", "auto", "Alpha Centauri Autosave 1.SAV")
 
 
@@ -227,8 +239,9 @@ def run(mode, steps, out, binary, timeout, save=None, files=()):
     for s in steps:
         at, _, action = s.partition(" ")
         if action == "load":
-            script.append((float(at), "click %d %d" % LOAD_GAME))
-            script.append((float(at) + 3, "dblclick %d %d" % SCENE_SAVE))
+            load_game, scene_save = LOAD_CLICKS[SCREEN]
+            script.append((float(at), "click %d %d" % load_game))
+            script.append((float(at) + 3, "dblclick %d %d" % scene_save))
             script.append((float(at) + 7, "key Return"))  # the faction and difficulty note
             continue
         if action.startswith("snap "):
@@ -248,6 +261,8 @@ def run(mode, steps, out, binary, timeout, save=None, files=()):
     for var in ("SDL_VIDEO_X11_WMCLASS", "SDL_VIDEO_WAYLAND_WMCLASS"):
         env.setdefault(var, "chiron-test")
     args =[binary] + (["--original"] if mode.startswith(("original", "prepare")) else [])
+    if SCREEN != (1024, 768) and not mode.startswith("prepare"):
+        args += ["--screen", "%dx%d" % SCREEN]
     with open(os.path.join(out, f"{mode}.log"), "w") as log:
         try:
             r = subprocess.run(["timeout", "-s", "INT", str(timeout)] + args, cwd=ROOT, env=env,

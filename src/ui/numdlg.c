@@ -6,8 +6,8 @@
 // therefore still applies the number it was given to the palette (as the original does).
 //
 // The dialog is no global object: the caller builds it on its stack (the Preferences window, src/ui/prefwin.c, makes and unmakes one
-// on every button click), runs it, and destroys it with the class's destructor. The game's other caller (0x451a10, a dialog of the
-// video options not reached in play) runs it with the flag set, which only applies the number to the palette.
+// on every button click), runs it, and destroys it with the class's destructor. The game's other caller (0x451a10, artload's
+// load_gamma, from the first loader driver at every start) runs it with the flag set, which only applies the number to the palette.
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): CHIRON_SKIP=numdlg gives the hooked functions back.
 // The palette arithmetic is the original's, step by step in the x87's double precision: pow is the game's own C runtime's, the
@@ -18,7 +18,8 @@
 // the dialog ends) puts the members and the window away after the window is hidden, and the destructor (0x456110, emitted in block
 // 45 where it is used) puts them away again; a plant that left the window open changed no snap. The answer to the window's query
 // (0x5c9410, `return 1`) changed nothing either when planted to answer 0. The flag-1 path of run() is the original's arithmetic too,
-// but no scene reaches it (it is hooked with the rest of run()).
+// and runs at every start (load_gamma): a plant applying 1.5 times the number changed the first snap of numdlg.scene (the whole
+// screen, until the dialog's own palette work replaces it).
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the names are our own.
 #include "numdlg.h"

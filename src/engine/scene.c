@@ -1234,6 +1234,11 @@ static int set_word(int addr, int value, int c, int d) {
     *(int32_t *)game_at((uint32_t)addr) = value;
     return 0;
 }
+// `peek ADDR`: answers the word of the game's memory at ADDR, which the log shows (for working out a scene's steps).
+static int peek_word(int addr, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    return *(int32_t *)game_at((uint32_t)addr);
+}
 // `flips 1`: from now on, each copy to the window while a transition runs (the busy word 0x9b7ad8 set) adds what it
 // wrote (the rectangle's pixels, row by row) to a hash, written at every snap as the region flips (the hash and the
 // number of rows). The window transitions (src/ui/transitions.c) draw their frames in a busy wait that no scene step can
@@ -2362,7 +2367,7 @@ static const struct {
     {"plan_line", plan_line}, {"plan_draw", plan_draw}, {"plan_mono", plan_mono}, {"plan_drawn", plan_drawn}, {"plan_view", plan_view},
     {"plan_opti", plan_opti}, {"plan_optif", plan_optif},
     // BaseWin's expenses
-    {"set_word", set_word},
+    {"set_word", set_word}, {"peek", peek_word},
     // vehdraw
     {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand}, {"vd_turn", vd_turn}, {"md_units", md_units}, {"md_bases", md_bases},
     // the FLIC player
