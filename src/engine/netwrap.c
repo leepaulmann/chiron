@@ -2483,6 +2483,18 @@ static void netwrap_sweep(void) {
     hooks_sweeping = sweeping;
 }
 
+// ---- For netgame.c's sweep: the mocks and the network runs ----
+
+int netwrap_mock_enter(uint32_t addr, const int32_t *a, int n, uint32_t hash, int32_t *answer) {
+    return mock_enter(addr, a, n, hash, answer);
+}
+void netwrap_run_begin(struct hook_writes *w, int effect, int poll_after) { net_run_begin(w, effect, poll_after); }
+void netwrap_run_middle(struct hook_writes *w) { net_run_middle(w); }
+void netwrap_run_end(struct hook_writes *w, struct hook_stats *s, const char *what, int got, int want) {
+    net_run_end(w, s, what, got, want);
+}
+uint32_t netwrap_packet_hash(const void *p, int size) { return packet_hash(p, size); }
+
 // ---- The hooks ----
 
 #define PUSH_EBP_MOV_EBP_ESP 0x55, 0x8b, 0xec
@@ -2597,5 +2609,5 @@ static const struct hook netwrap_hooks[] = {
     MOCK(0x644ef2, free, 0x56, 0x8b, 0x74, 0x24, 0x08),
 };
 
-extern struct hook_module jackalnet_module;
-struct hook_module netwrap_module = {"netwrap", netwrap_hooks, HOOK_COUNT(netwrap_hooks), netwrap_sweep, &jackalnet_module, -1};
+extern struct hook_module netgame_module;
+struct hook_module netwrap_module = {"netwrap", netwrap_hooks, HOOK_COUNT(netwrap_hooks), netwrap_sweep, &netgame_module, -1};
