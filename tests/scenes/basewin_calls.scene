@@ -1,0 +1,50 @@
+# The base screen's small methods the rest of the game calls (basewin.c), called by the host (`bw_call`, scene.c) with the
+# screen up, each after a poke has changed the base without a redraw: focus (0x415dd0; the worked squares poked to the centre
+# alone and the worked-out base's number 0x689374 cleared: the numbers worked out from them, not drawn), gov_activate (0x415f00; the squares poked again and the governor's
+# citizens' flag on: the squares chosen again),
+# check_base (0x41a7a0) for another base (nothing) and for the screen's own (the stored nutrients poked: drawn again),
+# check_loc (0x41a7e0) for a square out of range (nothing) and in range (drawn again), and base_killed (0x41a620) for a base
+# after the screen's (nothing), before it (the screen's number one less, with the number poked to 1 first) and for its own
+# (the screen closed, with the Console poked into unit mode and the main map centred near the unit first: the exit's in-view
+# test, MapWin's 0x4216f0, finds the unit well inside the view and leaves the map where it is). The screen's fields and the base are compared at each snap.
+mask 130 625 310 715     # the leader portraits animate on their own slow clock
+mask 702 624 760 680
+mask 310 640 620 680     # the citizens' faces past the first, which differ between runs as the screen opens
+mask 275 588 595 651     # the main screen's ticker strip
+25 load
+48 click 362 734
+55 key b
+64 key Return
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+68 snap open
+70 poke 0x97d0b8 1             # the worked squares: the centre alone
+70.5 poke 0x689374 -1          # no base's numbers held as worked out (base_compute(0) otherwise does nothing)
+71.5 host bw_call 3 0 0 0
+74 snap focus
+75 poke 0x97d0b8 1
+76 poke 0x97d078 0x80000040   # the governor on, managing the citizens
+77 host bw_call 4 0 0 0
+80 snap gov
+82 poke 0x97d07c 7               # the stored nutrients
+83 host bw_call 0 1 0 0
+86 snap check-other
+88 host bw_call 0 0 0 0
+91 snap check-own
+93 poke 0x97d07c 3
+94 host bw_call 1 6 0 2
+97 snap loc-far
+99 host bw_call 1 2 0 2
+102 snap loc-near
+104 host bw_call 2 1 0 0
+107 snap killed-after
+109 poke 0x6e8134 1
+110 host bw_call 2 0 0 0
+113 snap killed-before
+115 poke 0x6e8134 0
+115.5 poke 0x939288 1          # the Console moving a unit (unit mode, the first unit)
+116 poke 0x93928c 0
+116.5 host map_center 3 2      # the main map centred near the unit, which stays well inside the view
+118 host bw_call 2 0 0 0
+121 snap killed-own
+123 close
