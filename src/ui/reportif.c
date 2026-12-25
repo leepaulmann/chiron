@@ -331,7 +331,7 @@ static void draw_panel(struct game_reportif *ri, unsigned report) {
     if (report <= REPORT_SCORE && game_reportif_draw[report]) game_reportif_draw[report](ri);
 }
 
-static __attribute__((unused)) void UI_THIS reportif_on_redraw(struct game_reportif *ri) {
+static void UI_THIS reportif_on_redraw(struct game_reportif *ri) {
     reportif_reset(ri);
     draw_panel(ri, (unsigned)ri->report);
 }
@@ -341,7 +341,7 @@ static __attribute__((unused)) void UI_THIS reportif_on_redraw(struct game_repor
 // A click in the panel of the military report on one of its spots opens that spot's page: kept as `picked`, the report
 // marked changed, and either the window run modally (when the report's sub interface isn't the main interface's top one)
 // or the report shown again.
-static __attribute__((unused)) void UI_THIS reportif_on_iface_left_click(struct game_reportif *ri, int x, int y) {
+static void UI_THIS reportif_on_iface_left_click(struct game_reportif *ri, int x, int y) {
     if (ri->report != REPORT_SECURITY) return;
     int id = y, kind = x;
     if (spot_check(&ri->spot, x, y, &id, &kind) == -1) return;
@@ -2545,19 +2545,21 @@ static void UI_THIS reportif_bl_anim(struct game_reportif *ri) {
 #define MOV_EAX_TOP 0xa1, 0x2c, 0x39, 0x7d, 0x00  // mov eax, [0x7d392c] (the main interface's top mode)
 
 // Each hooked entry was switched on after a planted wrong value in it changed a snap. NOT hooked: done (the window's
-// modal loop not let go of changed no snap of reportwin_hand.scene), on_iface_left_click and on_iface_left_down (no
-// scene's click reaches the panel's own handlers: the tabs are buttons), dialog_item_back_draw (answering 0 changed no
-// snap of reportwin_score.scene), on_redraw (only the satellite attack calls it; called by hand, the panel it draws
-// into the main interface's Buffer is not shown until something else updates the screen, so leaving the panel out
-// changed no snap), and the destructor (run as the game exits).
+// modal loop not let go of changed no snap of reportwin_hand.scene), on_iface_left_down (no scene's click reaches the
+// panel's own handlers: the tabs are buttons), dialog_item_back_draw (answering 0 changed no snap of
+// reportwin_score.scene) and the destructor (run as the game exits). on_redraw (only the satellite attack calls it) is
+// hooked since reportwin_hand.scene calls it by hand and then puts the main interface's Buffer on the screen (open entry
+// win_flip_iface): the panel left out showed in "redraw". on_iface_left_click is hooked since reportwin_security.scene
+// calls it by hand (host step `ri_spot K`, at the middle of the panel's K-th spot): the filter picked one further
+// showed in "spot".
 static const struct hook reportif_hooks[] = {
     UI_HOOK(0x4a3460, reportif_init, SEH_PROLOGUE, 0x68, 0x8b, 0x95, 0x65, 0x00),
     // NOT HOOKED (see above): UI_HOOK(0x4a3930, reportif_done, 0x56, 0x8b, 0xf1, 0xb9, 0x78, 0x64, 0x87, 0x00),  // push esi; mov esi, ecx; mov ecx, ReportWin
     UI_HOOK(0x4a3950, reportif_report, PROLOGUE, 0x56, 0x8b, 0xf1),  // push esi; mov esi, ecx
     UI_HOOK(0x4a41d0, reportif_enter, PROLOGUE, 0x83, 0xec, 0x3c),  // sub esp, 0x3c
     UI_HOOK(0x4a3d20, reportif_reset, PROLOGUE, 0x51, 0x53, 0x56),
-    // NOT HOOKED (see above): UI_HOOK_CALL(0x4a3fc0, reportif_on_redraw, 0x56, 0x8b, 0xf1, 0xe8, 0x58, 0xfd, 0xff, 0xff),  // push esi; mov esi, ecx; call reset
-    // NOT HOOKED (see above): UI_HOOK(0x4a5f40, reportif_on_iface_left_click, PROLOGUE, 0x56, 0x8b, 0xf1),
+    UI_HOOK_CALL(0x4a3fc0, reportif_on_redraw, 0x56, 0x8b, 0xf1, 0xe8, 0x58, 0xfd, 0xff, 0xff),  // push esi; mov esi, ecx; call reset
+    UI_HOOK(0x4a5f40, reportif_on_iface_left_click, PROLOGUE, 0x56, 0x8b, 0xf1),
     UI_HOOK(0x4a5fe0, reportif_on_iface_right_click, RET8),
     UI_HOOK(0x4a5ff0, reportif_stub_8, RET8),
     UI_HOOK(0x4a6000, reportif_stub_8, RET8),

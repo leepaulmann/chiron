@@ -2,7 +2,8 @@
 # player's) is given one unit lost of each of the designs 0 to 19 (the words poked), so that more designs are listed than
 # the window holds. Then the report's filter (ReportIf's picked, which the panel's buttons set) poked to land units (0) and
 # to the non-combat ones (3) and back to all (4), rows 0 and 2 marked (the window's set of marked rows), each drawn again by
-# the scroll bar's callback, the list scrolled down a row, and Close. The panel under it (ReportIf's half) is drawn as the
+# the scroll bar's callback, the list scrolled down a row, ReportIf's own click in its panel (0x4a5f40, no click reaches it)
+# called by hand on two of its spots, and Close. The panel under it (ReportIf's half) is drawn as the
 # report opens.
 mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 25 load
@@ -36,6 +37,10 @@ mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the cl
 87 snap marked
 89 open report_scrolled
 92 snap scrolled
-94 click 636 520        # Close
-97 snap closed
-100 close
+94 host ri_spot 1         # ReportIf's own click (0x4a5f40) on the panel's second spot, by hand
+98 snap spot
+100 host ri_spot 2
+104 snap spot-2
+106 click 636 520        # Close
+109 snap closed
+112 close

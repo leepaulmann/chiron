@@ -7,7 +7,7 @@ struct game_buffer;
 
 #define MODEL_THIS __attribute__((thiscall))
 
-void MODEL_THIS model_ctor(void *m);
+void *MODEL_THIS model_ctor(void *m);
 int MODEL_THIS model_reset(void *m);
 void MODEL_THIS model_close(void *m);
 int MODEL_THIS model_add(void *m, const void *data, int frame);
@@ -24,7 +24,7 @@ int MODEL_THIS model_draw(void *m, struct game_buffer *buf, int x, int y, int fl
 int MODEL_THIS model_draw_special(void *m, struct game_buffer *buf, int x, int y, int colour, const uint8_t *table, int flags);
 int MODEL_THIS model_draw_unavailable(void *m, struct game_buffer *buf, int x, int y, int colour, int flags);
 void model_part_colours(void *state, int part);
-void MODEL_THIS caviar_data_ctor(int32_t *d);
+int32_t *MODEL_THIS caviar_data_ctor(int32_t *d);
 int MODEL_THIS caviar_data_init(int32_t *d, const char *path);
 void MODEL_THIS caviar_data_close(int32_t *d);
 int labels_init(void);

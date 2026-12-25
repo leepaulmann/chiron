@@ -1,0 +1,9 @@
+# The title window taken down (splash_close, 0x589b20, src/ui/frontend.c), which the game calls only when the main screen's
+# windows cannot be made and at the end: called by hand at the title screen, the title picture's window deleted (0x945824
+# cleared) and input given to the Console (0x9b8dd0).
+20 snap title
+21 open splash_close
+22 state splash_words 0x945824 4
+22 state active_win 0x9b8dd0 4
+24 snap closed
+27 close

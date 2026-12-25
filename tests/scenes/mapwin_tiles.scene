@@ -1,0 +1,78 @@
+# MapWin's square redraws (src/ui/mapwin.c), called by the host (`draw_tile`, scene.c) on the main map: before each, the map is
+# drawn whole with every square shown (view flag 0x80, 0x9a64c0) and the flag is then cleared without a redraw, so that the
+# squares the redraw draws again turn unexplored (black) and show the squares, radius and flag it took. The cdecl draw_tile (0x46af40) and
+# draw_tiles (0x46b140); the fixups (0x46af90, 0x46b040) with game option bit 0 (0x9a6494) clear (the square alone, with the
+# flag given) and set (the squares within 1, or 2 when wide, with the viewing faction as the flag; the battle's second square,
+# or none); the method draw_tile (0x46a4a0) and draw_cursor (0x46ad60) with the cursor moved onto the square;
+# then main_caption (0x46fb10), the date box drawn again (after the turn is poked on), and on_redraw
+# (0x46b1d0), the whole view drawn again. The map is
+# centred far from the base, whose cursor frame blinks, with the cursor off screen.
+25 load
+42 open tut_off
+44 click 362 734         # the note's Close
+46 poke 0x9a64c0 0x80
+47 poke 0x7ad34c 1       # the info panel's clock held and its boxes emptied
+48 poke 0x7ad320 0
+48.5 open info_state_0
+49.5 poke 0x7ad320 1
+50 open info_state_0
+51 host map_center -20 0
+53 open map_redraw
+56 snap start
+58 poke 0x9a64c0 0
+59.2 host draw_tile 0 -20 0 1
+62 snap tile
+63 poke 0x9a64c0 0x80
+64 open map_redraw
+65.2 poke 0x9a64c0 0
+66.4 host draw_tile 1 -20 0 1
+69 snap tiles
+70 poke 0x9a64c0 0x80
+71 open map_redraw
+72.2 poke 0x9a64c0 0
+73.4 host draw_tile 2 -20 0 2
+76 snap fixup-off
+77 poke 0x9a64c0 0x80
+78 open map_redraw
+79.2 poke 0x9a64c0 0
+80.4 host draw_tile 3 -24 0 4
+83 snap fixup2-off
+85 poke 0x9a6494 1 or
+85 poke 0x9a64c0 0x80
+86 open map_redraw
+87.2 poke 0x9a64c0 0
+88.4 host draw_tile 2 -20 0 3
+91 snap fixup-wide
+92 poke 0x9a64c0 0x80
+93 open map_redraw
+94.2 poke 0x9a64c0 0
+95.4 host draw_tile 3 -24 0 4
+98 snap fixup2-on
+99 poke 0x9a64c0 0x80
+100 open map_redraw
+101.2 poke 0x9a64c0 0
+102.4 host draw_tile 3 -24 0 7
+105 snap fixup2-alone
+106 poke 0x9a64c0 0x80
+107 open map_redraw
+108.2 poke 0x9a64c0 0
+109.4 host draw_tile 4 -20 0 1
+112 snap method
+113 poke 0x9a64c0 0x80
+114 open map_redraw
+115.2 host cursor_at -20 0
+115.6 poke 0x9392b0 1   # the cursor's blink (draw_cursor_all) held, so that only the method draws the square
+116.4 poke 0x9a64c0 0
+117.6 host draw_tile 5 0 0 0
+120 snap cursor
+121.5 poke 0x9392b0 0
+121.8 poke 0x9a64d4 40       # the turn moved on, so that the date box drawn again shows a later year
+122.6 host draw_tile 6 0 0 0   # the main caption from the string buffer (set_date, which draws the date box from the turn)
+125 snap caption
+126 poke 0x9a64d4 1
+127 poke 0x9a64c0 0x80
+128 open map_redraw
+129.2 poke 0x9a64c0 0
+130.4 host draw_tile 7 0 0 0   # the Win part's on_redraw: the whole view drawn again
+133 snap on-redraw
+135 close

@@ -36,8 +36,10 @@
 // the disassembly alone.
 //
 // Written but SWITCHED OFF (left out of the hook table, so the original runs), since no scene reaches them: 0x588800 and
-// 0x588a30 (nothing in the game calls them), splash_close (called when the title window cannot be made, and at the end),
-// system_close and strings_close (called only as the program ends).
+// 0x588a30 (nothing in the game calls them), system_close and strings_close (called only as the program ends).
+// splash_close (called when the title window cannot be made, and at the end) is hooked since tests/scenes/splash.scene
+// calls it by hand at the title (open entry splash_close), with the title window's word (0x945824) and the input window
+// (0x9b8dd0) as state: input left with the title window changed `active_win`, and the window not deleted `splash_words`.
 //
 // Odd things the original does that are kept: front_end draws the title picture twice before the menu first shows (its set-up
 // and the top of its loop each draw it); system_init and game_init upper-case the Cancel label (CharUpperA) only when the word
@@ -1041,6 +1043,7 @@ static const struct hook frontend_hooks[] = {
     UI_HOOK(0x588aa0, fonts_setup, PROLOGUE, 0x83, 0xec, 0x08),                                    // sub esp, 8
     UI_HOOK(0x589330, time_controls, PROLOGUE, 0x81, 0xec, 0xf0, 0x00, 0x00, 0x00),                // sub esp, 0xf0
     UI_HOOK(0x5898a0, faction_blurb, PROLOGUE, 0xa1, 0x88, 0x64, 0x9a, 0x00),                      // mov eax, [0x9a6488]
+    UI_HOOK(0x589b20, splash_close, 0xb8, 0xb0, 0x56, 0x91, 0x00),  // mov eax, 0x9156b0 (the Console)
     UI_HOOK(0x589a30, splash_draw, PROLOGUE, 0x6a, 0xff, 0x68, 0x60, 0x02, 0x66, 0x00),            // push -1; push handler
     UI_HOOK(0x58db30, net_start, PROLOGUE, 0x81, 0xec, 0x00, 0x01, 0x00, 0x00),                    // sub esp, 0x100
     UI_HOOK(0x58e360, front_end, PROLOGUE, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00, 0x6a, 0xff),        // mov eax, fs:[0]; push -1
@@ -1052,6 +1055,6 @@ static const struct hook frontend_hooks[] = {
 };
 
 // Written, not hooked (see the header): kept so the compiler checks them.
-void (*const frontend_unhooked[])(void) = {pop_style_small_12, pop_fonts_interlude, splash_close, system_close, strings_close};
+void (*const frontend_unhooked[])(void) = {pop_style_small_12, pop_fonts_interlude, system_close, strings_close};
 
 struct hook_module frontend_module = {"frontend", frontend_hooks, UI_HOOK_COUNT(frontend_hooks), NULL, NULL, -1};

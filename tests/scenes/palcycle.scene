@@ -1,0 +1,7 @@
+# The Palette's colour cycles (src/engine/palette.c: init_cycle 0x5fe700 and start_cycle 0x5fe8b0), which only the art
+# loader calls and only for the cycles system.txt asks for (none), set up, replaced, refused and started on a scratch Palette
+# by the host's `pal_cycle` step, which closes it again at once; the answers, the slots and their Time objects are compared in
+# the state region `pal_cycle`.
+18 host pal_cycle 0
+20 snap title
+23 close

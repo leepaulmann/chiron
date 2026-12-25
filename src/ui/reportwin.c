@@ -2931,8 +2931,9 @@ static __attribute__((unused)) void UI_THIS reportwin_on_scrolling(struct game_r
 // (an id under 0x400) becomes the hover with the bases' list cleared and the facilities' list showing it; a base (0x400
 // up) becomes the hover as its number with the facilities' list cleared; the ids from 0x5f5e0fe up only pick the last
 // row (0x5f5e0ff) of the window's own list, nothing else. Then the energy report drawn again (reset first) and the
-// window updated.
-static __attribute__((unused)) void UI_THIS reportwin_on_selected(struct game_reportwin *rw, int id, int unused) {
+// window updated. No scene's click was found to reach it, so reportwin_energy.scene
+// calls it by hand (open entries report_select_fac, _base and _last); the hover one further showed in "select-fac".
+static void UI_THIS reportwin_on_selected(struct game_reportwin *rw, int id, int unused) {
     (void)unused;
     struct game_listbox *list_a = game_at(0x890208), *list_b = game_at(0x890d5c);
     if (id < 0x400) {
@@ -3806,8 +3807,7 @@ static const struct hook reportwin_hooks[] = {
     UI_HOOK(0x49b450, labs_line, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
     UI_HOOK(0x49bcd0, reportwin_draw_energy, PROLOGUE, 0x81, 0xec, 0x10, 0x01, 0x00, 0x00),  // sub esp, 0x110
     UI_HOOK(0x49b220, reportwin_on_button_passover, PROLOGUE, 0x83, 0xec, 0x20),  // sub esp, 0x20
-    // Off: no scene selects a line of the energy report's lists, so its plant (the hover one more) changed no snap.
-    // UI_HOOK(0x49d490, reportwin_on_selected, PROLOGUE, 0x56, 0x57, 0x8b, 0x7d, 0x08),  // push esi; push edi; mov edi, [ebp+8]
+    UI_HOOK(0x49d490, reportwin_on_selected, PROLOGUE, 0x56, 0x57, 0x8b, 0x7d, 0x08),  // push esi; push edi; mov edi, [ebp+8]
     UI_HOOK(0x49d540, reportwin_draw_ops, SEH_PROLOGUE, 0x68, 0x3d, 0x94, 0x65, 0x00),
     UI_HOOK(0x49eb10, reportwin_draw_projects, PROLOGUE, 0x83, 0xec, 0x40),  // sub esp, 0x40
     UI_HOOK(0x49f350, reportwin_draw_sat, PROLOGUE, 0x81, 0xec, 0x64, 0x01, 0x00, 0x00),  // sub esp, 0x164

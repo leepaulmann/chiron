@@ -1,0 +1,6 @@
+# The game's mapped-file object (src/engine/fileutil.c: the constructor, create, open for reading and writing, open, release
+# and close) run by the host's `mfile` step on a scratch file in the run's user folder; the object's fields, the answers and
+# the views' contents are compared in the state region `mfile`.
+18 host mfile 0
+20 snap title
+23 close

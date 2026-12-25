@@ -11,11 +11,16 @@
 // (the same code runs in on and shadow mode), checked by scenes (flic.scene
 // hashes the Palette of a FLIC player as built and as each load makes it
 // anew; artload.scene sees the GDI palette's flags in the colours the game's
-// palette animation reaches). Written but left unhooked, since no plant in
-// them showed: the destructor (0x5fe2e0, a jump to _close: the palettes it
-// closes are never read again), the cycles' set-up and start (0x5fe700,
+// palette animation reaches). The cycles' set-up and start (0x5fe700,
 // 0x5fe8b0: the art loader is their only caller, and system.txt's #CYCLING
-// asks for no cycle) and the class's close at exit (0x5fecf0). Palette_set
+// asks for no cycle) are hooked and checked by tests/scenes/palcycle.scene,
+// whose host step `pal_cycle 0` (scene.c) sets up six cycles on a scratch
+// Palette by the game's addresses (bad arguments, a full table) and starts
+// two, keeping the answers, the cycle slots and the Time objects' fields as
+// state (`pal_cycle`): a cycle count one more and a timer not started each
+// changed it. Written but left unhooked, since no plant in them showed: the
+// destructor (0x5fe2e0, a jump to _close: the palettes it closes are never
+// read again) and the class's close at exit (0x5fecf0). Palette_set
 // (the palette Windows is showing) and the cycle's timer callback are in
 // screen.c, with the rest of what reaches the window. The tables made by hue
 // call the game's own sin and cos.
@@ -721,5 +726,7 @@ static const struct hook palette_life_hooks[] = {
     UI_HOOK(0x5fe330, palette_init, 0x51, 0x53, 0x56, 0x57, 0x8b, 0xf1),                          // push ecx; push ebx; push esi; push edi; mov esi, ecx
     UI_HOOK(0x5fe500, palette_close, 0x53, 0x55, 0x56, 0x57, 0x8d, 0xb1, 0x08, 0x04, 0x00, 0x00),  // push ebx..edi; lea esi, [ecx+0x408]
     UI_HOOK(0x5febb0, palette_class_init, 0xa1, 0x78, 0x81, 0x9b, 0x00),                           // mov eax, [0x9b8178]
+    UI_HOOK(0x5fe700, palette_init_cycle, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00, 0x6a, 0xff),         // mov eax, fs:[0]; push -1
+    UI_HOOK(0x5fe8b0, palette_start_cycle, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x0c),                     // push esi; push edi; mov edi, [esp+12]
 };
 struct hook_module palette_life_module = {"palette_life", palette_life_hooks, UI_HOOK_COUNT(palette_life_hooks), NULL, NULL, -1};

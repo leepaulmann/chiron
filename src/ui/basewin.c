@@ -107,8 +107,7 @@
 // main map's base menu).
 // Plants in click's right-click bubbles (every bubble's text replaced, or moved 20 pixels) changed no snap: the bubbles the
 // scenes' right clicks bring up come by another path, so that half of click is written from the disassembly but unseen.
-// Written but not hooked: gov_activate (0x415f00; only other screens call it, at 0x4970d8, 0x4a65b0 and
-// 0x4a66ad, and no scene opens them), bubble_me_elmo2 and _2 (nothing in the executable calls them), on_iface_mouse_leave
+// Written but not hooked: bubble_me_elmo2 and _2 (nothing in the executable calls them), on_iface_mouse_leave
 // (then: with the queue empty there was no mark to take away; hooked in round 6 J, below), on_iface_left_up (a citizen dragged
 // onto the resource map and let go: the plant, the drop not passed to the window, changed nothing a snap shows). Not written: UNK3
 // (0x415e60, no caller in the executable) and the base editor.
@@ -122,7 +121,7 @@
 // order: the unit's record and its icon), and on_iface_mouse_leave (0x41e3e0; with a full queue now, the line's mark kept: the
 // queue's pixels and the screen's words). Not hooked: on_iface_left_up again (a citizen dragged from the row onto a square now
 // that the base has specialists; the plant, the drop not passed on, still changed nothing: the drop reaches farm_click by
-// another path). gov_activate stays unhooked (no scene opens its callers), and the bubbles' source is still unknown.
+// another path). The bubbles' source is still unknown.
 // The farm and pop scenes mask the citizens' row (130..620): its faces differ between the runs already as the screen opens,
 // before any handler runs, with no state differing, so pop_click and farm_click are checked through the base's record.
 // Plants that changed nothing, in hooked functions also proven another way: on_left_up's mouse not let go, on_mouse_move's
@@ -135,12 +134,17 @@
 // Round 10 AN, the rest of the game's calls on the screen (tests/scenes/basewin_rest.scene: in the scenario editor, the + and -
 // keys change the base's size through focus and recompute; a garrison unit held, then disbanded). Hooked, each with the plant
 // that changed a snap: recompute (0x416d90; the screen not drawn again: the size and the faces after +) and check_veh
-// (0x41a8b0; nothing done for a unit at the base: the held unit's icon and record). Written but not hooked: focus (0x415dd0,
-// the same as recompute's numbers half; the plant, nothing done, changed nothing, since recompute follows it on that path and
-// the tutorial's tours show the screen already worked out), check_base (0x41a7a0) and check_loc (0x41a7e0) (the disband calls
-// both, but the plants, nothing done, changed nothing: closing the popup draws the screen again, and a unit the base doesn't
-// support changes none of its numbers), base_killed (0x41a620; no scene destroys a base while the screen shows it; it closes
-// the screen through exit, whose copy the original inlines). UNK5 (0x41a610) is a bare ret 4. Four neighbours the survey
+// (0x41a8b0; nothing done for a unit at the base: the held unit's icon and record). In the game's own calls no plant in focus,
+// check_base, check_loc or base_killed showed (recompute follows focus on that path, closing the disband popup draws the screen
+// again, and no scene destroys a base while the screen shows it), so tests/scenes/basewin_calls.scene calls them by hand
+// (host step `bw_call`, scene.c) after pokes that change the base without a redraw, with the screen's fields and the base as
+// state. Hooked, each with the plant that changed it: check_base (0x41a7a0; the base's number not compared: "check-other"
+// drawn again; nothing done: "check-own"), check_loc (0x41a7e0; the range 4 more: "loc-far" drawn again; nothing done:
+// "loc-near"), base_killed (0x41a620; the screen's number not moved down: "killed-before"'s fields; the screen not closed for
+// its own base: "killed-own"), focus (0x415dd0; nothing done: "focus", the base's numbers, with the worked-out base's
+// number cleared first, since base_compute(0) does nothing for the base it last worked out) and gov_activate (0x415f00, which
+// only other screens call; nothing done: "gov", the worked squares).
+// UNK5 (0x41a610) is a bare ret 4. Four neighbours the survey
 // listed have no caller in the executable and are left alone: 0x408410 (reads the INVERTLIST and BASENAME lists into the table
 // at 0x6a7528), 0x408470 (a rectangle's centre), 0x4090c0 (a table lookup) and 0x40b120 (a thunk to garrison_click); 0x421640
 // is another class's scalar destructor, and 0x4216f0 is MapWin's in-view test (mapwin.c).
@@ -5182,7 +5186,6 @@ static void *const basewin_unhooked[] __attribute__((unused)) = {
     (void *)basewin_delete_queue,
     (void *)basewin_bubble_me_elmo2,
     (void *)basewin_bubble_me_elmo2_2,
-    (void *)basewin_gov_activate,
     (void *)basewin_iface_left_up,
     (void *)basewin_close,
     (void *)basewin_unk5,
@@ -5204,10 +5207,6 @@ static void *const basewin_unhooked[] __attribute__((unused)) = {
     (void *)basewin_dtor,
     (void *)basewin_scalar_dtor,
     (void *)basewin_operator_delete,
-    (void *)basewin_focus,
-    (void *)basewin_base_killed,
-    (void *)basewin_check_base,
-    (void *)basewin_check_loc,
 };
 
 // The entries commented out are written but not verified yet (see STATUS at the top).
@@ -5233,12 +5232,12 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x41a4c0, basewin_exit, 0x53, 0x56, 0x8b, 0xf1, 0x57),  // push ebx; push esi; mov esi, ecx; push edi
     UI_HOOK(0x415f70, basewin_gov_on, PROLOGUE, 0xa1, 0x70, 0x93, 0x68, 0x00),  // ...; mov eax, [0x689370]
     UI_HOOK_CALL(0x416d90, basewin_recompute, 0x56, 0x8b, 0xf1, 0xe8, 0xf8, 0x10, 0x1e, 0x00),  // push esi; mov esi, ecx; call Win_is_visible
-    // UI_HOOK(0x41a620, basewin_base_killed, 0x55, 0x8b, 0xec, 0x53, 0x56, 0x57, 0x8b, 0xf1),
-    // UI_HOOK(0x41a7a0, basewin_check_base, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1),
-    // UI_HOOK(0x41a7e0, basewin_check_loc, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0xd9),
+    UI_HOOK(0x41a620, basewin_base_killed, 0x55, 0x8b, 0xec, 0x53, 0x56, 0x57, 0x8b, 0xf1),
+    UI_HOOK(0x41a7a0, basewin_check_base, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1),
+    UI_HOOK(0x41a7e0, basewin_check_loc, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0xd9),
     UI_HOOK(0x41a8b0, basewin_check_veh, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0xf1),
-    // UI_HOOK(0x415dd0, basewin_focus, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x86, 0x0c, 0x0b, 0x04, 0x00),  // push esi; mov esi, ecx; ...
-    // UI_HOOK(0x415f00, basewin_gov_activate, 0xa1, 0x30, 0xea, 0x90, 0x00),    // mov eax, [0x90ea30]
+    UI_HOOK(0x415dd0, basewin_focus, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x86, 0x0c, 0x0b, 0x04, 0x00),  // push esi; mov esi, ecx; ...
+    UI_HOOK(0x415f00, basewin_gov_activate, 0xa1, 0x30, 0xea, 0x90, 0x00),    // mov eax, [0x90ea30]
     UI_HOOK(0x41a920, basewin_zoom, PROLOGUE, 0x83, 0xec, 0x10),
     UI_HOOK(0x41a010, basewin_prev, PROLOGUE, 0x83, 0xec, 0x14),
     UI_HOOK(0x41a160, basewin_next, PROLOGUE, 0x83, 0xec, 0x14),

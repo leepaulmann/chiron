@@ -23,12 +23,14 @@
 // checked by the scenes: tests/scenes/filewidget.scene keeps the filefind globals as state, and the saves of filebox.scene
 // go through env_open.
 //
-// Written but left with the original, since no plant in them changed a snap or a check: the mfile constructor, the two
-// closes, the open for reading, the open for reading and writing and the create (0x628380, 0x6283e0, 0x6287c0, 0x628430,
-// 0x628540, 0x628650). A file handle left at 0 by the constructor, a close that closes nothing, an open whose view starts
-// a byte late (Chiron's own loaders read the pictures and texts themselves), and an open for writing or a create that
-// fails (the colour tables' cache files are checked against the tables and made again when they differ, and the pictures
-// written through create fall back alike) all left every snap of filewidget.scene and filebox.scene as it was.
+// The mfile constructor, the two closes, the open for reading, the open for reading and writing and the create (0x628380,
+// 0x6283e0, 0x6287c0, 0x628430, 0x628540, 0x628650) are hooked like a screen and checked by tests/scenes/mfile.scene, whose
+// host step `mfile 0` (scene.c) runs them by the game's addresses on a scratch file in the user folder (create, fill,
+// finish, release, close, open for writing, open, the second close, a missing file) and keeps the object's fields and the
+// file's bytes after each as state (`mfile`). Each plant changed that state: the constructor's file handle left 0, a close
+// or a release that does nothing, an open whose size is one short, an open for writing whose view starts a byte late and a
+// create one byte longer. In the game's own runs no plant showed (filewidget.scene, filebox.scene: Chiron's loaders read
+// the pictures and texts themselves, and the colour tables' caches are made again when they differ).
 //
 // Written but not hooked: the wrapper's two runs (0x634c30 save, 0x634cf0 load), which call GetSaveFileNameA and
 // GetOpenFileNameA, which Chiron does not provide, so no run reaches them; its destructor (0x634c20), a lone `ret` shorter
@@ -196,7 +198,7 @@ static void *env_open(const char *name, const char *mode) {
 
 // ---- mfile -------------------------------------------------------------------------------------------------
 
-static __attribute__((unused)) struct game_mfile *UI_THIS mfile_ctor(struct game_mfile *f) {
+static struct game_mfile *UI_THIS mfile_ctor(struct game_mfile *f) {
     f->view = NULL;
     f->handle = INVALID;
     f->mapping = NULL;
@@ -220,8 +222,8 @@ static void mfile_drop(struct game_mfile *f) {
     }
 }
 
-static __attribute__((unused)) void UI_THIS mfile_close(struct game_mfile *f) { mfile_drop(f); }
-static __attribute__((unused)) void UI_THIS mfile_release(struct game_mfile *f) { mfile_drop(f); }
+static void UI_THIS mfile_close(struct game_mfile *f) { mfile_drop(f); }
+static void UI_THIS mfile_release(struct game_mfile *f) { mfile_drop(f); }
 
 // The file's attributes: sequential reading when `sequential` is set, random access otherwise.
 static uint32_t attrs(int sequential) { return sequential ? 0x08000080 : 0x10000080; }
@@ -253,15 +255,15 @@ static uint8_t *map_existing(struct game_mfile *f, const char *name, int sequent
     return f->view;
 }
 
-static __attribute__((unused)) uint8_t *UI_THIS mfile_open(struct game_mfile *f, const char *name, int sequential) {
+static uint8_t *UI_THIS mfile_open(struct game_mfile *f, const char *name, int sequential) {
     return map_existing(f, name, sequential, 0);
 }
-static __attribute__((unused)) uint8_t *UI_THIS mfile_open_rw(struct game_mfile *f, const char *name, int sequential) {
+static uint8_t *UI_THIS mfile_open_rw(struct game_mfile *f, const char *name, int sequential) {
     return map_existing(f, name, sequential, 1);
 }
 
 // A new file of `size` bytes (replacing any of that name) mapped for writing and cleared. Answers the view, or NULL.
-static __attribute__((unused)) uint8_t *UI_THIS mfile_create(struct game_mfile *f, const char *name, uint32_t size, int sequential) {
+static uint8_t *UI_THIS mfile_create(struct game_mfile *f, const char *name, uint32_t size, int sequential) {
     uint32_t attr = attrs(sequential);
     mfile_drop(f);
     f->size = size;
@@ -395,6 +397,12 @@ static const struct hook fileutil_hooks[] = {
     UI_HOOK(0x634bb0, env_open, 0x56, 0x8b, 0x74, 0x24, 0x08),
     // A written file cut 16 bytes short: 12 fw snaps (the list's rows).
     UI_HOOK(0x628810, mfile_finish, 0x53, 0x56, 0x8b, 0xf1, 0x57),
+    UI_HOOK(0x628380, mfile_ctor, 0x8b, 0xc1, 0xc7, 0x00, 0x00, 0x00, 0x00, 0x00),  // mov eax, ecx; mov dword [eax], 0
+    UI_HOOK(0x6283e0, mfile_close, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x06),             // push esi; mov esi, ecx; push edi; mov eax, [esi]
+    UI_HOOK(0x6287c0, mfile_release, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x06),
+    UI_HOOK(0x628430, mfile_open, 0x53, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x14),       // push ebx, esi, edi; mov edi, [esp+0x14]
+    UI_HOOK(0x628540, mfile_open_rw, 0x53, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x14),
+    UI_HOOK(0x628650, mfile_create, 0x53, 0x55, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x1c),  // push ebx, ebp, esi, edi; mov edi, [esp+0x1c]
     // The wrapper's four, each with a byte of the object changed: shadow mismatches at every Save and Load box (3 each).
     HOOK(0x634be0, windlg_ctor_, 0x8b, 0xc1, 0x32, 0xd2, 0x8d, 0x88, 0x0c, 0x03, 0x00, 0x00),  // mov eax, ecx; xor dl, dl; lea ecx, [eax+0x30c]
     HOOK(0x634db0, windlg_set_filter, 0x8b, 0x44, 0x24, 0x04, 0x53),  // mov eax, [esp+4]; push ebx

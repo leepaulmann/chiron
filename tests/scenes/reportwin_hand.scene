@@ -1,6 +1,7 @@
 # The reports' methods no click reaches, called by hand with the script host's "open" steps while F2's labs report is up:
-# ReportWin's set_scroll, on_scrolled and on_scrolling (the report redrawn), on_mouse_leave, and ReportIf's done (the
-# report closed, as the console's Return key does). The state lines are reportwin_tabs.scene's.
+# ReportWin's set_scroll, on_scrolled and on_scrolling (the report redrawn), on_mouse_leave, ReportIf's on_redraw (0x4a3fc0,
+# which only the satellite attack calls; its panel is put on screen by a soft update of the main interface after the
+# research points are poked) and done (the report closed, as the console's Return key does). The state lines are reportwin_tabs.scene's.
 mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 25 load
 40 state rw_work 0x876e8c 0x24
@@ -23,6 +24,10 @@ mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the cl
 72 snap scrolling
 75 open report_leave
 79 snap leave
-82 open report_done
-86 snap done
-89 close
+81 poke 0x96ee74 7        # the research points, without a redraw
+82 open report_if_redraw   # ReportIf's on_redraw: the panel drawn again into the main interface's Buffer,
+84 open win_flip_iface     # which is then put on screen as it is
+88 snap redraw
+91 open report_done
+95 snap done
+98 close
