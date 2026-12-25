@@ -547,10 +547,11 @@ static const struct hook setupwin_hooks[] = {
     // - close: what it clears, do_menu_rightside clears again before the next list.
     // - The two scaling slots and the two zero slots: virtual slots nothing in the scenes calls (planted ones that wrote
     //   to the log never did).
-    // - do_menu_2 (the list of a combo box's Dialog): an initial line one further changed no snap of setupwin_start.scene,
-    //   whose lists may not come through it at all.
     // - The destructors and the delete operator: run when a setup screen's function returns, after which nothing that
     //   a scene sees depends on them.
+    // do_menu_2 (the list of a popup's lines, which the title menu and the Start Game set-up use) is hooked: an initial line
+    // one further had changed no snap of setupwin_start.scene, but the answer one further sent setupwin.scene's Start Game
+    // click to the next line ("start-list" on).
     // UNVERIFIED: UI_HOOK(0x4ad880, setupwin_ctor, SEH_PROLOGUE),
     // UNVERIFIED: UI_HOOK(0x4ad9c0, setupwin_close, PROLOGUE, 0x51, 0x53),
     // UNVERIFIED: UI_HOOK(0x4ada80, setupwin_scale_x_fn, PROLOGUE, 0x8b, 0x81),
@@ -558,7 +559,7 @@ static const struct hook setupwin_hooks[] = {
     // UNVERIFIED: UI_HOOK(0x4adad0, setupwin_zero, 0x33, 0xc0, 0xc2, 0x04, 0x00),
     // UNVERIFIED: UI_HOOK(0x4adae0, setupwin_zero, 0x33, 0xc0, 0xc2, 0x04, 0x00),
     UI_HOOK(0x4adaf0, setupwin_do_menu, PROLOGUE, 0x8b, 0x45, 0x0c),
-    // UNVERIFIED: UI_HOOK(0x4adb20, setupwin_do_menu_2, PROLOGUE, 0x8b, 0x45, 0x08),
+    UI_HOOK(0x4adb20, setupwin_do_menu_2, PROLOGUE, 0x8b, 0x45, 0x08),
     UI_HOOK(0x4adb70, setupwin_do_menu_rightside, PROLOGUE, 0x64, 0xa1),
     UI_HOOK(0x4ae340, setupwin_on_left_click, PROLOGUE, 0x53, 0x8b, 0x5d, 0x08),
     UI_HOOK(0x4ae380, setupwin_on_mouse_move, PROLOGUE, 0x8b, 0x55, 0x08),
