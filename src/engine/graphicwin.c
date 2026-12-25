@@ -26,22 +26,21 @@
 //   a trace of 18 scenes saw no call of (the game callers of load_pcx are rebuilt screens that load their
 //   pictures themselves; Chiron's user32 sends no WM_SIZE, nor WM_SETCURSOR to these windows); set_rects
 //   (0x5d63e0), which win_init calls for every window through the vtable, but whose plant (the rectangles not
-//   set) changed nothing but the `flips` of the column's second slide up (a step menu_hide.scene has since dropped), which a CHIRON_PLANT variable naming no
-//   plant changed as well (see init_2 below); overlay_nonclient (0x5d6ac0), whose one caller is the redraw,
+//   set) changed nothing but the `flips` of the menu scenes' slides, which differed by the timing of the unit cursor's blink
+//   (see init_2 below), not by the plant; overlay_nonclient (0x5d6ac0), whose one caller is the redraw,
 //   rebuilt here, and whose plant (no frame drawn) changed no snap, since no window the scenes open has a
 //   sprite frame; load_all_nc_sprites_from_defs (0x5d6f50), called once by the art loader, whose plant
 //   changed nothing for the same reason. Their hook entries are kept in graphicwin_unhooked.
 //   fill_3 (0x5d5440) is hooked: console_view.scene's centred snap shows its plant (the colour one more) over the
 //   whole main map.
-//   init_2 (0x5d50a0) is unhooked too, though first_turn and a menu scene show a plant in it (the window two
-//   rows lower): hooked, the labs report's slide in menubar_popup (F2) copied other rows to the window (its
-//   `flips` state, at lab and lab-closed) on the first attempt of six runs out of six once, and of one run in
-//   three later, and of none of three runs without it. The slides' `flips` depend on the stack's layout
-//   rather than on init_2: with it unhooked, an environment variable of a certain length (CHIRON_PLANT=none,
-//   read by nothing) makes that second slide differ in the same way, twice running,
-//   and a longer one does not; between runs with and without the variable only Chiron's run's `flips` change,
-//   the original's stay the same. So some code on Chiron's side of the slides' path reads memory it never set,
-//   and any change of the frames on the way (a hook, the environment) can show it.
+//   init_2 (0x5d50a0) is hooked: first_turn and menubar_popup show its plant (the window two rows lower). It was
+//   left unhooked for a while because the labs report's slide in menubar_popup (F2) then copied other rows to the
+//   window on some first attempts (its `flips` state, at lab and lab-closed), and an unused environment variable did
+//   the same with it unhooked, which looked like a read of memory never set. It was the unit cursor at the map's
+//   middle, under the slide: it blinks on the Console's 150 ms timer, and which phase the back buffer holds when F2
+//   comes depends on wall time, so the frames differed in the original's runs as well (a diamond of 53 rows at
+//   (480..573, 283..335), present in one run, not in the other). The scene now masks it in `flips`, as
+//   transitions.scene does.
 #include <stdint.h>
 #include <string.h>
 
@@ -280,6 +279,7 @@ void *UI_THIS graphic_win_scalar_dtor(struct game_win *w, int flag) {
 }
 
 static const struct hook graphicwin_hooks[] = {
+    UI_HOOK(0x5d50a0, graphic_win_init_2, 0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0),
     UI_HOOK(0x5d5350, graphic_win_fill_rect, 0x57, 0x8b, 0xf9, 0xf7, 0x87, 0x98, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00),
     UI_HOOK(0x5d5440, graphic_win_fill_3, 0x8b, 0x44, 0x24, 0x14, 0x8b, 0x54, 0x24, 0x10),
     UI_HOOK(0x5d5540, graphic_win_resize, 0x8b, 0x44, 0x24, 0x0c, 0x56, 0x85, 0xc0),
@@ -291,7 +291,6 @@ static const struct hook graphicwin_hooks[] = {
 
 // Written but unhooked (see the header): no scene shows a plant in them. Their hook entries are kept here.
 static const struct hook graphicwin_unhooked[] __attribute__((unused)) = {
-    UI_HOOK(0x5d50a0, graphic_win_init_2, 0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0),
     UI_HOOK(0x5d5500, graphic_win_load_pcx, 0xf7, 0x81, 0x98, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00),
     UI_HOOK(0x5d6210, graphic_win_on_size, 0x8b, 0x44, 0x24, 0x04, 0x56, 0x83, 0xf8, 0x01),
     UI_HOOK(0x5d6330, graphic_win_on_set_cursor, 0x8b, 0x44, 0x24, 0x0c, 0x8b, 0x4c, 0x24, 0x08),
