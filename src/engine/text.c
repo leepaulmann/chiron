@@ -1714,6 +1714,11 @@ static void draw_sweep(struct font *font) {
     int32_t saved_end = *game_text_end_x;
     char saved_queue[0x6d4];
     memcpy(saved_queue, game_flying_text, sizeof saved_queue);
+    // The game may have left text in the queue (a draw with no flush after it), and that text can
+    // hold a $LINK<: the sweep's checks are called directly, past the entries' test for one, so
+    // the original's flush would draw it and keep the link's target on the game's heap inside a
+    // check. The sweep starts with the queue empty (its own texts have no $LINK<).
+    game_flying_text[0] = 0;
     tall = *font, tall.first = 2, tall.height += 3;
     nogdi = *font, nogdi.hfont = NULL;
     for (int round = 0; round < 45; round++) {
