@@ -609,6 +609,8 @@ static struct hook_stats stats_mock_poll = {"(netgame mock poll)"};
 static void *THISCALL shadow_mock_poll(void *d, int *a, int *b) {
     if (!burst) return orig_mock_poll(d, a, b);
     int n = ++burst_polls;
+    // (The second kind of burst also brings every human's acknowledgement with the second message.)
+    if (burst == 2 && n >= 4) *word(0x93e8f0) = *byte(HUMANS);
     if (n >= 48 || n % 3 != 1) return NULL;
     *a = 0x30 + n, *b = 0x400 + n;
     return burst_message;
@@ -769,7 +771,8 @@ static void sweep_runs(void *d) {
 
 // The start's synchs, with and without messages coming in, and the turn's end: waiting on the humans (until the
 // leave word, which netwrap's mock pump sets after a few passes), with the notice, and the host's acknowledgements
-// (only with no humans, since that loop waits on the handler alone).
+// (with no humans, or with every acknowledgement brought by the poll's burst, since that loop waits on the handler
+// alone).
 static void sweep_start(void *d) {
     void **iat = game_at(0x669368);
     void *keep = *iat;
@@ -792,6 +795,14 @@ static void sweep_start(void *d) {
             *word(0x93e8fc) = sweep_rand(256);
             NG_RUN_FRESH(net_turn_done, effect, "turn done", orig_net_turn_done(stage), net_turn_done(stage));
         }
+        // The host's wait for the acknowledgements, which come with the burst's second message.
+        *byte(HUMANS) = (uint8_t)(1 + sweep_rand(255));
+        *word(0x93e8f0) = *byte(HUMANS) | sweep_rand(256);
+        *word(NET_HOST) = 1;
+        burst = 2;
+        int stage = sweep_rand(6);
+        NG_RUN_FRESH(net_turn_done, effect, "turn done (host)", orig_net_turn_done(stage), net_turn_done(stage));
+        burst = 0;
     }
     *word(NET) = 0;
     *iat = keep;
