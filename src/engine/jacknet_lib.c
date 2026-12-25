@@ -1814,8 +1814,10 @@ static const struct hook jacknet_lib_hooks[] = {
     MOCK(0x644ef2, free, 0x56, 0x8b, 0x74, 0x24, 0x08),
 };
 
+// Chained from jackalnet's sweep, and chaining nethandler's in turn (jackalnet's own `also` before this module).
+extern struct hook_module nethandler_module;
 struct hook_module jacknet_lib_module = {"jacknet_lib", jacknet_lib_hooks, HOOK_COUNT(jacknet_lib_hooks), jacknet_lib_sweep,
-                                         NULL, -1};
+                                         &nethandler_module, -1};
 
 // The mocks on functions jackalnet hooks, which must chain in front of its entries (listed after jackalnet).
 static const struct hook jacknet_lib_late_hooks[] = {

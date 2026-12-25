@@ -22,13 +22,18 @@
 //   PullDown_operator_delete (0x5fa790) and the Menu's twin (the Buffer-side thunks to the scalar
 //   deleters): only a delete through the Buffer base would reach them, and the game never makes one.
 //   The dead code between the functions (0x5fae70, Menu's title clearing: no caller).
-//   Written here but unhooked, since a plant in them changed no snap or state of any scene (menuevt,
-//   menu_bar, menubar_popup, menubar_update): Menu_init (0x5fadd0) and Menu_compute (0x5fb9c0), reached only
-//   through the Menu class's own vtable, while the game's one Menu, the AlphaMenu, has its own init and
-//   layout; Menu_on_key_click (0x5fbf00) and hide_menus (0x5fc620), since keys go to the PullDown that is
-//   down, whose parent is not the Menu; Menu_on_mouse_move (0x5fc680), called by the AlphaMenu's mouse move
-//   (alphamenu.c) only in states the scenes never reached (the trace saw no call); Menu_set_def_font (0x5faee0), whose Font the AlphaMenu never reads.
-//   Their hook entries are kept in menuevt_unhooked.
+//   Written here but unhooked, since no scene reaches them or a plant in them changed no snap or state
+//   (a trace of 18 scenes, menu_bar, menubar_popup, menubar_update and menuevt among them, saw no call of the
+//   first four): Menu_init (0x5fadd0) and Menu_compute (0x5fb9c0), reached only through the Menu class's own
+//   vtable, while the game's one Menu, the AlphaMenu, has its own init and layout; Menu_on_key_click
+//   (0x5fbf00), which the AlphaMenu inherits (vtable 0x66edec) but keys go to the PullDown that is down, whose
+//   parent is not the Menu; Menu_on_mouse_move (0x5fc680), called by the AlphaMenu's mouse move (alphamenu.c)
+//   only while a PullDown is down, when the PullDown has the mouse; Menu_set_def_font (0x5faee0), called once at
+//   start, whose Font only the Menu class's own vtable functions read (a plant that kept it unset changed
+//   nothing). Their hook entries are kept in menuevt_unhooked.
+//   hide_menus (0x5fc620) is hooked: the main screen's MENU button handler calls it while the column is up, and
+//   menu_hide.scene calls that handler (iface_btn_1003) with GAME's PullDown down (its plant, the PullDown left
+//   open, changed the hidden snap and its flips).
 #include <ctype.h>
 #include <stdint.h>
 #include <string.h>
@@ -703,6 +708,7 @@ static const struct hook menuevt_hooks[] = {
     UI_HOOK(0x5fbac0, menu_on_left_up, 0x53, 0x55, 0x56, 0x8b, 0xf1, 0x83, 0xcd, 0xff),
     UI_HOOK(0x5fbc20, menu_on_left_down, 0x51, 0x8b, 0x54, 0x24, 0x08, 0x53),
     UI_HOOK(0x5fbdb0, menu_mouse_move, 0x83, 0xec, 0x0c, 0x56, 0x8b, 0xf1),
+    UI_HOOK(0x5fc620, menu_hide_menus, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x24, 0x0a, 0x00, 0x00),
 };
 
 // Written but unhooked (see the header): no scene shows a plant in them. Their hook entries are kept here.
@@ -711,7 +717,6 @@ static const struct hook menuevt_unhooked[] __attribute__((unused)) = {
     UI_HOOK(0x5faee0, menu_set_def_font, 0x8b, 0x44, 0x24, 0x04, 0xa3, 0x94, 0x7b, 0x9b, 0x00),
     UI_HOOK(0x5fb9c0, menu_compute, 0x83, 0xec, 0x10, 0xa1, 0x94, 0x7b, 0x9b, 0x00),
     UI_HOOK(0x5fbf00, menu_on_key_click, 0x83, 0xec, 0x08, 0x53, 0x55, 0x56),
-    UI_HOOK(0x5fc620, menu_hide_menus, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x24, 0x0a, 0x00, 0x00),
     UI_HOOK(0x5fc680, menu_on_mouse_move, 0x8b, 0x44, 0x24, 0x08, 0x8b, 0x54, 0x24, 0x04),
 };
 

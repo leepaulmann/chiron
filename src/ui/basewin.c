@@ -57,9 +57,9 @@
 // right), draw_queue (the lines' numbers one more), draw_pop (the citizens moved right: the first face is under the scenes' mask,
 // since it is chosen at random), draw_production (the picture and model a pixel to the right) and draw_supported (its heading in
 // the warning colours). tests/scenes/basewin_panels.scene also draws them for a base with a longer facilities' list (its Scroll),
-// more citizens, a queue and another faction's name. Written from the disassembly but reached by no scene: init's 800-pixel-wide
-// layout, the commerce lines of trading partners and the progenitor factions' branches, the queue's marked lines, production of a
-// facility, the supported units and their icons.
+// more citizens, a queue and another faction's name. Written from the disassembly but reached by no scene: the queue's marked
+// lines, production of a facility, the supported units and their icons (init's 800-pixel-wide layout and the commerce lines of
+// trading partners and the progenitor factions' branches: Hardening H2, below).
 // Later, in tests/scenes/basewin_psych.scene (the PSYCH tab): draw_psych (its labels a pixel lower) and psych_row (the faces
 // moved right, out of the mask over their random looks); in tests/scenes/prodpicker_slot_ok.scene: add_queue (prototype 1 queued
 // in the place of the item chosen by a double click). delete_queue is written but stays the original's: nothing in the game
@@ -68,7 +68,8 @@
 // tests/scenes/basewin.scene) and draw_expenses (0x412aa0 .. 0x414b40; the numbers a pixel to the right, the empty boxes in
 // another colour, the line below 4 pixels to the right, in tests/scenes/basewin_expenses.scene, which sets the base's numbers to
 // losses, a negative intake, inefficiency and Stockpile Energy, then to large surpluses). Written but reached by no scene:
-// draw_expenses' 800-pixel-wide paths (the allocation in its place while 0x1a1e4 is set, the first label from 0xbf).
+// draw_expenses' 800-pixel-wide paths (the allocation in its place while 0x1a1e4 is set, the first label from 0xbf; shown since,
+// in Hardening H2, below).
 // Then draw_flash (0x40d250 .. 0x40e360, the unit under the mouse, drawn over the production panel; its lines a pixel to the
 // right, in tests/scenes/basewin_flash.scene, which hovers the garrison's unit, then gives it damage); reached by no scene: its
 // lines for another faction's unit, a flier's range, cargo and a terraforming's turns.
@@ -106,7 +107,8 @@
 // (a click on production not passed on: the picker stays shut) and soft_zoom (the screen opened as if it were shown, from the
 // main map's base menu).
 // Plants in click's right-click bubbles (every bubble's text replaced, or moved 20 pixels) changed no snap: the bubbles the
-// scenes' right clicks bring up come by another path, so that half of click is written from the disassembly but unseen.
+// scenes' right clicks bring up come by another path, so that half of click is written from the disassembly but unseen (shown
+// since: Hardening H2, below).
 // Written but not hooked: bubble_me_elmo2 and _2 (nothing in the executable calls them), on_iface_mouse_leave
 // (then: with the queue empty there was no mark to take away; hooked in round 6 J, below), on_iface_left_up (a citizen dragged
 // onto the resource map and let go: the plant, the drop not passed to the window, changed nothing a snap shows). Not written: UNK3
@@ -148,6 +150,24 @@
 // listed have no caller in the executable and are left alone: 0x408410 (reads the INVERTLIST and BASENAME lists into the table
 // at 0x6a7528), 0x408470 (a rectangle's centre), 0x4090c0 (a table lookup) and 0x40b120 (a thunk to garrison_click); 0x421640
 // is another class's scalar destructor, and 0x4216f0 is MapWin's in-view test (mapwin.c).
+// Hardening H2, paths the earlier rounds left unseen, each with the plant that changed a snap:
+// - The 800-pixel-wide layouts, in tests/scenes/basewin_800.scene (the whole game at 800x600, the scene's `screen 800 600`):
+//   init's narrow frames (a frame one pixel wider, button 17 one pixel to the right: every snap), draw_queue's line step and
+//   font, draw_facilities', draw_production's and the nutrients' narrow fonts, draw_energy_alloc's narrow heading and its
+//   text in the allocation's place ("alloc", "alloc-hover", "losses-alloc"), and draw_expenses' first label from 0xbf and its
+//   allocation-shown test (from "alloc" on). draw_flash's narrow font size one more changed nothing (10 and 11 give the same
+//   GDI font).
+// - click's right-click help bubbles (the earlier rounds' plants in them changed nothing): the governor's, the facilities',
+//   the expenses', the allocation's and iface_click's garrison bubble, in basewin_800 and basewin_trade (each one's label one
+//   off: its own bubble snap). Production's bubble in iface_click is never shown: it needs a click outside every spot inside
+//   the production rectangle, and draw_production adds a spot of exactly that rectangle, so a right click there is
+//   production's click (the picker opens; its label changed nothing).
+// - draw_commerce's trading partners and the progenitor branches, in tests/scenes/basewin_trade.scene (pacts and treaties and
+//   the commerce words poked; sanctions on faction 2; then the player made a progenitor faction with a second facility, and
+//   under sanctions): the import's number, PACT and TREATY swapped, the potential's number, the sanctions' turns, the
+//   progenitor heading, the energy grid's number, its sanctions line, and click's progenitor governor bubble (0x1190).
+// - The resource map's foreign, hostile and neighbouring squares, in tests/scenes/basewin_farm_marks.scene (a native unit
+//   next to the base, the squares' flags 0x90e99c poked): each of the three draws left out changed "marks".
 //
 // Rebuilt from the original as one class (see "Rebuilding a screen" in CLAUDE.md): CHIRON_SKIP=basewin gives the functions
 // rebuilt so far back. The object keeps the original's layout (basewin.h), the toolkit is called directly, and what is not

@@ -202,6 +202,10 @@ add_executable(chiron
   src/engine/jackalnet.c
   src/engine/eacontainer.c
   src/engine/arena.c
+  src/engine/netgame.c
+  src/ui/netsetup.c
+  src/engine/nethandler.c
+  src/engine/netconsole.c
   src/engine/jacknet_lib.c)
 target_include_directories(chiron PRIVATE src/win32)
 target_link_libraries(chiron PRIVATE Threads::Threads PkgConfig::SDL2 PkgConfig::FREETYPE PkgConfig::FONTCONFIG m)

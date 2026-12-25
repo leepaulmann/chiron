@@ -41,11 +41,13 @@
 // other classes (0x404310 to 0x4043d0, the dialog lists' destructors 0x406670 to 0x406820, 0x406860, 0x406910 to
 // 0x406af0, and the shared stubs 0x406b20 and 0x406b30).
 //
-// Not reached by any scene, and kept from the disassembly: the play-by-e-mail half of pop2 and pop3; draw_frame's and the
-// item back's comm-window look (a popup whose external window is the comm window, 0x733990: the comm window does make
-// itself the popups' default external window while it is up, but a popup opened over it from a scene did not take that
-// path, so no plant there was seen); a list item's back with a picture (widget kind 1); and the picture's room on a
-// small screen in the comm window.
+// The comm-window look (a popup whose external window is the comm window, 0x733990) is reached by commlink.scene: the
+// talks' popups (diplomacy_menu) start with flag 0x100000, which keeps the default external window the comm window set
+// (a pf_popp/pf_popb over diplo_pop_2 starts without it, so bp_init clears it). draw_frame's comm-window rectangle a
+// pixel wider changed "greeting" and "menu"; item_back returning early there changed "menu", but its comm-window colour
+// pair swapped for the main one changed nothing (the text drawn on those rows takes the same colours either way).
+// Not reached by any scene, and kept from the disassembly: the play-by-e-mail half of pop2 and pop3; a list item's back
+// with a picture (widget kind 1); and the picture's room on a small screen in the comm window.
 //
 // Differences from the original that can't be seen: the exception frames are not reproduced. Differences from
 // OpenSMACX/Thinker: neither has these bodies; popup_start, pop2 and pop3 are Thinker's names, the rest our own. A quirk

@@ -606,5 +606,4 @@ static const struct hook jackalnet_hooks[] = {
 };
 
 extern struct hook_module jacknet_lib_module;
-struct hook_module jackalnet_module = {"jackalnet", jackalnet_hooks, HOOK_COUNT(jackalnet_hooks), jackalnet_sweep,
-                                       &jacknet_lib_module, -1};
+struct hook_module jackalnet_module = {"jackalnet", jackalnet_hooks, HOOK_COUNT(jackalnet_hooks), jackalnet_sweep, &jacknet_lib_module, -1};

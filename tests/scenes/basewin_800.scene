@@ -1,0 +1,103 @@
+# The base screen (BaseWin, src/ui/basewin.c) on an 800x600 screen ("screen 800 600": Chiron's --screen), where the game lays
+# it out narrow: init's 800-pixel layout (the panels' frames and the picture button 17 under the resource panel), the smaller
+# fonts, and draw_expenses' narrow paths (the expenses, or the energy allocation in their place while 0x1a1e4 is set, switched
+# by button 17). The colony pod founds the first base and its screen opens; the mouse over the lower panel; button 17 twice
+# (the allocation, then the expenses again); the SUPPORT and PSYCH tabs; the base given losses, costs and Stockpile Energy,
+# three citizens, a queue and most facilities (as basewin_expenses and basewin_panels do), drawn on each tab; the queue's first
+# line opens the production picker; its CANCEL; the mouse over the garrison's unit (draw_flash);
+# right clicks on the panels' frames (click's and iface_click's help bubbles, the allocation's rows while it is shown);
+# Escape.
+screen 800 600
+mask 262 455 538 512     # the citizens' faces (chosen at random) and the leader's portrait (its own slow clock)
+mask 206 36 598 232      # the map of the base screen, whose terrain can come out in two looks
+25 load
+42 open tut_off
+44 key b                 # found a base where the colony pod stands
+53 key Return            # its base screen
+55 state bw_fields 0x6e811c 0x398
+55 state bw_iface 0x6a803c 8
+55 state base0 0x97d040 0x134
+60 snap open
+62 move 450 300          # the mouse over the lower panel
+66 snap hover
+68 click 216 272         # button 17: the energy allocation in the expenses' place
+69 move 770 300          # (the mouse off the screen's buttons, so no help bubble comes up)
+72 snap alloc
+74 move 450 300
+75 move 770 300
+76 snap alloc-hover
+78 click 216 272         # button 17 again: the expenses
+79 move 770 300
+82 snap expenses
+84 click 400 244         # the SUPPORT tab
+85 move 770 300
+88 snap support
+90 click 530 244         # the PSYCH tab
+91 move 770 300
+94 snap psych
+96 host set_word 0x97d110 -3      # surplus: nutrients, minerals, energy
+96.5 host set_word 0x97d114 -2
+97 host set_word 0x97d118 -4
+97.5 host set_word 0x97d100 -1    # intake: nutrients, energy
+98 host set_word 0x97d108 -12
+98.5 host set_word 0x97d128 3     # the energy's inefficiency
+99 host set_word 0x97d130 4       # costs: nutrients, minerals
+99.5 host set_word 0x97d134 2
+100 host set_word 0x97d090 -69    # Stockpile Energy
+100.5 host set_word 0x97d140 7    # economy, psych and labs totals
+101 host set_word 0x97d144 5
+101.5 host set_word 0x97d148 9
+102 click 270 244        # the RESOURCE tab: the screen drawn again
+103 move 770 300
+106 snap losses
+108 click 216 272        # the allocation with losses
+109 move 770 300
+112 snap losses-alloc
+114 click 216 272
+114.5 move 770 300
+116 poke 0x97d044 0x20000 or     # three citizens
+117 poke 0x97d08c 3              # a queue of three prototypes
+118 poke 0x97d094 2
+119 poke 0x97d098 3
+120 poke 0x97d09c 1
+121 poke 0x97d0cc 0x7ffffffe      # most facilities
+122 poke 0x97d0d0 0x0000ffff
+123 click 400 244        # the SUPPORT tab: the screen drawn again
+124 move 770 300
+127 snap full-support
+129 click 270 244        # the RESOURCE tab
+130 move 770 300
+133 snap full-resource
+135 click 180 440        # the queue's first line: the production picker
+140 snap picker
+142 click 652 342        # its CANCEL
+143 move 770 300
+146 snap picker-cancel
+147 move 268 556         # the mouse over the garrison's unit: draw_flash over the production panel
+150 snap flash
+151 rclick 132 224        # right clicks on the panels' frames: their help bubbles (click): the governor's
+152.5 snap bubble-governor
+156 rclick 667 153        # the facilities'
+157.5 snap bubble-facilities
+161 rclick 132 136        # the nutrients'
+162.5 snap bubble-nutrients
+166 rclick 450 276        # the expenses' first row
+167.5 snap bubble-expenses
+171 click 216 272         # button 17: the allocation
+172 move 770 300
+174 rclick 450 293        # the allocation's rows
+175.5 snap bubble-alloc-1
+179 rclick 450 314
+180.5 snap bubble-alloc-2
+184 rclick 450 335
+185.5 snap bubble-alloc-3
+189 rclick 400 588        # the garrison's frame (the main screen's panel: iface_click)
+190.5 snap bubble-garrison
+194 rclick 70 585         # production's (it then goes on as a click: the production picker opens)
+195.5 snap bubble-production
+198.5 click 652 342       # the picker's CANCEL
+200 move 770 300
+201 poke 0x7ad34c 1      # the info panel's clock held still
+202 key Escape
+207 snap closed
+209 close

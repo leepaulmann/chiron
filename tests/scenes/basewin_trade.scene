@@ -1,0 +1,71 @@
+# The base screen's commerce panel and the progenitor (Alien Crossfire alien) faction's branches (BaseWin, src/ui/basewin.c),
+# which a new human base doesn't show: the colony pod founds the first base and its screen opens; then trading partners are
+# made by hand (the player's treaty with faction 2 and pact with faction 3, diplo_status at 0x96eaac + 0x18 + 4 * faction,
+# and the commerce the base would import and export with each, 0x90ea0c and 0x90e960 + 4 * faction, the export one different
+# so that the "potential" part shows), and the SUPPORT tab draws the screen again; faction 2 under sanctions (its
+# sanction_turns, 0x970c38); then the player's faction made an alien one (its rules flag 0x80, 0x9474f4) and the base given a
+# second facility (the energy grid counts half the facilities): the screen closed and opened again (a click on the base) shows
+# the alien button in place of button 16 and the alien commerce heading and energy line, and with the player under sanctions
+# the sanctions line. Right clicks on the panels' frames bring up click's and iface_click's help bubbles
+# (the governor's for a human and for an alien faction, the expenses' and the allocation's rows). The base's record and the screen's words are state.
+mask 266 625 310 678     # the leaders' portraits (their own slow clock)
+mask 702 624 760 680
+mask 318 98 708 295      # the map of the base screen, whose terrain can come out in two looks
+25 load
+48 click 362 734         # the note's Close
+55 key b                 # found a base where the colony pod stands
+64 key Return            # its base screen
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+66 state commerce_in 0x90ea0c 0x20
+66 state commerce_out 0x90e960 0x20
+67 poke 0x96eacc 2 or     # a treaty with faction 2
+67.5 poke 0x96ead0 3 or     # a pact with faction 3
+68 poke 0x90ea14 3       # imports from faction 2 and 3
+68.5 poke 0x90ea18 5
+69 poke 0x90e968 3       # exports: the same with faction 2, more with 3
+69.5 poke 0x90e96c 8
+70 click 512 308         # the SUPPORT tab: the screen drawn again
+70.5 move 1000 300
+74 snap trade
+76 poke 0x970c38 4       # faction 2 under sanctions
+77 click 380 308         # the RESOURCE tab
+77.5 move 1000 300
+81 snap sanctions
+84 rclick 243 380                     # right clicks on the panels' frames: their help bubbles (click): the commerce panel's (the governor's frame)
+85.5 snap bubble-governor
+89 rclick 780 210                   # the facilities'
+90.5 snap bubble-facilities
+94 rclick 243 200                   # the nutrients'
+95.5 snap bubble-nutrients
+99 rclick 600 337                   # the expenses' first row
+100.5 snap bubble-expenses
+104 rclick 600 451                   # the allocation's rows (both shown on a wide screen)
+105.5 snap bubble-alloc-1
+109 rclick 600 471
+110.5 snap bubble-alloc-2
+114 rclick 600 492
+115.5 snap bubble-alloc-3
+119 rclick 500 745                   # the garrison's frame (the main screen's panel: iface_click)
+120.5 snap bubble-garrison
+124 rclick 60 755                    # production's (it then goes on as a click: the production picker opens)
+125.5 snap bubble-production
+128.5 click 664 515                  # the picker's CANCEL (over the screen's OK)
+129 move 1000 300
+129.5 poke 0x970c38 0
+130 poke 0x9474f4 0x80 or            # the player's faction made a progenitor one
+130.5 poke 0x7ad34c 1                  # the info panel's clock held still
+132 click 650 523                    # OK: the screen closes
+133.5 poke 0x97d0cc 6                 # a second facility (bit 2) beside the Headquarters: the energy grid's line
+135 click 512 308                      # the base on the map: the screen opens again
+141 snap alien
+143 rclick 243 380                     # the governor's frame's bubble for an alien faction
+144.5 snap bubble-alien
+148 poke 0x96eb6c 3                  # the player under sanctions
+149 click 512 308                      # the SUPPORT tab
+149.5 move 1000 300
+153 snap alien-sanctions
+156 poke 0x96eb6c 0
+157 key Escape
+162 snap closed
+164 close

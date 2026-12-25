@@ -6,16 +6,19 @@
 # opened over the panel. The bar's titles and lines are state (`menu_state`, before each snap), with the hovered title; the slides'
 # frames are compared through `flips`. (The window that has the mouse's presses, 0x9b7abc, is the open title's PullDown, a heap
 # object whose address differs between runs, so it is not compared.) The panel's right info box changes on its own clock,
-# which a window over the panel restarts: it is masked, in the frames and in `flips`.
+# which a window over the panel restarts: it is masked, in the frames and in `flips`. So is the unit cursor at the map's middle,
+# which blinks on the Console's 150 ms timer under the labs report's slide (and its slide back): which phase the slide sees
+# depends on wall time, so its `flips` differed between runs (in Chiron's as in the original's) until it was masked.
 mask 496 584 726 676
 25 load
 42 click 362 734         # the note's Close
 43 open tut_off
+43.5 host flips 1
 44 state menu_words 0x696e3c 4      # the title under the mouse
-44.5 host flips 1
-45 host flips_mask 496 584 726 676
-45.5 host menu_state 0
-46 snap start
+44.5 host flips_mask 496 584 726 676
+45.5 host flips_mask 480 283 574 336   # the unit cursor on the map, which blinks under the labs report's slide
+46.5 host menu_state 0
+47 snap start
 50 click 62 538          # MENU: the column slides up
 52 move 500 200
 54 host menu_state 0

@@ -25,6 +25,7 @@
 
 #include "../loader/modules.h"
 #include "game.h"
+#include "code.h"
 #include "hooks.h"
 #include "screen.h"
 #include "sound.h"
@@ -367,6 +368,7 @@ static int diplo_redraw(int unused, int unused2, int unused3, int unused4) {
     ((void(__attribute__((thiscall)) *)(void *))((*(void ***)w)[0xf8 / 4]))(w);
     return 0;
 }
+static int net_lobby(int, int, int, int);
 static const struct open_entry open_table[] = {
     {"mw_zoom_in", 0, {1}, 0, 0, 0, 0, mw_button},
     {"mw_zoom_out", 0, {2}, 0, 0, 0, 0, mw_button},
@@ -825,6 +827,9 @@ static const struct open_entry open_table[] = {
     {"diplo_line_color_5", 0x4412a0, {5}, .discard = 1},
     // MultiWin (the Commlink panel): the mouse left the panel (the host sends no such event).
     {"multiwin_leave", 0x477ee0, {0, 0}, 0x7fd648, .discard = 1},
+    // The network game's set-up window (src/ui/netsetup.c): its exec (0x482490), modal until Escape or a button; run after
+    // `host net_sends 0`, which keeps its packets from the network library.
+    {"net_lobby", 0, {0}, .host = net_lobby},
     {"tech_selection", 0x5be380, {1, 0, 0, 0}},  // int tech_selection(faction): faction 1 chooses its next research (after the tutorial note and the research priorities; blind research has no picker), the choice in open_result and the faction's record
     // The autosaves and the editor's undo files (src/ui/savedlg.c): auto_save(), the undo step taken (undo_save), read back going
     // back (undo_restore(1)) and forward (undo_back: undo_restore(-1)), and wipe_undo(). Only in a run's own user folder.
@@ -1248,6 +1253,11 @@ static int set_word(int addr, int value, int c, int d) {
     (void)c, (void)d;
     *(int32_t *)game_at((uint32_t)addr) = value;
     return 0;
+}
+// `peek ADDR`: answers the word of the game's memory at ADDR, which the log shows (for working out a scene's steps).
+static int peek_word(int addr, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    return *(int32_t *)game_at((uint32_t)addr);
 }
 // `flips 1`: from now on, each copy to the window while a transition runs (the busy word 0x9b7ad8 set) adds what it
 // wrote (the rectangle's pixels, row by row) to a hash, written at every snap as the region flips (the hash and the
@@ -2190,6 +2200,66 @@ static int host_netmsg_close(int which, int b, int c, int d) {
     game_netmsg_close(game_at(which ? 0x7fff80 : 0x805338));
     return which;
 }
+// `net_sends 0`: the network library's send (0x630080) replaced, for the rest of the run, by a recorder, so that the network
+// game's set-up window (src/ui/netsetup.c) can be opened in a scene: without a DirectPlay session the original's send puts up a
+// Windows message box. Each packet is counted and hashed into a state region `net_sends`: its type word, size, target and flag,
+// and, for a packet longer than 0x20 bytes, its bytes from 0x10 on (the words between, and a short packet's tail, are often stack
+// leftovers). The recorder answers 0, as the send without a session does.
+// Each packet has a 64-byte slot of its own (a chunk of the state), so that a difference names the packet (slot 0 is the count).
+static struct {
+    uint32_t count, pad[15];
+    struct {
+        uint32_t hash, size, pad[14];
+    } slot[127];
+} net_sends;
+static int __attribute__((thiscall)) net_send_rec(void *d, const uint8_t *packet, int size, int to, int flag) {
+    (void)d;
+    uint32_t h = 2166136261u;
+    uint32_t head[4] = {*(const uint16_t *)packet, (uint32_t)size, (uint32_t)to, (uint32_t)flag};
+    h = fnv((const uint8_t *)head, sizeof head, h);
+    if (size > 0x20) h = fnv(packet + 0x10, (size_t)size - 0x10, h);
+    net_sends.slot[net_sends.count % 127].hash ^= h;
+    net_sends.slot[net_sends.count % 127].size = (uint32_t)size;
+    fprintf(stderr, "chiron: net send %u: type 0x%x size 0x%x to %d flag %d hash %08x\n", net_sends.count, head[0], size, to, flag, h);
+    net_sends.count++;
+    return 0;
+}
+static int net_lobby(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    return ((int(__attribute__((thiscall)) *)(void *))game_at(0x482490))(game_at(0x80a6f8));
+}
+// `net_call WHICH a b`: calls a function of the network set-up window (netsetup.c) by its game address while the window is up:
+// 0 its redraw, 1 a chat line from seat a ("scene"), 2 record a filled from faction b (-1 Random), 3 the faction list sent to a
+// (0x47b020), 4 the records sent to a (0x47b0f0), 5 record a sent (0x47b1d0), 6 the options sent to a (0x47b260), 7 the setup sent
+// to a (0x47b2e0), 8 the seat colour of seat a (into the log), 9 the players menu (0x47e010), which no line of the window opens.
+static int host_net_call(int which, int a, int b, int d) {
+    (void)d;
+    void *w = game_at(0x80a6f8);
+    typedef int(__attribute__((thiscall)) * m0)(void *);
+    typedef int(__attribute__((thiscall)) * m1)(void *, int);
+    typedef int(__attribute__((thiscall)) * m2)(void *, intptr_t, int);
+    uint8_t *rec = (uint8_t *)game_at(0x90db98) + 0x17c * a;
+    switch (which) {
+    case 0: return ((m0)game_at(0x481ad0))(w);
+    case 1: return ((m2)game_at(0x483420))(w, (intptr_t) "scene", a);
+    case 2: return ((m2)game_at(0x481da0))(w, (intptr_t)rec, b);
+    case 3: return ((int (*)(int))game_at(0x47b020))(a);
+    case 4: return ((int (*)(int))game_at(0x47b0f0))(a);
+    case 5: return ((int (*)(int, void *))game_at(0x47b1d0))(a, rec);
+    case 6: return ((int (*)(int, int))game_at(0x47b260))(0, a);
+    case 7: return ((int (*)(int, int))game_at(0x47b2e0))(0, a);
+    case 9: return ((m0)game_at(0x47e010))(w);
+    case 8: fprintf(stderr, "chiron: net_call colour %d: %d\n", a, ((m1)game_at(0x47b380))(w, a)); return 0;
+    }
+    return 0;
+}
+static int host_net_sends(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    uint8_t *at = game_at(0x630080);
+    if (at[0] != 0xe9) code_put_rel32(at, 0xe9, (uint32_t)(uintptr_t)net_send_rec);
+    scene_live_state("net_sends", &net_sends, sizeof net_sends);
+    return 0;
+}
 // The run's own user folder (CHIRON_USER_DIR), or NULL when none is set or it is the developer's own folder
 // (~/.local/share/chiron/user): the steps that write files (map_write, undo_file) write nothing then.
 static const char *scratch_user_dir(void) {
@@ -2628,7 +2698,7 @@ static const struct {
     {"plan_line", plan_line}, {"plan_draw", plan_draw}, {"plan_mono", plan_mono}, {"plan_drawn", plan_drawn}, {"plan_view", plan_view},
     {"plan_opti", plan_opti}, {"plan_optif", plan_optif},
     // BaseWin's expenses
-    {"set_word", set_word},
+    {"set_word", set_word}, {"peek", peek_word},
     // vehdraw
     {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand}, {"vd_turn", vd_turn}, {"md_units", md_units}, {"md_bases", md_bases},
     // the FLIC player
@@ -2637,6 +2707,9 @@ static const struct {
     {"eav_play", eav_play},
     // NetMsg
     {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close},
+    // the network game's set-up window (netsetup.c)
+    {"net_sends", host_net_sends},
+    {"net_call", host_net_call},
     // the credits
     {"credits_at", credits_at},
     {"amovie", host_amovie},
