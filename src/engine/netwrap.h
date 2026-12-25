@@ -135,3 +135,6 @@ void netwrap_run_begin(struct hook_writes *w, int effect, int poll_after);
 void netwrap_run_middle(struct hook_writes *w);
 void netwrap_run_end(struct hook_writes *w, struct hook_stats *s, const char *what, int got, int want);
 uint32_t netwrap_packet_hash(const void *p, int size);
+// The e-mail game's tamper table's registry load (0x51e000) and save (0x51e090): nothing calls them.
+void tamper_load(void);
+void tamper_save(void);

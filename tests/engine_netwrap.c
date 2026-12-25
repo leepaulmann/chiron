@@ -112,6 +112,7 @@ int main(void) {
     game_order_veh = order_veh, game_action_airdrop = (void *)airdrop, game_action = (void *)action;
     game_console_update_data = console_update;
     game_log_say = (void *)log_say, game_time_get_time = clock_now;
+    *(void **)at(0x669368) = (void *)clock_now;  // the import table's slot, which now() reads
     game_net_send_raw = send_raw, game_net_daemon_synch = daemon_synch;
     game_map_lock_square = lock_square, game_map_unlock_square = unlock_square, game_net_is_host = is_host;
     game_netmsg_pop = (void *)netmsg_pop;

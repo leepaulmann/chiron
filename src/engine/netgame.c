@@ -38,6 +38,10 @@
 // - file_check_byte (0x538fe0): the XOR of a file's bytes (0 when it does not open); the network game's start
 //   compares the players' game files with it. (An empty file would loop for ever: the original's `loop` runs 2^32
 //   times with a count of 0.)
+// - net_synch_game (0x52e900) and net_synch_setup (0x52f520): the host's synchs of the game to the players at a
+//   network game's start (the blocks 0..0x29 and 0x80..0x8d), every message that came in handled after each.
+// - net_turn_done (0x528ea0): the end of this player's turn in a network game: the turn's end sent, every human
+//   waited for (a notice after a second), and on the host the next turn sent and acknowledged.
 // - Three static initializers (0x4e2400, 0x4e2450, 0x4e2460) set up tables of 0x90e8e0, 0x90e778/0x90e79c and
 //   eight records of 0x17c bytes at 0x90db98.
 //
@@ -48,6 +52,10 @@
 // deletion list with made-up entries and runs each function over made-up arguments, and walks the network paths
 // with netwrap's mocks of the network library: all of the game's writable memory compared, each mocked call
 // recorded in the original's run and replayed to ours (see netwrap.c).
+//
+// The start's synchs and the turn's end are walked with a burst of made-up messages from the poll (a mock in
+// front of netwrap's) and a clock that moves 400 ms at each reading, put in the import table for the run, so that
+// the turn's notice comes up; the Commlink panel's redraw and the NetMsg (its text by content) are mocked.
 //
 // Where ours differs, in what no one sees: the original answers with registers left over from its last call where
 // the caller ignores the answer (net_pump's, a void tail call); ours answers nothing there.
@@ -80,6 +88,7 @@ enum {
     TIME_PAUSED = 0x9b2070, TIME_SCALE = 0x93e968,
     FACTION_BONUS = 0x970b00, FACTION_BASES = 0x96fb08, FACTION_SIZE = 0x20cc,
     NETMSG = 0x805338,
+    LEAVE = 0x9b2068,
     IMP_GET_FILE_SIZE = 0x669130,
     T_DEL_ADJUST = 0x68c120, T_DEL_ADD = 0x68c134,
 };
@@ -353,6 +362,95 @@ int file_check_byte(const char *name) {
     return x;
 }
 
+// ---- The network game's start and the turn's end -----------------------------------------------------------------
+
+// The daemon's synch (0x532e00) of block `code` to everyone, then every message that came in handled.
+static void synch_drain(void *d, int code, int a, int b) {
+    CALL_T(int, 0x532e00, (void *, int, int, int, int, void *, int, int))(d, code, a, b, 0, NULL, 1, 0x2101);
+    int x, y;
+    void *m;
+    while ((m = CALL_T(void *, 0x630a00, (void *, int *, int *))(daemon(), &x, &y)) != NULL)
+        CALL_T(int, 0x534400, (void *, void *, int, int))(d, m, y, x);
+}
+
+// 0x52e900: the host's synch of the whole game to the players at the start: blocks 0, 2, 4 and 5; then eight
+// rounds of 6 and 7 (with the round's number) and 0xf (0x40 records from the round's 0x40th); then 0x29, 0x12,
+// 0x14 and 0x19, 0x20 past the first turn, 0x21, 0x22 when 0x9469f8 is set, 0x24 and 0x15.
+void THISCALL net_synch_game(void *d) {
+    synch_drain(d, 0, 0, 0);
+    synch_drain(d, 2, 0, 0);
+    synch_drain(d, 4, 0, 0);
+    synch_drain(d, 5, 0, 0);
+    for (int i = 0; i < 8; i++) {
+        synch_drain(d, 6, i, 0);
+        synch_drain(d, 7, i, 0);
+        synch_drain(d, 0xf, i * 0x40, 0x40);
+    }
+    synch_drain(d, 0x29, 0, 0);
+    synch_drain(d, 0x12, 0, 0);
+    synch_drain(d, 0x14, 0, 0);
+    synch_drain(d, 0x19, 0, 0);
+    if (*game_turn) synch_drain(d, 0x20, 0, 0);
+    synch_drain(d, 0x21, 0, 0);
+    if (*word(0x9469f8)) synch_drain(d, 0x22, 0, 0);
+    synch_drain(d, 0x24, 0, 0);
+    synch_drain(d, 0x15, 0, 0);
+}
+
+// 0x52f520: the blocks 0x80 to 0x8d, the same way.
+void THISCALL net_synch_setup(void *d) {
+    for (int code = 0x80; code <= 0x8d; code++) synch_drain(d, code, 0, 0);
+}
+
+// 0x528ea0: the end of this player's turn in a network game: its bit set in the done word (0x93e8fc), the
+// Commlink panel redrawn, the turn's end sent (0x2303) and every human waited for (0x93e8f0, set by the
+// handler) with the daemon's wait, a notice put up after a second unless `stage` is 4 or more; then on the host
+// the next turn sent (0x4303) and its acknowledgements waited for. Answers whether the game is to end.
+int net_turn_done(int stage) {
+    uint32_t(STD * time)(void) = *(uint32_t(STD **)(void))game_at(0x669368);
+    *word(0x93e8fc) |= 1 << *word(PLAYER);
+    CALL_T(void, 0x479330, (void *, int))(game_at(0x7fd648), 0);
+    log_say(0x68bb88, stage, *game_turn, *word(0x93e8f0));
+    message_data_at(0x2303, 0, stage, *game_turn, 0, 0);
+    uint32_t start = time();
+    int shown = stage >= 4;
+    for (;;) {
+        int humans = *byte(HUMANS);
+        if ((humans & *word(0x93e8f0)) == humans) break;
+        if (*word(LEAVE)) return 1;
+        if (time() - start > 1000) {
+            if (!shown) {
+                game_parse_num(0, *word(0x93e8f0));
+                game_parse_num(1, *byte(HUMANS));
+                char num[16];
+                snprintf(num, sizeof num, "%d", stage);
+                strcpy(game_str_buffer, (char *)game_at(0x68bb98));
+                strcat(game_str_buffer, num);
+                game_netmsg_pop(game_at(NETMSG), game_str_buffer, 0, 1, NULL);
+                shown = 1;
+            }
+            start = time();
+        }
+        CALL_T(int, 0x530360, (void *))(daemon());
+    }
+    if (*word(LEAVE)) return 1;
+    if (*word(NET_HOST)) {
+        log_say(0x68bba0, stage, 0, 0);
+        message_data_at(0x4303, 0, stage, *game_turn, 0, 0);
+        *word(0x93e8f0) = 0;
+        if (*byte(HUMANS))
+            do CALL_T(int, 0x530320, (void *))(daemon());
+            while ((*byte(HUMANS) & *word(0x93e8f0)) != *byte(HUMANS));
+    } else {
+        log_say(0x68bbc0, stage, 0, 0);
+    }
+    game_netmsg_close(game_at(NETMSG));
+    int leave = *word(LEAVE);
+    *word(0x93e8fc) = 0;
+    *word(0x93e8f0) = 0;
+    return leave;
+}
+
 // ---- The static initializers -------------------------------------------------------------------------------------
 
 // 0x4e2400.
@@ -445,6 +543,10 @@ NG_WRITER(void, turn_time_budget, (void), (), time_writes(&w_), "%s", "")
 // The pump synchs and receives in a network game: its checks of the game's calls see only the paths that return.
 NG_WRITER(void, net_pump, (void), (), DW, "%s", "")
 NG_WRITER(void, net_synch_round, (void), (), DW, "%s", "")
+// The start's synchs and the turn's end are reached only in a network game: the game's calls run the original.
+NG_WRITER_T(void, net_synch_game, (void *d), (d), DW, "%d", P(d))
+NG_WRITER_T(void, net_synch_setup, (void *d), (d), DW, "%d", P(d))
+NG_WRITER(int, net_turn_done, (int stage), (stage), DW, "%d", stage)
 
 // The file's byte: the original answers in al, with the rest of eax left over.
 SHADOW_DECLARE(int, file_check_byte, (const char *name))
@@ -484,6 +586,36 @@ SHADOW_WRITER(NULL, void, net_static_init_c, (void), (), INITW, "%s", "")
     }
 MOCK_T(alpha_close, 0x4e25b0, (void *d), (d))
 MOCK_T(session, 0x4e31e0, (void *d, int how), (d, how), how)
+MOCK_T(multiwin_draw, 0x479330, (void *w, int flag), (w, flag), P(w), flag)
+
+// The NetMsg notice: its text compared by content.
+static void(THISCALL *orig_mock_netmsg_pop)(void *m, char *label, int delay, int unk, char *sound);
+static struct hook_stats stats_mock_netmsg_pop = {"(netgame mock netmsg_pop)"};
+static void THISCALL shadow_mock_netmsg_pop(void *m, char *label, int delay, int unk, char *sound) {
+    int32_t r, a[4] = {P(m), delay, unk, P(sound)};
+    uint32_t h = 2166136261u;
+    for (const char *c = label; c && *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    if (netwrap_mock_enter(0x47a890, a, 4, h, &r)) return;
+    orig_mock_netmsg_pop(m, label, delay, unk, sound);
+}
+
+// The network library's poll in a burst: while the sweep asks for one, a made-up message on every third poll for
+// a while, so that the loops that handle every message that came in end (netwrap's mock answers one on every poll
+// from a given pass on); otherwise netwrap's mock, behind this one.
+static int burst, burst_polls;
+static uint8_t burst_message[0x20];
+static void *(THISCALL *orig_mock_poll)(void *d, int *a, int *b);
+static struct hook_stats stats_mock_poll = {"(netgame mock poll)"};
+static void *THISCALL shadow_mock_poll(void *d, int *a, int *b) {
+    if (!burst) return orig_mock_poll(d, a, b);
+    int n = ++burst_polls;
+    if (n >= 48 || n % 3 != 1) return NULL;
+    *a = 0x30 + n, *b = 0x400 + n;
+    return burst_message;
+}
+// A clock that moves 400 ms at each reading, for the waits' notices.
+static uint32_t fake_now;
+static uint32_t STD fake_time(void) { return fake_now += 400; }
 
 // ---- The sweep ---------------------------------------------------------------------------------------------------
 
@@ -622,6 +754,49 @@ static void sweep_runs(void *d) {
     }
 }
 
+// A run from the same state with the poll burst and the clock started afresh in each.
+#define NG_RUN_FRESH(name, effect, what, call_orig, call_ours)              \
+    do {                                                                    \
+        struct hook_writes w_ = {0};                                        \
+        netwrap_run_begin(&w_, effect, 0);                                  \
+        burst_polls = 0, fake_now = 0;                                      \
+        int want_ = (call_orig);                                            \
+        netwrap_run_middle(&w_);                                            \
+        burst_polls = 0, fake_now = 0;                                      \
+        int got_ = (call_ours);                                             \
+        netwrap_run_end(&w_, &stats_##name, what, got_, want_);             \
+    } while (0)
+
+// The start's synchs, with and without messages coming in, and the turn's end: waiting on the humans (until the
+// leave word, which netwrap's mock pump sets after a few passes), with the notice, and the host's acknowledgements
+// (only with no humans, since that loop waits on the handler alone).
+static void sweep_start(void *d) {
+    void **iat = game_at(0x669368);
+    void *keep = *iat;
+    *iat = (void *)fake_time;
+    *word(NET) = 1;
+    for (int round = 0; round < 3; round++) {
+        int effect = sweep_rand(3);
+        *game_turn = sweep_rand(3) ? *game_turn : 0;
+        *word(0x9469f8) = sweep_rand(2);
+        burst = round != 0;
+        NG_RUN_FRESH(net_synch_game, effect, "synch game", (orig_net_synch_game(d), 0), (net_synch_game(d), 0));
+        NG_RUN_FRESH(net_synch_setup, effect, "synch setup", (orig_net_synch_setup(d), 0), (net_synch_setup(d), 0));
+        burst = 0;
+        for (int k = 0; k < 3; k++) {
+            int stage = sweep_rand(6);
+            int none = sweep_rand(3) == 0;
+            *byte(HUMANS) = none ? 0 : (uint8_t)(1 + sweep_rand(255));
+            *word(0x93e8f0) = sweep_rand(2) ? sweep_rand(256) : *byte(HUMANS);
+            *word(NET_HOST) = none ? sweep_rand(2) : 0;
+            *word(0x93e8fc) = sweep_rand(256);
+            NG_RUN_FRESH(net_turn_done, effect, "turn done", orig_net_turn_done(stage), net_turn_done(stage));
+        }
+    }
+    *word(NET) = 0;
+    *iat = keep;
+}
+
 static void netgame_sweep(void) {
     if (!*game_map || *game_veh_count <= 0) return;
     void *d = daemon();
@@ -636,6 +811,7 @@ static void netgame_sweep(void) {
         sweep_deleted(d);
         sweep_small(d);
         sweep_runs(d);
+        sweep_start(d);
         hooks_writes_abandon(&outer);
     }
     hooks_sweeping = sweeping;
@@ -662,6 +838,9 @@ static const struct hook netgame_hooks[] = {
     HOOK(0x51f0c0, net_synch_round, 0xa1, 0xc0, 0xe8, 0x93, 0x00),
     HOOK(0x51f1b0, net_pump, 0xa1, 0xc0, 0xe8, 0x93, 0x00),
     HOOK(0x538fe0, file_check_byte, PUSH_EBP_MOV_EBP_ESP, 0x6a, 0xff, 0x68, 0x58, 0xe4, 0x65, 0x00),
+    HOOK(0x52e900, net_synch_game, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x18),
+    HOOK(0x52f520, net_synch_setup, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x08),
+    HOOK(0x528ea0, net_turn_done, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x50),
     HOOK(0x4e2400, net_static_init_a, 0xb0, 0x01, 0x32, 0xc9, 0xc6, 0x05, 0xe0, 0xe8, 0x90, 0x00, 0xff),
     HOOK(0x4e2450, net_static_init_b, 0x33, 0xc0, 0xa3, 0x78, 0xe7, 0x90, 0x00),
     HOOK(0x4e2460, net_static_init_c, 0x53, 0x33, 0xdb, 0xb8, 0x99, 0xdb, 0x90, 0x00),
@@ -674,5 +853,8 @@ struct hook_module netgame_module = {"netgame", netgame_hooks, HOOK_COUNT(netgam
 static const struct hook netgame_mock_hooks[] = {
     MOCK(0x4e25b0, alpha_close, 0x8d, 0x81, 0x8c, 0x07, 0x00, 0x00),
     MOCK(0x4e31e0, session, PUSH_EBP_MOV_EBP_ESP, 0x56, 0x8b, 0xf1),
+    MOCK(0x479330, multiwin_draw, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x7c, 0x53, 0x56),
+    MOCK(0x47a890, netmsg_pop, PUSH_EBP_MOV_EBP_ESP, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
+    MOCK(0x630a00, poll, 0xa1, 0x00, 0xe6, 0x9b, 0x00),
 };
 struct hook_module netgame_mocks_module = {"netgame_mocks", netgame_mock_hooks, HOOK_COUNT(netgame_mock_hooks), NULL, NULL, -1};
