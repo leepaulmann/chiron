@@ -503,13 +503,14 @@ static void run_action(const char *step) {
         SDL_PushEvent(&e);
     } else if (sscanf(step, " wheel %d", &x) == 1) {
         // Notches of the wheel (positive away from the user), at the mouse's last place.
+        // Handled here rather than pushed, as `type` is: sdl2-compat (SDL 2.32 over SDL3) turns a pushed wheel event
+        // into an SDL3 one and back, and it came back with y (the notches the game is given) a stray value, different
+        // in each run and often huge (0xe996a972, 0xf339b972), so the game scrolled to an end or not at all.
         SDL_Event e = {.type = SDL_MOUSEWHEEL};
-        // sdl2-compat (SDL 2.32 over SDL3) rebuilds a pushed wheel event from its float amount, so preciseY and
-        // the direction must be set too, or the game sees a different notch count in each run.
         e.wheel.y = x;
         e.wheel.preciseY = (float)x;
         e.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
-        SDL_PushEvent(&e);
+        handle_sdl_event(&e);
     } else if (sscanf(step, " move %d %d", &x, &y) == 2) {
         SDL_Event e = {.type = SDL_MOUSEMOTION};
         e.motion.x = x, e.motion.y = y;
@@ -608,7 +609,18 @@ static void run_test_script(void) {
             next = NULL;
             break;
         }
-        if (!SDL_TICKS_PASSED(SDL_GetTicks(), t0 + (Uint32)(at * 1000))) break;
+        Uint32 due = t0 + (Uint32)(at * 1000);
+        if (!SDL_TICKS_PASSED(SDL_GetTicks(), due)) break;
+        // A step that falls due more than a quarter second late moves the script's clock on by the delay, so the
+        // steps after it keep their spacing. The script runs only from the game thread's pump, which a write held up
+        // by a busy disk (a snap's frames, this log) or a long stretch of the game's own work can stop for seconds:
+        // the steps due meanwhile then ran all at once, and a snap caught the screen before an earlier step's input
+        // had been handled, in one run and not the other.
+        Uint32 late = SDL_GetTicks() - due;
+        if (late > 250) {
+            t0 += late;
+            fprintf(stderr, "chiron: script held up %.1f s; the later steps move on by as much\n", late / 1000.0);
+        }
         const char *step = next + used;
         const char *end = strchr(step, ';');
         next = end ? end + 1 : NULL;
