@@ -86,6 +86,8 @@ void *(*game_env_open)(const char *name, const char *mode);
 int (*game_remove)(const char *name);
 void *(*game_mem_get)(size_t size);
 void (*game_free)(void *p);
+void *(*game_malloc)(size_t size);
+void *(*game_realloc)(void *p, size_t size);
 void *(__attribute__((thiscall)) * game_mfile_ctor)(struct game_mfile *f);
 void(__attribute__((thiscall)) * game_mfile_close)(struct game_mfile *f);
 uint8_t *(__attribute__((thiscall)) * game_mfile_open)(struct game_mfile *f, const char *name, int flag);
@@ -1777,6 +1779,8 @@ void game_bind(struct pe_image *exe) {
     game_remove = (void *)code_at(exe, 0x646950);
     game_mem_get = (void *)code_at(exe, 0x5d4510);
     game_free = (void *)code_at(exe, 0x644ef2);
+    game_malloc = (void *)code_at(exe, 0x6470a6);
+    game_realloc = (void *)code_at(exe, 0x647132);
     game_mfile_ctor = (void *)code_at(exe, 0x628380);
     game_mfile_close = (void *)code_at(exe, 0x6283e0);
     game_mfile_open = (void *)code_at(exe, 0x628430);

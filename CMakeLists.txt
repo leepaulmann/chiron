@@ -199,7 +199,8 @@ add_executable(chiron
   src/engine/netwrap.c
   src/ui/movie.c
   src/engine/netsynch.c
-  src/engine/jackalnet.c)
+  src/engine/jackalnet.c
+  src/engine/arena.c)
 target_include_directories(chiron PRIVATE src/win32)
 target_link_libraries(chiron PRIVATE Threads::Threads PkgConfig::SDL2 PkgConfig::FREETYPE PkgConfig::FONTCONFIG m)
 

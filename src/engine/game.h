@@ -1876,6 +1876,8 @@ extern void *(*game_env_open)(const char *name, const char *mode);  // fopen in 
 extern int (*game_remove)(const char *name);
 extern void *(*game_mem_get)(size_t size);  // malloc, or the game stops when out of memory
 extern void (*game_free)(void *p);
+extern void *(*game_malloc)(size_t size);             // the C runtime's malloc (0x6470a6)
+extern void *(*game_realloc)(void *p, size_t size);  // the C runtime's realloc (0x647132)
 extern int (*game_map_init)(void);  // allocates the map for the size set
 extern void(__attribute__((thiscall)) * game_map_win_close)(void *win);
 extern void(__attribute__((thiscall)) * game_path_init)(void *path);
