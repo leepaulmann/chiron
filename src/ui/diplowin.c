@@ -20,18 +20,26 @@
 //
 // Not rebuilt (they stay with the original, and what is hooked calls them by address):
 //  - the constructor, the destructors and the static initializer: they run at start-up and exit, where no scene can plant a value;
-//  - chat_line (0x4412f0) and line_color (0x4412a0, the StringBox's colour callback): the chat box they fill and colour is drawn in
-//    the interface's panel, which only a network game sets up (0x7d3930); a scene step that called chat_line showed nothing, so a
-//    planted wrong value in either changed no snap;
+//  - chat_line (0x4412f0): the chat box it fills is drawn in the interface's panel, which only a network game sets up (0x7d3930); a
+//    scene step that called chat_line showed nothing, so a planted wrong value changed no snap;
 //  - key_forward (0x442560, the window's key-down slot, which passes keys other than Return and Escape on to the EditBox): the
 //    EditBox, the dialog's focus, takes them first, so no key reaches it in a scene, and a plant changed nothing;
 //  - hide (0x443c50, the vtable's hide: lets the modal loop go if the window is up): nothing calls it while the window is open in
 //    a scene (a plant changed nothing); and iface_item_back (0x443e50, the interface's call to draw a button's back while mode 0xb is
 //    on): the interface's panels are not up outside a network game, so a plant changed nothing;
-//  - propose (0x442740) and propose_armed (0x4426f0), which start the comm session of a network game, clear_selections, clear_side
-//    and reset (0x4413b0, 0x4413c0, 0x4429c0), which only the comm code calls, the chat records' helpers (0x441100, 0x440f80,
-//    0x441250) and the dead functions (0x441040, 0x4411f0, the bare `ret`s 0x4429f0 and 0x442a00);
+//  - propose (0x442740) and propose_armed (0x4426f0), which start the comm session of a network game (not written: propose_armed
+//    calls propose only with the network flag 0x93a95c set, and propose's other callers, 0x44168a and the comm code at 0x535a8d,
+//    are the window's network button and the network game's message handler), clear_selections, clear_side and reset (0x4413b0,
+//    0x4413c0, 0x4429c0), which only the comm code calls, the chat record's replay of the message list (0x441100, called only on
+//    open()'s play-by-e-mail branch, which no scene reaches; not written) and the dead functions (0x441040, 0x4411f0, the bare
+//    `ret`s 0x4429f0 and 0x442a00);
 //  - the interface part's stubs that do nothing (0x443d80..0x443e40): a function that does nothing can have no plant that changes a snap.
+//
+// Rebuilt and hooked since tests/scenes/diplowin_records.scene calls them by hand (open entries diplo_clear_offers,
+// diplo_clear_chat, diplo_line_color_3/_5 in scene.c) on a loaded game after pokes fill the words they clear, with the records
+// and the chat box's Buffer colour as state: clear_all_offers (0x441250, which a new game's set-up calls; the states left:
+// `offers`), clear_hotseat_chat (0x440f80, likewise; each record's +0x18 left: `chats`) and line_color (0x4412a0, the chat
+// StringBox's colour callback; the next faction's colours: `chat_color`).
 //
 // What no scene reaches: open()'s play-by-e-mail branches (loading and storing the records, replaying the last lines of the message
 // list into the pair's chat record, marking the faction's flag), which need game_pbem set; on_key_click's Return with a line typed
@@ -301,7 +309,8 @@ enum {
     KNOWN_COLOR = 0x68a5c4,     // the colour of a tech the player has already
     PORTRAITS = 0x78eecc,       // the factions' portrait sprites (0x65c bytes a faction)
     MODAL_POLL = 0x539920,      // the callback the modal loop runs
-    LINE_COLOR = 0x4412a0,      // the StringBox's colour callback (line_color, left with the original)
+    LINE_COLOR = 0x4412a0,      // the StringBox's colour callback (line_color)
+    CHAT_BOX_BUF = 0x7454a4,    // the chat StringBox's Buffer (0x745060 + 0x444)
     DARKEN = 0x6f107c,          // the colour table the state's box is darkened with
 };
 // The frames (a sprite for each corner and edge) the boxes are drawn with.
@@ -1002,6 +1011,61 @@ static void UI_THIS diplowin_open(struct game_diplowin *dw, int us, int them) {
 
 static void UI_CDECL diplowin_open_cdecl(int us, int them) { diplowin_open(game_at(DIPLOWIN), us, them); }
 
+// ---- The records' helpers a new game calls (setup_game, 0x5b3920) and the chat box's colour callback ----------------------
+
+// The offers of every ordered pair emptied (0x441250): the counts and states (the first 16 bytes of each record) of the pair and
+// of its mirror cleared.
+static void UI_CDECL diplowin_clear_all_offers(void) {
+    for (int a = 0; a < 8; a++)
+        for (int b = 0; b < 8; b++) {
+            int32_t *r = record(a, b), *m = record(b, a);
+            r[0] = r[1] = 0;
+            m[0] = m[1] = 0;
+            r[2] = r[3] = 0;
+            m[2] = m[3] = 0;
+        }
+}
+
+// An object deleted through its virtual base's scalar deleting destructor (slot 0, with 1), as the original's lists do.
+static void delete_virtual(uint8_t *obj) {
+    uint8_t *base = obj + ((int32_t *)*(void **)obj)[1];
+    ((void(UI_THIS *)(void *, int))(*(void ***)base)[0])(base, 1);
+}
+
+// Every pair's chat record emptied (0x440f80). A record is a list: its virtual table, the first node (+8), a cursor (+0xc), the
+// count (+0x10) and two words (+0x14, +0x18). For each node, while the index is below the count read again each time: the
+// cursor moved to the next node, the node's line handed to the list's slot 1 and deleted, the node's line cleared and the
+// node deleted, the next made the first. The words are cleared after (the first node, the count and +0x14 only when there was
+// a first node).
+static void UI_CDECL diplowin_clear_hotseat_chat(void) {
+    for (int k = 0; k < 64; k++) {
+        uint8_t *rec = game_at(CHAT_RECORDS + 0x30 * (uint32_t)k);
+        uint32_t *w = (uint32_t *)rec;
+        if (w[2]) {
+            for (int i = 0; i < (int32_t)w[4]; i++) {
+                uint8_t *node = (uint8_t *)(uintptr_t)w[2];
+                w[3] = *(uint32_t *)(node + 0xc);
+                uint8_t *line = (uint8_t *)(uintptr_t) * (uint32_t *)(node + 8);
+                ((void(UI_THIS *)(void *, void *))(*(void ***)rec)[1])(rec, line);
+                if (line) delete_virtual(line);
+                *(uint32_t *)((uint8_t *)(uintptr_t)w[2] + 8) = 0;
+                if (w[2]) delete_virtual((uint8_t *)(uintptr_t)w[2]);
+                w[2] = w[3];
+            }
+            w[2] = 0;
+            w[5] = 0;
+            w[4] = 0;
+        }
+        w[5] = 0;
+        w[6] = 0;
+    }
+}
+
+// The chat box's colour callback (0x4412a0): the box's Buffer given the speaking faction's text colour and shadow.
+static void UI_CDECL diplowin_line_color(int faction) {
+    buffer_set_text_color((struct game_buffer *)game_at(CHAT_BOX_BUF), color_of(faction), shadow_of(faction), 1, 1);
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 static const struct hook diplowin_hooks[] = {
@@ -1018,6 +1082,9 @@ static const struct hook diplowin_hooks[] = {
     UI_HOOK(0x443c70, diplowin_on_status, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
     UI_HOOK(0x443f10, diplowin_open, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x30),
     UI_HOOK(0x444d90, diplowin_open_cdecl, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),
+    UI_HOOK(0x441250, diplowin_clear_all_offers, 0x56, 0x57, 0xbf, 0xdc, 0x88, 0x73, 0x00),  // push esi; push edi; mov edi, 0x7388dc
+    UI_HOOK(0x440f80, diplowin_clear_hotseat_chat, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08),
+    UI_HOOK(0x4412a0, diplowin_line_color, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
 };
 
 struct hook_module diplowin_module = {"diplowin", diplowin_hooks, UI_HOOK_COUNT(diplowin_hooks), NULL, NULL, -1};

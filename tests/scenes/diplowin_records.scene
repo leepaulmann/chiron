@@ -1,0 +1,33 @@
+# The trade window's helpers that a new game's set-up (setup_game) calls and its chat box's colour callback (src/ui/diplowin.c),
+# called by open entries on a loaded game after pokes have filled some of the words they clear: clear_all_offers (0x441250,
+# the counts and states of every ordered pair's offers and of its mirror, 0x7388d8), clear_hotseat_chat (0x440f80, the two
+# last words of each pair's chat record, 0x737cd8; no record has a line outside a network game) and line_color (0x4412a0, the
+# chat StringBox's Buffer given a faction's text colours, 0x7459e0). The regions are compared at each snap.
+25 load
+48 click 362 734
+50 state offers 0x7388d8 0x2400
+50 state chats 0x737cd8 0xc00
+50 state chat_color 0x7459e0 4
+52 poke 0x7388d8 3
+52.2 poke 0x7388dc 2
+52.4 poke 0x7388e0 1
+52.6 poke 0x7388e4 5
+52.8 poke 0x738a08 7        # pair (0, 2)'s count of side 0, cleared as (2, 0)'s mirror
+53 poke 0x73974c 9          # pair (3, 1)'s state
+53.2 poke 0x73ac4c 4        # pair (7, 7)'s state of side 1
+53.4 poke 0x7388e8 0x55     # past the first 16 bytes: kept
+53.6 poke 0x737cec 6        # record 0's +0x14 and +0x18
+53.8 poke 0x737cf0 8
+54 poke 0x737e9c 2          # record 9's +0x14
+54.2 poke 0x738890 3        # record 63's +0x18
+54.4 poke 0x737ce4 0x11     # record 0's cursor: kept, with no first node
+56 snap poked
+58 open diplo_clear_offers
+61 snap offers
+63 open diplo_clear_chat
+66 snap chats
+68 open diplo_line_color_3
+71 snap color-3
+73 open diplo_line_color_5
+76 snap color-5
+78 close
