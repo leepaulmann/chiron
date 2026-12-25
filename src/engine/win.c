@@ -4116,7 +4116,15 @@ static void sweep_nc_graphic(void) {
 
 // A window copied into another's frame: scratch windows (the pool's, with the Buffer at 0x444) and a window with a
 // sprite frame (with its strips, its picture at 0xa08 and flags 0x40000000 and bit 7, which the stand-in for slot 0xf4
-// reads), placed near each other so that strips meet, with and without an area, and every `which`.
+// reads), placed near each other so that strips meet, with and without an area, and every `which`. The other
+// window's strips and picture are never one of this window's strips (as with two real windows): the copy would then
+// be within one Buffer, which goes to the original's code in both runs, and its right-to-left loop moves up to three
+// bytes past the rectangle's right edge (and misses some at its left), so on the last row it writes into the bytes
+// after the pixels (gdi32's DIB sections keep 4 there), which a check does not put back, and Chiron's run then reads
+// what the original's run left there.
+static int is_strip_of(const struct game_win *w, const void *b) {
+    return b == w->nc_buf_b4 || b == w->nc_buf_b8 || b == w->nc_buf_bc || b == w->nc_buf_c0;
+}
 static void sweep_overlay(uint32_t hwnd) {
     static struct {
         struct game_win w;
@@ -4130,12 +4138,17 @@ static void sweep_overlay(uint32_t hwnd) {
         on.w.flags = 0x10000000u | (rnd_to(2) ? 0x40000000u : 0) | (rnd_to(2) ? 0x80u : 0);
         if (rnd_to(10) == 0) on.w.flags &= ~0x10000000u;
         on.w.flags2 = rnd_to(12) ? WIN_F2_FRAME : 0;
-        int first = rnd_to(NBUF - 4);
+        struct game_win *w = PW(rnd_to(POOL));
+        int first, pic;
+        do first = rnd_to(NBUF - 4);
+        while (is_strip_of(w, &nbuf[first]) || is_strip_of(w, &nbuf[first + 1]) || is_strip_of(w, &nbuf[first + 2]) ||
+               is_strip_of(w, &nbuf[first + 3]));
         for (int i = 0; i < 4; i++) (&on.w.nc_buf_b4)[i] = &nbuf[first + (rnd_to(6) ? i : rnd_to(4))];
-        *(void **)((uint8_t *)&on + 0xa08) = &nbuf[rnd_to(NBUF)];
+        do pic = rnd_to(NBUF);
+        while (is_strip_of(w, &nbuf[pic]));
+        *(void **)((uint8_t *)&on + 0xa08) = &nbuf[pic];
         on.w.outer[0] = rnd_to(40) - 10, on.w.outer[1] = rnd_to(40) - 10;
         on.w.outer[2] = on.w.outer[0] + 20 + rnd_to(80), on.w.outer[3] = on.w.outer[1] + 20 + rnd_to(80);
-        struct game_win *w = PW(rnd_to(POOL));
         if (rnd_to(3) == 0) w->flags ^= 0x80;
         w->flags2 = rnd_to(6) ? (w->flags2 | WIN_F2_FRAME) : (w->flags2 & ~(uint32_t)WIN_F2_FRAME);
         w->outer[0] = on.w.outer[0] + rnd_to(30) - 15, w->outer[1] = on.w.outer[1] + rnd_to(30) - 15;
