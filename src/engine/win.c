@@ -64,6 +64,7 @@
 // a DIB) and the sweep checks Chiron's code: the paint on the back buffer, with the Buffers' scratch
 // compared, and on twin Buffers; the window to a Buffer on scratch windows, with the Buffer and the
 // globals put back; the screen behind a window on twin Buffers.
+#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -4347,10 +4348,15 @@ void *WIN_THIS scroll_ctor(void *bar);  // scroll.c
 //
 // Checks. A sweep builds twin windows (life.c) with a stand-in vtable whose calls are logged and compared, and
 // compares the window, its parent, children and the lists the game keeps, the heap blocks made and freed, and
-// the globals the functions write. Not covered: the Scroll class's own creation in Win_init (flags 4 and 8 without
-// 0x40; real scroll bars draw when shown), the bubble text branch of Win_close (it redraws the screen), the
-// caption's redraw (slot 0x128 with the window shown, which a freshly closed window never is), and the stops the
-// game makes when it has too many windows (MessageBox and exit).
+// the globals the functions write. The stand-in vtable also reaches what the game seldom or never does: a real
+// scroll bar of the Scroll class (slot 0x18 answering none, or flags 4 and 8 without 0x40; the bar's shape, id and
+// range are logged), the caption's redraw (slot 0xf4 shows the window, which the close has just hidden), and the
+// stops for too many windows (slot 0xf4 gives the window 150 children of its own, or the top-level list is full: the
+// message box goes to a logging stand-in and exit to a shadow-only hook that jumps back to the sweep). The bubble text
+// branch of Win_close is checked by the main Buffer's and the window's pixels.
+//
+// Fixed after the sweep reached it: Win_init redraws the frame of a shown window whether or not it is given a caption
+// (only a failed copy of the caption skips it); Chiron's redrew it only with a caption.
 
 static void free_dialog_list(struct game_win *w) {
     if (!w->dlg_head) {
@@ -4626,15 +4632,19 @@ int WIN_THIS win_init(struct game_win *w, int x, int y, int cw, int ch, const ch
     }
     memcpy(w->clip, w->inner, sizeof w->clip);
     if (w->title) game_free((void *)(uintptr_t)w->title), w->title = NULL;
+    // The frame is redrawn (slot 0x128) if the window is shown, with or without a caption, but not when the caption's
+    // copy couldn't be made. (Only a slot 0xf4 that shows the window reaches it: the close above hides it.)
+    int copied = 1;
     if (title) {
         char *copy = game_mem_get(strlen(title) + 1);
         w->title = copy;
+        copied = copy != NULL;
         if (copy) {
             copy[0] = 0;
             strcpy(copy, title);
-            if ((w->flags2 & WIN_F2_VISIBLE) && (!w->parent || win_is_visible(w->parent))) vcall2(w, 0x128, 0, -1);
         }
     }
+    if (copied && (w->flags2 & WIN_F2_VISIBLE) && (!w->parent || win_is_visible(w->parent))) vcall2(w, 0x128, 0, -1);
     vcall0(w, VT_LAYOUT);
     if (owner) {
         int r = vcall1(owner, 0x168, (int)(intptr_t)w);
@@ -4910,12 +4920,15 @@ static void *static_bar_vt[1] = {(void *)static_bar_delete};
 static void *static_bar = &static_bar_vt;  // an object (its first word is its vtable) that isn't on the heap
 static int wanswer_copy, wanswer_owner;
 
-// Which of the twins' windows an address is, by offset into its block; anything else by its own address.
+static void *owner_obj;
+// Which of the twins' windows an address is, by offset into its block; the sweep's own objects by their address.
 static int wid(const void *o) {
     const uint8_t *p = o;
     if (p >= life_a && p < life_a + LIFE_MAX) return (int)(p - life_a);
     if (p >= life_b && p < life_b + LIFE_MAX) return (int)(p - life_b);
-    return 0x7fff0000 + (int)((uintptr_t)o & 0xfffff);
+    // The sweep's own objects by their address; any other (a block of the heap, as a real scroll bar is) as one.
+    if (!o || o == &static_bar || o == &owner_obj || o == (void *)0x1234) return 0x7fff0000 + (int)((uintptr_t)o & 0xfffff);
+    return 0x7ffe0000;
 }
 static void wrec(int slot, const void *o, int a, int b) {
     wlog.hash = (((wlog.hash * 31u + (uint32_t)slot) * 31u + (uint32_t)wid(o)) * 31u + (uint32_t)a) * 31u + (uint32_t)b * 7u;
@@ -4928,10 +4941,36 @@ static int THISCALL wst_bar_map(void *o, void *bar) {
     wrec(0x1c, o, bar == (void *)&static_bar, bar != NULL);
     return bar == (void *)&static_bar ? 0 : (int)(intptr_t)bar;
 }
-static int THISCALL wst_bar_make(void *o) { return wrec(0x18, o, 0, 0), (int)(intptr_t)&static_bar; }
-static int THISCALL wst_copy(void *o) { return wrec(0xf4, o, 0, 0), wanswer_copy; }
-static int THISCALL wst_layout(void *o) { return wrec(0x108, o, 0, 0), 0; }
+// The window's own scroll bar (slot 0x18): the static bar, or none, so that the init makes a real one with the Scroll class.
+static int wanswer_bar = 1;
+static int THISCALL wst_bar_make(void *o) { return wrec(0x18, o, 0, 0), wanswer_bar ? (int)(intptr_t)&static_bar : 0; }
+// Slot 0xf4 is the one virtual call between the init's close and the checks after it, so the stand-in can put the window
+// where those checks lead elsewhere: shown (`wshow_on_copy`, taken back by the layout call that follows the caption's
+// redraw), so that a new caption is redrawn at once; or holding 150 windows of its own (`wmany_off`: all the window at that
+// offset into the block, which hangs from it), so that the init stops the game as it does with too many children.
+static int wshow_on_copy, wmany_off;
+static int THISCALL wst_copy(void *o) {
+    wrec(0xf4, o, 0, 0);
+    struct game_win *w = o;
+    if (wshow_on_copy) w->flags2 |= WIN_F2_VISIBLE;
+    if (wmany_off) {
+        struct game_win *d = (struct game_win *)((uint8_t *)o + wmany_off);
+        for (int i = 0; i < 150; i++) w->children[i] = d;
+        w->n_children = 150;
+        d->parent = w;
+    }
+    return wanswer_copy;
+}
+static int THISCALL wst_layout(void *o) {
+    wrec(0x108, o, 0, 0);
+    if (wshow_on_copy) ((struct game_win *)o)->flags2 &= ~(uint32_t)WIN_F2_VISIBLE;
+    return 0;
+}
 static int THISCALL wst_caption(void *o, int a, int b) { return wrec(0x128, o, a, b), 0; }
+static int THISCALL wst_draw(void *o, int a) { return wrec(0x124, o, a, 0), 0; }
+static int THISCALL wst_shown(void *o) { return wrec(0x30, o, 0, 0), 0; }
+static int THISCALL wst_nc_shown(void *o) { return wrec(0xf8, o, 0, 0), 0; }
+static int THISCALL wst_dlg_shown(void *o, int a) { return wrec(0xcc, o, a, 0), 0; }
 static int THISCALL wst_owner(void *o, void *w) { return wrec(0x168, o, wid(w), 0), wanswer_owner; }
 static int THISCALL wst_nc_height(void *o) { return wrec(0x16c, o, 0, 0), 3; }
 static void *wstub_vt[0x180 / 4];
@@ -4940,6 +4979,28 @@ static void fill_wstub_vt(void) {
     wstub_vt[0x8 / 4] = (void *)wst_hide, wstub_vt[0x10 / 4] = (void *)wst_lost, wstub_vt[0x1c / 4] = (void *)wst_bar_map;
     wstub_vt[0x18 / 4] = (void *)wst_bar_make, wstub_vt[0xf4 / 4] = (void *)wst_copy, wstub_vt[0x108 / 4] = (void *)wst_layout;
     wstub_vt[0x128 / 4] = (void *)wst_caption, wstub_vt[0x168 / 4] = (void *)wst_owner, wstub_vt[0x16c / 4] = (void *)wst_nc_height;
+    wstub_vt[0x124 / 4] = (void *)wst_draw, wstub_vt[0x30 / 4] = (void *)wst_shown, wstub_vt[0xf8 / 4] = (void *)wst_nc_shown;
+    wstub_vt[0xcc / 4] = (void *)wst_dlg_shown;
+}
+
+// The game's stops (Win_init with too many windows: a message box, then exit(4)) in the sweep: the message box's import
+// slot and Chiron's pointer to it go to a stand-in that logs the call, and the C runtime's exit has a shadow-only hook
+// that, while a stop is expected, logs the code and jumps back to the run (the original's exception frame is put back).
+static void (*orig_crt_exit)(int code);
+static struct hook_stats stats_crt_exit = {"(win sweep) exit"};
+static jmp_buf stop_jmp;
+static volatile int stop_armed;
+static void shadow_crt_exit(int code) {
+    if (stop_armed) {
+        stop_armed = 0;
+        wrec(0x7e, NULL, code, 0);
+        longjmp(stop_jmp, 1);
+    }
+    orig_crt_exit(code);
+}
+static int __attribute__((stdcall)) stop_message_box(void *wnd, const char *text, const char *title, int type) {
+    wrec(0x7d, wnd, (int)(uintptr_t)text, (int)(uintptr_t)title * 3 + type);
+    return 1;
 }
 
 // The window at an offset into a twin's block; -1 names none, -2 a window that isn't one of the block's.
@@ -4949,10 +5010,57 @@ static void *obj_at(void *o, int off) { return off == -1 ? NULL : off == -2 ? (v
 static struct {
     int press1, press2, capture, hover, bubble, draw;
     int dc;
-    int n_list, list[5];  // the top-level list
+    int n_list, list[44];  // the top-level list
     int margin, screen_w, screen_h;
+    // The bubble text: shown or not, its box, and whether the window at `z_win` is in the z-order list (shown) for the
+    // redraw under the box.
+    int flip, box[4], z_win;
 } cfg;
 static int init_result;
+
+// The screen as Win_close's bubble branch leaves it (the redraw of the box's area into the main Buffer, then the flip of
+// that area to the window): before each run the window is made to show one made-up picture and the main Buffer to hold
+// another, the same in both runs; after it the window's pixels and the main Buffer are hashed into the log.
+static uint32_t sweep_hwnd;
+static int screen_ok(void) {
+    buffer_t *b = game_win_back;
+    int size;
+    return sweep_hwnd && b->bits && !b->dd && b->neg_height < 0 && !*game_dd_surface && hooks_window_pixels &&
+           hooks_window_pixels((void *)(uintptr_t)sweep_hwnd, &size);
+}
+static size_t back_bytes(uint8_t **base) {
+    buffer_t *b = game_win_back;
+    int64_t pitch = b->pitch, rows = -b->neg_height;
+    *base = pitch < 0 ? b->bits + pitch * (rows - 1) : b->bits;
+    return (size_t)(pitch < 0 ? -pitch : pitch) * (size_t)rows;
+}
+static void fill_back(uint32_t seed) {
+    uint8_t *px;
+    size_t n = back_bytes(&px);
+    for (size_t i = 0; i < n; i++) seed = seed * 1103515245u + 12345u, px[i] = (uint8_t)(seed >> 23);
+}
+static uint32_t fnv(uint32_t h, const uint8_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+static void screen_prepare(void) {
+    char *text = *game_flip_text;
+    *game_flip_text = NULL, *game_flip_hook = NULL, *game_win_overlay_on = 0, *game_win_back_alt = NULL;
+    *game_win_hwnd = sweep_hwnd;
+    fill_back(0x5eed1234u);
+    win_flip(NULL);
+    fill_back(0x0badf00du);
+    *game_flip_text = text;
+}
+static void screen_record(void) {
+    int size = 0;
+    uint8_t *px = hooks_window_pixels((void *)(uintptr_t)sweep_hwnd, &size), *back;
+    size_t n = back_bytes(&back);
+    uint32_t h = fnv(2166136261u, px, px ? (size_t)size : 0);
+    h = fnv(h, back, n);
+    wrec(0x7f, NULL, (int)h, 0);
+}
+
 static void apply_state(void *o) {
     *game_win_press1 = obj_at(o, cfg.press1), *game_win_press2 = obj_at(o, cfg.press2);
     *game_win_capture = obj_at(o, cfg.capture), *game_win_hover = obj_at(o, cfg.hover);
@@ -4962,8 +5070,15 @@ static void apply_state(void *o) {
     for (int i = 0; i < cfg.n_list; i++) game_win_parents[i] = obj_at(o, cfg.list[i]);
     *game_win_nc_margin = cfg.margin, *game_win_screen_w = cfg.screen_w, *game_win_screen_h = cfg.screen_h;
     *game_win_cur = NULL;
-    *game_flip_text = NULL;  // (no bubble text: the redraw of the screen under it isn't checked)
     wlog.hash = 0, wlog.n = 0, static_deleted = 0;
+    *game_flip_text = NULL;
+    if (cfg.flip) {
+        memcpy(game_flip_box, cfg.box, sizeof cfg.box);
+        *game_win_z_n = cfg.z_win != -1;
+        game_win_zorder[0] = obj_at(o, cfg.z_win);
+        screen_prepare();
+        *game_flip_text = (char *)"some bubble text";
+    }
 }
 // The words a check compares after each run: the globals above, the log, the number of static bars deleted and the answer.
 static uint32_t *state_words[24];
@@ -5066,11 +5181,13 @@ static void close_orig(void *o, void *x) {
     (void)x;
     apply_state(o);
     orig_win_close(o);
+    if (cfg.flip) screen_record();
 }
 static void close_ours(void *o, void *x) {
     (void)x;
     apply_state(o);
     win_close(o);
+    if (cfg.flip) screen_record();
 }
 
 // The words a close or an init puts back, given made-up values first so that a missed one shows.
@@ -5157,6 +5274,20 @@ static void sweep_close(void) {
         if (rnd_to(6)) cfg.list[rnd_to(cfg.n_list)] = TW_W;
     }
     cfg.margin = rnd_to(10), cfg.screen_w = 640 + rnd_to(900), cfg.screen_h = 480 + rnd_to(600);
+    // Now and then a bubble text up, over the window or another (the box anywhere, even off the screen), with the
+    // parent window in the z-order list, shown, with a frame or not, for the redraw under it.
+    cfg.flip = screen_ok() && rnd_to(4) == 0;
+    if (cfg.flip) {
+        if (rnd_to(3)) cfg.bubble = TW_W;
+        cfg.box[0] = rnd_to(900) - 50, cfg.box[1] = rnd_to(700) - 50;
+        cfg.box[2] = cfg.box[0] + rnd_to(300), cfg.box[3] = cfg.box[1] + rnd_to(100);
+        cfg.z_win = rnd_to(3) ? TW_P : -1;
+        uint32_t f2 = (rnd_to(4) ? WIN_F2_VISIBLE : 0) | (rnd_to(2) ? WIN_F2_FRAME : 0);
+        for (int k = 0; k < 2; k++) {
+            struct game_win *p = wb(k ? life_b : life_a, TW_P);
+            p->flags2 = (p->flags2 & ~(uint32_t)(WIN_F2_VISIBLE | WIN_F2_FRAME)) | f2;
+        }
+    }
     static struct saved_state before;
     save_state(&before);
     *game_flip_text = NULL;
@@ -5183,7 +5314,7 @@ static void sweep_close(void) {
 
 // ---- Win_init, GraphicWin_init and PullDown_init ----
 
-enum { WI_P = 0x500, WI_SIZE = 0xa00, GI_P = 0xb00, GI_SIZE = 0x1000, PD_SIZE = 0xf48 };
+enum { WI_P = 0x500, WI_D = 0xa00, WI_SIZE = 0xf00, GI_P = 0xb00, GI_SIZE = 0x1000, PD_SIZE = 0xf48 };
 static const struct life_slot wi_slots[] = {
     {0xcc, -1}, {0xd0, -1}, {0xe0, 0}, {0xe4, -1}, {0xe8, -1}, {0xec, -1}, {0xb4, -1}, {0xb8, -1}, {0xbc, -1}, {0xc0, -1},
     {0x43c, -1}, {0x440, -1}, {WI_P + 0xcc, -1}, {WI_P + 0xd0, -1}, {WI_P + 0xdc, -1},
@@ -5220,12 +5351,77 @@ static void arena_reset(void) {
     }
 }
 
+// A scroll bar the init made with the Scroll class (a block of the game's heap, as are its arrows'
+// Buffers): its geometry, flags, id and range, and its arrows', go into the log (windows by where in
+// the block they lie), and the window's list of children names it by a marker, put back before the
+// cleanup's close, so that the word compare doesn't see two heap addresses.
+enum { BAR_MARK = 0x0ba40000 };
+static struct game_scroll *made_bar[2][2];
+static uint32_t hash_win_shape(uint32_t h, const struct game_win *w) {
+    const int32_t *r = w->inner;
+    for (int i = 0; i < 12; i++) h = h * 31u + (uint32_t)r[i];  // inner, outer and clip
+    h = h * 31u + w->flags, h = h * 31u + w->flags2, h = h * 31u + (uint32_t)w->n_children;
+    return h * 31u + (uint32_t)wid(w->parent);
+}
+static void note_bars(void *o) {
+    struct game_win *w = o;
+    int k = (uint8_t *)o == life_b;
+    for (int i = 0; i < 2; i++) {
+        struct game_scroll *bar = (struct game_scroll *)(i ? w->scroll_v : w->scroll_h);
+        made_bar[k][i] = NULL;
+        if (!bar || (void *)bar == (void *)&static_bar) continue;
+        made_bar[k][i] = bar;
+        uint32_t h = hash_win_shape(0, &bar->win);
+        for (int c = 0; c < bar->win.n_children && c < 4; c++) h = hash_win_shape(h, bar->win.children[c]);
+        h = h * 31u + bar->flags, h = h * 31u + (uint32_t)bar->id, h = h * 31u + (uint32_t)bar->lo, h = h * 31u + (uint32_t)bar->hi;
+        h = h * 31u + (uint32_t)bar->pos, h = h * 31u + (uint32_t)bar->thickness;
+        h = h * 31u + (uint32_t)bar->buf.width, h = h * 31u + (uint32_t)bar->buf.neg_height;
+        wrec(0x7c, NULL, (int)h, i);
+        for (int c = 0; c < w->n_children && c < 150; c++)
+            if (w->children[c] == &bar->win) w->children[c] = (struct game_win *)(uintptr_t)(BAR_MARK + i);
+    }
+}
+static void unmark_bars(uint8_t *o) {
+    struct game_win *w = (struct game_win *)o;
+    int k = o == life_b;
+    for (int c = 0; c < w->n_children && c < 150; c++)
+        for (int i = 0; i < 2; i++)
+            if (w->children[c] == (struct game_win *)(uintptr_t)(BAR_MARK + i)) w->children[c] = &made_bar[k][i]->win;
+    made_bar[k][0] = made_bar[k][1] = NULL;
+}
+
+// Whether the run is to end in one of the game's stops (too many windows), which jumps back here.
+static int stop_expected;
+static int (__attribute__((stdcall)) *saved_message_box)(void *, const char *, const char *, int);
+static void stops_divert(int on) {
+    void **slot = game_at(0x669318);
+    if (on) {
+        saved_message_box = game_message_box_a;
+        game_message_box_a = stop_message_box;
+        *slot = (void *)stop_message_box;
+    } else {
+        game_message_box_a = saved_message_box;
+        *slot = (void *)saved_message_box;
+    }
+}
+
 enum { WHICH_WIN, WHICH_GRAPHIC, WHICH_PULLDOWN };
 static void run_init(void *o, int ours, int kind, int p_base) {
     apply_state(o);
     struct game_win *w = o, *parent = args.parent ? (struct game_win *)((uint8_t *)o + p_base) : NULL;
     struct game_win *owner = args.owner ? (struct game_win *)&owner_obj : NULL;
     const int32_t *caption = args.caption ? caption_sizes : NULL;
+    if (stop_expected) {
+        // The original's Win_init has an exception frame of its own: it is put back after the jump.
+        volatile uint32_t seh;
+        __asm__ volatile("movl %%fs:0, %0" : "=r"(seh));
+        if (setjmp(stop_jmp)) {
+            __asm__ volatile("movl %0, %%fs:0" : : "r"(seh));
+            init_result = 0x5709;
+            return;
+        }
+        stop_armed = 1;
+    }
     if (kind == WHICH_PULLDOWN) {
         *(uint32_t *)game_at(0x9b7b68) = (uint32_t)args.pd_colour;
         init_result = ours ? pulldown_init(w, args.pd_arg) : orig_pulldown_init(w, args.pd_arg);
@@ -5236,6 +5432,8 @@ static void run_init(void *o, int ours, int kind, int p_base) {
         init_result = ours ? win_init(w, args.x, args.y, args.cw, args.ch, args.title, args.flags, parent, owner, caption)
                            : orig_win_init(w, args.x, args.y, args.cw, args.ch, args.title, args.flags, parent, owner, caption);
     }
+    stop_armed = 0;
+    if (kind != WHICH_PULLDOWN) note_bars(o);
 }
 static void win_init_orig(void *o, void *x) { (void)x, run_init(o, 0, WHICH_WIN, WI_P); }
 static void win_init_ours(void *o, void *x) { (void)x, run_init(o, 1, WHICH_WIN, WI_P); }
@@ -5255,7 +5453,14 @@ static void random_init_args(int graphic) {
         if (rnd_to(4) == 0) args.flags |= bits[i];
     if (graphic && rnd_to(3) == 0) args.flags |= 0x40000000;
     if (graphic && rnd_to(3) == 0) args.flags |= 0x30000000;
-    if (args.flags & 0xc) args.flags |= 0x40;
+    // A scroll bar flag: the stand-in's bar (slot 0x18 with flag 0x40), or a real one of the Scroll class, made when
+    // slot 0x18 answers none or without flag 0x40.
+    wanswer_bar = 1;
+    if (args.flags & 0xc) {
+        int real = rnd_to(3) == 0;
+        if (!real || rnd_to(2)) args.flags |= 0x40;
+        if (real && (args.flags & 0x40)) wanswer_bar = 0;
+    }
     args.parent = rnd_to(3) != 0;
     if (!args.parent && (args.flags & 0x100000)) args.flags |= 0x1000;
     args.title = titles[rnd_to(4)];
@@ -5268,8 +5473,17 @@ static void random_init_args(int graphic) {
     cfg.bubble = rnd_to(3) ? -1 : 0, cfg.draw = rnd_to(3) ? -1 : 0;
     cfg.dc = rnd_to(2);
     cfg.n_list = rnd_to(6);
-    for (int i = 0; i < 5; i++) cfg.list[i] = -2;
+    for (int i = 0; i < 44; i++) cfg.list[i] = -2;
     cfg.margin = 8 + rnd_to(10), cfg.screen_w = 640 + rnd_to(900), cfg.screen_h = 480 + rnd_to(600);
+    cfg.flip = 0;
+    // A real scroll bar is shown as it is made, which brings it to the top and makes the z-order list again from the
+    // top-level list: that list holds no made-up windows then.
+    int real_bar = (args.flags & 0xc) && (!(args.flags & 0x40) || !wanswer_bar);
+    if (real_bar) cfg.n_list = 0;
+    // The caption's redraw: the window shown at slot 0xf4 now and then (not with a real scroll bar, which would draw).
+    wshow_on_copy = !real_bar && rnd_to(3) == 0;
+    wmany_off = 0;
+    stop_expected = 0;
 }
 
 // The parent block: a few children already, flags that decide whether the window takes the dialog list, a dialog list
@@ -5278,6 +5492,7 @@ static void build_parent(int base) {
     uint32_t pf = rnd_to(4) == 0 ? 0x1000u : 0;
     int nch = rnd_to(4), ring_n = rnd_to(3), in_arena = ring_n == 0 && rnd_to(2);
     int32_t inner[4] = {rnd_to(30), rnd_to(30), 100 + rnd_to(400), 80 + rnd_to(300)};
+    int shown = rnd_to(3) != 0;  // (the caption is redrawn only under a shown parent)
     uint8_t *objs[2] = {life_a, life_b};
     struct game_win_node *dummy[2];
     if (ring_n) build_ring(base, ring_n, -1, 0, 0, 0, dummy);
@@ -5286,6 +5501,7 @@ static void build_parent(int base) {
         p->flags = pf, p->n_children = nch;
         for (int i = 0; i < nch; i++) p->children[i] = wb(objs[k], 0);
         memcpy(p->inner, inner, sizeof inner);
+        if (shown) p->flags2 |= WIN_F2_VISIBLE;
         if (in_arena) *(uint32_t *)((uint8_t *)p + 0xdc) = (uint32_t)(uintptr_t)arena_obj[k], arena_in_use = 1;
     }
 }
@@ -5294,6 +5510,7 @@ static void build_parent(int base) {
 static void cleanup_init(int base, int graphic, int has_parent) {
     for (int k = 0; k < 2; k++) {
         uint8_t *o = k ? life_b : life_a;
+        unmark_bars(o);
         if (graphic) orig_graphic_win_close(wb(o, 0)), orig_graphic_win_dtor(wb(o, 0));
         else orig_win_close(wb(o, 0));
         if (has_parent) {
@@ -5312,11 +5529,20 @@ static void sweep_init(void) {
         arena_reset();
         arena_in_use = 0;
         random_init_args(0);
+        // Every eighth round one of the game's stops: 40 top-level windows already, or (through slot 0xf4) a window that
+        // holds 150 of its own.
+        int stop = orig_crt_exit && round % 8 == 5 ? 1 + (round / 8) % 2 : 0;
+        if (stop == 1) {
+            args.parent = 0, cfg.n_list = 40, wshow_on_copy = 0;
+        } else if (stop == 2) {
+            args.parent = 1, args.flags |= 0x10000000, wanswer_copy = 1, wmany_off = WI_D, wshow_on_copy = 0;
+        }
+        stop_expected = stop != 0;
         life_fill(&wi_class, life_a, life_b, (uint8_t)rnd());
         for (int k = 0; k < 2; k++) {
             uint8_t *o = k ? life_b : life_a;
-            orig_win_ctor(wb(o, 0)), orig_win_ctor(wb(o, WI_P));
-            wb(o, 0)->vtable = wstub_vt;
+            orig_win_ctor(wb(o, 0)), orig_win_ctor(wb(o, WI_P)), orig_win_ctor(wb(o, WI_D));
+            wb(o, 0)->vtable = wstub_vt, wb(o, WI_D)->vtable = wstub_vt;
         }
         // What the window had before (the init closes it first): made-up values, frame buffers, a caption, children.
         scribble(0);
@@ -5326,7 +5552,10 @@ static void sweep_init(void) {
         for (int i = 0; i < 3; i++)
             if (rnd_to(4) == 0) life_objects(0xe4 + 4 * i, 1);
         if (args.parent) build_parent(WI_P);
+        if (stop) stops_divert(1);
         life_run(&stats_win_init, &wi_class, win_init_orig, win_init_ours, NULL, state_words, n_state_words);
+        if (stop) stops_divert(0);
+        stop_expected = 0, wmany_off = 0;
         if (arena_in_use && (arena_obj[0][2] - (uint32_t)(uintptr_t)arena_mem[0]) != (arena_obj[1][2] - (uint32_t)(uintptr_t)arena_mem[1]))
             hooks_mismatch(&stats_win_init, ": the dialog list's arena was used differently");
         cleanup_init(WI_P, 0, args.parent);
@@ -5391,11 +5620,32 @@ static void sweep_pulldown_init(void) {
     }
 }
 
-static void life_sweep_win_init(void) {
+static void life_sweep_win_init(uint32_t hwnd) {
     if (!game_mem_get || *game_ddraw || !hooks_dc_same || !game_string_alloc) return;
     fill_wstub_vt();
     collect_state_words();
+    // The main Buffer and the bubble's box, which the bubble rounds of the close change, are put back after the closes, and
+    // the window shown again.
+    sweep_hwnd = hwnd;
+    int screen = screen_ok();
+    uint8_t *px = NULL, *kept = NULL;
+    size_t bytes = screen ? back_bytes(&px) : 0;
+    if (screen && !(kept = malloc(bytes))) sweep_hwnd = 0, screen = 0;
+    if (kept) memcpy(kept, px, bytes);
+    int32_t box[4];
+    memcpy(box, game_flip_box, sizeof box);
+    void (*hook)(void) = *game_flip_hook;
     for (int round = 0; round < 40; round++) sweep_close();
+    if (kept) {
+        memcpy(px, kept, bytes);
+        free(kept);
+        *game_flip_text = NULL, *game_flip_hook = NULL, *game_win_overlay_on = 0;
+        *game_win_hwnd = hwnd;
+        win_flip(NULL);
+    }
+    memcpy(game_flip_box, box, sizeof box);
+    *game_flip_hook = hook;
+    sweep_hwnd = 0;
     sweep_init();
     sweep_graphic_init();
     sweep_pulldown_init();
@@ -5546,7 +5796,9 @@ static void win_sweep(void) {
     }
     life_sweep_win();
     life_sweep_caption();
-    life_sweep_win_init();
+    char *flip_text = *game_flip_text;
+    life_sweep_win_init(saved.hwnd);
+    *game_flip_text = flip_text;
     globals_restore(&saved);
     hooks_sweeping = sweeping;
 }
@@ -5696,6 +5948,9 @@ static const struct hook win_hooks[] = {
     HOOK(0x5edf50, win_set_caption, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x86, 0xe0, 0x00, 0x00, 0x00),  // push esi; mov esi, ecx; push edi; mov eax, [esi+0xe0]
     HOOK_CALL(0x5d4e40, graphic_win_close, 0x56, 0x57, 0x8b, 0xf1, 0xe8, 0xf7, 0x67, 0x01, 0x00),
     HOOK(0x5eb640, win_close, 0x51, 0xa1, 0xcc, 0x7a, 0x9b, 0x00, 0x8b, 0x15, 0xd0, 0x7a, 0x9b, 0x00),  // push ecx; mov eax, [press1]; mov edx, [press2]
+    // exit (the C runtime's): push 0; push 0; push [esp+12]. Shadow-only, for the sweep's stops.
+    {0x644dff, (const uint8_t[]){0x6a, 0x00, 0x6a, 0x00, 0xff, 0x74, 0x24, 0x0c}, 8, NULL, (void *)shadow_crt_exit, (void **)&orig_crt_exit,
+     &stats_crt_exit, 1},
     HOOK(0x5ebd80, win_init, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00, 0x6a, 0xff, 0x68, 0xc2, 0x2c, 0x66, 0x00),  // mov eax, fs:0; push -1; push handler
     HOOK(0x5d4ef0, graphic_win_init, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00, 0x6a, 0xff, 0x68, 0x3f, 0x2b, 0x66, 0x00),
     HOOK(0x5f8920, pulldown_init, 0xa1, 0x68, 0x7b, 0x9b, 0x00, 0x56, 0x85, 0xc0, 0x8b, 0xf1),  // mov eax, [0x9b7b68]; push esi; test eax, eax

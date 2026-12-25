@@ -53,13 +53,16 @@ HGDIOBJ WINAPI GetStockObject(int i) {
     return NULL;
 }
 
+// How far into its block a DIB section's pixels start (a multiple of 16, so the pixels keep the block's alignment).
+enum { DIB_SLACK = 16 };
+
 BOOL WINAPI DeleteObject(HGDIOBJ h) {
     struct gdiobj *o = gdi_obj(h, 0);
     if (!o) return FALSE;
     if (o->stock) return TRUE;
     if (o->type == GDI_BITMAP) {
         struct bitmap *b = (struct bitmap *)o;
-        free(b->s.bits);
+        if (b->s.bits) free(b->s.bits - DIB_SLACK);  // (only CreateDIBSection's bitmaps get here; ddraw frees its own)
         free(b->s.inverse);
     }
     if (o->type == GDI_FONT) gdi_text_release_font((struct font *)o);
@@ -595,7 +598,15 @@ HGDIOBJ WINAPI CreateDIBSection(HDC hdc, const BITMAPINFOHEADER *info, UINT usag
         free(b);
         return NULL;
     }
-    b->s.bits = calloc(1, (size_t)b->s.stride * b->s.height + 4);
+    // The pixels lie DIB_SLACK bytes into their block, with 4 bytes to spare after them: the game's own
+    // same-Buffer copy (0x5dff00, right to left with an odd byte left over) can write 2 bytes before
+    // the rectangle's left edge, which for a copy at (0, 0) on the first row is before the pixels.
+    uint8_t *block = calloc(1, DIB_SLACK + (size_t)b->s.stride * b->s.height + 4);
+    if (!block) {
+        free(b);
+        return NULL;
+    }
+    b->s.bits = block + DIB_SLACK;
     if (bits) *bits = b->s.bits;
     return b;
 }
