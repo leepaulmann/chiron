@@ -9,7 +9,7 @@ addresses and, after padding or a `ret`: the usual `push ebp; mov ebp, esp` on
 a 16-byte boundary, the targets of direct calls, and 16-byte-aligned code
 addresses in the data sections (vtables, the CRT's tables).
 
-Shadow-only hooks (QUIET_HOOK, entries with no replacement, REC_HOOK) leave the
+Written-but-unhooked tables, winmain.c and shadow-only hooks (QUIET_HOOK, entries with no replacement, REC_HOOK) leave the
 game's code in place, so they mark a start but don't count as hooked.
 
     python3 tools/coverage.py [terranx.exe]
@@ -69,8 +69,12 @@ def hooked():
     """Addresses of the replaced functions, and of those only hooked for shadow mode."""
     replaced, shadow_only = set(), set()
     for path in glob.glob(os.path.join(ROOT, 'src', '*', '*.c')):
+        if os.path.basename(path) == 'winmain.c':  # its module is left out of hooks.c's list
+            continue
         src = open(path).read()
-        for m in re.finditer(r'^\s*(?:UI_|PREFS_)?HOOK(?:_CALL)?\((0x[0-9a-fA-F]+)', src, re.M):
+        # Tables of written-but-unhooked entries (`struct hook X_unhooked[]`) are never installed.
+        src = re.sub(r'struct hook \w*unhooked\w*\[\][^=]*=\s*\{.*?\n\};', '', src, flags=re.S)
+        for m in re.finditer(r'^\s*(?:UI_|PREFS_|TF_)?HOOK(?:_CALL)?\((0x[0-9a-fA-F]+)', src, re.M):
             replaced.add(int(m.group(1), 16))
         for m in re.finditer(r'^\s*(?:QUIET_HOOK\(|REC_HOOK\(\s*\d+,\s*)(0x[0-9a-fA-F]+)', src, re.M):
             shadow_only.add(int(m.group(1), 16))
