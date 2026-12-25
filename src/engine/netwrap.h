@@ -118,3 +118,10 @@ int THISCALL lock_global(struct net_locks *l, int faction);
 int THISCALL lock_take(struct net_locks *l, int faction, int flags, int x1, int y1, int f2, int x2, int y2);
 int THISCALL lock_take_second(struct net_locks *l, int faction, int flags, int x, int y);
 int THISCALL lock_any_human(struct net_locks *l);
+
+// The small network questions and the e-mail game's tamper check.
+int not_my_turn(void);                       // 0x52dc70
+int net_is_host(void);                       // 0x52dba0
+int checksum_password(const char *password); // 0x5390c0
+void check_tamper(void);                     // 0x51e110
+void console_check_bit(int bit, int on);     // 0x51dcc0 (unhooked: only the original on_key_click called it)

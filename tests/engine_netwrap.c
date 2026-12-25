@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "../src/engine/game.h"
+#include "../src/engine/jackalnet.h"
 #include "../src/engine/netwrap.h"
 
 static int failures;
@@ -84,6 +85,13 @@ static int netmsgs;
 static void THISCALL netmsg_pop(void *m, char *label, int delay, int unk, char *sound) { netmsgs++; }
 static int host;
 static int is_host(void) { return host; }
+
+// CharUpperA, as the password check gets it through the import table.
+static char *__attribute__((stdcall)) char_upper(char *t) {
+    for (char *p = t; *p; p++)
+        if (*p >= 'a' && *p <= 'z') *p -= 32;
+    return t;
+}
 
 static int32_t w32(const uint8_t *p, int off) {
     int32_t v;
@@ -250,6 +258,52 @@ int main(void) {
     for (int i = 0; i < 32; i++) ((uint8_t *)&tiles[i])[5] = 0xff;
     lock_clear(l);
     EXPECT(((uint8_t *)&tiles[31])[5], 0xc7); EXPECT(l->entry[6].square[1].x, -1); EXPECT(l->holder, 0);
+
+    // not_my_turn: only in a network game with simultaneous turns (0x9a681c bit 0x10), when the turn's player
+    // (0x9a6820) is another; net_is_host: the same test turned round, or the host word 0x93e8c0 while waiting.
+    *word(NET) = 0, *word(0x9a681c) = 0x10, *word(0x9a6820) = 2;
+    EXPECT(not_my_turn(), 0);
+    *word(NET) = 1;
+    EXPECT(not_my_turn(), 1);
+    *word(0x9a6820) = 3;
+    EXPECT(not_my_turn(), 0);
+    *word(0x9a681c) = 0, *word(0x9a6820) = 2;
+    EXPECT(not_my_turn(), 0);
+    *word(0x93e8c0) = 5, *word(0x93a938) = 0;
+    EXPECT(net_is_host(), 5);
+    *word(0x9a681c) = 0x10;
+    EXPECT(net_is_host(), 0);
+    *word(0x9a6820) = 3;
+    EXPECT(net_is_host(), 1);
+    *word(0x93a938) = 1;
+    EXPECT(net_is_host(), 5);
+    *word(NET) = 0;
+    // The hotseat password's number: one more than the XOR of its bytes in upper case; 0 for none.
+    *(void **)at(0x66931c) = (void *)char_upper;
+    EXPECT(checksum_password(""), 0);
+    EXPECT(checksum_password("a"), 'A' + 1);
+    EXPECT(checksum_password("Ab"), ('A' ^ 'B') + 1);
+    EXPECT(checksum_password("AB"), ('A' ^ 'B') + 1);
+    EXPECT(checksum_password("aa"), 1);
+    // The questions' check-box word.
+    *word(0x9bc06c) = 0x10;
+    console_check_bit(2, 1);
+    EXPECT(*word(0x9bc06c), 0x14);
+    console_check_bit(4, 0);
+    EXPECT(*word(0x9bc06c), 4);
+
+    // The network object without DirectPlay (0x9be600): the ticks do nothing, a talk key answers 7, and the
+    // talk's end does nothing unless a talk is on.
+    *word(0x9be600) = 0, *word(0x9be608) = DAEMON;
+    EXPECT(jackal_tick(), 0);
+    EXPECT(jackal_tick_2(), 0);
+    *word(DAEMON + 0xd8) = 0, *word(DAEMON + 0xd4) = 9;
+    EXPECT(jackal_talk_start(d, 3), 7);
+    EXPECT(jackal_talk_start_2(d, 3), 7);
+    EXPECT(*word(DAEMON + 0xd4), 9);
+    jackal_talk_stop(d);
+    EXPECT(*word(DAEMON + 0xd8), 0);
+    EXPECT(jackal_system_messages(d), 0);
 
     if (failures) printf("%d failures\n", failures);
     else printf("netwrap: all passed\n");

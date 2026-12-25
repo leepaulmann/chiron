@@ -165,8 +165,8 @@
 //   scene yet (several have no static caller).
 // Not written yet: chat (0x515770), time_controls (0x515900) and use_time_bonus (0x517060) act only in a network game
 // (in a single game they return at once, so no scene can see them); governor_directives (0x516da0) has no caller and
-// needs the network turn's words; quit_game (0x514990, no caller: on_key_click's quit question is inlined), new_game and
-// retire_game (0x514b30; not run unattended); the auto-play timer (0x50e890, Ctrl+Shift+F11); the static initializers and
+// needs the network turn's words; quit_game (0x514990, no caller: on_key_click's quit question is inlined) and new_game;
+// the auto-play timer (0x50e890, Ctrl+Shift+F11); the static initializers and
 // destructors around the Console (0x50e850, 0x50e870, 0x50e980..0x50ea30: the CRT's thunks to the hooked constructor and
 // their atexit records, which change nothing a scene sees); the frame handlers (nc_hittest 0x50f680, the post-redraw
 // 0x50f960, nc_left_down 0x50fb10, nc_left_up 0x50fe70, nc_mouse_move 0x510110: Chiron's user32 sends no WM_NCHITTEST or
@@ -3745,6 +3745,57 @@ static int quit_question(int net_counts) {
     return 1;
 }
 
+// GAME > Retire (0x5b, retire_game 0x514b30): the scenario's score kept first (0x5abd20) when the game flags ask (0x400), then
+// the question: in a network or hotseat game the one that says the others play on when 0x50ba30 answers non-zero (the original
+// passes it whether the humans' byte is above 1, not the byte as the quit question does), else the scenario's (flag 0x400) or
+// the plain one. On a yes: in a hotseat game the player's bit taken out of the humans' and the game saved for them (0x5a9eb0);
+// a network game closed down (the daemon's hang-up, its turn words cleared, 0x93e960 set to 0xff, the lock table cleared,
+// Alpha's close, the network word cleared); the scenario's score (0x5abd10) when the flags ask; the score report (0x4acb80(1));
+// unless the game flags' bit 0x10 (0x9a64c0), the player's end (quayle) and the Hall of Fame (0x44ae50(1)); the replay
+// (0x5adbf0) unless a network game was closed; then 0x93a948 says whether it was not one, the game is told to end (0x9b2068)
+// and the debug log has its line.
+static void UI_THIS console_retire_game(struct game_console *c) {
+    (void)c;
+    int closed = 0;
+    if (*word_at(GAME_FLAGS) & 0x400) call_cdecl(0x5abd20);
+    uint32_t label;
+    if ((*word_at(NET_GAME) || *word_at(HOTSEAT)) &&
+        ((int_ret_fn)game_at(0x50ba30))(*(uint8_t *)game_at(HUMANS) > 1))
+        label = 0x68a818;
+    else
+        label = *word_at(GAME_FLAGS) & 0x400 ? 0x68a828 : 0x68a838;
+    if (!game_x_pop((char *)game_at(label), 0)) return;
+    if (*word_at(HOTSEAT)) {
+        *(uint8_t *)game_at(HUMANS) &= (uint8_t)~(1u << *word_at(0x939284));
+        call_cdecl1(0x5a9eb0, 0);
+    }
+    if (*word_at(NET_GAME)) {
+        call_this(0x52e050, game_at(NET_DAEMON));
+        static const uint32_t net_words[] = {0x93e8c0, 0x93e8c4, 0x93e8c8, 0x93e8cc, 0x93e8f0, 0x93e8ec, 0x93e8fc, 0x93e8f8,
+                                             0x93e90c, 0x93e938, 0x93e930, 0x93e934, 0x93e95c, 0x93e958, 0x93e8e0, 0x93e8e4,
+                                             0x93e8e8, 0x93e954, 0x93e950, 0x93e940, 0x93e93c, 0x93e944, 0x93e8d0, 0x93e8d4,
+                                             0x93e968, 0x93e964, 0x93e8d8, 0x93e8dc};
+        for (unsigned i = 0; i < sizeof net_words / sizeof net_words[0]; i++) *word_at(net_words[i]) = 0;
+        *word_at(0x93e960) = 0xff;
+        *word_at(0x93e908) = 0;
+        memset(word_at(0x93e910), 0, 8 * 4);
+        call_this(0x5900d0, game_at(0x93e230));
+        call_this(0x4e25b0, game_at(NET_DAEMON));
+        *word_at(NET_GAME) = 0;
+        closed = 1;
+    }
+    if (*word_at(GAME_FLAGS) & 0x400) call_cdecl(0x5abd10);
+    call_cdecl1(0x4acb80, 1);
+    if (!(*(uint8_t *)game_at(0x9a64c0) & 0x10)) {
+        call_cdecl1(0x496670, *word_at(0x939284));
+        call_cdecl1(0x44ae50, 1);
+    }
+    if (!closed) call_cdecl(0x5adbf0);
+    *word_at(NET_QUIT) = !closed;
+    *word_at(QUITTING) = 1;
+    ((void (*)(const char *, int, int, int))game_at(0x6262f0))((const char *)game_at(0x68a848), 0, 0, 0);
+}
+
 // Governor directives (0x106, when the game flags have 0x200): the faction's four directive words (0x3e0..0x3ec of its
 // faction record) shown as the list popup's checked lines (the bits of 0x9bc06c), and on an answer set from them and the
 // faction's bases told (0x593310).
@@ -6228,6 +6279,7 @@ static const struct hook console_hooks[] = {
     UI_HOOK(0x5171d0, console_veh_key, 0x55, 0x8b, 0xec, 0xa1, 0x60, 0xf6, 0x93, 0x00),  // ...; mov eax, [0x93f660]
     UI_HOOK(0x515450, console_survey, 0x8b, 0x81, 0x00, 0x3c, 0x02, 0x00, 0x56),  // mov eax, [ecx+0x23c00]; push esi (T)
     UI_HOOK(0x510b70, console_next_cursor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),  // push esi; mov esi, ecx; ... (Shift+Backspace)
+    UI_HOOK(0x514b30, console_retire_game, 0xa1, 0x9c, 0x64, 0x9a, 0x00, 0x56, 0x57),  // mov eax, [0x9a649c]; push esi; push edi
     UI_HOOK(0x5178c0, console_on_key_click, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xd8, 0xd4, 0x65, 0x00),  // ...; push -1; push handler
     UI_HOOK(0x51bba0, console_load_proc, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0xf9),  // ...; push esi; push edi; mov edi, ecx
     // NOT HOOKED (written; no plant showed in a scene, see the header):
