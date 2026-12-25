@@ -347,13 +347,20 @@ static DWORD WINAPI surf_Unlock(struct ddsurface *s, void *p) {
     return DD_OK;
 }
 
+// Each flip of the primary surface, for a scene to hash (scene.c's `ea_frames`: the movie player's frames): the surface's
+// rows as they now show.
+void (*ddraw_flip_frame)(const uint8_t *bits, int width_bytes, int height, int pitch);
+
 static DWORD WINAPI surf_Flip(struct ddsurface *s, struct ddsurface *target, DWORD flags) {
     struct ddsurface *b = target ? target : s->back;
     if (!b) return DDERR_INVALIDPARAMS;
     uint8_t *tmp = s->bits;
     s->bits = b->bits;
     b->bits = tmp;
-    if (s == primary) present_primary();
+    if (s == primary) {
+        present_primary();
+        if (ddraw_flip_frame && s->bits) ddraw_flip_frame(s->bits, s->width * s->bpp / 8, s->height, s->pitch);
+    }
     return DD_OK;
 }
 

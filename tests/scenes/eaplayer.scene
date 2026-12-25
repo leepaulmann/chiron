@@ -1,0 +1,23 @@
+# The EA movie library's container and player (src/engine/eacontainer.c) as the game runs it: the movie front end opens a
+# movie (0x5cae80: the context, the file read ahead, the sound and the screen set up, the play thread and its sound
+# thread started), and the play thread paces the frames on the sound's clock, draws each into DirectDraw's back buffer
+# and flips it. `ea_frames 1` hashes every flip of the primary surface, with the player's words that don't depend on the
+# clock, into the region `eaframes` (a hash and a count), so each played frame is compared. Two whole movies, the
+# Supercollider's (amovie_project 12, with its closing text) and the logo, then the Supercollider's stopped with Escape
+# while the player holds in its 40th flip (`ea_frames 1 40`), so the stop handshake lands after a known frame. A frame
+# dropped for lag (more than 2 frames behind the sound) changes the hash.
+mask 266 580 701 665   # the info panel's two boxes
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state ea 0x8cc250 8
+44.5 host ea_frames 1
+45 open amovie_12
+80 snap project
+83 host amovie 3         # the logo
+100 snap logo
+101 host ea_frames 1 40
+103 host amovie 0        # the Supercollider's movie again, stopped
+109 key Escape
+113 snap stopped
+115 close
