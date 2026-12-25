@@ -1,0 +1,6 @@
+# The Model's constructor and close and CaviarData's constructor and close (src/engine/model.c), which the game reaches
+# only from window constructors, destructors and exit handlers, run on scratch objects by the host's `model_life` step
+# (with a reset and a model file's load between); their fields are compared in the state region `model_life`.
+18 host model_life 0
+20 snap title
+23 close

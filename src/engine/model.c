@@ -34,11 +34,13 @@
 // load leaves the file open when the engine cannot read the model; the labels reader re-reads the count and the
 // array from their globals on every line.
 //
-// Written but left unhooked, as no plant could show them: the constructor (0x616da0; every Model is a static object
-// in zeroed memory, and reset sets everything the constructor does), close (0x617020; the game's own calls are the
-// windows' destructors and paths that reset before drawing, and reset calls this file's close), and CaviarData's
-// constructor and close (0x616bc0, 0x616c60; zeroed memory again, and the game's calls of close are its exit
-// handlers). Their code here is what reset and the loader call. The static initializers and CaviarData's load are
+// The constructor (0x616da0), close (0x617020) and CaviarData's constructor and close (0x616bc0, 0x616c60) are hooked
+// and checked by tests/scenes/model_life.scene, whose host step `model_life 0` (scene.c) runs them by the game's
+// addresses on a scratch Model and CaviarData (made, reset, closed; made, loaded, closed) and keeps their fields as
+// state (`model_life`). In the game's own runs no plant could show them (every Model is a static object in zeroed
+// memory, reset sets everything the constructor does, and the game's calls of CaviarData's close are its exit
+// handlers); in the scene each plant changed that state: the constructor's depth wrong, close leaving slot 7's
+// pointers, close's flags left 1, CaviarData's constructor setting the file word to 1, and its close doing nothing. The static initializers and CaviarData's load are
 // hooked, though what a plant in them changes shows only as a failed run (a work Buffer left unbuilt aborts at start;
 // a model file opened in text mode hangs the art loader), not in a frame.
 //
@@ -137,11 +139,12 @@ static int32_t *g32(uint32_t addr) { return (int32_t *)game_at(addr); }
 
 // ---- Construction ------------------------------------------------------------------------------------------
 
-void MODEL_THIS model_ctor(void *m) {
+void *MODEL_THIS model_ctor(void *m) {
     for (int i = 0; i < SLOTS; i++) *slot(m, i, 0) = *slot(m, i, 1) = *slot(m, i, 2) = NULL;
     set32(m, M_DEPTH, 0x461c4000);  // 10000.0
     *i32(m, M_COUNT) = 0;
     set32(m, M_ASPECT, 0x3f2aaaab);  // 2/3
+    return m;
 }
 
 void MODEL_THIS model_close(void *m) {
@@ -446,7 +449,10 @@ void model_part_colours(void *state, int part) {
 // ---- Model files -------------------------------------------------------------------------------------------------
 
 // CaviarData: 12 bytes, a word, the file handle while loading and the loaded model.
-void MODEL_THIS caviar_data_ctor(int32_t *d) { d[0] = d[1] = d[2] = 0; }
+int32_t *MODEL_THIS caviar_data_ctor(int32_t *d) {
+    d[0] = d[1] = d[2] = 0;
+    return d;
+}
 
 void MODEL_THIS caviar_data_close(int32_t *d) {
     if (d[2]) {
@@ -648,6 +654,10 @@ static const struct hook model_hooks[] = {
     UI_HOOK(0x616aa0, model_static_init_1, 0xb9, 0x08, 0x91, 0x9b, 0x00),                 // mov ecx, 0x9b9108
     UI_HOOK(0x616ae0, model_static_init_2, 0xb9, 0xb0, 0x96, 0x9b, 0x00),                 // mov ecx, 0x9b96b0
     UI_HOOK(0x616bd0, caviar_data_init, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x0c),              // push esi; push edi; mov edi, [esp+12]
+    UI_HOOK(0x616da0, model_ctor, 0x8b, 0xc1, 0x56, 0xbe, 0xc8, 0x00, 0x00, 0x00),           // mov eax, ecx; push esi; mov esi, 200
+    UI_HOOK(0x617020, model_close, 0x53, 0x55, 0x8b, 0xe9, 0x56, 0x57),                     // push ebx; push ebp; mov ebp, ecx; ...
+    UI_HOOK(0x616bc0, caviar_data_ctor, 0x8b, 0xc1, 0x33, 0xc9, 0x89, 0x08),                // mov eax, ecx; xor ecx, ecx; mov [eax], ecx
+    UI_HOOK(0x616c60, caviar_data_close, 0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x08),               // push esi; mov esi, ecx; mov eax, [esi+8]
     UI_HOOK(0x616de0, model_reset, 0x83, 0xec, 0x0c, 0x53, 0x55, 0x56, 0x57),             // sub esp, 12; push ebx; push ebp; ...
     UI_HOOK(0x6171a0, model_draw_special, 0x53, 0x55, 0x8b, 0x6c, 0x24, 0x18),            // push ebx; push ebp; mov ebp, [esp+0x18]
     UI_HOOK(0x617230, model_draw, 0x83, 0xec, 0x74, 0x53, 0x55),                          // sub esp, 0x74; push ebx; push ebp
