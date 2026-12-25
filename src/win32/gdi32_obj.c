@@ -485,8 +485,14 @@ int gdi_target(struct dc *dc, struct target *t) {
     return 0;
 }
 
+// Told of drawing through a memory DC (DirectDraw shows a surface's own DC at once, as Windows does for the primary).
+void (*gdi_memory_drawn)(void *bitmap);
+
 void gdi_target_done(struct dc *dc) {
-    if (!dc->is_window) return;
+    if (!dc->is_window) {
+        if (gdi_memory_drawn && dc->bitmap) gdi_memory_drawn(dc->bitmap);
+        return;
+    }
     user32_screen_dirty();
     user32_present_if_due();
 }

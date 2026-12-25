@@ -415,6 +415,9 @@ static const struct open_entry open_table[] = {
     {"interlude_0", 0x5230e0, {0, 0, 0, 0}, .discard = 1},
     {"interlude_21", 0x5230e0, {21, 0, 0, 0}, .discard = 1},
     {"interlude_a1", 0x5230e0, {0x21, 0, 0, 0}, .discard = 1},
+    // amovie_project(project) (0x403ba0, src/ui/movie.c): the secret project's movie, its name the project's line of the movie
+    // list (12 the Supercollider, the shortest), played with the EA player and followed by its text.
+    {"amovie_12", 0x403ba0, {12, 0, 0, 0}, .discard = 1},
     // The same with a notice first (the third argument: 1 INTERLUDE, 2 to 4 EPILOGUE to EPILOGUE3) and, for interlude_3t, faction
     // 2's leader's name (0x9475bc) as the text of variable 5 and the second base left out (the fourth argument).
     {"interlude_1n", 0x5230e0, {1, 0, 1, 0}, .discard = 1},
@@ -1271,9 +1274,17 @@ static void flip_drawn(int x, int y, const uint8_t *row, int pixels, int size) {
     if (!seen) return;  // a row wholly masked is not counted either
     flips.rows++;
 }
+// A frame of GDI drawing into DirectDraw's primary surface (the movie player's closing text, a letter at a time): all its
+// pixels, counted as rows.
+extern void (*ddraw_gdi_frame)(const uint8_t *pixels, int width, int height, int stride);
+static void flip_ddraw(const uint8_t *pixels, int width, int height, int stride) {
+    for (int y = 0; y < height; y++) flips.hash = fnv(pixels + (size_t)y * stride, (size_t)width * 4, flips.hash);
+    flips.rows += (uint32_t)height;
+}
 static int host_flips(int a, int b, int c, int d) {
     (void)a, (void)b, (void)c, (void)d;
     gdi_window_drawn = flip_drawn;
+    ddraw_gdi_frame = flip_ddraw;
     scene_live_state("flips", &flips, sizeof(flips));
     return 0;
 }
@@ -2041,6 +2052,17 @@ static int host_tmp_hash(int a, int b, int c, int d) {
     scene_live_state("tmp_files", tmp_hashes, (size_t)n * 4);
     return found;
 }
+// ---- The movie front end (src/ui/movie.c) ----
+// `amovie N` calls amovie_project_2 (0x403be0) by the game's address with one of these names: 0 the Supercollider's movie,
+// 1 a name with no .wve but a .avi (which a scene's `file movies/scene.avi 16` line makes in the user folder; Chiron has no
+// MCI, so the window is made and both opens fail), 2 a name with no file at all, 3 the logo (a movie with no text).
+static int host_amovie(int which, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    static char names[][16] = {"supercollider", "scene", "nosuchmovie", "logo"};
+    if (which < 0 || which >= (int)(sizeof names / sizeof names[0])) return -1;
+    ((void (*)(char *))game_at(0x403be0))(names[which]);
+    return which;
+}
 // `credits_at POS`: the credits screen (src/ui/credits.c) held still at a step of its scroll: its Time (the one the game lets
 // alone post while the screen is up, 0x9b90d0) stopped, the scroll set to POS - 1 and one step made through the Time's
 // function (0x428dd0), so that the text stands where POS steps put it whatever the clock did before; a POS past the end of
@@ -2351,6 +2373,7 @@ static const struct {
     {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close},
     // the credits
     {"credits_at", credits_at},
+    {"amovie", host_amovie},
     // the file box
     {"copy_saves", copy_saves}, {"map_write", map_write}, {"undo_file", undo_file},
     // the front end

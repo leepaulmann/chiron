@@ -214,6 +214,7 @@ def run(mode, steps, out, binary, timeout, save=None, files=()):
     shutil.rmtree(user, ignore_errors=True)
     os.makedirs(user)
     for name, size, byte in files:
+        os.makedirs(os.path.dirname(os.path.join(user, name)), exist_ok=True)
         with open(os.path.join(user, name), "wb") as f:
             f.write(bytes([byte]) * size)
     if save:
