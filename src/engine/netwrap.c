@@ -1518,7 +1518,7 @@ MOCK_C(action, 0x4cf740, (int a), (a), a)
 MOCK_C(action_go_to, 0x4cb310, (int a), (a), a)
 MOCK_C(action_road_to, 0x4cb580, (int a), (a), a)
 
-// The network sweep's mocks. do_all_tasks and the network's pump: the latter ends each wait after a few passes.
+// The network sweep's mocks. wait_task (0x5fc700; tasks.c, listed before netwrap in hooks.c so that this mock chains in front of its hook) and the network's pump: the latter ends each wait after a few passes.
 static void (*orig_mock_do_all_tasks)(void);
 static struct hook_stats stats_mock_do_all_tasks = {"(netwrap mock do_all_tasks)"};
 static void shadow_mock_do_all_tasks(void) {
