@@ -139,17 +139,19 @@
 //   (0x50f3d0: the edge-scroll timer not started, top and bottom),
 // - go_reset (0x50ef50; mapwin_mouse.scene: the hover word left at 3, goto-done on) and go_timer (0x50f170: the pick of
 //   kind 2 in place of 1, goto-drag on), set_cursor (0x5147e0, the map menu's Move cursor to here: two columns east,
-//   mapwin_mouse's rmenu-closed on),
+//   mapwin_mouse's rmenu-closed on), set_view (0x511480; console_view.scene: unit mode left on, the con_sel state from
+//   protected on, where the scenario editor's protection lets the unit go), center (0x515400; console_view.scene: centred
+//   on the square four columns east, the centred snap on: the base screen's exit, which Chiron's basewin.c and scened.c
+//   call by its address, as their originals do; quiet.c's hold stays chained in front),
 // - mandate_color (0x50e820; picktech.scene: the colour of the next category, every snap).
 // See the notes in each order for what the original does that OpenSMACX does not say.
 // Written but NOT hooked (kept compiled in console_unhooked):
-// - the MAP menu's toggles, base labels, prev_cursor and centre (toggle_flatten, toggle_grid, toggle_base_grid, toggle_dest,
-//   toggle_patrol, base_names, prev_cursor, center): Chiron's menu_proc, veh_key and on_key_click call them (console_keys1
+// - the MAP menu's toggles, base labels and prev_cursor (toggle_flatten, toggle_grid, toggle_base_grid, toggle_dest,
+//   toggle_patrol, base_names, prev_cursor): Chiron's menu_proc, veh_key and on_key_click call them (console_keys1
 //   and 2, console_keyclick), but the game's own code has no caller of their addresses (its menu_proc, veh_key and
 //   on_key_click inline them), so a hook would change nothing.
 // - cursor_on (0x510400; no caller in the game's code), cursor_off (0x510520; a second p does not reach it, the pick stays),
-//   move_cursor (0x5148b0; reached only through a table, not by the arrow keys outside unit mode), set_view (0x511480;
-//   its plant, unit mode left on, changed nothing in console_orders.scene nor mapwin_mouse.scene), cursor_to (0x510c90;
+//   move_cursor (0x5148b0; reached only through a table, not by the arrow keys outside unit mode), cursor_to (0x510c90;
 //   no caller in the game's code).
 // - stop_timers (0x50f440; stopping none changed nothing in reportwin_open.scene: each callback returns at once over the
 //   base screen and the other screens), the clock (0x50ee30; its one effect, the end-turn button's movie frame, animates,
@@ -6230,8 +6232,10 @@ static const struct hook console_hooks[] = {
     UI_HOOK(0x510b70, console_next_cursor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),  // push esi; mov esi, ecx; ... (Shift+Backspace)
     UI_HOOK(0x5178c0, console_on_key_click, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xd8, 0xd4, 0x65, 0x00),  // ...; push -1; push handler
     UI_HOOK(0x51bba0, console_load_proc, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0xf9),  // ...; push esi; push edi; mov edi, ecx
+    // Reached from basewin.c and scened.c by their addresses (console_view.scene).
+    UI_HOOK(0x515400, console_center, 0xa1, 0xb8, 0x92, 0x93, 0x00, 0x6a, 0x01),    // mov eax, [0x9392b8]; push 1
+    UI_HOOK(0x511480, console_set_view, 0x55, 0x8b, 0xec, 0xa1, 0x88, 0x92, 0x93, 0x00),  // ...; mov eax, [0x939288]
     // NOT HOOKED (written; no plant showed in a scene, see the header):
-    // UI_HOOK(0x515400, console_center, 0xa1, 0xb8, 0x92, 0x93, 0x00, 0x6a, 0x01),    // mov eax, [0x9392b8]; push 1
     // UI_HOOK(0x515600, console_base_names, 0xa1, 0x94, 0x64, 0x9a, 0x00, 0xf6, 0xc4, 0x10),  // mov eax, [0x9a6494]; test ah, 0x10
     // UI_HOOK(0x515640, console_toggle_flatten, 0xa1, 0x94, 0x64, 0x9a, 0x00, 0x68, 0x09, 0x02),  // mov eax, [0x9a6494]; push 0x209
     // UI_HOOK(0x5156a0, console_toggle_grid, 0xa1, 0x90, 0x64, 0x9a, 0x00, 0x68, 0x0a, 0x02),     // mov eax, [0x9a6490]; push 0x20a
@@ -6244,7 +6248,6 @@ static const struct hook console_hooks[] = {
     // UI_HOOK(0x5148b0, console_move_cursor, 0x55, 0x8b, 0xec, 0x8b, 0x15, 0xb8, 0x92, 0x93, 0x00),  // ...; mov edx, [0x9392b8]
     UI_HOOK(0x4d8f40, console_explore, 0x55, 0x8b, 0xec, 0x6a, 0x00, 0x6a, 0xff),               // ...; push 0; push -1
     // UI_HOOK(0x510c90, console_cursor_to, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1, 0x33, 0xc0),  // ...; push esi; mov esi, ecx; xor eax, eax
-    // UI_HOOK(0x511480, console_set_view, 0x55, 0x8b, 0xec, 0xa1, 0x88, 0x92, 0x93, 0x00),  // ...; mov eax, [0x939288]
     UI_HOOK(0x5147e0, console_set_cursor, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c, 0x56),  // ...; mov eax, [ebp+12]; push esi
     UI_HOOK(0x4d04e0, console_unload, 0x55, 0x8b, 0xec, 0x53, 0x33, 0xdb, 0x57),  // ...; push ebx; xor ebx, ebx; push edi
     // Section G: commands, timers and the go-to press.
