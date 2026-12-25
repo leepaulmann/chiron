@@ -44,9 +44,12 @@
 // reads) and 0x44c970; 0x44cb40's only effect is a store to 0x7591ac, which nothing reads even where it does run. They
 // are kept below as written-out copies, in the unproven table, off.
 //
-// 0x44c9e0 help_project, 0x44cb60 help_topic and 0x44c7f0 help_tech_info_2 are quiet hooks in engine/quiet.c and stay
-// there: a player may open the Datalinks or read a tech's help from inside a diplomacy talk, and the quiet hooks hold
-// those calls (the Datalink window allocates, which a check cannot put back); 0x44c7d0, the popup callback 0x44c7f0
+// help_topic (0x44cb60) opens the Datalinks at a category and an entry (the Console's Help menu, 0x701..0x70e, and the base
+// screen's production help), and help_project (0x44c9e0) at a secret project's page (category 11, the project's id plus
+// 0x46: their ids begin at 70), which production opens for the player when a project is completed. Both are rebuilt here
+// and hooked; quiet.c's holds of them stay chained in front, since a player may open the Datalinks from inside a diplomacy
+// talk and the Datalink window allocates, which a check cannot put back. 0x44c7f0 help_tech_info_2 stays a quiet hook in
+// engine/quiet.c; 0x44c7d0, the popup callback 0x44c7f0
 // pushes, belongs to that held path and stays with it, and the second glue pair 0x44c830/0x44c820 has no caller at all.
 // The bare `ret` padding between the thunks (0x44c8a0...0x44cb20) is referenced by nothing and is not hooked; a
 // three-byte function (0x44c970) cannot take the five-byte jump anyway.
@@ -86,6 +89,12 @@ static void datalink_at(int category, int entry) {
 
 // The game's open_help (0x44cb30): the Datalinks plain, at the first Concept.
 static void help_open(void) { datalink_at(0, 0); }
+
+// 0x44cb60: the Datalinks at a category and an entry.
+static void help_topic(int category, int entry) { datalink_at(category, entry); }
+
+// 0x44c9e0: the Datalinks at a secret project's page.
+static void help_project(int project) { datalink_at(11, project + 0x46); }
 
 // ---- The dead glue, written out -------------------------------------------------------------------------------------
 
@@ -460,6 +469,8 @@ static const struct hook help_hooks[] = {
     UI_HOOK(0x44cb30, help_open, 0x6a, 0x00, 0x6a, 0x00, 0xb9, 0xa0, 0x3e, 0x70, 0x00),  // push 0; push 0; mov ecx
     UI_HOOK(0x44b9e0, help_tech_info, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x98, 0x00, 0x00, 0x00),  // push; mov; sub
     UI_HOOK(0x44b380, help_tech_lines, 0x55, 0x8b, 0xec, 0x51, 0x56),                    // push; mov; push; push
+    UI_HOOK(0x44cb60, help_topic, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),                    // push; mov; mov eax, [ebp+12]
+    UI_HOOK(0x44c9e0, help_project, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0xb9, 0xa0, 0x3e, 0x70, 0x00),
 };
 
 // Nothing in the executable reaches these (see the file's header): the kind table at 0x945a60 that holds nine of them

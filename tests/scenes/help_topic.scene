@@ -1,0 +1,23 @@
+# help_topic and help_project (help.c): the Datalinks opened at a page. The Console's Help menu commands (0x702 the
+# basic concepts, 0x70b facilities, 0x70e factions) go through help_topic; the open entries call help_topic(10, 3) (a
+# facility's page) and help_project(5) (a secret project's page, category 11 at id 5 + 0x46), the call production
+# makes when the player completes a project. Each window is closed with its EXIT button.
+25 load
+45 click 362 734         # the note's Close
+48 host menu 0x702
+53 snap menu-concepts
+55 click 636 512
+59 host menu 0x70b
+64 snap menu-facilities
+66 click 636 512
+70 host menu 0x70e
+75 snap menu-factions
+77 click 636 512
+81 open help_topic_10_3
+86 snap topic-facility
+88 click 636 512
+92 open help_project_5
+97 snap project
+99 click 636 512
+103 snap closed
+105 close
