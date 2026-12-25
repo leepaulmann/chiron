@@ -1819,11 +1819,17 @@ static void sweep_locks(void *d) {
         check_lock_take_second(l, f, flag_set[sweep_rand(12)], sweep_rand(w), sweep_rand(h));
         struct net_lock_entry *e = &l->entry[a_faction()];
         check_lock_entry_busy(e);
-        check_lock_square_take(&e->square[sweep_rand(2)], f, flag_set[sweep_rand(12)], sweep_rand(w), sweep_rand(h));
-        check_lock_square_release(&e->square[sweep_rand(2)], f);
+        struct net_lock_square *sq = &e->square[sweep_rand(2)];
+        check_lock_square_take(sq, f, flag_set[sweep_rand(12)], sweep_rand(w), sweep_rand(h));
+        // A held square released (made up, so that the release has something to do).
+        sq->flags = (uint32_t)flag_set[sweep_rand(12)] | 1, sq->x = sweep_rand(w), sq->y = sweep_rand(h);
+        check_lock_square_release(sq, f);
         check_lock_entry_take(e, f, flag_set[sweep_rand(12)], sweep_rand(w), sweep_rand(h), flag_set[sweep_rand(12)],
                               sweep_rand(w), sweep_rand(h));
         check_lock_entry_take_second(e, f, flag_set[sweep_rand(12)], sweep_rand(w), sweep_rand(h));
+        check_lock_entry_release(e, f);
+        e->square[1].flags = (uint32_t)flag_set[sweep_rand(12)] | 1;  // and with a square held
+        e->square[1].x = sweep_rand(w), e->square[1].y = sweep_rand(h), e->busy = 1;
         check_lock_entry_release(e, f);
         check_lock_entry_clear(&l->entry[a_faction()]);
         check_lock_release_faction(l, sweep_rand(3) ? l->holder : a_faction());
@@ -1926,6 +1932,18 @@ static void net_run_end(struct hook_writes *w, struct hook_stats *s, const char 
 #define NET_CALL_net_send_packet NET_INT
 #define NET_CALL_synch_veh NET_INT
 #define NET_CALL_synch_pair NET_INT
+#define NET_CALL_synch_base NET_INT
+#define NET_CALL_synch_energy NET_INT
+#define NET_CALL_synch_research NET_INT
+#define NET_CALL_synch_leader NET_INT
+#define NET_CALL_synch_8 NET_INT
+#define NET_CALL_synch_9 NET_INT
+#define NET_CALL_synch_alloc NET_INT
+#define NET_CALL_synch_soc NET_INT
+#define NET_CALL_synch_proto NET_INT
+#define NET_CALL_synch_obs NET_INT
+#define NET_CALL_synch_18 NET_INT
+#define NET_CALL_synch_23 NET_INT
 #define NET_CALL_lock_tick NET_VOID
 #define NET_CALL_lock_take NET_INT
 
@@ -2028,6 +2046,18 @@ static void sweep_network(void *d) {
         NET_RUN(message_chat, effect, after, "message_chat", (t, f, name));
         NET_RUN(net_send_packet, effect, after, "send_packet", (packet, sizeof packet, f));
         NET_RUN(synch_veh, effect, after, "synch_veh", (v));
+        NET_RUN(synch_base, effect, after, "synch_base", (b));
+        NET_RUN(synch_energy, effect, after, "synch_energy", (f));
+        NET_RUN(synch_research, effect, after, "synch_research", (f));
+        NET_RUN(synch_leader, effect, after, "synch_leader", (f));
+        NET_RUN(synch_8, effect, after, "synch_8", (f));
+        NET_RUN(synch_9, effect, after, "synch_9", (f));
+        NET_RUN(synch_alloc, effect, after, "synch_alloc", (f));
+        NET_RUN(synch_soc, effect, after, "synch_soc", (f));
+        NET_RUN(synch_proto, effect, after, "synch_proto", (o));
+        NET_RUN(synch_obs, effect, after, "synch_obs", (o));
+        NET_RUN(synch_18, effect, after, "synch_18", (o));
+        NET_RUN(synch_23, effect, after, "synch_23", (o));
         NET_RUN(synch_pair, effect, after, "synch_pair", (f, o));
         struct net_locks *l = locks_of(d);
         l->holder = a_faction(), l->pending = 1;
