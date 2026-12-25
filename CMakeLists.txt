@@ -167,6 +167,9 @@ add_executable(chiron
   src/engine/winplumb.c
   src/ui/listui.c
   src/engine/soundeng.c
+  src/engine/menuevt.c
+  src/engine/tasks.c
+  src/engine/graphicwin.c
   src/loader/pe.c
   src/loader/teb.c
   src/loader/thunks.c

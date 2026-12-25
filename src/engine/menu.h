@@ -86,3 +86,28 @@ void MENU_THIS pulldown_dtor(struct game_pulldown *p);
 // The scalar deleting destructors of Menu and PullDown (menu.c).
 void *MENU_THIS menu_scalar_dtor(struct game_menu *m, int flag);
 void *MENU_THIS pulldown_scalar_dtor(struct game_pulldown *p, int flag);
+
+// menuevt.c: a line's text and key from its label (the part before a '|', the letter after an '&').
+void menuevt_copy_label(char *out, char **hotkey, char *text);
+// menuevt.c: the event handlers and the functions that add and rename lines and titles (no shadow checks).
+int MENU_THIS pulldown_add_item(struct game_pulldown *pd, int id, char *text);
+int MENU_THIS pulldown_rename_item(struct game_pulldown *pd, int id, char *text);
+void MENU_THIS pulldown_clear(struct game_pulldown *pd);
+int MENU_THIS pulldown_show(struct game_pulldown *pd, int x, int y, int cb);
+void MENU_THIS pulldown_hide(struct game_pulldown *pd);
+void MENU_THIS pulldown_on_left_down(struct game_pulldown *pd, int x, int y);
+void MENU_THIS pulldown_mouse_move(struct game_pulldown *pd, int x, int y);
+int MENU_THIS pulldown_on_key_click(struct game_pulldown *pd, int ch, int key);
+void MENU_THIS pulldown_on_mouse_move(struct game_pulldown *pd, int x, int y);
+int MENU_THIS menu_init(struct game_menu *m, struct game_win *parent);
+void menu_set_def_font(void *font);
+int MENU_THIS menu_add_menu(struct game_menu *m, int id, char *text, int right);
+int MENU_THIS menu_add_menu_item(struct game_menu *m, int menu_id, int id, char *text);
+void MENU_THIS menu_event(struct game_menu *m, int id);
+void MENU_THIS menu_compute(struct game_menu *m);
+void MENU_THIS menu_on_left_up(struct game_menu *m, int x, int y);
+void MENU_THIS menu_on_left_down(struct game_menu *m, int x, int y);
+void MENU_THIS menu_mouse_move(struct game_menu *m, int x, int y);
+int MENU_THIS menu_on_key_click(struct game_menu *m, int ch, int key);
+void MENU_THIS menu_hide_menus(struct game_menu *m);
+void MENU_THIS menu_on_mouse_move(struct game_menu *m, int x, int y);
