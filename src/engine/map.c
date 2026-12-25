@@ -342,6 +342,20 @@ int zoc_veh(int x, int y, int faction) {
     return zoc;
 }
 
+// ---- The pause --------------------------------------------------------------------------------------------------------
+
+// clock_wait (0x50dd90, the function before sea_coast in the executable): a pause of `ms` milliseconds of timeGetTime
+// during which the game's drawing and non-input tasks go on (do_all_draws, then do_non_input, at least once). It is no
+// map function, but its neighbours' file holds it. Combat's moves, the Council and the explosions (vehanim.c) call it.
+// It is written but not hooked (map_unproven, below): quiet.c's hold stays the only hook.
+void clock_wait(int ms) {
+    uint32_t start = game_time_get_time();
+    do {
+        game_do_all_draws();
+        ((void (*)(void))(uintptr_t)game_va(0x5fca30))();
+    } while (game_time_get_time() - start < (uint32_t)ms);
+}
+
 // ---- Regions, coasts and ports -------------------------------------------------
 
 // Whether the shore of `region` touches land region `from`.
@@ -1514,4 +1528,12 @@ static const struct hook map_hooks[] = {
     HOOK(0x523dd0, reset_territory, PUSH_EBP_MOV_EBP_ESP, 0x83, 0xec, 0x14),
     HOOK(0x532b70, rebuild_base_bits, PUSH_EBP_MOV_EBP_ESP, 0x51, 0x8b, 0x0d, 0x74, 0x98, 0x94, 0x00),  // push ecx; mov ecx, [0x949874]
 };
+// Written but not hooked: clock_wait (see above). A plant that waited without pumping the drawing and non-input tasks
+// changed nothing in vehanim.scene (whose explosions pause through it each frame, with `flips_when` hashing every frame
+// copied), and no scene can see how long a pause lasts.
+static const struct hook map_unproven[] __attribute__((unused)) = {
+    {0x50dd90, (const uint8_t[]){PUSH_EBP_MOV_EBP_ESP, 0x53, 0x56}, 5, (void *)clock_wait, (void *)clock_wait, &(void *){0},
+     &(struct hook_stats){"clock_wait"}},
+};
+
 struct hook_module map_module = {"map", map_hooks, HOOK_COUNT(map_hooks), map_sweep, &mapgen_module, -1};

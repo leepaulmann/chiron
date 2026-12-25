@@ -418,6 +418,9 @@ static const struct open_entry open_table[] = {
     // amovie_project(project) (0x403ba0, src/ui/movie.c): the secret project's movie, its name the project's line of the movie
     // list (12 the Supercollider, the shortest), played with the EA player and followed by its text.
     {"amovie_12", 0x403ba0, {12, 0, 0, 0}, .discard = 1},
+    // help_topic(category, entry) (0x44cb60) and help_project(project) (0x44c9e0, src/ui/help.c): the Datalinks at a page.
+    {"help_topic_10_3", 0x44cb60, {10, 3, 0, 0}, .discard = 1},
+    {"help_project_5", 0x44c9e0, {5, 0, 0, 0}, .discard = 1},
     // The same with a notice first (the third argument: 1 INTERLUDE, 2 to 4 EPILOGUE to EPILOGUE3) and, for interlude_3t, faction
     // 2's leader's name (0x9475bc) as the text of variable 5 and the second base left out (the fourth argument).
     {"interlude_1n", 0x5230e0, {1, 0, 1, 0}, .discard = 1},
