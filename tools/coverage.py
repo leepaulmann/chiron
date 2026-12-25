@@ -73,7 +73,7 @@ def hooked():
             continue
         src = open(path).read()
         # Tables of written-but-unhooked entries (`struct hook X_unhooked[]`) are never installed.
-        src = re.sub(r'struct hook \w*unhooked\w*\[\][^=]*=\s*\{.*?\n\};', '', src, flags=re.S)
+        src = re.sub(r'struct hook \w*(?:unhooked|unproven)\w*\[\][^=]*=\s*\{.*?\n\};', '', src, flags=re.S)
         for m in re.finditer(r'^\s*(?:UI_|PREFS_|TF_)?HOOK(?:_CALL)?\((0x[0-9a-fA-F]+)', src, re.M):
             replaced.add(int(m.group(1), 16))
         for m in re.finditer(r'^\s*(?:QUIET_HOOK\(|REC_HOOK\(\s*\d+,\s*)(0x[0-9a-fA-F]+)', src, re.M):
