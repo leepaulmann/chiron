@@ -1232,7 +1232,10 @@ int THISCALL lock_any_human(struct net_locks *l) {
 // at their addresses, and walks the network branches: on a protected copy with the network word set, the network
 // library (poll, send, the message handler, a player's address), the pump, the network's pump and the daemon's synch
 // are mocked too, each packet sent is recorded by its defined bytes, and the network's pump ends each wait after a
-// few passes by setting the leave word.
+// few passes by setting the leave word. Two things the sweep must not do: run net_receive outside a network game (the
+// library it polls is not set up, and the original jumps through an empty pointer), or give message_words more than
+// 32 words (the original copies `count` words over its own frame). The game calls these functions seldom, so the
+// sweep is chained from checksum's (its `also`), which relations' runs every turn.
 
 extern struct hook_module netwrap_module;
 #define NW (&netwrap_module)
