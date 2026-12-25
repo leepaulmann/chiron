@@ -125,3 +125,16 @@ int net_is_host(void);                       // 0x52dba0
 int checksum_password(const char *password); // 0x5390c0
 void check_tamper(void);                     // 0x51e110
 void console_check_bit(int bit, int on);     // 0x51dcc0 (unhooked: only the original on_key_click called it)
+
+// For netgame.c's sweep (shadow mode): netwrap's mocks of the network library and the callees, and its network runs
+// (all of the game's writable memory compared, the mocked calls recorded in the original's run and replayed to ours).
+struct hook_writes;
+struct hook_stats;
+int netwrap_mock_enter(uint32_t addr, const int32_t *a, int n, uint32_t hash, int32_t *answer);
+void netwrap_run_begin(struct hook_writes *w, int effect, int poll_after);
+void netwrap_run_middle(struct hook_writes *w);
+void netwrap_run_end(struct hook_writes *w, struct hook_stats *s, const char *what, int got, int want);
+uint32_t netwrap_packet_hash(const void *p, int size);
+// The e-mail game's tamper table's registry load (0x51e000) and save (0x51e090): nothing calls them.
+void tamper_load(void);
+void tamper_save(void);
