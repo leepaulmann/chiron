@@ -197,7 +197,8 @@ add_executable(chiron
   src/engine/checksum.c
   src/engine/eavideo.c
   src/engine/netwrap.c
-  src/ui/movie.c)
+  src/ui/movie.c
+  src/engine/eacontainer.c)
 target_include_directories(chiron PRIVATE src/win32)
 target_link_libraries(chiron PRIVATE Threads::Threads PkgConfig::SDL2 PkgConfig::FREETYPE PkgConfig::FONTCONFIG m)
 

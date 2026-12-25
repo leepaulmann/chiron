@@ -1301,6 +1301,43 @@ static int host_flips_mask(int x0, int y0, int x1, int y1) {
 }
 // `iface_unregister ADDR`: the interface's panel removal (0x45d2e0, a thiscall method of no arguments, which only the
 // diplomacy window's exit calls) made on the object at ADDR, which takes it out of the per-mode panel table (0x7ae7f0).
+// `ea_frames ON HOLD`: from now on (ON 1) every flip of DirectDraw's primary surface (the EA movie player shows each frame
+// so, eacontainer.c) adds the surface's rows to a hash, with the player's words that don't depend on the clock (the
+// front end's player at 0x8cc254, its parameter block at +0x128 and the context it points at: flags, pixel format, size,
+// frame count, state; the frame's place, mode, failures, sound format, the sound buffer's size and kind), written at every
+// snap as the region `eaframes` (the hash and the number of frames). With HOLD, the movie thread waits in the HOLDth flip
+// until a stop is asked (the state word 4, as the front end's Escape sets it; at most 20 s), so a stop lands after a known
+// frame. `ea_frames 0` stops counting. A frame the player drops (more than 2 frames behind the sound) changes the hash, so
+// this suits machines that keep up.
+extern void (*ddraw_flip_frame)(const uint8_t *bits, int width_bytes, int height, int pitch);
+static struct {
+    uint32_t hash, frames;
+} ea_frames = {2166136261u, 0};
+static uint32_t ea_frames_hold;
+static void ea_frame_drawn(const uint8_t *bits, int width_bytes, int height, int pitch) {
+    for (int y = 0; y < height; y++) ea_frames.hash = fnv(bits + (size_t)y * (size_t)pitch, (size_t)width_bytes, ea_frames.hash);
+    ea_frames.frames++;
+    uint8_t *e = *(uint8_t **)game_at(0x8cc254);
+    volatile uint8_t *p = e ? e + 0x128 : NULL, *c = p ? *(uint8_t *volatile *)p : NULL;
+    if (p && c) {
+        static const uint16_t pw[][2] = {{0x4, 0xc}, {0x2c, 0x4c}, {0x60, 0x80}, {0x90, 0x94}, {0x98, 0x9c}};
+        static const uint16_t cw[][2] = {{0x4, 0x1c}, {0x2c, 0x64}, {0x364, 0x36c}, {0x3bc, 0x3d8}};
+        for (size_t i = 0; i < sizeof pw / sizeof pw[0]; i++)
+            ea_frames.hash = fnv((const uint8_t *)p + pw[i][0], pw[i][1] - pw[i][0], ea_frames.hash);
+        for (size_t i = 0; i < sizeof cw / sizeof cw[0]; i++)
+            ea_frames.hash = fnv((const uint8_t *)c + cw[i][0], cw[i][1] - cw[i][0], ea_frames.hash);
+        if (ea_frames_hold && ea_frames.frames == ea_frames_hold)
+            for (int i = 0; i < 2000 && *(volatile int32_t *)(p + 0x98) != 4; i++) SDL_Delay(10);
+    }
+}
+static int host_ea_frames(int on, int hold, int c, int d) {
+    (void)c, (void)d;
+    ea_frames_hold = (uint32_t)(hold > 0 ? hold : 0);
+    ea_frames.frames = 0;
+    ddraw_flip_frame = on ? ea_frame_drawn : NULL;
+    scene_live_state("eaframes", &ea_frames, sizeof(ea_frames));
+    return 0;
+}
 static int host_iface_unregister(int addr, int b, int c, int d) {
     (void)b, (void)c, (void)d;
     ((void(__attribute__((thiscall)) *)(void *))game_at(0x45d2e0))(game_at((uint32_t)addr));
@@ -1730,22 +1767,23 @@ static int flic_play(int name, int mode, int key, int offset) {
     scene_live_state("flic", fl_state, sizeof fl_state);
     return r;
 }
-// ---- The EA movie decoders (src/engine/eavideo.c) ----
+// ---- The EA movie library (src/engine/eavideo.c, eacontainer.c) ----
 // `eav_play N MODE`: plays the Nth movie of the movies folder (the .wve files sorted by name, case ignored) with a player of the
-// host's own in its "direct buffer" mode (player flag 0x800: the frames go to a buffer of the host's, so no DirectDraw surface is
-// needed), by the game's addresses: the colour tables as the stream's set-up builds them (0x5cc430 on the masks, 0x5cc150 or
-// 0x5cc2b0, 0x5cc450, and the clamp stream_setup fills inline), the frame pump (0x5cc940, the original's) on every video chunk,
-// which calls the quantizer and a frame loop, and the sound decoder (0x5cdd10) on every sound chunk, as the chunk handler calls
-// it. MODE bit 0 makes the target 32-bit, bit 1 YUY2 (the overlay's path), bit 2 clears every frame's field bit (the 16-bit
-// fast writer; ignored with bit 0, since the original's 32-bit decoder for it writes over its own frame), bit 3 the 5:5:5
-// format. Slot 0 of the region `eav` hashes the tables, then one slot per video frame (the target's pixels and the context
-// without its pointers) and per sound chunk (the samples and the carried state), folded into the last slot past the end; the
+// host's own in its "direct buffer" mode (player flag 0x800: the frames go to two buffers of the host's, so no DirectDraw surface
+// is needed), all by the game's addresses: the file opened and the first chunks read ahead (0x5cb050), the screen set up
+// (stream_setup 0x5cbe30: the colour tables of the format given), then, without the play thread and its timing, the queues
+// drained in turn: each queued sound chunk (decoded by the chunk reader, 0x5ca310, with eavideo.c's ADPCM decoder) hashed, each
+// queued video chunk decoded by the frame pump (0x5cc940) and the buffers swapped (0x5cbbc0), and the next chunks read ahead
+// (0x5ca970) until the end; then the file closed (0x5cae00) and the set-up let go (0x5cc710). MODE bit 0 makes the target 32-bit,
+// bit 1 YUY2 (the overlay's path), bit 2 clears every frame's field bit (the 16-bit fast writer; ignored with bit 0, since the
+// original's 32-bit decoder for it writes over its own frame), bit 3 the 5:5:5 format. Slot 0 of the region `eav` hashes the
+// tables, then one slot per video frame (the buffer it went to, its pixels, the context without its pointers and the frame's
+// size) and per sound chunk (its samples, bytes, video sequence and chunk number), folded into the last slot past the end; the
 // slots also go to eav.txt in the user folder.
 int path_to_host(const char *winpath, char *out, size_t outlen);
 enum { EAV_SLOTS = 4096, EAV_MAX = 640 * 480 * 4 };
-static uint8_t eav_target[EAV_MAX + 0x10000] __attribute__((aligned(16)));
+static uint8_t eav_target[2][EAV_MAX + 0x10000] __attribute__((aligned(16)));
 static uint8_t eav_player[0x800] __attribute__((aligned(16))), eav_ctx[0x700] __attribute__((aligned(16)));
-static int16_t eav_pcm[0x20000];
 static uint32_t eav_state[EAV_SLOTS];
 static int eav_n;
 static void eav_slot(uint32_t h) {
@@ -1753,6 +1791,16 @@ static void eav_slot(uint32_t h) {
     if (eav_n < EAV_SLOTS) eav_n++;
 }
 static int eav_cmp(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
+// A hash of the context without the words that hold heap addresses: the parameter block, the rings and their write
+// positions, the queues' pointers, the sound thread, the frame's data pointer and the frame buffers.
+static uint32_t eav_ctx_hash(uint32_t h) {
+    uint8_t copy[0x660];
+    memcpy(copy, eav_ctx, sizeof copy);
+    static const uint32_t ptrs[] = {0x0, 0x1c, 0x20, 0x24, 0x28, 0x3b4, 0x5f8, 0x638, 0x63c, 0x640, 0x644, 0x648, 0x64c, 0x650};
+    for (size_t i = 0; i < sizeof ptrs / sizeof ptrs[0]; i++) memset(copy + ptrs[i], 0, 4);
+    for (int i = 0; i < 24; i++) memset(copy + 0x64 + 16 * i, 0, 4), memset(copy + 0x1e4 + 16 * i, 0, 4);
+    return vd_fnv(h, copy + 4, sizeof copy - 4);
+}
 static int eav_play(int index, int mode, int c, int d) {
     (void)c, (void)d;
     char host[4096], *names[256];
@@ -1769,25 +1817,14 @@ static int eav_play(int index, int mode, int c, int d) {
     char file[600];
     snprintf(file, sizeof file, "movies\\%s", index >= 0 && index < n ? names[index] : "");
     for (int i = 0; i < n; i++) free(names[i]);
-    FILE *fp = path_to_host(file, host, sizeof host) ? NULL : fopen(host, "rb");
-    if (!fp) return -1;
-    fseek(fp, 0, SEEK_END);
-    long size = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    uint8_t *data = size > 0 ? calloc(1, (size_t)size + 64) : NULL;
-    if (!data || fread(data, 1, (size_t)size, fp) != (size_t)size) {
-        fclose(fp);
-        free(data);
-        return -1;
-    }
-    fclose(fp);
     memset(eav_state, 0, sizeof eav_state);
     eav_n = 0;
     memset(eav_player, 0, sizeof eav_player);
     memset(eav_ctx, 0, sizeof eav_ctx);
     memset(eav_target, 0x5a, sizeof eav_target);
-    uint8_t *pl = eav_player;
+    uint8_t *pl = eav_player, *cx = eav_ctx;
     memcpy(eav_ctx, &pl, 4);
+    memcpy(eav_player, &cx, 4);
     int32_t *fmt = (int32_t *)(eav_player + 0x2c);
     int wide = mode & 1;
     uint32_t masks[3] = {wide ? 0xff0000 : mode & 8 ? 0x7c00 : 0xf800, wide ? 0xff00 : mode & 8 ? 0x3e0 : 0x7e0, wide ? 0xff : 0x1f};
@@ -1799,59 +1836,72 @@ static int eav_play(int index, int mode, int c, int d) {
     fmt[6] = (int32_t)(masks[0] | masks[1] | masks[2]);
     fmt[7] = wide ? 32 : mode & 8 ? 15 : 16;
     *(uint32_t *)(eav_player + 4) = 0x800 | (wide ? 0x40 : 0);
-    uint8_t *target = eav_target;
-    memcpy(eav_player + 0x4c, &target, 4);
+    uint8_t *t0 = eav_target[0], *t1 = eav_target[1];
+    memcpy(eav_player + 0x4c, &t0, 4);
+    memcpy(eav_player + 0x50, &t1, 4);
+    typedef int __attribute__((fastcall)) (*open_fn)(const char *, void *);
+    typedef int __attribute__((fastcall)) (*ctx_fn)(void *);
+    typedef void __attribute__((fastcall)) (*frame_fn)(void *, void *);
+    if (((open_fn)game_at(0x5cb050))(file, eav_ctx)) {
+        fprintf(stderr, "chiron: script: eav_play %s: the file does not open\n", file);
+        return -1;
+    }
+    ((ctx_fn)game_at(0x5cbe30))(eav_ctx);
     *(uint32_t *)(eav_ctx + 0x4c) = mode & 2 ? 2 : 1;
-    if (wide)
-        ((void __attribute__((fastcall)) (*)(int))game_at(0x5cc2b0))(0xff);
-    else
-        ((void __attribute__((fastcall)) (*)(int, int, int, int, int, int, int))game_at(0x5cc150))(0xff, fmt[0], fmt[1], fmt[2], fmt[3], fmt[4], fmt[5]);
-    ((void __attribute__((fastcall)) (*)(void *, void *))game_at(0x5cc450))(fmt, eav_ctx);
-    int32_t *clip = game_at(0x9c5f2c);
-    for (int v = -0x200; v < 0x200; v++) clip[(v - 0x180) & 0x3ff] = (v < -0x80 ? -0x80 : v > 0x7f ? 0x7f : v) + 0x80;
     eav_slot(vd_fnv(2166136261u, game_at(0x9c5000), 0x9c9ac8 - 0x9c5000));
     int frames = 0, sounds = 0;
-    int32_t xa[5] = {0};
-    for (long i = 0; i + 8 <= size;) {
-        uint32_t len;
-        memcpy(&len, data + i + 4, 4);
-        if (len < 8 || i + (long)len > size) break;
-        uint8_t *body = data + i + 8;
-        if (!memcmp(data + i, "pIQT", 4) && len >= 16) {
-            int w = *(int16_t *)body, h = *(int16_t *)(body + 2);
-            if (w > 0 && h > 0 && w <= 640 && h <= 480) {
-                if (mode & 4 && !wide) body[7] &= ~2;
-                uint32_t desc[4] = {(uint32_t)(uintptr_t)body, 0, 0, 4};
-                uint32_t c_ = (uint32_t)(uintptr_t)eav_ctx, d_ = (uint32_t)(uintptr_t)desc;
-                __asm__ volatile("call *%2" : "+c"(c_), "+d"(d_) : "r"(game_at(0x5cc940)) : "eax", "memory", "cc");
-                uint32_t hp = vd_fnv(2166136261u, eav_target, (size_t)w * (size_t)h * (wide ? 4 : 2) + 64);
-                hp = vd_fnv(hp, eav_ctx + 4, 0x5f8 - 4);
-                hp = vd_fnv(hp, eav_ctx + 0x5fc, sizeof eav_ctx - 0x5fc);
-                hp = vd_fnv(hp, eav_player + 0x60, 8);
-                eav_slot(hp);
-                frames++;
-            }
-        } else if (!memcmp(data + i, "SCDl", 4) && len >= 20) {
-            uint32_t count;
-            memcpy(&count, body, 4);
-            if (count <= 0x4000 && 12 + (count + 27) / 28 * 30 <= len - 8) {
-                // As the chunk handler (0x5ca310) does for stereo: the four predictors from the chunk, the position 0.
-                xa[1] = *(int16_t *)(body + 4), xa[2] = *(int16_t *)(body + 6), xa[3] = *(int16_t *)(body + 8),
-                xa[4] = *(int16_t *)(body + 10), xa[0] = 0;
-                int16_t *out = eav_pcm;
-                memset(eav_pcm, 0, (count + 28) * 4);
-                ((void (*)(int, int32_t *, int32_t *, int32_t *, int32_t *, int32_t *, const uint8_t *, int16_t **))game_at(0x5cdd10))(
-                    (int)count, &xa[0], &xa[1], &xa[2], &xa[3], &xa[4], body + 12, &out);
-                uint32_t hp = vd_fnv(2166136261u, eav_pcm, (count + 28) * 4);
-                hp = vd_fnv(hp, xa, sizeof xa);
-                int adv = (int)(out - eav_pcm);
-                eav_slot(vd_fnv(hp, &adv, 4));
-                sounds++;
-            }
+    volatile int32_t *w = (volatile int32_t *)eav_ctx;
+    for (int pass = 0; pass < 200000; pass++) {
+        int busy = 0;
+        int32_t *srec;
+        while ((srec = (int32_t *)(eav_ctx + 0x64 + w[0x370 / 4] % 24 * 16))[0]) {
+            uint32_t bytes = (uint32_t)srec[1] < 0x40000 ? (uint32_t)srec[1] : 0x40000;
+            uint32_t hp = vd_fnv(2166136261u, (const void *)(uintptr_t)srec[0], bytes);
+            eav_slot(vd_fnv(hp, srec + 1, 12));
+            srec[0] = srec[1] = 0;
+            w[0x370 / 4]++, w[0x384 / 4]--;
+            sounds++, busy = 1;
         }
-        i += len;
+        int32_t *rec = (int32_t *)(eav_ctx + 0x1e4 + w[0x378 / 4] % 24 * 16);
+        if (rec[0]) {
+            uint8_t *body = (uint8_t *)(uintptr_t)rec[0];
+            if (mode & 4 && !wide && rec[3] == 4) body[7] &= ~2;
+            uint8_t *target = *(uint8_t **)(eav_player + 0x4c);
+            ((frame_fn)game_at(0x5cc940))(eav_ctx, rec);
+            int fw = *(int32_t *)(eav_player + 0x64), fh = *(int32_t *)(eav_player + 0x60);
+            size_t px = fw > 0 && fh > 0 && fw <= 640 && fh <= 480 ? (size_t)fw * (size_t)fh * (wide ? 4 : 2) + 64 : 64;
+            int which = target == eav_target[1];
+            uint32_t hp = vd_fnv(2166136261u, &which, sizeof which);
+            hp = vd_fnv(hp, target, px);
+            hp = eav_ctx_hash(hp);
+            hp = vd_fnv(hp, eav_player + 0x60, 0x20);
+            eav_slot(hp);
+            rec[0] = rec[1] = 0;
+            w[0x378 / 4]++, w[0x380 / 4]--;
+            ((ctx_fn)game_at(0x5cbbc0))(eav_ctx);
+            frames++, busy = 1;
+        }
+        ((ctx_fn)game_at(0x5ca970))(eav_ctx);
+        if (!busy && w[0x3a0 / 4] == -1 && !rec[0] && !((int32_t *)(eav_ctx + 0x64 + w[0x370 / 4] % 24 * 16))[0]) break;
     }
-    free(data);
+    // The YUY2 mode's overlay is the host's buffer: back to mode 1, or the teardown hides an overlay that isn't there.
+    *(uint32_t *)(eav_ctx + 0x4c) = 1;
+    ((ctx_fn)game_at(0x5cae00))(eav_ctx);
+    ((ctx_fn)game_at(0x5ce450))(eav_ctx);
+    ((ctx_fn)game_at(0x5cc710))(eav_ctx);
+    // A last slot: the context and the parameter block as the clean-up leaves them, each pointer as whether it is set.
+    {
+        uint8_t cc[0x660], pp[0x7b4];
+        memcpy(cc, eav_ctx, sizeof cc);
+        memcpy(pp, eav_player, sizeof pp);
+        static const uint32_t cptr[] = {0x0, 0x1c, 0x20, 0x24, 0x28, 0x3b4, 0x5f8, 0x638, 0x63c, 0x640, 0x644, 0x648, 0x64c, 0x650};
+        static const uint32_t pptr[] = {0x0, 0x1c, 0x20, 0x24, 0x28, 0x4c, 0x50, 0x54, 0x58, 0x5c, 0x9c, 0xa0, 0xa8, 0xac, 0xb0};
+        uint32_t v;
+        for (size_t i = 0; i < sizeof cptr / sizeof cptr[0]; i++) memcpy(&v, cc + cptr[i], 4), v = v != 0, memcpy(cc + cptr[i], &v, 4);
+        for (int i = 0; i < 48; i++) memcpy(&v, cc + 0x64 + 16 * i, 4), v = v != 0, memcpy(cc + 0x64 + 16 * i, &v, 4);
+        for (size_t i = 0; i < sizeof pptr / sizeof pptr[0]; i++) memcpy(&v, pp + pptr[i], 4), v = v != 0, memcpy(pp + pptr[i], &v, 4);
+        eav_slot(vd_fnv(vd_fnv(2166136261u, cc, sizeof cc), pp, sizeof pp));
+    }
     fprintf(stderr, "chiron: script: eav_play %s mode %d: %d frames, %d sound chunks\n", file, mode, frames, sounds);
     const char *udir = getenv("CHIRON_USER_DIR");
     char out[512];
@@ -2340,7 +2390,7 @@ static int host_time_controls(int a, int b, int c, int d) {
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"snd", host_snd}, {"cursor_state", host_cursor_state}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"tmp_hash", host_tmp_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"flips_when", host_flips_when}, {"scoot", anim_scoot}, {"boom", anim_boom}, {"boom_units", anim_boom_units}, {"cursor_at", anim_cursor_at}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"snd", host_snd}, {"cursor_state", host_cursor_state}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"tmp_hash", host_tmp_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"flips_when", host_flips_when}, {"ea_frames", host_ea_frames}, {"scoot", anim_scoot}, {"boom", anim_boom}, {"boom_units", anim_boom_units}, {"cursor_at", anim_cursor_at}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},
