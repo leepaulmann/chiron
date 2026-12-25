@@ -3,7 +3,8 @@
 # paid 5 a turn) and one from faction 3 (40, 4 a turn), and the interest rule with a bonus of 2. Then a facility of the
 # panel's list of upkeep picked (the report lists the bases that have it), the base of the panel's other list picked (the
 # report lists the base's facilities), the interest made a penalty and then none (the report drawn again by the scroll
-# bar's callback), and Close. The working numbers are part of the state compared.
+# bar's callback), ReportWin's on_selected (0x49d490) called by hand for a facility, a base and the
+# window's own list's last row (no click reaches it), and Close. The working numbers are part of the state compared.
 mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the clock behind a closed report
 25 load
 40 state rw_work 0x876e8c 0x24
@@ -33,6 +34,12 @@ mask 275 588 595 651   # the main screen's ticker strip, which scrolls on the cl
 78 poke 0x9474d8 0
 79 open report_scrolling
 82 snap none
-84 click 636 520        # Close
-88 snap closed
-91 close
+84 open report_select_fac   # ReportWin's on_selected called by hand: a facility,
+88 snap select-fac
+90 open report_select_base  # a base,
+94 snap select-base
+96 open report_select_last  # and the window's own list's last row
+100 snap select-last
+102 click 636 520        # Close
+106 snap closed
+109 close
