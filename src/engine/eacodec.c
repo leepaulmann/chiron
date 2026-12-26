@@ -14,7 +14,7 @@
 //     reader 0x5ce85c, the IDCT 0x5cef8a with its row and column passes (0x5ced1d, 0x5cee80) and the macroblock's
 //     colour packer 0x5cea09 with its row helper 0x5ceb12, hand-written assembly that keeps every register.
 //   The sound decoders the pump calls for formats no movie of the game has: mono XA ADPCM (0x5cdb90) and stereo IMA
-//     ADPCM (0x5ce6e3).
+//     ADPCM (0x5ce6e3); and mono IMA ADPCM (0x5ce640), which nothing calls.
 //   TGQ (the pump's type 3): the flat macroblock fills (0x5cd3b0, 0x5cd560), the coefficient reader (0x5cf150) and
 //     the row writers (0x5cf5c7, 0x5cf852). TGQ's block decoders (0x5cfaed, 0x5d02cc) stay the original's: they call
 //     TQI's row pass with its destination register unset, so a coded TGQ macroblock always faults there, and no
@@ -947,6 +947,27 @@ USED void eacodec_ima(const u8 *src, u8 *dst, i32 count, volatile i32 *pred, vol
     *index = (i32)(G32(IMA_INDEX_R) << 16 | (u16)G32(IMA_INDEX_L));
 }
 
+// 0x5ce640: mono IMA ADPCM, which no code of the game calls: nibbles `start` to `start + count` (at least one), the
+// high nibble of a byte first (so an odd start begins on a low nibble), samples written from dst on. The predictor
+// (its low 16 bits, sign-extended) and the step index (a byte offset, as above) are read from *pred and *index and
+// written back whole.
+USED void eacodec_ima_mono(i32 start, const u8 *src, u8 *dst, i32 count, volatile i32 *pred, volatile i32 *index) {
+    i32 i = start, end = start + count;
+    i32 ix = *index, p = (int16_t)*pred;
+    do {
+        u32 nib;
+        if (i & 1) nib = *src++ & 0xf;
+        else nib = *src >> 4;
+        p = clamp16(p + GI32(IMA_STEPS + ix + 4 * nib));
+        wr16(dst, (u16)p);
+        dst += 2, i++;
+        ix += GI32(IMA_MOVES + 4 * (nib & 7));
+        ix = ix > 0x1600 ? 0x1600 : ix < 0 ? 0 : ix;
+    } while (i < end);
+    *pred = p;
+    *index = ix;
+}
+
 // ---- TGQ --------------------------------------------------------------------------------------------------------------
 // The pump's type 3 (eacontainer.c's tgq_frame): each 16x16 macroblock is either four flat 8x8 squares of luma with
 // one chroma (the fills) or six coded blocks (the block decoders 0x5cfaed and 0x5d02cc: each block's coefficients by
@@ -1132,7 +1153,8 @@ extern char eacodec_coef_entry[], eacodec_idct_entry[], eacodec_idct_row_entry[]
     eacodec_pack_row_entry[], eacodec_tgq_coef_entry[], eacodec_tgq_write32_entry[], eacodec_tgq_write16_entry[];
 // The IMA decoder's original keeps every register (pusha), eax too.
 KEEP_ENTRY(eacodec_ima_entry, eacodec_ima, 5, "    pushl %eax\n", "    popl %eax\n", 32)
-extern char eacodec_ima_entry[];
+KEEP_ENTRY(eacodec_ima_mono_entry, eacodec_ima_mono, 6, "    pushl %eax\n", "    popl %eax\n", 36)
+extern char eacodec_ima_entry[], eacodec_ima_mono_entry[];
 
 static const struct hook eacodec_hooks[] = {
     UI_HOOK(0x5d3f50, eacodec_tgv_palette, 0x83, 0xec, 0x0c, 0x53, 0x55),                 // sub esp, 12; push ebx; push ebp
@@ -1156,6 +1178,7 @@ static const struct hook eacodec_hooks[] = {
     UI_HOOK(0x5ceb12, eacodec_pack_row_entry, 0x33, 0xdb, 0x33, 0xc0, 0x8a, 0x46, 0x02),  // xor ebx, ebx; xor eax, eax; mov al, [esi+2]
     UI_HOOK(0x5cd750, eacodec_tgv_key, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),               // push ebp; mov ebp, esp; sub esp, 16
     UI_HOOK(0x5cdb90, eacodec_xa_mono, 0x83, 0xec, 0x10, 0x8b, 0x4c, 0x24, 0x18),         // sub esp, 16; mov ecx, [esp+0x18]
+    UI_HOOK(0x5ce640, eacodec_ima_mono_entry, 0x55, 0x8b, 0xec, 0x60, 0x33, 0xc9),        // push ebp; mov ebp, esp; pusha; xor ecx, ecx
     UI_HOOK(0x5ce6e3, eacodec_ima_entry, 0x55, 0x8b, 0xec, 0x60, 0x33, 0xc9),             // push ebp; mov ebp, esp; pusha; xor ecx, ecx
     UI_HOOK(0x5cd3b0, eacodec_tgq_fill32, 0x55, 0x8b, 0xec, 0x0f, 0xbe, 0x45, 0x18),      // push ebp; mov ebp, esp; movsx eax, [ebp+0x18]
     UI_HOOK(0x5cd560, eacodec_tgq_fill16, 0x55, 0x8b, 0xec, 0x0f, 0xbe, 0x45, 0x18),

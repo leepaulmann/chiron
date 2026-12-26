@@ -22,6 +22,10 @@ struct hook_stats {
     unsigned long long calls, mismatches;
 };
 
+// A hook's ends_in_call value for a prologue whose last 2 bytes are a short conditional jump (0x70..0x7f, rel8): the
+// trampoline makes it a near jump (0x0f 0x8x, rel32) to the same place in the original.
+enum { HOOK_ENDS_IN_JCC8 = 2 };
+
 struct hook {
     uint32_t addr;
     const uint8_t *prologue;  // whole instructions, at least 5 bytes, no relative jumps (but see ends_in_call)
@@ -30,7 +34,7 @@ struct hook {
     void **original;  // receives the trampoline to the original
     struct hook_stats *stats;
     int shadow_only;  // installed in shadow mode only, to keep checks quiet
-    int ends_in_call;  // the prologue's last 5 bytes are a relative call (or jump), re-aimed in the trampoline
+    int ends_in_call;  // the prologue's last 5 bytes are a relative call (or jump), re-aimed in the trampoline (or HOOK_ENDS_IN_JCC8)
 };
 
 // A module: its hooks, and in shadow mode a sweep that checks every one of

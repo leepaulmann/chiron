@@ -15,22 +15,20 @@
 // top takes the top-left's; the fill of a transparent child adds the window's inner and outer origins.
 //
 // Left with the original, with the reason:
-//   GraphicWin_operator_delete (0x5d7160): the Buffer-side thunk to the scalar deleter; only a delete
-//   through the Buffer base would reach it, and the game never makes one.
 //   The two static initializers (0x5d7170, 0x5d71d0): they construct the globals of other classes (ten
 //   objects at 0x9b37e0 and one at 0x9b3a50) and register their atexit handlers; not GraphicWin's.
 //   The functions between these that nothing calls (0x5d50f0, 0x5d5470..0x5d54d0, 0x5d5590,
 //   0x5d5b70..0x5d5c47, 0x5d6350..0x5d63b0, 0x5d6ec0) and the child window procedure 0x5d5c50 (a pointer
 //   stored by code Chiron's host never runs: it makes no child HWNDs).
-//   Written here but unhooked: load_pcx (0x5d5500), on_size (0x5d6210) and on_set_cursor (0x5d6330), which
-//   a trace of 18 scenes saw no call of (the game callers of load_pcx are rebuilt screens that load their
-//   pictures themselves; Chiron's user32 sends no WM_SIZE, nor WM_SETCURSOR to these windows); set_rects
-//   (0x5d63e0), which win_init calls for every window through the vtable, but whose plant (the rectangles not
-//   set) changed nothing but the `flips` of the menu scenes' slides, which differed by the timing of the unit cursor's blink
-//   (see init_2 below), not by the plant; overlay_nonclient (0x5d6ac0), whose one caller is the redraw,
-//   rebuilt here, and whose plant (no frame drawn) changed no snap, since no window the scenes open has a
-//   sprite frame; load_all_nc_sprites_from_defs (0x5d6f50), called once by the art loader, whose plant
-//   changed nothing for the same reason. Their hook entries are kept in graphicwin_unhooked.
+//   load_pcx (0x5d5500), on_size (0x5d6210), on_set_cursor (0x5d6330), set_rects (0x5d63e0), overlay_nonclient
+//   (0x5d6ac0) and load_all_nc_sprites_from_defs (0x5d6f50) are hooked, though no game scene shows them (no caller
+//   of load_pcx runs, Chiron's user32 sends no WM_SIZE or WM_SETCURSOR, no window of the scenes has a sprite frame,
+//   and set_rects' plant changed only flaky slides): graphicwin_frame.scene drives each of them on the network debug
+//   window with scene.c's `host gw_call` (a sprite frame given and laid over, WM_SIZE, WM_SETCURSOR, the rectangles
+//   spoilt and set again, a PCX loaded) and hashes its Buffer and fields. The redraw calls overlay_nonclient by its
+//   game address, so the hook is what draws the frame. The Win method 0x5ec680 (nine arguments, answers 0; in no
+//   vtable that the game builds) and the Buffer part's deleter 0x5d7160 are hooked here too, checked by scene.c's
+//   `host life_cw`.
 //   fill_3 (0x5d5440) is hooked: console_view.scene's centred snap shows its plant (the colour one more) over the
 //   whole main map.
 //   init_2 (0x5d50a0) is hooked: first_turn and menubar_popup show its plant (the window two rows lower). It was
@@ -66,7 +64,7 @@ enum {
     TL = 0x9cc, BL = 0x9d0, TR = 0x9d4, BR = 0x9d8, LEFT = 0x9dc, RIGHT = 0x9e0, BOTTOM = 0x9e4, TOP = 0x9e8,
     // Globals.
     HWND_WORD = 0x9b7b28, REDRAWING = 0x9b7ab8, COLOR_MAP = 0x9b3390, WIN_COUNT = 0x9b7b30, WIN_LIST = 0x9b6630,
-    SET_CURSOR = 0x5f2670, OP_DELETE = 0x64557f,
+    SET_CURSOR = 0x5f2670, OP_DELETE = 0x64557f, OVERLAY_NC = 0x5d6ac0,
     IMP_GET_WINDOW_RECT = 0x6692a8, IMP_INVALIDATE_RECT = 0x669304, IMP_INTERSECT_RECT = 0x669338,
     // Vtable slots.
     VT_DRAW = 0x30, VT_HAS_NC = 0xf4, VT_REDRAW = 0xf8, VT_POS_CHANGED = 0x108, VT_SCROLLS = 0x128,
@@ -149,7 +147,8 @@ void UI_THIS graphic_win_redraw(struct game_win *w) {
     void (*pre)(void) = pfield(w, GW_PRE_DRAW);
     if (pre) pre();
     vcall0(w, VT_DRAW);
-    graphic_win_overlay_nonclient(w, NULL);
+    // By the game's address, as the original calls it, so that its hook (or, skipped, the original) runs.
+    ((void(UI_THIS *)(struct game_win *, const int32_t *))game_at(OVERLAY_NC))(w, NULL);
     *field(w, F_DRAWING) &= ~1;
     if (!win_is_visible(w)) return;
     int32_t ox = 0, oy = 0, r[4];
@@ -278,6 +277,20 @@ void *UI_THIS graphic_win_scalar_dtor(struct game_win *w, int flag) {
     return w;
 }
 
+// 0x5d7160: the Buffer part's deleting destructor (in the Buffer part's vtable), `this` moved back from the Buffer (0x444)
+// to the window and handed to the scalar deleter by its game address. No game code deletes a GraphicWin through its
+// Buffer; checked by scene.c's `host life_cw` on a scratch GraphicWin.
+static void *UI_THIS graphic_win_delete_buf(uint8_t *buf, int flags) {
+    return ((void *(UI_THIS *)(void *, int))game_at(0x5d7140))(buf - GW_BUF, flags);
+}
+
+// 0x5ec680: a Win method of nine arguments that answers 0, called only by the uncalled GraphicWin init 0x5d50f0 (where a
+// real init would make the window). Checked by scene.c's `host life_cw`, which records its answer.
+static int UI_THIS win_init_none(struct game_win *w, int a, int b, int c, int d, int e, int f, int g, int h, int i) {
+    (void)w, (void)a, (void)b, (void)c, (void)d, (void)e, (void)f, (void)g, (void)h, (void)i;
+    return 0;
+}
+
 static const struct hook graphicwin_hooks[] = {
     UI_HOOK(0x5d50a0, graphic_win_init_2, 0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0),
     UI_HOOK(0x5d5350, graphic_win_fill_rect, 0x57, 0x8b, 0xf9, 0xf7, 0x87, 0x98, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00),
@@ -287,16 +300,14 @@ static const struct hook graphicwin_hooks[] = {
     UI_HOOK(0x5d6310, graphic_win_on_mouse_move, 0x8b, 0x44, 0x24, 0x10, 0x8b, 0x54, 0x24, 0x0c),
     UI_HOOK(0x5d6a50, graphic_win_set_def_nc_sprites, 0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0),
     UI_HOOK_CALL(0x5d7140, graphic_win_scalar_dtor, 0x56, 0x8b, 0xf1, 0xe8, 0x88, 0xdc, 0xff, 0xff),
-};
-
-// Written but unhooked (see the header): no scene shows a plant in them. Their hook entries are kept here.
-static const struct hook graphicwin_unhooked[] __attribute__((unused)) = {
     UI_HOOK(0x5d5500, graphic_win_load_pcx, 0xf7, 0x81, 0x98, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00),
     UI_HOOK(0x5d6210, graphic_win_on_size, 0x8b, 0x44, 0x24, 0x04, 0x56, 0x83, 0xf8, 0x01),
     UI_HOOK(0x5d6330, graphic_win_on_set_cursor, 0x8b, 0x44, 0x24, 0x0c, 0x8b, 0x4c, 0x24, 0x08),
     UI_HOOK_CALL(0x5d63e0, graphic_win_set_rects, 0xe9, 0x5b, 0xc5, 0x01, 0x00),
     UI_HOOK(0x5d6ac0, graphic_win_overlay_nonclient, 0x83, 0xec, 0x38, 0x53, 0x56, 0x8b, 0xf1),
     UI_HOOK(0x5d6f50, graphic_win_load_all_nc_sprites_from_defs, 0xa1, 0x30, 0x7b, 0x9b, 0x00),
+    UI_HOOK(0x5d7160, graphic_win_delete_buf, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00),  // sub ecx, 0x444
+    UI_HOOK(0x5ec680, win_init_none, 0x33, 0xc0, 0xc2, 0x24, 0x00),  // xor eax, eax; ret 0x24
 };
 
 struct hook_module graphicwin_module = {"graphicwin", graphicwin_hooks, UI_HOOK_COUNT(graphicwin_hooks), NULL, NULL, -1};

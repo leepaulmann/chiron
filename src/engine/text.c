@@ -180,10 +180,105 @@ int TEXT_THIS buffer_text_line_height(buffer_t *b) {
     return f->first >= 0 ? f->height + f->first : f->ascent;
 }
 
+// Small helpers the original's text drawers call (write_strings and write_strings_height, rebuilt above as one body
+// with the steps inline): each is hooked and checked on its own by the sweep, since the game reaches them only from
+// those originals.
+
+// 0x5e3630: the list's current text, or NULL for an empty list.
+const char *TEXT_THIS str_list_text(struct str_list *l) { return l->head ? l->cur->entry->text : NULL; }
+
+// 0x5e3650: a font's line height, as buffer_text_line_height reckons it for the Buffer's first font.
+int TEXT_THIS font_line_height(struct font *f) { return f->first >= 0 ? f->height + f->first : f->ascent; }
+
+// 0x5e3660: the drawing mode (0 to 3, anything else 0) set as the mode and both of its counts, and the state cleared.
+void TEXT_THIS buffer_set_draw_mode(buffer_t *b, int mode) {
+    if (mode < 0 || mode > 3) mode = 0;
+    *at(b, 0x510) = mode, *at(b, 0x518) = mode, *at(b, 0x514) = mode;
+    *at(b, 0x51c) = 0;
+}
+
+// 0x5e3690: the whole of a string drawn in the Buffer's fonts at (x, y): x for no text or an empty one, 3 when the
+// first font has no GDI font. The original takes the length three times over and keeps the least.
+int TEXT_THIS buffer_write_multi_font_s(buffer_t *b, const char *s, int x, int y) {
+    if (!s) return x;
+    int n = (int)strlen(s);
+    struct font *f = fonts(b)[0];
+    if (!f || !f->hfont) return 3;
+    if (n <= 0) return x;
+    return buffer_write_multi_font_raw_l(b, s, x, y, n);
+}
+
+// 0x5e3730: the whole of a string centred in a width w from x (buffer_write_cent_l_5); x for no text.
+int TEXT_THIS buffer_write_cent_s(buffer_t *b, const char *s, int x, int y, int w) {
+    if (!s) return x;
+    return buffer_write_cent_l_5(b, s, x, y, w, (int)strlen(s));
+}
+
+// 0x5e3770: where the line of a string that fits in `left` breaks (buffer_find_line_break over its whole length,
+// with no slack); NULL for no text. `left` is the argument's own slot, so the caller never sees what is left.
+const char *TEXT_THIS buffer_line_break_s(buffer_t *b, const char *s, int left) {
+    if (!s) return NULL;
+    *game_font_slack = 0;
+    return buffer_find_line_break(b, s, &left, (int)strlen(s));
+}
+
+// 0x5db450: a string written down the rectangle, one character a line, each centred in the rectangle's width
+// (buffer_write_cent_l_5) with the drawing clipped to the rectangle. The lines are the first font's line height,
+// made shorter one pixel at a time, no shorter than the font's height, while they don't all fit in the rectangle's
+// height. Answers the y below the last line (0 with no rectangle). The clip rectangle is put back as it was at the
+// end (buffer_set_clip, by its game address as the original calls it). The original's only caller is its own
+// write_strings, which Chiron's replaces, so it has no game caller left; set_clip makes and frees a Windows region,
+// so it has no shadow check: scene.c's `host gw_call 7` draws with it into the debug window's Buffer
+// (graphicwin_frame.scene).
+int TEXT_THIS buffer_write_vertical(buffer_t *b, const char *s, const int32_t *rect) {
+    typedef int(TEXT_THIS * clip_fn)(buffer_t *, const int32_t *);
+    if (!rect) return 0;
+    int32_t saved[4];
+    memcpy(saved, at(b, 0x20), sizeof saved);
+    ((clip_fn)game_at(0x5d8000))(b, rect);
+    int n = (int)strlen(s);
+    struct font *f = first_font(b);
+    int line = f->first >= 0 ? f->height + f->first : f->ascent;
+    int room = rect[3] - rect[1], total = line * n;
+    while (line > first_font(b)->height && total > room) line--, total -= n;
+    int x = rect[0], y = rect[1], w = rect[2] - rect[0];
+    char one[2] = {0, 0};
+    while (*s) {
+        one[0] = *s++;
+        buffer_write_cent_l_5(b, one, x, y, w, (int)strlen(one));
+        y += line;
+    }
+    ((clip_fn)game_at(0x5d8000))(b, saved);
+    return y;
+}
+
 // ---- Buffer: markup -----------------------------------------------------------------
 
 static int is_special(char c, int with_equals) {
     return c == '{' || c == '}' || c == '[' || c == ']' || c == '$' || (with_equals && c == '=');
+}
+
+// 0x5dc2d0 and 0x5dc310: the text up to the first markup character ({ } [ ] $, and = for the second) within *n characters:
+// the place it stops at, with *n left as the characters not passed over (0 when none was found). No game code calls them.
+const char *text_scan_markup(const char *s, int *n) {
+    int k = *n;
+    if (!k) return s;
+    do {
+        if (is_special(*s, 0)) break;
+        s++;
+    } while (--k);
+    *n = k;
+    return s;
+}
+const char *text_scan_markup_eq(const char *s, int *n) {
+    int k = *n;
+    if (!k) return s;
+    do {
+        if (is_special(*s, 1)) break;
+        s++;
+    } while (--k);
+    *n = k;
+    return s;
 }
 
 // The marker at *pp: returns the mode to go on in, and sets the marker state.
@@ -1243,6 +1338,15 @@ SHADOW_WRITER_T(TEXT, charp, buffer_find_line_break, (buffer_t * b, const char *
 SHADOW_WRITER_T(TEXT, int, buffer_wrap_height, (buffer_t * b, const char *s, int width), (b, s, width), BUFFER_WRITES,
                 "%s, %d", s ? s : "(null)", width)
 
+SHADOW_THIS_FN(TEXT, charp, str_list_text, (struct str_list * l), (l), "%d", l ? l->count : -1)
+SHADOW_THIS_FN(TEXT, int, font_line_height, (struct font * f), (f), "%d", f ? f->first : -9)
+SHADOW_WRITER_T(TEXT, void, buffer_set_draw_mode, (buffer_t * b, int mode), (b, mode), WRITES((uint8_t *)b + 0x510, 16), "%d", mode)
+SHADOW_WRITER_T(TEXT, charp, buffer_line_break_s, (buffer_t * b, const char *s, int left), (b, s, left),
+                (BUFFER_WRITES, WRITES(game_font_slack, 4)), "%s, %d", s ? s : "(null)", left)
+
+SHADOW_WRITER(TEXT, charp, text_scan_markup, (const char *s, int *n), (s, n), WRITES(n, 4), "%s, %d", s, *n)
+SHADOW_WRITER(TEXT, charp, text_scan_markup_eq, (const char *s, int *n), (s, n), WRITES(n, 4), "%s, %d", s, *n)
+
 // ---- Shadow checks: drawing text ----------------------------------------------------------------
 //
 // Drawing changes the Buffer's object (the device context in use and its count), the pixels of
@@ -1359,6 +1463,10 @@ TEXT_WRITER(buffer_write_cent_l_4, (buffer_t * b, struct font * font, const char
             (b, font, s, x, y, n), Y(y), 1, 0, "%s, %d, %d, %d", STR(s), x, y, n)
 TEXT_WRITER(buffer_write_cent_l_5, (buffer_t * b, const char *s, int x, int y, int w, int n), (b, s, x, y, w, n), Y(y), 1, 0,
             "%s, %d, %d, %d, %d", STR(s), x, y, w, n)
+TEXT_WRITER(buffer_write_cent_s, (buffer_t * b, const char *s, int x, int y, int w), (b, s, x, y, w), Y(y), 1, 0,
+            "%s, %d, %d, %d", STR(s), x, y, w)
+TEXT_WRITER(buffer_write_multi_font_s, (buffer_t * b, const char *s, int x, int y), (b, s, x, y), Y(y), 1, 0, "%s, %d, %d",
+            STR(s), x, y)
 TEXT_WRITER(buffer_write_cent_l_6, (buffer_t * b, const char *s, int x, int y, int w, int h, int n), (b, s, x, y, w, h, n),
             YH(y, h), 1, 0, "%s, %d, %d, %d, %d, %d", STR(s), x, y, w, h, n)
 TEXT_WRITER(buffer_write_cent_l_7, (buffer_t * b, const char *s, const int32_t *rect, int n), (b, s, rect, n), RT(rect), 1,
@@ -1755,6 +1863,8 @@ static void draw_sweep(struct font *font) {
             check_buffer_write_cent_l_3(b, f, s, x, y, w, rnd_to(40), n);
             check_buffer_write_cent_l_4(b, f, s, x, y, n);
             check_buffer_write_cent_l_5(b, s, x, y, w, n);
+            check_buffer_write_cent_s(b, s, x, y, w);
+            check_buffer_write_multi_font_s(b, s, x, y);
             check_buffer_write_cent_l_6(b, s, x, y, w, rnd_to(40), n);
             check_buffer_write_cent_l_7(b, s, rect, n);
             check_buffer_write_cent_l_8(b, s, x, y, n);
@@ -1782,6 +1892,9 @@ static void draw_sweep(struct font *font) {
         // Nothing to draw, and no text at all.
         if (fonts(b)[0]) check_buffer_write_raw_l(b, "abc", 5, 5, 0);
         check_buffer_write_l_3(b, NULL, 5, 5, 3);
+        check_buffer_write_cent_s(b, NULL, 5, 5, 40);
+        check_buffer_write_multi_font_s(b, NULL, 5, 5);
+        check_buffer_write_multi_font_s(b, "", 5, 5);
         check_buffer_write_l_4(b, "abc", NULL, 3);
         check_buffer_wrap_2(b, NULL, (int32_t[4]){3, 4, 50, 60});  // (a rectangle is needed: the original reads it)
         check_buffer_wrap_cent_5(b, NULL, 3, 4, 50, 9);
@@ -1852,6 +1965,16 @@ static void text_sweep(void) {
             *game_font_slack = rnd_to(3) ? 0 : rnd_to(30);
             check_buffer_find_line_break(&b, text, &left, (int)strlen(text));
             check_buffer_wrap_height(&b, text, 20 + rnd_to(300));
+            *game_font_slack = rnd_to(3) ? 0 : rnd_to(30);
+            check_buffer_line_break_s(&b, rnd_to(8) ? text : NULL, rnd_to(round & 1 ? 60 : 500));
+            check_font_line_height(fonts(&b)[0] ? fonts(&b)[0] : font);
+            check_buffer_set_draw_mode(&b, rnd_to(7) - 2);
+            {
+                int len = (int)strlen(text), m = rnd_to(4) ? rnd_to(len + 1) : 0;
+                check_text_scan_markup(text, &m);
+                m = rnd_to(4) ? rnd_to(len + 1) : 0;
+                check_text_scan_markup_eq(text, &m);
+            }
             if (k == 3) make_text(text, rnd_to(18));
         }
         check_buffer_text_width(&b, NULL);
@@ -1859,6 +1982,15 @@ static void text_sweep(void) {
         check_buffer_find_line_break(&b, text, NULL, 3);
         check_buffer_find_line_break(&b, text, &left, 0);
         check_buffer_wrap_height(&b, NULL, 50);
+        {
+            static struct list_entry entry;
+            static struct list_node node;
+            struct str_list l = {0};
+            entry.text = text, entry.kind = rnd_to(4), node.entry = &entry, node.next = &node;
+            check_str_list_text(&l);
+            l.head = &node, l.cur = &node, l.count = 1;
+            check_str_list_text(&l);
+        }
     }
     draw_sweep(font);
     hooks_sweeping = sweeping;
@@ -1918,6 +2050,16 @@ static const struct hook text_hooks[] = {
     HOOK(0x5ddc90, buffer_wrap_right_4, 0x51, 0x8b, 0x44, 0x24, 0x0c, 0x56),
     HOOK(0x5dad70, buffer_write_strings_height, 0x53, 0x8b, 0x5c, 0x24, 0x08, 0x56, 0x57, 0x33, 0xff),
     HOOK(0x5db040, buffer_write_strings, 0x53, 0x55, 0x8b, 0x6c, 0x24, 0x0c, 0x33, 0xdb),
+    {0x5db450, (const uint8_t[]){0x83, 0xec, 0x14, 0x55, 0x56}, 5, (void *)buffer_write_vertical, (void *)buffer_write_vertical,
+     &(void *){0}, &(struct hook_stats){"buffer_write_vertical"}},  // sub esp, 0x14; push ebp; push esi (no check: see above)
+    HOOK(0x5dc2d0, text_scan_markup, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x45, 0x08),     // push ebp; mov ebp, esp; push ebx; mov eax, [ebp+8]
+    HOOK(0x5dc310, text_scan_markup_eq, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x45, 0x08),
+    HOOK(0x5e3630, str_list_text, 0x8b, 0x41, 0x08, 0x85, 0xc0),                                 // mov eax, [ecx+8]; test eax, eax
+    HOOK_JCC8(0x5e3650, font_line_height, 0x8b, 0x11, 0x85, 0xd2, 0x7c, 0x06),                   // mov edx, [ecx]; test edx, edx; jl
+    HOOK(0x5e3660, buffer_set_draw_mode, 0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0),                    // mov eax, [esp+4]; test eax, eax
+    HOOK(0x5e3690, buffer_write_multi_font_s, 0x53, 0x57, 0x8b, 0x7c, 0x24, 0x0c),               // push ebx; push edi; mov edi, [esp+0xc]
+    HOOK(0x5e3730, buffer_write_cent_s, 0x56, 0x8b, 0x74, 0x24, 0x08, 0x57),                     // push esi; mov esi, [esp+8]; push edi
+    HOOK(0x5e3770, buffer_line_break_s, 0x56, 0x8b, 0x74, 0x24, 0x08, 0x57),
     HOOK(0x5ddda0, buffer_wrap_height_flying, 0x8b, 0x51, 0x10, 0x33, 0xc0, 0x89, 0x41, 0x18),
     HOOK(0x5ddde0, buffer_wrap_height_flying_2, 0xa1, 0x98, 0x3a, 0x9b, 0x00, 0x53, 0x33, 0xdb),
     HOOK(0x5ddef0, buffer_wrap_height_flying_flush, 0xa1, 0x9c, 0x3a, 0x9b, 0x00, 0x56, 0x33, 0xf6),

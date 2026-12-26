@@ -18,11 +18,12 @@
 // The other codecs, which no movie of the game uses (every movie is TQI video with SCDl sound), are eacodec.c's: TGV
 // and MAD (the pump's types 1, 2, 5 to 7, with the kernels they share in this range: 0x5ce85c, 0x5cea09, 0x5ceb12,
 // 0x5ced1d, 0x5cee80, 0x5cef8a), TGQ's fills, coefficient reader and writers (0x5cd3b0, 0x5cd560, 0x5cf150,
-// 0x5cf5c7, 0x5cf852) and the XA mono and IMA sound decoders (0x5cdb90, 0x5ce6e3). What stays the original's: TGQ's
-// block decoders 0x5cfaed and 0x5d02cc, whose row transforms are called without their destination register set, so
-// a coded TGQ macroblock always faults, and 0x5cf2f0 and 0x5ce640, which nothing calls. The
-// 32-bit macroblock decoder for frames without TQI's "field" bit (0x5d1a30) decodes onto its own return address and
-// converts the TGQ buffer instead; every movie of the game has the bit set, and eavideo_tqi32 calls it by address,
+// 0x5cf5c7, 0x5cf852) and the XA mono and IMA sound decoders (0x5cdb90, 0x5ce6e3, 0x5ce640). What stays the
+// original's: TGQ's block decoders 0x5cfaed and 0x5d02cc (their coefficient reader leaves edi at 0 or a little below,
+// and the row pass they call then writes through it, so a coded TGQ macroblock always faults), 0x5cf2f0, which
+// nothing calls, and the 32-bit macroblock decoder for frames without TQI's "field" bit (0x5d1a30), which decodes
+// onto its own saved registers and return address and converts the TGQ buffer instead, so it faults when it returns;
+// every movie of the game has the bit set, and eavideo_tqi32 calls it by address,
 // as the original does. The container, the threads and the start and stop handshake (0x5c9ec0 to 0x5cbbf5,
 // stream_setup 0x5cbe30, 0x5cc710, 0x5cdfa0 to 0x5ce63f) are eacontainer.c's.
 //
@@ -36,9 +37,14 @@
 // are UI_HOOKs, checked by eavideo.scene, whose host step `eav_play` (scene.c) decodes whole movies with a player of
 // its own in direct-buffer mode by the game's addresses (the reader, stream_setup's colour tables, the pump with the
 // quantizer and every frame loop, the ADPCM decoder on every sound chunk) and hashes the tables, each frame and each sound
-// chunk. Every function was also compared with the original bit for bit by a harness outside the repository that
-// maps terranx.exe: frames and sound chunks of all 61 movies in every target format, the table builders over six
-// pixel formats, and random streams, inputs and qualities, at both x87 precision controls (0x27f and 0x37f).
+// chunk. The functions reached only from inside the frame loops (the macroblock and block decoders, the inverse DCTs,
+// the colour writers) are called by their game addresses, through entries that take and leave the registers as the
+// originals do, so their hooks are what runs and a plant in any of them shows in eavideo.scene's frames; the second
+// row pass (0x5d2b20), which only TGQ's faulting block decoders call, is checked by eacodec.scene's `ea_codec`
+// (codecstate.c's round_tqi, which also runs the writers and passes on made-up blocks). Every function was also
+// compared with the original bit for bit by a harness outside the repository that maps terranx.exe: frames and
+// sound chunks of all 61 movies in every target format, the table builders over six pixel formats, and random
+// streams, inputs and qualities, at both x87 precision controls (0x27f and 0x37f).
 #include "eavideo.h"
 
 #include <stdint.h>
@@ -302,45 +308,67 @@ static uint32_t peek(uint32_t stream, uint32_t pos) {
     return n ? a << n | b >> (32 - n) : a;
 }
 
-// 0x5d29e1 (TQI's use: the destination in edi): a row of the inverse DCT (an AAN butterfly, three products in
-// x87 and two by sqrt(2)/2 in fixed point), written as a column of the 9-wide work matrix; a row with no AC
-// coefficients is its DC throughout.
-static void idct_row(const int32_t *s, int32_t *out) {
-    if (!(s[2] | s[5] | s[1] | s[6] | s[3] | s[7] | s[4])) {
-        for (int i = 0; i < 8; i++) out[9 * i] = s[0];
-        return;
-    }
-    uint32_t odd_sum = (uint32_t)s[3] + (uint32_t)s[5], d53 = (uint32_t)s[5] - (uint32_t)s[3];
-    uint32_t sum17 = (uint32_t)s[7] + (uint32_t)s[1], d17 = (uint32_t)s[1] - (uint32_t)s[7];
-    uint32_t all = odd_sum + sum17, mid = sum17 - odd_sum;
-    ld b = (ld)(int32_t)d53, c = (ld)(int32_t)d17;
-    ld p = c * (ld)rdf(IDCT_B), q = c + b, r = b * (ld)rdf(IDCT_A), t = q * (ld)rdf(IDCT_C);
-    ld sb = r + t, sa = p - t;
-    int32_t z = (int32_t)(((int64_t)(int32_t)mid * (int32_t)rd(IDCT_SQRT2)) >> 32) * 2;
-    int32_t A = low_word(sa + (ld)rdf(IDCT_ROUND)), B = low_word(sb + (ld)rdf(IDCT_ROUND));
-    uint32_t bz = (uint32_t)B + z, za = (uint32_t)z + A, aall = (uint32_t)A + all;
-    uint32_t s26 = (uint32_t)s[6] + (uint32_t)s[2], d26 = (uint32_t)s[2] - (uint32_t)s[6];
-    uint32_t s04 = (uint32_t)s[4] + (uint32_t)s[0], d04 = (uint32_t)s[0] - (uint32_t)s[4];
-    uint32_t w = (uint32_t)(int32_t)(((int64_t)(int32_t)d26 * (int32_t)rd(IDCT_SQRT2)) >> 32) * 2;
-    uint32_t e0 = s26 + w, e1 = w + d04, e2 = d04 - w, f0 = e0 + s04, f1 = s04 - e0;
-    out[9 * 2] = (int32_t)(e2 + bz);
-    out[9 * 5] = (int32_t)(e2 - bz);
-    out[9 * 3] = (int32_t)(f1 + B);
-    out[9 * 4] = (int32_t)(f1 - B);
-    out[9 * 0] = (int32_t)(f0 + aall);
-    out[9 * 1] = (int32_t)(za + e1);
-    out[9 * 6] = (int32_t)(e1 - za);
-    out[9 * 7] = (int32_t)(f0 - aall);
+// ---- Calls by the game's address, and the entries of the register routines ----
+//
+// TQI's macroblock decoders, block decoder, inverse DCT passes and row writers are hand-written assembly that take
+// and leave their values in registers. The frame loops reach them by the game's addresses, as the original does (so
+// that their hooks lead to the C below, and CHIRON_SKIP of one gives back just that routine): eav_call calls a
+// routine with the registers of `r` and `n` words of `frame` copied under the call ([esp+4] in the routine is
+// frame[0], where the block decoder writes its macroblock and TGQ's row pass finds its destination), and copies the
+// registers and the words back. In the unit tests (no game) the routines are our own entries.
+
+struct eav_regs {
+    uint32_t eax, ecx, edx, ebx, esi, edi, ebp;
+};
+void eav_call(uint32_t fn, struct eav_regs *r, uint32_t *frame, int n);
+__asm__(".text\n.globl eav_call\neav_call:\n"
+        "    pushl %ebp\n    pushl %ebx\n    pushl %esi\n    pushl %edi\n"
+        "    movl %esp, %edx\n    subl $0x820, %esp\n    andl $-16, %esp\n    movl %edx, 0x800(%esp)\n"
+        "    movl 20(%edx), %eax\n    movl %eax, 0x808(%esp)\n    movl 24(%edx), %eax\n    movl %eax, 0x804(%esp)\n"
+        "    movl 28(%edx), %esi\n    movl %esp, %edi\n    movl 32(%edx), %ecx\n    cld\n    rep movsl\n"
+        "    movl 0x804(%esp), %eax\n    movl 4(%eax), %ecx\n    movl 8(%eax), %edx\n    movl 12(%eax), %ebx\n"
+        "    movl 16(%eax), %esi\n    movl 20(%eax), %edi\n    movl 24(%eax), %ebp\n    movl (%eax), %eax\n"
+        "    call *0x808(%esp)\n"
+        "    pushl %eax\n    movl 0x808(%esp), %eax\n    movl %ecx, 4(%eax)\n    movl %edx, 8(%eax)\n    movl %ebx, 12(%eax)\n"
+        "    movl %esi, 16(%eax)\n    movl %edi, 20(%eax)\n    movl %ebp, 24(%eax)\n    popl %ecx\n    movl %ecx, (%eax)\n"
+        "    movl 0x800(%esp), %edx\n    movl %esp, %esi\n    movl 28(%edx), %edi\n    movl 32(%edx), %ecx\n    cld\n    rep movsl\n"
+        "    movl %edx, %esp\n    popl %edi\n    popl %esi\n    popl %ebx\n    popl %ebp\n    ret\n");
+
+// The registers as pushal leaves them (lowest address first); esp points at the caller's return address.
+struct regs {
+    uint32_t edi, esi, ebp, esp, ebx, edx, ecx, eax;
+};
+#define ARGP(r, n) ((uint32_t *)(uintptr_t)((r)->esp + 4 + 4 * (n)))
+// An entry hands its C function every register as pushal left them and puts back what the function changed.
+#define REGS_ENTRY(name, impl) \
+    __asm__(".text\n.globl " #name "\n" #name ":\n    pushal\n    pushl %esp\n    call " #impl "\n    addl $4, %esp\n    popal\n    ret\n");
+// The macroblock decoders' entries: cdecl with three arguments, every register kept but eax (the answer).
+#define MB_ENTRY(name, impl)                                                                                          \
+    __asm__(".text\n.globl " #name "\n" #name ":\n    pushl %ecx\n    pushl %edx\n    pushl 20(%esp)\n    pushl 20(%esp)\n" \
+            "    pushl 20(%esp)\n    call " #impl "\n    addl $12, %esp\n    popl %edx\n    popl %ecx\n    ret\n");
+extern char eavideo_mb_entry[], eavideo_idct_row_entry[], eavideo_idct_col_entry[], eavideo_idct_row2_entry[],
+    eavideo_write16_entry[], eavideo_write32_entry[], eavideo_write_yuy2_entry[], eavideo_mb16_entry[],
+    eavideo_mb16_fast_entry[], eavideo_mb32_entry[], eavideo_mb_yuy2_entry[];
+#define USED __attribute__((used))
+
+// The routine at the game's address `addr` (ours, through its hook, unless skipped), or our entry without a game.
+static uint32_t routine(uint32_t addr, const char *entry) {
+    return game_test_image ? (uint32_t)(uintptr_t)entry : (uint32_t)(uintptr_t)game_at(addr);
 }
 
-// 0x5d2c0a: a column of the inverse DCT over a row of the work matrix, scaled down by 2^17 into 8 samples.
-static void idct_col(const int32_t *s, int32_t *out) {
+// The inverse DCT's butterfly over 8 coefficients (an AAN butterfly, three products in x87 and two by sqrt(2)/2 in
+// fixed point), unscaled, in output order, with the words the passes leave behind: B (the second product, rounded),
+// bz = B + z, za = z + A and aall = A + the odd sum.
+struct idct_out {
+    uint32_t o[8], b, bz, za, aall;
+};
+static void idct8(const int32_t *s, struct idct_out *r) {
     uint32_t odd_sum = (uint32_t)s[3] + (uint32_t)s[5], d53 = (uint32_t)s[5] - (uint32_t)s[3];
     uint32_t sum17 = (uint32_t)s[7] + (uint32_t)s[1], d17 = (uint32_t)s[1] - (uint32_t)s[7];
     uint32_t all = odd_sum + sum17, mid = sum17 - odd_sum;
     ld b = (ld)(int32_t)d53, c = (ld)(int32_t)d17;
-    ld p = c * (ld)rdf(IDCT_B), q = c + b, r = b * (ld)rdf(IDCT_A), t = q * (ld)rdf(IDCT_C);
-    ld sb = r + t, sa = p - t;
+    ld p = c * (ld)rdf(IDCT_B), q = c + b, rr = b * (ld)rdf(IDCT_A), t = q * (ld)rdf(IDCT_C);
+    ld sb = rr + t, sa = p - t;
     int32_t z = (int32_t)(((int64_t)(int32_t)mid * (int32_t)rd(IDCT_SQRT2)) >> 32) * 2;
     int32_t A = low_word(sa + (ld)rdf(IDCT_ROUND)), B = low_word(sb + (ld)rdf(IDCT_ROUND));
     uint32_t bz = (uint32_t)B + z, za = (uint32_t)z + A, aall = (uint32_t)A + all;
@@ -348,14 +376,65 @@ static void idct_col(const int32_t *s, int32_t *out) {
     uint32_t s04 = (uint32_t)s[4] + (uint32_t)s[0], d04 = (uint32_t)s[0] - (uint32_t)s[4];
     uint32_t w = (uint32_t)(int32_t)(((int64_t)(int32_t)d26 * (int32_t)rd(IDCT_SQRT2)) >> 32) * 2;
     uint32_t e0 = s26 + w, e1 = w + d04, e2 = d04 - w, f0 = e0 + s04, f1 = s04 - e0;
-    out[2] = (int32_t)(e2 + bz) >> 17;
-    out[5] = (int32_t)(e2 - bz) >> 17;
-    out[3] = (int32_t)(f1 + B) >> 17;
-    out[4] = (int32_t)(f1 - B) >> 17;
-    out[0] = (int32_t)(f0 + aall) >> 17;
-    out[1] = (int32_t)(za + e1) >> 17;
-    out[6] = (int32_t)(e1 - za) >> 17;
-    out[7] = (int32_t)(f0 - aall) >> 17;
+    r->o[2] = e2 + bz;
+    r->o[5] = e2 - bz;
+    r->o[3] = f1 + (uint32_t)B;
+    r->o[4] = f1 - (uint32_t)B;
+    r->o[0] = f0 + aall;
+    r->o[1] = za + e1;
+    r->o[6] = e1 - za;
+    r->o[7] = f0 - aall;
+    r->b = (uint32_t)B, r->bz = bz, r->za = za, r->aall = aall;
+}
+
+// The registers a pass leaves: eax, ebx, ecx and edx its outputs 6, 1, 0 and 7, esi za and ebp aall.
+static void idct_regs(struct regs *r, const struct idct_out *t, int shift) {
+    r->eax = (uint32_t)((int32_t)t->o[6] >> shift), r->ebx = (uint32_t)((int32_t)t->o[1] >> shift);
+    r->ecx = (uint32_t)((int32_t)t->o[0] >> shift), r->edx = (uint32_t)((int32_t)t->o[7] >> shift);
+    r->esi = t->za, r->ebp = t->aall;
+}
+
+// 0x5d29e1 (TQI's row pass; esi the row, edi the destination, kept): the row's transform written as a column of the
+// 9-wide work matrix; a row with no AC coefficients is its DC throughout, and then the registers keep the row's
+// words 0, 5, 1 and 7 it read (eax, ebx, ecx, edx) and ebp the zero its test made.
+USED void eavideo_idct_row_regs(struct regs *r) {
+    bind();
+    const int32_t *s = (const int32_t *)(uintptr_t)r->esi;
+    int32_t *out = (int32_t *)(uintptr_t)r->edi;
+    if (!(s[2] | s[5] | s[1] | s[6] | s[3] | s[7] | s[4])) {
+        for (int i = 0; i < 8; i++) out[9 * i] = s[0];
+        r->eax = (uint32_t)s[0], r->ebx = (uint32_t)s[5], r->ecx = (uint32_t)s[1], r->edx = (uint32_t)s[7], r->ebp = 0;
+        return;
+    }
+    struct idct_out t;
+    idct8(s, &t);
+    for (int i = 0; i < 8; i++) out[9 * i] = (int32_t)t.o[i];
+    idct_regs(r, &t, 0);
+}
+
+// 0x5d2c0a (esi a row of the work matrix, edi the destination, kept): a column's transform scaled down by 2^17
+// into 8 samples.
+USED void eavideo_idct_col_regs(struct regs *r) {
+    bind();
+    struct idct_out t;
+    idct8((const int32_t *)(uintptr_t)r->esi, &t);
+    int32_t *out = (int32_t *)(uintptr_t)r->edi;
+    for (int i = 0; i < 8; i++) out[i] = (int32_t)t.o[i] >> 17;
+    idct_regs(r, &t, 17);
+}
+
+// 0x5d2b20 (TGQ's row pass, reached only from TGQ's block decoders, which fault before it; see the header): the
+// transform of the row at esi into the 8 words at the destination its caller put at [esp]. It keeps its scratch in
+// the caller's frame above that word, leaving B, bz, za and aall there, and leaves edi the destination.
+USED void eavideo_idct_row2_regs(struct regs *r) {
+    bind();
+    struct idct_out t;
+    idct8((const int32_t *)(uintptr_t)r->esi, &t);
+    int32_t *out = (int32_t *)(uintptr_t)*ARGP(r, 0);
+    for (int i = 0; i < 8; i++) out[i] = (int32_t)t.o[i];
+    idct_regs(r, &t, 0);
+    r->edi = *ARGP(r, 0);
+    *ARGP(r, 1) = t.b, *ARGP(r, 2) = t.bz, *ARGP(r, 3) = t.za, *ARGP(r, 4) = t.aall;
 }
 
 // The bit stream's state of a decode: the stream and the position (the quantizer block's +0x200 and +0x204).
@@ -382,7 +461,8 @@ static uint32_t ac_entry(uint32_t v, int *end) {
 // 0x5d0d82: a block's AC codes after its DC (dc, already the predictor), dequantized into scan order, transformed
 // and written as 8 rows of 8 samples, `stride` bytes apart. A block with no AC coefficient is its DC / 2^17
 // throughout.
-static void decode_ac(struct bits *bs, const int32_t *q, int32_t dc, uint8_t *dst, uint32_t stride) {
+static void decode_ac(struct bits *bs, const int32_t *q, int32_t dc, uint8_t *dst, uint32_t stride, uint32_t *eax,
+                      uint32_t *ebx) {
     int32_t blk[64], work[72];
     memset(blk, 0, sizeof blk);
     blk[0] = (int32_t)((uint32_t)dc * (uint32_t)q[0]);
@@ -429,14 +509,19 @@ static void decode_ac(struct bits *bs, const int32_t *q, int32_t dc, uint8_t *ds
         int32_t s = blk[0] >> 17;
         for (int r = 0; r < 8; r++)
             for (int i = 0; i < 8; i++) memcpy(dst + r * stride + 4 * i, &s, 4);
+        *eax = (uint32_t)s, *ebx = stride;
         return;
     }
-    for (int i = 0; i < 8; i++) idct_row(blk + 8 * i, work + i);
+    struct eav_regs r = {0};
     for (int i = 0; i < 8; i++) {
-        int32_t o[8];
-        idct_col(work + 9 * i, o);
-        memcpy(dst + i * stride, o, sizeof o);
+        r.esi = (uint32_t)(uintptr_t)(blk + 8 * i), r.edi = (uint32_t)(uintptr_t)(work + i);
+        eav_call(routine(0x5d29e1, eavideo_idct_row_entry), &r, NULL, 0);
     }
+    for (int i = 0; i < 8; i++) {
+        r.esi = (uint32_t)(uintptr_t)(work + 9 * i), r.edi = (uint32_t)(uintptr_t)(dst + i * stride);
+        eav_call(routine(0x5d2c0a, eavideo_idct_col_entry), &r, NULL, 0);
+    }
+    *eax = stride, *ebx = r.ebx;
 }
 
 // A DC difference: its size from the table, then that many bits (a leading 0 makes it negative).
@@ -453,82 +538,130 @@ static int32_t decode_dc(struct bits *bs, int chroma) {
     return (int32_t)d;
 }
 
-// 0x5d0aab: a macroblock's six blocks, four of luma into a 16x16 buffer and the two chroma blocks after it (at
-// 0x400 and 0x500, 8 wide), each DC a difference from the last of its plane (q+0x100, +0x104, +0x108).
-static void decode_mb(struct bits *bs, int32_t *q, uint8_t *buf) {
+// 0x5d0aab (ebp the stream, edi the bit position, esi the quantizer block, all kept but edi, which advances): a
+// macroblock's six blocks into the caller's frame above the return address, four of luma as a 16x16 buffer and
+// the two chroma blocks after it (at 0x400 and 0x500, 8 wide), each DC a difference from the last of its plane
+// (q+0x100, +0x104, +0x108). The last block runs on into 0x5d0d82's code, so the registers are what that leaves:
+// ecx the last stride (0x20) and edx the last block's place, both put back; eax the stride and ebx the last block's
+// sample 1 of row 7 (the column pass's last ebx), or, for a block with no AC coefficient, eax its sample and ebx
+// the stride.
+USED void eavideo_mb_regs(struct regs *r) {
     static const uint16_t at[6] = {0, 0x20, 0x200, 0x220, 0x400, 0x500};
+    bind();
+    struct bits bs = {r->ebp, r->edi};
+    int32_t *q = (int32_t *)(uintptr_t)r->esi;
+    uint8_t *buf = (uint8_t *)ARGP(r, 0);
+    uint32_t eax = 0, ebx = 0;
     for (int b = 0; b < 6; b++) {
         int plane = b < 4 ? 0 : b - 3;
-        int32_t d = decode_dc(bs, plane != 0);
+        int32_t d = decode_dc(&bs, plane != 0);
         q[0x40 + plane] += d;
-        decode_ac(bs, q, q[0x40 + plane], buf + at[b], plane ? 0x20 : 0x40);
+        decode_ac(&bs, q, q[0x40 + plane], buf + at[b], plane ? 0x20 : 0x40, &eax, &ebx);
     }
+    r->edi = bs.pos;
+    r->eax = eax, r->ebx = ebx, r->ecx = 0x20, r->edx = (uint32_t)(uintptr_t)(buf + 0x500);
 }
+
+// The row writers (esi 16 luma samples, edi 8 U samples and, 0x100 bytes on, 8 V samples, ebp the destination; the
+// three kept). Each pair of pixels shares a chroma sample.
 
 // A precise writer's sum of a pixel (the luma's sum plus the chroma pair's) split into its three channels.
 static uint32_t channels(uint32_t s) {
     return rd(CLAMP_G + ((s & 0xff800) >> 11) * 4) | rd(CLAMP_R + (s >> 23) * 4) | rd(CLAMP_B + (s & 0x1ff) * 4);
 }
 
-// 0x5d2037: a row of 16 pixels in the 16-bit format through the YUV sums (each pair of pixels shares a chroma
-// sample).
-static void write16(uint8_t *dst, const int32_t *y, const int32_t *c) {
-    for (int k = 0; k < 8; k++) {
-        uint32_t a = rd(SUM_Y + 0x400 + (uint32_t)y[2 * k] * 4), u = rd(SUM_U + 0x400 + (uint32_t)c[k] * 4),
-                 v = rd(SUM_V + 0x400 + (uint32_t)c[k + 64] * 4);
-        uint32_t uv = v + u, p0 = channels(u + (a + v)) & 0xffff;
-        uint32_t p1 = channels(rd(SUM_Y + 0x400 + (uint32_t)y[2 * k + 1] * 4) + uv) & 0xffff0000;
-        uint32_t out = p1 | p0;
-        memcpy(dst + 4 * k, &out, 4);
-    }
-}
-
-// 0x5d1b88: the same in the 32-bit format.
-static void write32(uint8_t *dst, const int32_t *y, const int32_t *c) {
+// The two precise writers (0x5d2037 16-bit, 0x5d1b88 32-bit), through the YUV sums. They leave eax the last pair's
+// first pixel (16-bit: its low half), edx the second (16-bit: the pair's word), ebx and ecx the second's blue and
+// green clamps.
+static void write_precise(struct regs *r, int wide) {
+    bind();
+    const int32_t *y = (const int32_t *)(uintptr_t)r->esi, *c = (const int32_t *)(uintptr_t)r->edi;
+    uint8_t *dst = (uint8_t *)(uintptr_t)r->ebp;
     for (int k = 0; k < 8; k++) {
         uint32_t a = rd(SUM_Y + 0x400 + (uint32_t)y[2 * k] * 4), u = rd(SUM_U + 0x400 + (uint32_t)c[k] * 4),
                  v = rd(SUM_V + 0x400 + (uint32_t)c[k + 64] * 4);
         uint32_t uv = v + u, p0 = channels(u + (a + v));
-        uint32_t p1 = channels(rd(SUM_Y + 0x400 + (uint32_t)y[2 * k + 1] * 4) + uv);
-        memcpy(dst + 8 * k, &p0, 4);
-        memcpy(dst + 8 * k + 4, &p1, 4);
+        uint32_t s1 = rd(SUM_Y + 0x400 + (uint32_t)y[2 * k + 1] * 4) + uv, p1 = channels(s1);
+        if (wide) {
+            memcpy(dst + 8 * k, &p0, 4);
+            memcpy(dst + 8 * k + 4, &p1, 4);
+        } else {
+            p0 &= 0xffff;
+            p1 = (p1 & 0xffff0000) | p0;
+            memcpy(dst + 4 * k, &p1, 4);
+        }
+        r->eax = p0, r->edx = p1;
+        r->ebx = rd(CLAMP_B + (s1 & 0x1ff) * 4), r->ecx = rd(CLAMP_G + ((s1 & 0xff800) >> 11) * 4);
     }
 }
+USED void eavideo_write16_regs(struct regs *r) { write_precise(r, 0); }
+USED void eavideo_write32_regs(struct regs *r) { write_precise(r, 1); }
 
-// 0x5d2536: a row of 16 pixels as YUY2, each sample through the clamp.
-static void write_yuy2(uint8_t *dst, const int32_t *y, const int32_t *c) {
+// 0x5d2536: a row of 16 pixels as YUY2, each sample through the clamp. It leaves eax the last word, ebx the last
+// U entry shifted up 8 with the last pair's first luma entry, ecx and edx the pair's second and first luma entries.
+USED void eavideo_write_yuy2_regs(struct regs *r) {
+    bind();
+    const int32_t *y = (const int32_t *)(uintptr_t)r->esi, *c = (const int32_t *)(uintptr_t)r->edi;
+    uint8_t *dst = (uint8_t *)(uintptr_t)r->ebp;
     for (int k = 0; k < 8; k++) {
         uint32_t cr = rd(YUY2_T + (uint32_t)c[k + 64] * 8), cb = rd(YUY2_T + (uint32_t)c[k] * 8),
                  y0 = rd(YUY2_T + (uint32_t)y[2 * k] * 8), y1 = rd(YUY2_T + (uint32_t)y[2 * k + 1] * 8);
         uint32_t out = (cr << 8 | y1) << 16 | (cb << 8 | y0);
         memcpy(dst + 4 * k, &out, 4);
+        r->eax = out, r->ebx = cb << 8 | y0, r->ecx = y1, r->edx = y0;
     }
 }
 
-// 0x5cf852: TGQ's fast 16-bit writer, which takes its samples scaled by 2^17 and looks up the packed tables.
-static void write16_fast(uint8_t *dst, const int32_t *y, const int32_t *c) {
-    for (int k = 0; k < 8; k++) {
-        uint32_t u = rd(YUV_U + ((uint32_t)c[k] >> 17 & 0x7f) * 4), v = rd(YUV_V + ((uint32_t)c[k + 64] >> 17 & 0x7f) * 4);
-        uint32_t p0 = rd(YUV_Y + ((uint32_t)y[2 * k] >> 17 & 0x7f) * 4) + u + v;
-        uint32_t p1 = rd(YUV_Y + ((uint32_t)y[2 * k + 1] >> 17 & 0x7f) * 4) + u + v;
-        uint16_t w0 = (uint16_t)p0, w1 = (uint16_t)p1;
-        memcpy(dst + 4 * k, &w0, 2);
-        memcpy(dst + 4 * k + 2, &w1, 2);
+// The macroblock decoders (0x5d1466 16-bit, 0x5d1842 16-bit fast, 0x5d1654 32-bit, 0x5d1278 YUY2; cdecl, every
+// register kept but eax, which is what the last row's writer left there): a macroblock from the quantizer block's
+// bit stream (block decoder 0x5d0aab into a buffer on the stack), written as 16 rows `pitch` bytes apart. The fast
+// one calls TGQ's 16-bit writer (0x5cf852, eacodec.c's), which takes the destination in edi and the chroma in ebx.
+static uint32_t tqi_mb(uint8_t *dst, int32_t pitch, int32_t *q, uint32_t writer, int fast) {
+    uint32_t buf[0x180];
+    memset(buf, 0, sizeof buf);
+    struct eav_regs r = {0};
+    r.esi = (uint32_t)(uintptr_t)q, r.ebp = (uint32_t)q[0x80], r.edi = (uint32_t)q[0x81];
+    eav_call(routine(0x5d0aab, eavideo_mb_entry), &r, buf, 0x180);
+    q[0x81] = (int32_t)r.edi;
+    uint32_t to = (uint32_t)(uintptr_t)dst;
+    for (int row = 0; row < 16; row++) {
+        r.esi = (uint32_t)(uintptr_t)(buf + 16 * row);
+        uint32_t c = (uint32_t)(uintptr_t)(buf + 0x100 + 8 * (row >> 1));
+        if (fast) r.edi = to, r.ebx = c;
+        else r.ebp = to, r.edi = c;
+        eav_call(writer, &r, NULL, 0);
+        to += (uint32_t)pitch;
     }
+    return r.eax;
+}
+USED uint32_t eavideo_mb16(uint8_t *dst, int32_t pitch, int32_t *q) {
+    bind();
+    return tqi_mb(dst, pitch, q, routine(0x5d2037, eavideo_write16_entry), 0);
+}
+USED uint32_t eavideo_mb16_fast(uint8_t *dst, int32_t pitch, int32_t *q) {
+    bind();
+    return tqi_mb(dst, pitch, q, routine(0x5cf852, NULL), 1);
+}
+USED uint32_t eavideo_mb32(uint8_t *dst, int32_t pitch, int32_t *q) {
+    bind();
+    return tqi_mb(dst, pitch, q, routine(0x5d1b88, eavideo_write32_entry), 0);
+}
+USED uint32_t eavideo_mb_yuy2(uint8_t *dst, int32_t pitch, int32_t *q) {
+    bind();
+    return tqi_mb(dst, pitch, q, routine(0x5d2536, eavideo_write_yuy2_entry), 0);
 }
 
-typedef void (*row_writer)(uint8_t *dst, const int32_t *y, const int32_t *c);
-
-// The macroblock decoders (0x5d1466 16-bit, 0x5d1842 16-bit fast, 0x5d1654 32-bit, 0x5d1278 YUY2): a macroblock
-// from the quantizer block's bit stream, written as 16 rows `pitch` bytes apart.
-static void tqi_mb(uint8_t *dst, int32_t pitch, int32_t *q, row_writer write) {
-    uint32_t buf[0x200];
-    struct bits bs = {(uint32_t)q[0x80], (uint32_t)q[0x81]};
-    decode_mb(&bs, q, (uint8_t *)buf);
-    q[0x81] = (int32_t)bs.pos;
-    const int32_t *b = (const int32_t *)buf;
-    for (int r = 0; r < 16; r++) write(dst + r * pitch, b + 16 * r, b + 0x100 + 8 * (r >> 1));
-}
+REGS_ENTRY(eavideo_mb_entry, eavideo_mb_regs)
+REGS_ENTRY(eavideo_idct_row_entry, eavideo_idct_row_regs)
+REGS_ENTRY(eavideo_idct_col_entry, eavideo_idct_col_regs)
+REGS_ENTRY(eavideo_idct_row2_entry, eavideo_idct_row2_regs)
+REGS_ENTRY(eavideo_write16_entry, eavideo_write16_regs)
+REGS_ENTRY(eavideo_write32_entry, eavideo_write32_regs)
+REGS_ENTRY(eavideo_write_yuy2_entry, eavideo_write_yuy2_regs)
+MB_ENTRY(eavideo_mb16_entry, eavideo_mb16)
+MB_ENTRY(eavideo_mb16_fast_entry, eavideo_mb16_fast)
+MB_ENTRY(eavideo_mb32_entry, eavideo_mb32)
+MB_ENTRY(eavideo_mb_yuy2_entry, eavideo_mb_yuy2)
 
 // The player's stream (the reader context) and the player, as the frame loops see them.
 static uint32_t player_of(uint8_t *ctx) { return pk((uint32_t)(uintptr_t)ctx); }
@@ -544,14 +677,21 @@ static void frame_start(uint8_t *ctx, uint32_t data) {
     q[0x81] = 0;
 }
 
-// 0x5cd8d0: a TQI frame into a 16-bit surface, macroblock by macroblock (the field bit chooses the precise writer).
+typedef void (*mb_fn)(uint8_t *dst, int32_t pitch, void *q);
+static mb_fn mb_routine(uint32_t addr, const char *entry) { return (mb_fn)(uintptr_t)routine(addr, entry); }
+
+// 0x5cd8d0: a TQI frame into a 16-bit surface, macroblock by macroblock (the field bit chooses the precise decoder).
 void __attribute__((fastcall)) eavideo_tqi16(uint8_t *ctx, uint32_t data, uint8_t *dst, int unused, int32_t pitch) {
     bind();
     frame_start(ctx, data);
     for (uint32_t y = 0; y < height_of(ctx); y += 16) {
         uint8_t *p = dst;
-        for (uint32_t x = 0; x < width_of(ctx); x += 16, p += 0x20)
-            tqi_mb(p, pitch, (int32_t *)(ctx + CTX_QTABLE), pk((uint32_t)(uintptr_t)(ctx + CTX_FIELD)) ? write16 : write16_fast);
+        for (uint32_t x = 0; x < width_of(ctx); x += 16, p += 0x20) {
+            if (pk((uint32_t)(uintptr_t)(ctx + CTX_FIELD)))
+                mb_routine(0x5d1466, eavideo_mb16_entry)(p, pitch, ctx + CTX_QTABLE);
+            else
+                mb_routine(0x5d1842, eavideo_mb16_fast_entry)(p, pitch, ctx + CTX_QTABLE);
+        }
         dst += (uint32_t)((uint32_t)pitch >> 1) << 5;
     }
 }
@@ -564,7 +704,7 @@ void __attribute__((fastcall)) eavideo_tqi32(uint8_t *ctx, uint32_t data, uint8_
         uint8_t *p = dst;
         for (uint32_t x = 0; x < width_of(ctx); x += 16, p += 0x40) {
             if (pk((uint32_t)(uintptr_t)(ctx + CTX_FIELD)))
-                tqi_mb(p, pitch, (int32_t *)(ctx + CTX_QTABLE), write32);
+                mb_routine(0x5d1654, eavideo_mb32_entry)(p, pitch, ctx + CTX_QTABLE);
             else
                 ((void (*)(uint8_t *, int32_t, void *))game_at(0x5d1a30))(p, pitch, ctx + CTX_QTABLE);
         }
@@ -579,7 +719,7 @@ void __attribute__((fastcall)) eavideo_tqi_yuy2(uint8_t *ctx, uint32_t data, uin
     for (uint32_t y = 0; y < height_of(ctx); y += 16) {
         uint8_t *p = dst;
         for (uint32_t x = 0; x < width_of(ctx); x += 16, p += 0x20)
-            tqi_mb(p, pitch, (int32_t *)(ctx + CTX_QTABLE), write_yuy2);
+            mb_routine(0x5d1278, eavideo_mb_yuy2_entry)(p, pitch, ctx + CTX_QTABLE);
         dst += (uint32_t)((uint32_t)pitch >> 1) << 5;
     }
 }
@@ -643,6 +783,17 @@ static const struct hook eavideo_hooks[] = {
     UI_HOOK(0x5cd980, eavideo_tqi32, 0x51, 0x56, 0x8b, 0xf1, 0x33, 0xc9),
     UI_HOOK(0x5cda30, eavideo_tqi_yuy2, 0x51, 0x53, 0x56, 0x8b, 0xf1),                 // push ecx; push ebx; push esi; mov esi, ecx
     UI_HOOK(0x5cdd10, eavideo_xa_decode, 0x83, 0xec, 0x2c, 0x55, 0x56),              // sub esp, 0x2c; push ebp; push esi
+    UI_HOOK(0x5d1466, eavideo_mb16_entry, 0x53, 0x51, 0x52, 0x56, 0x57),               // push ebx, ecx, edx, esi, edi
+    UI_HOOK(0x5d1842, eavideo_mb16_fast_entry, 0x53, 0x51, 0x52, 0x56, 0x57),
+    UI_HOOK(0x5d1654, eavideo_mb32_entry, 0x53, 0x51, 0x52, 0x56, 0x57),
+    UI_HOOK(0x5d1278, eavideo_mb_yuy2_entry, 0x53, 0x51, 0x52, 0x56, 0x57),
+    UI_HOOK(0x5d0aab, eavideo_mb_entry, 0x8b, 0xd7, 0xc1, 0xea, 0x05),                 // mov edx, edi; shr edx, 5
+    UI_HOOK(0x5d29e1, eavideo_idct_row_entry, 0x57, 0x8b, 0x5e, 0x14, 0x8b, 0x46, 0x0c),  // push edi; mov ebx, [esi+0x14]; ...
+    UI_HOOK(0x5d2c0a, eavideo_idct_col_entry, 0x57, 0x8b, 0x5e, 0x14, 0x8b, 0x46, 0x0c),
+    UI_HOOK(0x5d2b20, eavideo_idct_row2_entry, 0x8b, 0x5e, 0x14, 0x8b, 0x46, 0x0c),    // mov ebx, [esi+0x14]; mov eax, [esi+12]
+    UI_HOOK(0x5d2037, eavideo_write16_entry, 0x8b, 0x06, 0x8b, 0x1f, 0x8b, 0x97, 0x00, 0x01, 0x00, 0x00),  // mov eax, [esi]; ...
+    UI_HOOK(0x5d1b88, eavideo_write32_entry, 0x8b, 0x06, 0x8b, 0x1f, 0x8b, 0x97, 0x00, 0x01, 0x00, 0x00),
+    UI_HOOK(0x5d2536, eavideo_write_yuy2_entry, 0x8b, 0x87, 0x00, 0x01, 0x00, 0x00),    // mov eax, [edi+0x100]
 };
 
 struct hook_module eavideo_module = {"eavideo", eavideo_hooks, UI_HOOK_COUNT(eavideo_hooks), NULL, NULL, -1};

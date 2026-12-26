@@ -747,9 +747,21 @@ static void bufobj_sweep(void) {
     hooks_sweeping = sweeping;
 }
 
+// 0x5e3610: the deleting destructor of the class whose vtable is 0x66fdbc (slot 0): the Buffer's destructor, by its game
+// address as the original calls it, then operator delete when bit 0 of the flags is set. No game code reaches it (a
+// Buffer is never deleted through that vtable); checked by scene.c's `host life_cw` on a scratch Buffer, without a
+// shadow check, since the destructor frees Windows objects.
+static void *THISCALL buffer_delete(buffer_t *b, int flags) {
+    ((void(THISCALL *)(buffer_t *))game_at(0x5d7410))(b);
+    if (flags & 1) ((void (*)(void *))game_at(0x64557f))(b);
+    return b;
+}
+
 static const struct hook bufobj_hooks[] = {
     HOOK(0x5d7210, buffer_ctor, 0x6a, 0xff, 0x68, 0x5e, 0x2b, 0x66, 0x00),  // push -1; push handler
     HOOK(0x5d7410, buffer_dtor, 0x6a, 0xff, 0x68, 0x76, 0x2b, 0x66, 0x00),
+    {0x5e3610, (const uint8_t[]){0x56, 0x8b, 0xf1, 0xe8, 0xf8, 0x3d, 0xff, 0xff}, 8, (void *)buffer_delete, (void *)buffer_delete,
+     &(void *){0}, &(struct hook_stats){"buffer_delete"}, 0, 1},  // push esi; mov esi, ecx; call buffer_dtor
     HOOK(0x5d7470, buffer_close, 0x53, 0x55, 0x56, 0x8b, 0xf1, 0x57),       // push ebx, ebp, esi; mov esi, ecx
     HOOK(0x5d7670, buffer_init, 0x83, 0xec, 0x74, 0x8b, 0x84, 0x24, 0x80, 0x00, 0x00, 0x00),
     // push esi; mov esi, ecx; push edi; push 0x28

@@ -479,6 +479,16 @@ static void round_more(void) {
     h = fnv(fnv(14, w, 8), game_at(0x694e14), 16);
     slot(fnv(h, target, 0x4000));
     memcpy(game_at(0x694e14), keep, 16);
+    // IMA ADPCM, mono (0x5ce640, uncalled by the game), from an even or odd nibble
+    fill(data, 0x2000);
+    fill(target, 0x4000);
+    w[0] = (int32_t)rnd();
+    w[1] = (int32_t)((rnd() % 89) * 64);
+    count = rnd() % 8 == 0 ? -(int)(rnd() % 3) : (int)(rnd() % 3000) + 1;
+    int first = (int)(rnd() % 4);
+    ((void (*)(int, const void *, void *, int, int32_t *, int32_t *))game_at(0x5ce640))(first, data, target, count, &w[0],
+                                                                                        &w[1]);
+    slot(fnv(fnv(17, w, 8), target, 0x4000));
     // TGQ: a quantizer and pixel tables (put back with the other scratch words), the two fills
     for (int i = 0; i < 64; i++) G32(0x9c5820 + 4 * i) = rnd() % 3 ? rnd() % 0x40000 : rnd();
     fill(game_at(0x9c592c), 0x600);
@@ -550,6 +560,52 @@ static void round_more(void) {
     }
 }
 
+// TQI's row writers (0x5d2037 16-bit, 0x5d1b88 32-bit, 0x5d2536 YUY2), its inverse DCT passes (0x5d29e1 rows,
+// 0x5d2c0a columns) and TGQ's row pass (0x5d2b20, reached in the game only from TGQ's block decoders, which fault
+// first), all eavideo.c's: the movies reach them only through the macroblock decoders, which throw their registers
+// away, so the registers they leave are compared here. The sums, clamps and IDCT constants are made up (in the
+// scratch words put back after the step); samples stay inside the sums' tables.
+void eav_call(uint32_t fn, uint32_t *regs, uint32_t *frame, int n);
+static void round_tqi(void) {
+    fill(game_at(0x9c5f2c), 0x9c9594 - 0x9c5f2c);
+    float k[4] = {0.5411961f, 1.306563f, 0.3826834f, 6755399441055744.0f};
+    G32(0x9c9594) = 0xb504f334;
+    memcpy(game_at(0x9c9598), k, sizeof k);
+    static const uint32_t writers[3] = {0x5d2037, 0x5d1b88, 0x5d2536};
+    for (int w = 0; w < 3; w++) {
+        int32_t *y = (int32_t *)work, *c = (int32_t *)(work + 0x100);
+        for (int i = 0; i < 16; i++) y[i] = (int32_t)(rnd() % 512) - 256;
+        for (int i = 0; i < 8; i++) c[i] = (int32_t)(rnd() % 512) - 256, c[64 + i] = (int32_t)(rnd() % 512) - 256;
+        fill(target, 0x200);
+        for (int i = 0; i < 7; i++) cs_rin[i] = rnd();
+        cs_rin[4] = (uint32_t)(uintptr_t)y, cs_rin[5] = (uint32_t)(uintptr_t)c;
+        cs_rin[6] = (uint32_t)(uintptr_t)(target + 4 * (rnd() % 32));
+        cs_rfn = (uint32_t)(uintptr_t)game_at(writers[w]);
+        cs_regcall();
+        slot(fnv(regs_hash(30 + w, 0x7f), target, 0x200));
+    }
+    for (int pass = 0; pass < 3; pass++) {
+        int32_t *src = (int32_t *)work;
+        for (int i = 0; i < 8; i++) src[i] = (int32_t)(rnd() % 0x200000) - 0x100000;
+        if (pass == 0 && rnd() % 3 == 0) memset(src + 1, 0, 28);
+        fill(target, 0x200);
+        for (int i = 0; i < 7; i++) cs_rin[i] = rnd();
+        cs_rin[4] = (uint32_t)(uintptr_t)src;
+        cs_rin[5] = (uint32_t)(uintptr_t)(target + 4 * (rnd() % 16));
+        uint32_t frame[5];
+        for (int i = 0; i < 5; i++) frame[i] = rnd();
+        frame[0] = cs_rin[5];
+        if (pass < 2) {
+            cs_rfn = (uint32_t)(uintptr_t)game_at(pass ? 0x5d2c0a : 0x5d29e1);
+            cs_regcall();
+        } else {
+            memcpy(cs_rout, cs_rin, sizeof cs_rout);
+            eav_call((uint32_t)(uintptr_t)game_at(0x5d2b20), cs_rout, frame, 5);
+        }
+        slot(fnv(fnv(regs_hash(33 + pass, 0x7f), frame, sizeof frame), target, 0x200));
+    }
+}
+
 int scene_ea_codec(int seed, int rounds, int c, int d) {
     // the game's words used as scratch, put back afterwards
     static uint8_t keep_a[0x9b3370 - 0x9b2d64];
@@ -561,6 +617,7 @@ int scene_ea_codec(int seed, int rounds, int c, int d) {
         round_tgv();
         round_mad();
         round_more();
+        round_tqi();
     }
     memcpy(game_at(0x9b2d64), keep_a, sizeof keep_a);
     memcpy(game_at(0x9c314c), cs_keep_b, sizeof cs_keep_b);

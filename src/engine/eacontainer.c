@@ -49,17 +49,17 @@
 // the open's file part, stream_setup, the pump, the swap, the close and the teardown by eavideo.scene's `eav` state
 // (eav_play's last slot hashes the context and parameter block as the clean-up leaves them); the thread, the open, the
 // step, the stop, the show (its flip), the sound thread, its start, the sound set-up and the sound start by
-// eaplayer.scene's `eaframes` (or by the run stalling or failing). Written but not hooked:
-// - The sound thread's stop (0x5ce2f0), the sound objects' release (0x5ce450) and the sound buffer's release (0x5ce620):
-//   only the library's own functions call them (all hooked), and no plant showed: the stop's wait only orders the
-//   thread's end against the clean-up, the front end gives its own DirectSound objects (so the release has nothing of
-//   its own to let go), and the buffer's release leaves nothing a scene sees.
-// - The whole-movie play (0x5cb220) and the open's branch to it: the front end always sets flag 0x10000, so the game
-//   never plays a movie that way, and no scene can run it deterministically (its pacing waits on the sound thread).
-// - The overlay surfaces' creation (0x5cc860, 0x5cdad0) and update (0x5cbae0): Chiron's DirectDraw has no overlays,
-//   so none of them can run (stream_setup never picks mode 2 or 4).
+// eaplayer.scene's `eaframes` (or by the run stalling or failing). The sound thread's stop (0x5ce2f0), the sound
+// objects' release (0x5ce450), the sound buffer's release (0x5ce620) and the DirectDraw error text (0x5cf120), whose
+// plants no movie shows (the front end gives its own DirectSound objects, and no flip fails), are checked by scene.c's
+// `host life_cw` on a scratch context with made-up DirectSound objects (the stop only with no thread, since with one it
+// waits for the thread's answer). The overlay surfaces' creation (0x5cc860, 0x5cdad0) and update (0x5cbae0), which
+// no game path runs (Chiron's DirectDraw has no overlays, so stream_setup never picks mode 2 or 4), are checked the
+// same way on a made-up DirectDraw whose slots hash their arguments. The whole-movie play (0x5cb220), which the game
+// never runs (the front end always sets flag 0x10000), is checked by eavideo.scene's `eav_play 22 16`, which plays the
+// logo with it and hashes only the words that do not hang on the timing.
 // Called by address: the TGV, TGQ and MAD decoders and the XA mono and IMA ADPCM decoders (eacodec.c; no movie of the
-// game uses them) and the DirectDraw error string 0x5cf120 (left with the original; called when a flip fails).
+// game uses them).
 //
 // Quirks kept: the reader's skip and SEAD paths and the header and sound handlers read a chunk's body into a stack
 // buffer of 0xc000 bytes, which a longer body overruns in the original (here a longer body is read in full into a
@@ -1383,6 +1383,16 @@ static int ea_stop(u8 *p) {
     return 0;
 }
 
+// 0x5cf120: the text for a DirectDraw error code (in ecx), from the library's table of code and text pairs (0x694e28 to
+// 0x695108), or its "unknown" text. Called by the show when a flip fails, which no scene makes happen; scene.c's `host
+// life_cw` asks it for codes from the table and one outside it.
+static const char *FAST ea_dderr_text(int32_t code) {
+    const uint32_t *pair = game_at(0x694e28), *end = game_at(0x695108);
+    for (; pair < end; pair += 2)
+        if ((int32_t)pair[0] == code) return (const char *)(uintptr_t)pair[1];
+    return game_at(0x695b34);
+}
+
 static const struct hook eacontainer_hooks[] = {
     UI_HOOK(0x5c9ec0, ea_read_chunk, 0xb8, 0x0c, 0xc0, 0x00, 0x00),          // mov eax, 0xc00c
     UI_HOOK(0x5ca230, ea_read_video, 0x51, 0x55, 0x56, 0x8b, 0xf1),          // push ecx; push ebp; push esi; mov esi, ecx
@@ -1404,13 +1414,16 @@ static const struct hook eacontainer_hooks[] = {
     UI_HOOK(0x5ce2b0, ea_sound_thread_start, 0x56, 0x8b, 0xf1, 0x6a, 0x01),  // push esi; mov esi, ecx; push 1
     UI_HOOK(0x5ce340, ea_sound_setup, 0x83, 0xec, 0x74, 0x53, 0x8b, 0xd9),   // sub esp, 0x74; push ebx; mov ebx, ecx
     UI_HOOK(0x5ce4b0, ea_sound_start, 0x83, 0xec, 0x3c, 0x53, 0x55),         // sub esp, 0x3c; push ebx; push ebp
+    UI_HOOK(0x5cb220, ea_play, 0x83, 0xec, 0x0c, 0x56, 0x8b, 0x31),          // sub esp, 12; push esi; mov esi, [ecx]
+    UI_HOOK(0x5cc860, ea_create_overlay, 0x83, 0xec, 0x7c, 0x56, 0x8b, 0xf2),    // sub esp, 0x7c; push esi; mov esi, edx
+    UI_HOOK(0x5cdad0, ea_create_offscreen, 0x83, 0xec, 0x6c, 0x56, 0x8b, 0xf2),  // sub esp, 0x6c; push esi; mov esi, edx
+    UI_HOOK(0x5cbae0, ea_overlay_update, 0x83, 0xec, 0x58, 0x56, 0x8b, 0xf1),    // sub esp, 0x58; push esi; mov esi, ecx
+    UI_HOOK(0x5ce2f0, ea_sound_thread_stop, 0x8b, 0x81, 0xb4, 0x03, 0x00, 0x00),  // mov eax, [ecx+0x3b4]
+    UI_HOOK(0x5ce450, ea_sound_release, 0x56, 0x8b, 0xf1, 0x8b, 0x06),        // push esi; mov esi, ecx; mov eax, [esi]
+    UI_HOOK(0x5ce620, ea_sound_buffer_release, 0x56, 0x8b, 0xf1, 0x8b, 0x06),
+    UI_HOOK(0x5cf120, ea_dderr_text, 0x33, 0xd2, 0xb8, 0x28, 0x4e, 0x69, 0x00),  // xor edx, edx; mov eax, 0x694e28
 };
 
-// Written but not hooked (see the header): the whole-movie play, the overlay functions and the three sound helpers
-// no plant showed (the play thread and the open call them directly).
-void *eacontainer_unhooked[] = {(void *)ea_play, (void *)ea_create_overlay, (void *)ea_create_offscreen,
-                                (void *)ea_overlay_update, (void *)ea_sound_thread_stop, (void *)ea_sound_release,
-                                (void *)ea_sound_buffer_release};
 
 struct hook_module eacontainer_module = {"eacontainer", eacontainer_hooks, UI_HOOK_COUNT(eacontainer_hooks), NULL, NULL,
                                          -1};

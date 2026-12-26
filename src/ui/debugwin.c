@@ -12,8 +12,10 @@
 // callback 0x5c9900 and the draw 0x5c9920. CHIRON_SKIP=debugwin gives them back. Checked by tests/scenes/debugwin.scene, which
 // shows the window with an `open` entry, pokes the daemon's ids and records, and snaps after the Time's redraw.
 //
-// Left with the original, and why: the class's close 0x5c98e0 (it only clears the daemon pointer, at exit), the destructor 0x5c9e00,
-// the deleting destructor 0x5c9e80 and the Buffer part's thunk 0x5c9eb0 (exit only), and 0x5c98f0 (a redraw forwarder nothing references).
+// The class's close 0x5c98e0 (it only clears the daemon pointer), the destructor 0x5c9e00, the deleting destructor 0x5c9e80 and the
+// Buffer part's thunk 0x5c9eb0 run only at exit; they are hooked too and checked by scene.c's `host life_cw`, which runs them on a
+// scratch window built by the constructor and records its fields. Left with the original: 0x5c98f0 (a redraw forwarder nothing
+// references).
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the names are our own.
 #include "debugwin.h"
@@ -51,6 +53,7 @@ enum {
     VT_REDRAW = 0xf8,
     F_SHADOW = 0xa0,  // the Win's word init sets to its third argument (system_init gives the shadow colour table)
     TICK = 0x5c9900,  // the Time's callback, by its game address as the original stores it
+    DTOR = 0x5c9e00, DELETE = 0x5c9e80, TIME_DTOR = 0x616200, FONT_DTOR = 0x618ee0, GW_DTOR = 0x5d4dd0, OP_DELETE = 0x64557f,
     FACE = 0x691e80,  // "Times New Roman"
     L_HOST = 0x691e90, L_LOCAL = 0x691e9c, L_GUARANTEED = 0x691ea8, L_SENDING = 0x691ebc, L_REPLY = 0x691ec8,
     L_LAST = 0x691ee0, L_FLAGS = 0x691eec,
@@ -157,6 +160,33 @@ static void UI_THIS debugwin_draw(struct game_debugwin *d) {
     }
 }
 
+// 0x5c98e0: the close (system_close's, at exit): the daemon let go. The window itself is put away by the destructor.
+static void UI_THIS debugwin_close(struct game_debugwin *d) { d->daemon = NULL; }
+
+// 0x5c9e00: the destructor: the vtables set back, no daemon, then the Time, the Font and the GraphicWin taken apart, by
+// their game addresses as the original calls them.
+static void UI_THIS debugwin_dtor(struct game_debugwin *d) {
+    typedef void(UI_THIS * dtor_fn)(void *);
+    *(uint32_t *)d = VTABLE;
+    *(uint32_t *)&d->buf = VTABLE_BUF;
+    d->daemon = NULL;
+    ((dtor_fn)game_at(TIME_DTOR))(&d->time);
+    ((dtor_fn)game_at(FONT_DTOR))(&d->font);
+    ((dtor_fn)game_at(GW_DTOR))(&d->win);
+}
+
+// 0x5c9e80: the deleting destructor (vtable slot 0): the destructor, then operator delete when bit 0 of the flags is set.
+static struct game_debugwin *UI_THIS debugwin_delete(struct game_debugwin *d, int flags) {
+    ((void(UI_THIS *)(void *))game_at(DTOR))(d);
+    if (flags & 1) ((void(UI_CDECL *)(void *))game_at(OP_DELETE))(d);
+    return d;
+}
+
+// 0x5c9eb0: the Buffer part's deleting destructor, `this` moved back from the Buffer (0x444) to the window.
+static struct game_debugwin *UI_THIS debugwin_delete_buf(uint8_t *buf, int flags) {
+    return ((struct game_debugwin * (UI_THIS *)(void *, int)) game_at(DELETE))(buf - 0x444, flags);
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 static const struct hook debugwin_hooks[] = {
@@ -164,6 +194,10 @@ static const struct hook debugwin_hooks[] = {
     UI_HOOK(0x5c9860, debugwin_init, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1),                        // ...; push esi; mov esi, ecx
     UI_HOOK(0x5c9900, debugwin_tick, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x08),                        // ...; mov ecx, [ebp+8]
     UI_HOOK(0x5c9920, debugwin_draw, 0x55, 0x8b, 0xec, 0x81, 0xec, 0xf0, 0x02, 0x00, 0x00),      // ...; sub esp, 0x2f0
+    UI_HOOK(0x5c98e0, debugwin_close, 0xc7, 0x81, 0x3c, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),  // mov dword [ecx+0xa3c], 0
+    UI_HOOK(0x5c9e00, debugwin_dtor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xe6, 0x2a, 0x66, 0x00),  // ...; push -1; push 0x662ae6
+    UI_HOOK(0x5c9e80, debugwin_delete, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1),                        // ...; push esi; mov esi, ecx
+    UI_HOOK(0x5c9eb0, debugwin_delete_buf, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00),                  // sub ecx, 0x444
 };
 
 struct hook_module debugwin_module = {"debugwin", debugwin_hooks, UI_HOOK_COUNT(debugwin_hooks), NULL, NULL, -1};

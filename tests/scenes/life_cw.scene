@@ -1,0 +1,10 @@
+# Functions that the game reaches only at exit, as a dialog ends, or not at all, run on scratch objects by the host's
+# `life_cw` step (scene.c): the network debug window's close and destructors (src/ui/debugwin.c), the number dialog's
+# constructor, query slot and close (src/ui/numdlg.c), GraphicWin's Buffer-part deleter and the Win method 0x5ec680
+# (graphicwin.c), the screen metrics (winplumb.c), the DirectDraw error text, the sound helpers and the overlay
+# functions of the EA player (eacontainer.c, on made-up DirectSound and DirectDraw objects) and the Buffer class's
+# deleting destructor 0x5e3610 (bufobj.c). Their answers and the objects' fields are compared in the state region
+# `life_cw`.
+18 host life_cw 0
+20 snap title
+23 close

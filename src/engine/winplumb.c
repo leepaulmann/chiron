@@ -752,7 +752,16 @@ void UI_THIS win_do_tracking(struct game_win *w, int x, int y) {
 
 // ---- Hooks -------------------------------------------------------------------------------------
 
+// 0x5efd00: the screen's width and height from GetSystemMetrics into 0x9b7b1c and 0x9b7b20. Its only callers are in the
+// Jackal DirectDraw wrapper (0x635410), which nothing opens; scene.c's `host life_cw` calls it and records the words.
+static void win_screen_metrics(void) {
+    int(STD * metrics)(int) = *(int(STD **)(int))game_at(0x669334);
+    *(int32_t *)game_at(0x9b7b1c) = metrics(0);
+    *(int32_t *)game_at(0x9b7b20) = metrics(1);
+}
+
 static const struct hook winplumb_hooks[] = {
+    UI_HOOK(0x5efd00, win_screen_metrics, 0x56, 0x8b, 0x35, 0x34, 0x93, 0x66, 0x00),  // push esi; mov esi, [0x669334]
     UI_HOOK(0x5ed9d0, win_show, 0x83, 0xec, 0x14, 0x56, 0x8b, 0xf1),  // sub esp, 20; push esi; mov esi, ecx
     UI_HOOK(0x5edcd0, win_hide, 0x53, 0x8b, 0xd9, 0x56, 0x57),        // push ebx; mov ebx, ecx; push esi; push edi
     // mov eax, [0x9b7ae4]; push ebx; xor ebx, ebx

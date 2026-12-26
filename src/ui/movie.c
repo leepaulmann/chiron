@@ -816,7 +816,16 @@ void *const movie_unhooked[] = {(void *)mci_wndproc, (void *)mci_open,          
                                 (void *)mci_stop,    (void *)mciwin_scalar_dtor, (void *)mciwin_playing,
                                 (void *)ea_poll,     (void *)do_video};
 
+// 0x5d44fc: the game's thunk for DirectDrawCreate, a jump through its import (0x669018), which the EA player's set-up
+// calls (as does the Jackal video player, which nothing opens). Hooked by its bytes; movie.scene sees a plant in it.
+// Its neighbour 0x5d4240, which sets the VGA palette through the DAC ports (out to 0x3c8/0x3c9, between cli and sti),
+// has no caller and stays the original's: those instructions are privileged, so it faults in user mode.
+static long STD ddraw_create_thunk(void *guid, void **out, void *outer) {
+    return IMPORT(long(STD *)(void *, void **, void *), 0x669018)(guid, out, outer);
+}
+
 static const struct hook movie_hooks[] = {
+    UI_HOOK(0x5d44fc, ddraw_create_thunk, 0xff, 0x25, 0x18, 0x90, 0x66, 0x00),                   // jmp [0x669018]
     UI_HOOK(0x403ba0, amovie_project, 0x55, 0x8b, 0xec, 0x68, 0x48, 0x27, 0x68, 0x00),           // push 0x682748
     UI_HOOK(0x403be0, amovie_project_2, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),   // mov eax, fs:0
     UI_HOOK(0x404070, mciwin_play, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x04, 0x01, 0x00, 0x00),        // sub esp, 0x104
