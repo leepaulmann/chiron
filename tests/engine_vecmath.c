@@ -214,8 +214,61 @@ static void test_model_parts(void) {
     EXPECT_FLOATS(got, 1, 0, 0, 0, 1, 0, -0.0f, 0, 1);
 }
 
+// The Vector3 and Matrix3 methods (all but normalized, which calls the game's square root).
+static void test_classes(void) {
+    float a[3] = {1.5f, -2.0f, 4.0f}, b[3] = {0.25f, 3.0f, -1.0f}, out[3] = {9, 9, 9};
+    EXPECT_INT(v3_add(a, out, b) == out, 1);
+    EXPECT_FLOATS(out, 1.75f, 1.0f, 3.0f);
+    v3_sub(a, out, b);
+    EXPECT_FLOATS(out, 1.25f, -5.0f, 5.0f);
+    v3_cross(a, out, b);
+    EXPECT_FLOATS(out, -10.0f, 2.5f, 5.0f);
+    // a . b = 0.375 - 6 - 4
+    if (v3_dot(a, b) != -9.625L) printf("FAIL line %d: dot\n", __LINE__), failures++;
+    float t[3] = {1.5f, -2.0f, 4.0f};
+    EXPECT_INT(v3_add_to(t, b) == t, 1);
+    EXPECT_FLOATS(t, 1.75f, 1.0f, 3.0f);
+    v3_sub_from(t, b);
+    EXPECT_FLOATS(t, 1.5f, -2.0f, 4.0f);
+    // scale changes the vector and copies it out.
+    v3_scale(t, out, -2.0f);
+    EXPECT_FLOATS(t, -3.0f, 4.0f, -8.0f);
+    EXPECT_FLOATS(out, -3.0f, 4.0f, -8.0f);
+    EXPECT_INT(v3_zero(t) == t, 1);
+    EXPECT_FLOATS(t, 0, 0, 0);
+    // Equal: -0 equals 0, and a NaN equals anything (fcomp's flag).
+    float z[3] = {-0.0f, 0, 0}, n[3] = {NAN, 0, 0}, one[3] = {1, 0, 0};
+    EXPECT_INT(v3_equal(t, z), 1);
+    EXPECT_INT(v3_equal(n, one), 1);
+    EXPECT_INT(v3_equal(one, t), 0);
+
+    float m[9], p[9] = {1, 2, 3, 4, 5, 6, 7, 8, 10}, q[9] = {2, 0, 1, 1, 3, 0, 0, 1, 4}, r[9];
+    m3_identity(m);
+    EXPECT_FLOATS(m, 1, 0, 0, 0, 1, 0, 0, 0, 1);
+    m3_mul(p, r, q);
+    EXPECT_FLOATS(r, 4, 9, 13, 13, 21, 28, 22, 34, 47);
+    memcpy(m, p, sizeof m);
+    m3_mul_by(m, q);
+    EXPECT_FLOATS(m, 4, 9, 13, 13, 21, 28, 22, 34, 47);
+    float v[3] = {1, -1, 2}, w[3];
+    m3_apply(p, w, v);
+    EXPECT_FLOATS(w, 5, 11, 19);
+    m3_add(p, r, q);
+    EXPECT_FLOATS(r, 3, 2, 4, 5, 8, 6, 7, 9, 14);
+    memcpy(m, p, sizeof m);
+    m3_add_to(m, q);
+    m3_sub_from(m, q);
+    EXPECT_INT(m3_equal(m, p), 1);
+    m3_scale_by(m, 0.5f);
+    EXPECT_FLOATS(m, 0.5f, 1, 1.5f, 2, 2.5f, 3, 3.5f, 4, 5);
+    m3_scaled(p, r, 2.0f);
+    EXPECT_FLOATS(r, 2, 4, 6, 8, 10, 12, 14, 16, 20);
+    EXPECT_INT(m3_equal(r, p), 0);
+}
+
 int main(void) {
     test_vectors();
+    test_classes();
     test_matrices();
     test_off_view();
     test_integers();
