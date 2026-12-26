@@ -1,0 +1,14 @@
+# The Datalinks' set-up (init 0x429300 and the constructor 0x428fc0, src/ui/datalink.c): F1 opens the window as init laid it
+# out (its frames, the list, the category buttons on the main screen, the two buttons of the window), and its rectangles and
+# the page's words are kept as state. A category button and a list line show the buttons' fonts and the list's set-up.
+26 state dl_rects 0x7141d4 0x1e0
+26 state dl_page 0x70687c 0x60
+25 load
+42 key F1
+47 snap open
+50 click 120 653
+54 snap units
+57 key Down
+61 snap down
+64 key Escape
+70 close
