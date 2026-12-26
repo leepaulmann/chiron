@@ -2205,6 +2205,7 @@ GAME_AT(struct game_texture, ready, 0x6c);
 // from (0x6972c4, 0x6972c8) with the limits for the shading values
 // (0x6972cc and 0x6972d0, -256 and 256).
 extern uint8_t *game_tex_scratch;
+extern uint8_t *game_quad_vars;  // 0x9bc00c: the shaded quad's words (0x40 bytes)
 extern int32_t *game_tex_tbl;
 // The scratch the flat polygon fills (buffer.c) keep their working values in, from
 // 0x9bc000 (they use 0x9bc008 to 0x9bc04c).

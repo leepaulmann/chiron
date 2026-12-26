@@ -13,6 +13,7 @@ static struct game_buffer b;
 static uint8_t scratch[0x9bb570 - 0x9bb490];
 static int32_t tbl[4] = {0, 0, -256, 256};
 static int failures;
+static uint8_t quad_vars[0x40];
 
 // A texture that wraps must sit on a 64 KB boundary.
 static uint8_t texdata[0x10000] __attribute__((aligned(0x10000)));
@@ -265,6 +266,27 @@ int main(void) {
         t.data = malloc(8), t.pitch = 4, t.height = 2;
         texture_close(&t);
         EXPECT(t.data == NULL, 1), EXPECT(t.pitch, 0);
+    }
+
+    // The shaded quad: a rectangle whose left corners are 0 and right ones 64. The step
+    // across a row is 64/4 = 16 a pixel; rows 2..5 are drawn, from x 2 to x 6 inclusive.
+    {
+        game_quad_vars = quad_vars;
+        reset();
+        memset(pixels, 99, sizeof pixels);
+        static const int32_t q[8] = {2, 2, 6, 2, 6, 6, 2, 6}, qz[4] = {0, 64, 64, 0};
+        EXPECT(texture_quad(&b, q, qz), 0);
+        EXPECT(px(2, 2), 0), EXPECT(px(3, 2), 16), EXPECT(px(4, 3), 32), EXPECT(px(6, 5), 64);
+        EXPECT(px(1, 3), 99), EXPECT(px(7, 3), 99), EXPECT(px(4, 1), 99), EXPECT(px(4, 6), 99);
+        EXPECT(*(uint16_t *)(quad_vars + 0x28), 0x1000);  // the step, 8.8
+        EXPECT(b.locks, 0);
+        EXPECT(texture_quad(&b, NULL, qz), 0x10);
+        // A clip whose left edge cuts the rows hardly moves the shading on (the original adds the
+        // 8.8 step times the cut, shifted down 8, to a 16.16 value): the row starts at x 4 with 0.
+        memset(pixels, 99, sizeof pixels);
+        b.clip[0] = 4;
+        texture_quad(&b, q, qz);
+        EXPECT(px(3, 3), 99), EXPECT(px(4, 3), 0), EXPECT(px(5, 3), 16);
     }
 
     if (failures) return 1;

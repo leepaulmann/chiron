@@ -66,6 +66,9 @@ void texture_span_shade(const int32_t *a, const int32_t *b);
 void texture_span_coast(const int32_t *a, const int32_t *b);
 void texture_span_words(const int32_t *a, const int32_t *b);
 int texture_setup_edge_gouraud_2(int32_t *e, int idx);
+// The uncalled shaded quad 0x626a00 (cdecl: four corners, a shading int each) and its edge set-up 0x626900.
+int texture_quad(struct game_buffer *b, const int32_t *pts, const int32_t *z);
+int texture_quad_edge(int32_t *e, int idx);
 int texture_edge_next(int32_t *e);
 int texture_edge_next_gouraud(int32_t *e);
 int texture_edge_next_gouraud_2(int32_t *e);

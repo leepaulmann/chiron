@@ -120,6 +120,8 @@ SHADOW_DECLARE_T(void, texture_dtor, (tex_t * t))
 SHADOW_DECLARE_T(void, texture_close, (tex_t * t))
 SHADOW_DECLARE_T(int, texture_extract_2, (tex_t * t, buf_t *b, int x, int y, int w, int h, void *pool))
 SHADOW_DECLARE_T(int, texture_extract, (tex_t * t, buf_t *b, const int32_t *rect, void *unused))
+SHADOW_DECLARE(int, texture_quad, (buf_t * b, const int32_t *pts, const int32_t *z))
+SHADOW_DECLARE(int, texture_quad_edge, (int32_t * e, int idx))
 SHADOW_DECLARE_T(void, texture_draw_4, (tex_t * t, buf_t *b, const int32_t *pts, int32_t *z, int n, const int32_t *uv, int thr, int color))
 SHADOW_DECLARE_T(void, texture_wrap_shade_key, (tex_t * t, buf_t *b, const int32_t *pts, int32_t *z, int big))
 SHADOW_DECLARE_T(void, texture_wrap_shade, (tex_t * t, buf_t *b, const int32_t *pts, int32_t *z, int big))
@@ -1890,6 +1892,176 @@ SHADOW_WRITER(TEXTURE, int, texture_setup_edge, (int32_t * e, int idx), (e, idx)
 SHADOW_WRITER(TEXTURE, int, texture_setup_edge_gouraud, (int32_t * e, int idx), (e, idx), hooks_writes_add(&w_, e, 15 * 4), "idx %d dir %d", idx, e[0])
 
 
+// ---- The shaded quad ------------------------------------------------------------------------
+//
+// 0x626a00, which nothing in the game calls either, fills a four-cornered polygon with a colour
+// that changes smoothly from corner to corner (Gouraud shading of the palette index): each corner
+// has an int, and every pixel gets the integer part of the value worked out for it. It keeps its
+// state in words of its own at 0x9bc00c..0x9bc04b (`game_quad_vars`) and sets its edges up with a
+// helper of its own, 0x626900, the shaded edge set-up with four corners and no texture.
+//   9bc00c the locked pixels         9bc010 the lowest corner (the largest y, the first of them)
+//   9bc014 right x of the row        9bc018 the corners           9bc01c, 9bc044 clip left, right
+//   9bc020 clip top (then its row)   9bc024 shading of the row (16.16, then 24.8 once clipped)
+//   9bc028 left x of the row         9bc02c the corners' shading values
+//   9bc034 the shading step across the row (8.8, 16 bits)       9bc03c the row
+//   9bc040 the pitch                 9bc048 clip bottom (then its row)
+// Quirks kept: a row is drawn from its left x to its right x inclusive (one pixel more than the
+// width, also at the clip's right edge); the step is made from the row's width and shading in
+// single precision with truncation and stored as a 16-bit int (0x8000 when it does not fit); the
+// clip's left cut moves the shading on by the step (read as an unsigned 16-bit 8.8 number) times the cut,
+// shifted down 8 and added to the 16.16 shading, so by a fraction only, and the clipped row starts with
+// the unclipped row's colour; when the left
+// edge runs out the right edge is not stepped for that row; and the last row (where an edge runs
+// out) is still drawn.
+
+#define Q(a) (*(int32_t *)(game_quad_vars + ((a)-0x9bc00c)))
+#define QW(a) (*(uint16_t *)(game_quad_vars + ((a)-0x9bc00c)))
+
+int texture_quad_edge(int32_t *e, int idx) {
+    if (idx == Q(0x9bc010)) return 0;
+    const int32_t *pts = (const int32_t *)PTR(Q(0x9bc018));
+    int next;
+    int32_t dy;
+    for (;;) {
+        next = idx + e[0];
+        if (next > 3)
+            next = 0;
+        else if (next < 0)
+            next = 3;
+        dy = pts[next * 2 + 1] - pts[idx * 2 + 1];
+        e[1] = dy;
+        if (dy != 0) break;
+        idx = next;
+        if (next == Q(0x9bc010)) return 0;
+    }
+    if (dy <= 0) return 0;
+    int32_t dy16 = shl16(dy);
+    e[2] = next;
+    e[7] = pts[idx * 2];
+    int32_t dx = pts[next * 2] - pts[idx * 2];
+    e[8] = dx / e[1];
+    if (dx < 0) {
+        e[9] = -1;
+        e[10] = 1 - e[1];
+        dx = -dx;
+    } else {
+        e[9] = 1;
+        e[10] = 0;
+    }
+    e[11] = dx % e[1];
+    e[12] = e[1];
+    const int32_t *z = (const int32_t *)PTR(Q(0x9bc02c));
+    e[13] = shl16(z[idx]);
+    e[14] = fixdiv(shl16(z[next]) - e[13], dy16);
+    return 1;
+}
+
+// The step across a row: shading change / (width << 16), times 256, as the original's FPU makes
+// it (single precision, truncation), stored as a 16-bit int.
+static void quad_step(int32_t dz, int32_t w) {
+    static const float k256 = 256.0f;
+    static const uint16_t cw = 0x0c7f;
+    __asm__ volatile("fldcw %[cw]\n\t"
+                     "fildl %[dz]\n\t"
+                     "fildl %[w]\n\t"
+                     ".byte 0xde, 0xf9\n\t"  // fdivp st(1), st: dz / w
+                     "fmuls %[k]\n\t"
+                     "fistps %[o]\n\t"
+                     : [o] "=m"(QW(0x9bc034))
+                     : [cw] "m"(cw), [dz] "m"(dz), [w] "m"(w), [k] "m"(k256)
+                     : "memory", "st", "st(1)");
+}
+
+static void quad_edge_step(struct edge *e) {
+    e->z = (int32_t)((uint32_t)e->z + (uint32_t)e->dz);
+    e->x = (int32_t)((uint32_t)e->x + (uint32_t)e->dxq);
+    e->err = (int32_t)((uint32_t)e->err + (uint32_t)e->rem);
+    if (e->err > 0) {
+        e->x = (int32_t)((uint32_t)e->x + (uint32_t)e->xstep);
+        e->err = (int32_t)((uint32_t)e->err - (uint32_t)e->den);
+    }
+}
+
+int texture_quad(buf_t *b, const int32_t *pts, const int32_t *z) {
+    if (!pts || !z) return 0x10;
+    if (NEEDS_ORIG(b)) return orig_texture_quad(b, pts, z);
+    lock_dib(b);
+    Q(0x9bc00c) = (int32_t)P32(b->bits);
+    finit();
+    Q(0x9bc018) = (int32_t)P32(pts);
+    Q(0x9bc02c) = (int32_t)P32(z);
+    int32_t pitch = b->pitch;
+    Q(0x9bc040) = pitch;
+    Q(0x9bc044) = b->clip[2];
+    Q(0x9bc01c) = b->clip[0];
+    Q(0x9bc048) = b->clip[3];
+    Q(0x9bc020) = b->clip[1];
+    // The highest and lowest corners (the first of each).
+    int32_t miny = 0x7fff, maxy = (int32_t)0xffff8003;
+    int top = 0;
+    for (int i = 0; i < 4; i++) {
+        int32_t y = pts[i * 2 + 1];
+        if (y < miny) miny = y, top = i;
+        if (y > maxy) maxy = y, Q(0x9bc010) = i;
+    }
+    if (miny < maxy) {
+        uint32_t px = P32(b->bits);
+        Q(0x9bc03c) = (int32_t)(px + (uint32_t)(pitch * miny));
+        Q(0x9bc048) = (int32_t)(px + (uint32_t)(pitch * Q(0x9bc048)));
+        Q(0x9bc020) = (int32_t)(px + (uint32_t)(pitch * Q(0x9bc020)));
+        struct edge A = {.dir = -1}, B = {.dir = 1};
+        if (texture_quad_edge(&A.dir, top) && texture_quad_edge(&B.dir, top)) {
+            int32_t w = shl16(B.x - A.x), dz = 0;
+            if (w > 0) dz = B.z - A.z;
+            int done = 0;
+            // (The row is compared with the clip's bottom before the first row and after each
+            // step, so a row past it still steps the edges.)
+            if (Q(0x9bc03c) < Q(0x9bc048)) for (;;) {
+                Q(0x9bc014) = B.x, Q(0x9bc028) = A.x, Q(0x9bc024) = A.z;
+                if (--A.rows == 0) {
+                    if (!texture_quad_edge(&A.dir, A.next)) done = 1;
+                } else {
+                    quad_edge_step(&A);
+                }
+                if (!done) {
+                    if (--B.rows == 0) {
+                        if (!texture_quad_edge(&B.dir, B.next)) done = 1;
+                    } else {
+                        quad_edge_step(&B);
+                    }
+                }
+                if (w > 0) quad_step(dz, w);
+                w = shl16(B.x - A.x);
+                if (w > 0) dz = B.z - A.z;
+                if (Q(0x9bc03c) >= Q(0x9bc048)) break;
+                int32_t right = Q(0x9bc014), left = Q(0x9bc028);
+                if (Q(0x9bc03c) >= Q(0x9bc020) && right > Q(0x9bc01c) && left < Q(0x9bc044) && right - left > 0) {
+                    if (right >= Q(0x9bc044)) right = Q(0x9bc044);
+                    if (left < Q(0x9bc01c)) {
+                        int64_t cut = (int64_t)(uint32_t)QW(0x9bc034) * (int64_t)(Q(0x9bc01c) - left);
+                        Q(0x9bc024) = (int32_t)((uint32_t)(cut >> 8) + (uint32_t)Q(0x9bc024));
+                        left = Q(0x9bc01c);
+                        Q(0x9bc028) = left;
+                    }
+                    uint8_t *p = PTR(Q(0x9bc03c) + Q(0x9bc028));
+                    uint32_t v = (uint32_t)Q(0x9bc024) >> 8;
+                    uint16_t step = QW(0x9bc034);
+                    int32_t n = right - left;  // (at least one pixel, even when the clip is turned round)
+                    do {
+                        *p++ = (uint8_t)(v >> 8);
+                        v = (v & 0xffff0000u) | (uint16_t)((uint16_t)v + step);
+                    } while (--n >= 0);
+                }
+                if (done) break;
+                Q(0x9bc03c) += pitch;
+            }
+        }
+    }
+    unlock_dib(b);
+    finit();
+    return 0;
+}
+
 // ---- Checks of the uncalled fills ----
 //
 // No game code reaches these: the sweep calls the checks directly.
@@ -1931,6 +2103,19 @@ TEX_WRITER(texture_cwrap_coast,
 TEX_WRITER(texture_cwrap_thr, (tex_t * t, buf_t *b, const int32_t *pts, int32_t *z, int n, const int32_t *uv, int thr, uint8_t *cache),
            (t, b, pts, z, n, uv, thr, cache), (writes_fill(&w_, b, pts, n, NULL, 0), WRITES_CACHE(cache)), FMT_N " thr %d", DETAIL_N(pts, n),
            thr)
+
+// The shaded quad writes its words, the buffer and the rows it covers; its edge set-up the edge.
+static void writes_quad(struct hook_writes *w, buf_t *b, const int32_t *pts) {
+    hooks_writes_add(w, game_quad_vars, 0x40);
+    if (!b || !pts) return;
+    hooks_writes_add(w, (void *)b, sizeof *b);
+    writes_pixels(w, b, pts, 4);
+}
+SHADOW_WRITER_BODY(int, texture_quad, (buf_t * b, const int32_t *pts, const int32_t *z), (b, pts, z), writes_quad(&w_, b, pts),
+                   FMT_N, DETAIL_N(pts, 4))
+SHADOW_WRITER_ENTRY(TEXTURE, int, texture_quad, (buf_t * b, const int32_t *pts, const int32_t *z), (b, pts, z))
+SHADOW_WRITER_BODY(int, texture_quad_edge, (int32_t * e, int idx), (e, idx), hooks_writes_add(&w_, e, 15 * 4), "idx %d dir %d", idx, e[0])
+SHADOW_WRITER_ENTRY(TEXTURE, int, texture_quad_edge, (int32_t * e, int idx), (e, idx))
 
 // The wrappers: the same with their colour argument.
 SHADOW_DECLARE_T(void, texture_cwrap_key_2, (tex_t * t, buf_t *b, const int32_t *pts, int n, const int32_t *uv, uint8_t *cache, int color))
@@ -2247,6 +2432,32 @@ static void sweep_uncalled(buf_t *b, tex_t *tex, tex_t *over, int32_t *pts, int3
         if (!faults(probe_span, b)) check_texture_span_shade(ea, eb);
     }
     span_buf = NULL;
+    // The shaded quad: four of the corners, with the shading values for colours.
+    {
+        static int32_t q[8], qz[4];
+        for (int i = 0; i < 4; i++) {
+            q[i * 2] = pts[(i % n) * 2], q[i * 2 + 1] = pts[(i % n) * 2 + 1];
+            qz[i] = rnd_to(3) ? (int32_t)rnd_to(256) : zs[i];
+        }
+        check_texture_quad(b, q, qz);
+        // More quads, with corners of their own (some in line, some off the buffer) and steep shading.
+        for (int j = 0; j < 8; j++) {
+            for (int i = 0; i < 4; i++) {
+                q[i * 2] = rnd_to(SW + 60) - 30, q[i * 2 + 1] = rnd_to(4) ? rnd_to(SH + 40) - 20 : q[((i + 3) % 4) * 2 + 1];
+                qz[i] = rnd_to(4) ? (int32_t)rnd_to(256) : (int32_t)rnd_to(1200) - 600;
+            }
+            check_texture_quad(b, q, qz);
+        }
+        if (round % 4 == 1) check_texture_quad(b, NULL, qz), check_texture_quad(b, q, NULL);
+        // Its edge set-up, from every corner both ways, with the lowest corner made up.
+        Q(0x9bc018) = (int32_t)P32(q), Q(0x9bc02c) = (int32_t)P32(qz), Q(0x9bc010) = rnd_to(4);
+        for (int idx = 0; idx < 4; idx++)
+            for (int dir = -1; dir <= 1; dir += 2) {
+                int32_t e[15];
+                memset(e, 0x55, sizeof e), e[0] = dir;
+                check_texture_quad_edge(e, idx);
+            }
+    }
     for (int idx = 0; idx < n; idx++)
         for (int dir = -1; dir <= 1; dir += 2) {
             int32_t e[15];
@@ -2580,6 +2791,10 @@ static const struct hook texture_hooks[] = {
     HOOK(0x6202e0, texture_span_coast, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x24, 0x8b, 0x45, 0x08),
     HOOK(0x620640, texture_span_words, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x24, 0x8b, 0x45, 0x08),
     HOOK(0x620100, texture_setup_edge_gouraud_2, 0xa1, 0xb4, 0xb4, 0x9b, 0x00, 0x53, 0x8b, 0x5c, 0x24, 0x0c, 0x55),
+    // mov eax, [0x9bc010]; push ebx; mov ebx, [esp+0xc]; push ebp
+    HOOK(0x626900, texture_quad_edge, 0xa1, 0x10, 0xc0, 0x9b, 0x00, 0x53, 0x8b, 0x5c, 0x24, 0x0c, 0x55),
+    // push ebp; mov ebp, esp; sub esp, 0x80; push ebx
+    HOOK(0x626a00, texture_quad, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x80, 0x00, 0x00, 0x00, 0x53),
     // mov eax, [esp+4]; mov ecx, [eax+4]
     HOOK(0x61f790, texture_edge_next, 0x8b, 0x44, 0x24, 0x04, 0x8b, 0x48, 0x04),
     HOOK(0x61fdf0, texture_edge_next_gouraud, 0x8b, 0x44, 0x24, 0x04, 0x8b, 0x48, 0x04),

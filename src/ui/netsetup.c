@@ -12,7 +12,8 @@
 // the parts taken down), the faction list's build 0x481fd0 (read from the script and the faction files, or copied from the host's
 // packet) and the constructor 0x481c50 (a static initializer, after hooks_apply) are rebuilt too and checked by netsetup.scene.
 // Left to the original: the launch 0x482d90 (it faults without a session, in the original's code too), the player's own name dialog
-// 0x47bbf0 and the game-type menu 0x47d300, the destructors, the 3-byte stubs at 0x47f940/0x47f950 and the constant 0x47b750, and the dead 0x483190 and 0x47fe80. The key
+// 0x47bbf0 and the game-type menu 0x47d300, the destructors, the 3-byte stubs at 0x47f940/0x47f950 and the constant 0x47b750, and
+// the dead 0x483190 and 0x47fe80. The key
 // handler, the chat line and its colour callback are written but not hooked (see the table at the end).
 //
 // Things a scene cannot see that may differ: the original builds a string list on the stack in the settings' draw that it never
@@ -1265,6 +1266,7 @@ static int UI_THIS netsetup_exec(struct game_netsetup *w) {
     // The layout.
     const struct ui_rect *client = (const struct ui_rect *)((uint8_t *)w + 0x474);
     set_rect(&w->title, client->left + 3, client->top + 3, client->right - 3, client->top + 3 + 0x1a);
+    set_rect(&w->settings, 7, 0x3a, 0x134, 0x180);
     set_rect(&w->settings_head, 7, 0x24, 0x134, 0x38);
     game_union_rect(&w->settings_frame.left, &w->settings.left, &w->settings_head.left);
     grow(&w->settings_frame);
