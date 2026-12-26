@@ -430,6 +430,57 @@ static void UR_THIS marks_479270(uint8_t *o, int32_t *r) {
     ((void(UR_THIS *)(void *, const char *, int32_t *, int))game_at(0x5dd130))(o + 0x444, buf, r, len);
 }
 
+// 0x43ef70: the Popup loader 0x406380 with a sixth argument 0 (commlink.c and scened.c call the loader directly).
+static int __attribute__((stdcall)) popup_load_5(int a, int b, int c, int d, int e) {
+    return ((int(__attribute__((stdcall)) *)(int, int, int, int, int, int))game_at(0x406380))(a, b, c, d, e, 0);
+}
+
+// ---- The trade window's dead helpers (diplowin.c's class) ---------------------------------------------------------
+
+// The chat StringBox 0x747bd0: its first line 0x747bd8, the line its walk is at 0x747bdc and that line's number
+// 0x747be4, its line count 0x747be0; a line has its text at +4, a record at +8 whose word +4 is kept, and the next line
+// at +0xc. The pair records are 0x30 bytes at 0x737cd8 (b + 8 * a).
+enum { CHAT_FIRST = 0x747bd8, CHAT_AT = 0x747bdc, CHAT_COUNT = 0x747be0, CHAT_AT_N = 0x747be4, CHAT_PAIRS = 0x737cd8 };
+// 0x441040: the chat's last three lines copied into the pair's record (a and b in order, 0x628a50 swapping them):
+// for each line number from count - 3 up, not below 0, the walk moved to it (when it is a line), the record's word
+// 0x1c given the line's record word and 0x20 and 0x24 cleared, and its text set from the line's (0x401100).
+static void UR_CDECL chat_to_pair(int a, int b) {
+    if (a > b) ((void(UR_CDECL *)(int *, int *))game_at(0x628a50))(&a, &b);
+    int count = (int)U32(game_at(CHAT_COUNT), 0);
+    for (int i = count - 3; i < count; i++) {
+        if (i < 0) continue;
+        uint32_t first = U32(game_at(CHAT_FIRST), 0), at;
+        if (i <= (int)U32(game_at(CHAT_COUNT), 0) - 1) {
+            at = first;
+            U32(game_at(CHAT_AT), 0) = at;
+            for (int k = i; k > 0; k--) at = U32((void *)(uintptr_t)at, 0xc), U32(game_at(CHAT_AT), 0) = at;
+            U32(game_at(CHAT_AT_N), 0) = (uint32_t)i;
+        } else {
+            at = U32(game_at(CHAT_AT), 0);
+        }
+        uint32_t text = 0, word = 0;
+        if (first) {
+            text = U32((void *)(uintptr_t)at, 4);
+            word = U32((void *)(uintptr_t)U32((void *)(uintptr_t)at, 8), 4);
+        }
+        uint8_t *rec = game_at(CHAT_PAIRS + 0x30 * (uint32_t)(b + 8 * a));
+        U32(rec, 0x1c) = word, U32(rec, 0x20) = 0, U32(rec, 0x24) = 0;
+        ((void(UR_THIS *)(void *, uint32_t))game_at(0x401100))(rec, text);
+    }
+}
+// 0x4411f0: the first four words of both pair records (0x90 bytes a pair at 0x7388d8) of a and b cleared.
+static void UR_CDECL pair_clear(int a, int b) {
+    uint8_t *p = game_at(0x7388d8 + 0x90 * (uint32_t)(b + 8 * a)), *q = game_at(0x7388d8 + 0x90 * (uint32_t)(a + 8 * b));
+    U32(p, 0) = 0, U32(p, 4) = 0, U32(q, 0) = 0, U32(q, 4) = 0;
+    U32(p, 8) = 0, U32(p, 12) = 0, U32(q, 8) = 0, U32(q, 12) = 0;
+}
+// 0x442560 (the window's key-down slot): Return and Escape answer 0; other keys go to the EditBox at 0xda7c (its slot
+// 0x68).
+static int UR_THIS key_forward(uint8_t *w, int key) {
+    if (key == 0xd || key == 0x1b) return 0;
+    return UI_VCALL(int(UR_THIS *)(void *, int), w + 0xda7c, 0x68, key);
+}
+
 // ---- Cases ------------------------------------------------------------------------------------------------------------
 
 // A callee replaced by a recorder: its address (or an import slot's, with UR_SLOT in kind), the bytes it pops, how many
@@ -1027,6 +1078,68 @@ static void su_marks(struct ur_ctx *c) {
     U32(game_at(0x96ea34), 0) = (uint32_t)n[c->round];
     U32(game_at(0x9b86a0), 0) = 0x41414141;
 }
+// No faction in round 2, and in round 0 (the window hidden) on every other turn.
+static void su_dp_faction(struct ur_ctx *c) {
+    int none = c->round == 2 || (c->round == 0 && (U32(game_at(0x9a64d4), 0) & 1));
+    U32(c->obj, 0xa94) = none ? 0xffffffff : 3;
+}
+static void su_even_flags(struct ur_ctx *c) {
+    su_args(c);
+    c->args[0] = 2 * (uint32_t)c->round;
+}
+// The modal window in front (0x9b8d7c) is the scratch object, or none in round 3.
+static void su_modal_focus(struct ur_ctx *c) {
+    su_args(c);
+    U32(game_at(0x9b8d7c), 0) = c->round == 3 ? 0 : (uint32_t)(uintptr_t)c->obj;
+}
+static void su_group(struct ur_ctx *c) {
+    su_args(c);
+    c->args[0] = c->round & 1 ? 1 : (uint32_t)c->round;
+}
+// A chat of 1 to 7 lines built in the scratch object (lines at 0x100, 0x10 bytes each, their records at 0x400),
+// the walk left at the first line; the pair in either order.
+static void su_chat(struct ur_ctx *c) {
+    static const int count[4] = {1, 3, 7, 0};
+    uint8_t *o = c->obj;
+    int n = count[c->round];
+    for (int i = 0; i < 8; i++) {
+        uint8_t *line = o + 0x100 + 0x10 * i;
+        U32(line, 4) = 0x7000 + (uint32_t)i;
+        U32(line, 8) = (uint32_t)(uintptr_t)(o + 0x400 + 8 * i);
+        U32(o, 0x404 + 8 * i) = 0x100 + (uint32_t)i;
+        U32(line, 0xc) = (uint32_t)(uintptr_t)(o + 0x110 + 0x10 * i);
+    }
+    U32(game_at(CHAT_FIRST), 0) = n ? (uint32_t)(uintptr_t)(o + 0x100) : 0;
+    U32(game_at(CHAT_AT), 0) = (uint32_t)(uintptr_t)(o + 0x100);
+    U32(game_at(CHAT_COUNT), 0) = (uint32_t)(c->round == 3 ? 1 : n);  // (no first line: line 0 only, no walk)
+    U32(game_at(CHAT_AT_N), 0) = 0;
+    c->args[0] = c->round & 1 ? 5 : 2, c->args[1] = c->round & 1 ? 1 : 6;
+}
+// The swap (0x628a50) is mocked: it swaps its two words here, as the real one does.
+static void oc_swap(int n, uint32_t who, const uint32_t *args) {
+    (void)n;
+    if (who != 0x628a50) return;
+    uint32_t *a = (uint32_t *)(uintptr_t)args[0], *b = (uint32_t *)(uintptr_t)args[1], t = *a;
+    *a = *b, *b = t;
+}
+static void su_pairs(struct ur_ctx *c) {
+    for (uint32_t k = 0; k < 0x90 * 64; k += 4) U32(game_at(0x7388d8), k) = k + 1;
+    c->args[0] = (uint32_t)(c->round * 2 + 1) & 7, c->args[1] = (uint32_t)(7 - c->round);
+}
+static void su_key_fwd(struct ur_ctx *c) {
+    static const uint32_t key[4] = {0xd, 0x41, 0x1b, 0x20};
+    c->args[0] = key[c->round];
+    U32(c->obj, 0xda7c) = (uint32_t)(uintptr_t)ur_vtable;
+}
+// The interface part's child window is the scratch object, the rectangle in it; no window or no rectangle in round
+// 3; looks 0, 2 and 5.
+static void su_item_back(struct ur_ctx *c) {
+    static const uint32_t look[4] = {0, 2, 5, 1};
+    c->args[0] = (uint32_t)(uintptr_t)c->obj, c->args[1] = 9, c->args[2] = look[c->round];
+    c->args[3] = (uint32_t)(uintptr_t)(c->obj + 0x900);
+    for (int i = 0; i < 4; i++) U32(c->obj, 0x900 + 4 * i) = (uint32_t)(20 * i + c->round);
+    if (c->round == 3) c->args[U32(game_at(0x9a64d4), 0) & 1 ? 0 : 3] = 0;
+}
 #define HELP_CASE(addr) {addr, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0x429180, 8, 2, 0, UR_RND}}}
 #define INIT_CASE(addr, ctor) {addr, UR_RAWECX, 0, 0, NULL, {{ctor, 0, 0, 0, UR_RND}, {0x645398, 0, 1, UR_CDECLK, UR_RND}}}
 static const struct ur_case ur_cases[] = {
@@ -1116,6 +1229,23 @@ static const struct ur_case ur_cases[] = {
      {{0x7cdd00, 8}, {0x7cfedc, 4}, {0x7af558, 4}, {0x9156b0, 4}}},
     {0x479270, UR_VOID, 0, 0x3000, su_marks, {{0x5fa960, 24, 6, 0, UR_RND}, {0x645470, 0, 2, UR_CDECLK, UR_RND},
      {0x6453e0, 0, 1, UR_CDECLK, UR_RND}, {0x5dd130, 12, 3, 0, UR_RND}}, {{0}}, {{0x9b86a0, 4}, {0x939284, 4}, {0x96ea34, 4}}},
+    // diplopop.c's and battlewin.c's unreached methods
+    {0x43f140, UR_VOID, 0, 0x1000, su_dp_faction, {{0x5f7e90, 0, 0, 0, UR_RND}, {0x5ed9d0, 4, 1, 0, UR_RND}}},
+    {0x43f170, UR_VOID, 0, 0x1000, NULL, {{0x5f7e90, 0, 0, 0, UR_RND}, {0x5edcd0, 0, 0, 0, UR_RND}}},
+    {0x43f190, UR_VOID, 0, 0x2100, NULL, {{0x62a070, 8, 2, 0, UR_RND}, {0x5d5930, 4, 1, 0, UR_RND}}},
+    {0x43f1c0, UR_VOID, 0, 0x2100, NULL, {{0x62a070, 8, 2, 0, UR_RND}, {0x5d5930, 4, 1, 0, UR_RND}}},
+    {0x43f290, UR_VOID | UR_RAWECX, 0, 0, su_modal_focus, {{0}}, {{0xb0, 4, 1, UR_RND}}, {{0x9b8d7c, 4}}},
+    {0x4406d0, UR_VOID, 0, 0, su_even_flags, {{0x5ee190, 12, 3, 0, UR_RND}}},
+    {0x422dc0, UR_VOID, 0, 0, su_args, {{0x45d380, 0, 0, 0, UR_RND}, {0x45d170, 4, 1, 0, UR_RND}}},
+    {0x422de0, UR_VOID, 0, 0, su_group, {{0x45d380, 0, 0, 0, UR_RND}, {0x45ccb0, 12, 3, 0, UR_RND}}},
+    {0x43ef70, UR_RAWECX, 0, 0, su_args, {{0x406380, 24, 6, UR_CDECLK, UR_RND}}},
+    // the trade window's
+    {0x441040, UR_VOID | UR_RAWECX, 0, 0x1000, su_chat, {{0x628a50, 0, 2, UR_CDECLK, UR_RND}, {0x401100, 4, 1, 0, UR_RND}},
+     {{0}}, {{CHAT_FIRST, 0x10}, {CHAT_PAIRS, 0xc00}}, oc_swap},
+    {0x4411f0, UR_VOID | UR_RAWECX, 0, 0, su_pairs, {{0}}, {{0}}, {{0x7388d8, 0x90 * 64}}},
+    {0x442560, 0, 0, 0xe000, su_key_fwd, {{0}}, {{0x68, 4, 1, UR_RND}}},
+    {0x443e50, 0, 0xa00, 0x1000, su_item_back, {{0x5d8000, 4, 1, 0, UR_RND}, {0x5dacb0, 16, 4, 0, UR_RND},
+     {0x5d5350, 8, 2, 0, UR_RND}, {0x5e2dd3, 8, 2, 0, UR_RND}}},
     // help.c's dead glue (hooked in help's own table)
     {0x44c860, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
     {0x44c870, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
@@ -1394,6 +1524,10 @@ static const struct hook uirec_hooks[] = {
     UR_HOOK(0x455e50, buffer_once, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x88, 0x05, 0x00, 0x00),
     UR_HOOK(0x4595c0, textbox_init, 0xa1, 0x1c, 0x7b, 0x9b, 0x00),
     UR_HOOK(0x479270, marks_479270, 0x55, 0x8b, 0xec, 0x53, 0x56, 0x8b, 0x75, 0x08),
+    UR_HOOK(0x43ef70, popup_load_5, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x18),
+    UR_HOOK(0x441040, chat_to_pair, 0x55, 0x8b, 0xec, 0x51, 0x8b, 0x45, 0x0c),
+    UR_HOOK(0x4411f0, pair_clear, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x0c),
+    UR_HOOK(0x442560, key_forward, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
     UR_HOOK(0x44af70, fame_clear, 0xb8, 0x40, 0x38, 0x9a, 0x00),
     UR_HOOK(0x44af90, fame_file, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),
     UR_HOOK(0x44b000, fame_load, 0x56, 0x68, 0x0c, 0x46, 0x68, 0x00),
@@ -1425,8 +1559,9 @@ static const struct hook uirec_hooks[] = {
 // The modules whose hooks have cases here (the functions written in the screens' files stay hooked in their own
 // modules, so that CHIRON_SKIP gives them back with the rest of their class).
 extern struct hook_module help_module;
-extern struct hook_module maininterface_module, datalink_module, basewin_module, artload_module, filebox_module;
-static struct hook_module *const ur_modules[] = {&uirec_module, &help_module, &maininterface_module, &datalink_module, &basewin_module, &artload_module, &filebox_module};
+extern struct hook_module maininterface_module, datalink_module, basewin_module, artload_module, filebox_module, diplopop_module,
+    battlewin_module, diplowin_module;
+static struct hook_module *const ur_modules[] = {&uirec_module, &help_module, &maininterface_module, &datalink_module, &basewin_module, &artload_module, &filebox_module, &diplopop_module, &battlewin_module, &diplowin_module};
 
 static void uirec_sweep(void) {
     if (!ur_init()) return;
