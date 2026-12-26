@@ -320,6 +320,7 @@ static void test_poll(void) {
     EXPECT(jn_seen(net, 4, 11), 0);
     EXPECT(*(uint32_t *)(net + 0x158 + 0x58), 11);
     EXPECT(jn_seen(net, 9, 1), 0);
+    EXPECT(jn_service_open(net, NULL), 0x10);  // no service block
 }
 
 int main(void) {

@@ -55,4 +55,5 @@ int THISCALL jn_seen(void *net, int player, uint32_t seq);                      
 int __attribute__((stdcall)) jn_service_found(const void *guid, const char *name, int a, int b, int c);  // 0x630bf0
 int __attribute__((stdcall)) jn_session_found(const int32_t *desc, void *timeout, int flags, void *ctx);  // 0x630c30
 int __attribute__((stdcall)) jn_player_found(int id, int type, const int32_t *name, int flags, void *ctx);  // 0x630c80
+int THISCALL jn_service_open(void *net, const uint8_t *service);                   // 0x62e2a0
 int jn_version_check(const char *version);                                         // 0x62d570

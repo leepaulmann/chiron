@@ -6,16 +6,18 @@
 // the keep-alive ticks (0x631a60, 0x6320e0), the sends (0x62f8a0, with its waits for answers, resends and the
 // timed-out question; the group sends 0x62f390 and 0x62eea0; the raw send 0x630080), the DirectPlay error text
 // 0x631ba0, the receive side (the poll 0x630a00 and its uncalled siblings 0x630980..0x630b80, the packet check
-// 0x632fa0), the enumeration callbacks (0x630bf0, 0x630c30, the uncalled 0x630c80) and the version check 0x62d570.
+// 0x632fa0), the enumeration callbacks (0x630bf0, 0x630c30, the uncalled 0x630c80), the service open 0x62e2a0
+// (DirectPlayCreate, the interface and the caps) and the version check 0x62d570.
 // Reimplemented from terranx.exe 2.0's disassembly; neither OpenSMACX nor Thinker has them.
 //
-// Left to the original: the session create and join (0x62eaa0, 0x62e540, 0x62d8e0), the service open 0x62e2a0
-// (DirectPlayCreate) and the network thread 0x632740 (threads, events and DirectPlay creation), the library's start
+// Left to the original: the session create and join (0x62eaa0, 0x62e540, 0x62d8e0) and the network thread 0x632740
+// (threads, events and the session's set-up), the library's start
 // and close (0x62d3a0, 0x62d500: the toolkit's set-up), the session dialogs (0x62c850, 0x62c8e0, 0x62d100,
 // 0x630d70, 0x631050, 0x63bb20-0x63caa0: without DirectPlay no scene opens them), the static constructors and
 // destructors and the address list (0x62d6a0, 0x633010-0x633740, owned by arena's list code), the 16-byte stubs
 // 0x6339a0/0x6339b0 and the constant stubs (0x62d390, 0x62ed30, the lone rets 0x62ee80, 0x62ee90, 0x631a10).
-// DirectPlay (0x9be600) is never set in Chiron, so the DirectPlay paths are reached only by the sweep.
+// DirectPlay (0x9be600) is never set in Chiron, so the DirectPlay paths are reached only by the sweep; the sweep swaps
+// WinExec and DirectPlayCreate too, so it starts no program and creates nothing.
 //
 // The queue (0x24 bytes): head, tail, count and a critical section at 0xc. A node (0x18 bytes, from mem_get) holds
 // three words a (0), b (4) and c (8), a data block (0xc, from mem_get) and its size (0x10), and the next node (0x14).
@@ -1475,6 +1477,47 @@ int STD jn_player_found(int id, int type, const int32_t *name, int flags, void *
     return 1;
 }
 
+
+// 0x62e2a0: a service provider opened (its block's GUID at 8, kept at 0x6ec): the one at 0x697558 runs mplaynow.exe
+// (WinExec; 0x16 when it started, else 1); any other is created (DirectPlayCreate), asked for the IDirectPlay3
+// interface into 0x9be600 (also kept at the object's word 0x1c) and released, then the caps read into 0x9be4c0 (size
+// 0x28, flag 1): their latency (or 100 when none) becomes every record's round trip and the word 0x6d4, and the flag
+// 0x10000000 is cleared. A failed create or interface shows the error text (0x631ba0) and answers 1, as does a failed
+// caps read; 0x10 without a block, else 0.
+enum { IMP_WIN_EXEC = 0x669180, IMP_DP_CREATE = 0x66902c, DP_CAPS = 0x9be4c0, FN_DP_ERROR = 0x631ba0 };
+int THISCALL jn_service_open(void *net, const uint8_t *service) {
+    uint8_t *o = net;
+    if (!service) return 0x10;
+    const uint8_t *guid = service + 8;
+    for (int k = 0; k < 4; k++) *f32(o, 0x6ec + 4 * k) = *(const int32_t *)(guid + 4 * k);
+    if (!((int (*)(const void *, const void *, size_t))game_at(0x645c70))(guid, game_at(0x697558), 0x10)) {
+        uint32_t r = ((uint32_t(STD *)(const char *, int))import(IMP_WIN_EXEC))(say_text(0x697578), 5);
+        return r < 0x15 ? 1 : 0x16;
+    }
+    void *dp1;
+    int hr = ((int(STD *)(const void *, void **, void *))import(IMP_DP_CREATE))(guid, &dp1, NULL);
+    if (hr) {
+        ((int(THISCALL *)(void *, int))game_at(FN_DP_ERROR))(o, hr);
+        return 1;
+    }
+    hr = ((int(STD *)(void *, const void *, void *))dp_vtable(dp1)[0])(dp1, game_at(0x6717c0), game_at(DPLAY));
+    *f32(o, 0x1c) = *word(DPLAY);
+    ((int(STD *)(void *))dp_vtable(dp1)[2])(dp1);
+    if (hr) {
+        ((int(THISCALL *)(void *, int))game_at(FN_DP_ERROR))(o, hr);
+        return 1;
+    }
+    ((void *(*)(void *, int, size_t))game_at(FN_MEMSET))(game_at(DP_CAPS), 0, 0x28);
+    *word(DP_CAPS) = 0x28;
+    void *dp = dplay();
+    if (((int(STD *)(void *, void *, int))dp_vtable(dp)[14])(dp, game_at(DP_CAPS), 1)) return 1;
+    *f32(o, 0xd8) &= ~0x10000000;
+    int32_t latency = *word(DP_CAPS + 0x18) ? *word(DP_CAPS + 0x18) : 100;
+    for (int i = 0; i < 16; i++) *f32(o, 0x160 + 0x58 * i) = latency;
+    *f32(o, 0x6d4) = latency;
+    return 0;
+}
+
 // 0x62d570: the library's version check at start (WinMain): a version string other than the library's (0x697478,
 // compared by the C library's strcmp 0x645660) shows a message box and answers 1, else 0.
 int jn_version_check(const char *version) {
@@ -1534,6 +1577,7 @@ SHADOW_PASS_T(NULL, void *, jn_poll, (void *o, int32_t *from, int32_t *size), (o
 SHADOW_PASS_STD(NULL, int, jn_service_found, (const void *g, const char *n, int a, int b, int c), (g, n, a, b, c))
 SHADOW_PASS_STD(NULL, int, jn_session_found, (const int32_t *d, void *t, int f, void *c), (d, t, f, c))
 SHADOW_PASS(NULL, int, jn_version_check, (const char *v), (v))
+SHADOW_PASS_T(NULL, int, jn_service_open, (void *o, const uint8_t *b), (o, b))
 
 // The game's own code of the functions with no caller, compared by the sweep.
 #define GAME_T(addr, ret, ...) ((ret(THISCALL *)(__VA_ARGS__))game_at(addr))
@@ -1552,9 +1596,9 @@ static struct {
 static const struct {
     uint32_t addr, size;
 } globals[] = {{PLAYER_RECORDS, 4}, {ENUM_CONTEXT, 0x24}, {SESSION_LIST, 4}, {LEAVE_WORD, 4}, {0x9bc4bc, 0x24},
-               {0x9bc4b8, 4}, {0x9be608, 4}};
+               {0x9bc4b8, 4}, {0x9be608, 4}, {DPLAY, 4}, {0x9be4c0, 0x28}};
 enum { N_GLOBALS = sizeof globals / sizeof globals[0] };
-static uint8_t g_keep[N_GLOBALS][0x24], g_start[N_GLOBALS][0x24], g_after[N_GLOBALS][0x24];
+static uint8_t g_keep[N_GLOBALS][0x40], g_start[N_GLOBALS][0x40], g_after[N_GLOBALS][0x40];
 
 static int pop2_calls, pop2_first = -1;  // the popup_2 mock's answers (see the send's checks)
 
@@ -1618,9 +1662,10 @@ static int32_t enum_answer;
         if (!on_sweep()) return ((int(STD *)(void *))real_imports[i])(a);         \
         return rec(0x500 + i, norm(a), 0, 0, 0, 0) & 1;                           \
     }
-static void *real_imports[9];
-static const uint32_t import_slots[9] = {IMP_INIT_CS, IMP_DELETE_CS, IMP_ENTER_CS, IMP_LEAVE_CS, IMP_DP_ENUMERATE,
-                                         IMP_TIME_GET_TIME, 0x669188, 0x669184, 0x669318};
+enum { N_IMPORTS = 11 };
+static void *real_imports[N_IMPORTS];
+static const uint32_t import_slots[N_IMPORTS] = {IMP_INIT_CS, IMP_DELETE_CS, IMP_ENTER_CS, IMP_LEAVE_CS, IMP_DP_ENUMERATE,
+                                                 IMP_TIME_GET_TIME, 0x669188, 0x669184, 0x669318, 0x669180, 0x66902c};
 IMPORT_STUB1(0, init_cs)
 IMPORT_STUB1(1, delete_cs)
 IMPORT_STUB1(2, enter_cs)
@@ -1656,11 +1701,25 @@ static int STD imp_message_box(void *w, const char *text, const char *caption, u
     rec(0x508, norm(w), norm(text), norm(caption), (int32_t)flags, 0);
     return 1;
 }
+// (Never the real ones: the sweep starts no program and creates no DirectPlay.)
+static int32_t exec_answer, create_answer;
+static void *dp1_object[1];
+static uint32_t STD imp_win_exec(const char *cmd, int show) {
+    if (!on_sweep()) return ((uint32_t(STD *)(const char *, int))real_imports[9])(cmd, show);
+    rec(0x509, norm(cmd), (int32_t)hash_text(cmd), show, 0, 0);
+    return (uint32_t)exec_answer;
+}
+static int STD imp_dp_create(const void *guid, void **out, void *outer) {
+    if (!on_sweep()) return ((int(STD *)(const void *, void **, void *))real_imports[10])(guid, out, outer);
+    rec(0x50a, norm(guid), (int32_t)hash_bytes(guid, 16), norm(out), norm(outer), 0);
+    *out = create_answer ? (void *)(intptr_t)side_rand(100) : dp1_object;
+    return create_answer;
+}
 static void imports_swap(int on) {
-    void *stubs[9] = {(void *)imp_init_cs, (void *)imp_delete_cs, (void *)imp_enter_cs, (void *)imp_leave_cs,
-                      (void *)imp_dp_enumerate, (void *)imp_time_get_time, (void *)imp_reset_event,
-                      (void *)imp_wait_multiple, (void *)imp_message_box};
-    for (int i = 0; i < 9; i++) {
+    void *stubs[N_IMPORTS] = {(void *)imp_init_cs, (void *)imp_delete_cs, (void *)imp_enter_cs, (void *)imp_leave_cs,
+                              (void *)imp_dp_enumerate, (void *)imp_time_get_time, (void *)imp_reset_event,
+                              (void *)imp_wait_multiple, (void *)imp_message_box, (void *)imp_win_exec, (void *)imp_dp_create};
+    for (int i = 0; i < N_IMPORTS; i++) {
         void **slot = game_at(import_slots[i]);
         if (on) real_imports[i] = *slot, *slot = stubs[i];
         else *slot = real_imports[i];
@@ -1711,8 +1770,24 @@ static int STD dp20(void *t, int id, uint8_t *data, int32_t *size, int flags) {
     return dp_answer;
 }
 static int STD dp29(void *t, int id, uint8_t *data, int size, int flags) { return rec(0x61e, norm(t), id, *data, size, flags); }
+static void *dp_object_ref(void);
+// The DirectPlay 1 object DirectPlayCreate gives: QueryInterface puts the made-up IDirectPlay3 in place, Release.
+static int32_t qi_answer, caps_answer, caps_latency;
+static int STD dp1_qi(void *t, const void *iid, void **out) {
+    rec(0x680, norm(t), (int32_t)hash_bytes(iid, 16), norm(out), 0, 0);
+    *out = qi_answer ? NULL : (void *)dp_object_ref();
+    return qi_answer;
+}
+static int STD dp1_release(void *t) { return rec(0x682, norm(t), 0, 0, 0, 0); }
+static void *vt_dp1[3] = {(void *)dp1_qi, NULL, (void *)dp1_release};
+static int STD dp14(void *t, int32_t *caps, int flags) {
+    rec(0x60e, norm(t), norm(caps), caps[0], flags, (int32_t)hash_bytes(caps, 0x28));
+    if (!caps_answer) caps[6] = caps_latency, caps[2] = 77;
+    return caps_answer;
+}
 static void *vt_dp[40];
 static void *dp_object[1] = {vt_dp};
+static void *dp_object_ref(void) { return dp_object; }
 
 static uint32_t sweep_seed;
 static int sweep_rand(int n) {
@@ -1726,7 +1801,7 @@ static void compare(struct hook_stats *s, const char *what, run_fn run, int comp
     memcpy(start.obj, obj, OBJ_SIZE), memcpy(start.pool, pool, POOL_SIZE), start.pool_used = pool_used;
     for (int g = 0; g < N_GLOBALS; g++) memcpy(g_start[g], game_at(globals[g].addr), globals[g].size);
     int answers[2];
-    uint8_t g_ours[N_GLOBALS][0x24];
+    uint8_t g_ours[N_GLOBALS][0x40];
     for (int side = 0; side < 2; side++) {
         memcpy(obj, start.obj, OBJ_SIZE), memcpy(pool, start.pool, POOL_SIZE), pool_used = start.pool_used;
         for (int g = 0; g < N_GLOBALS; g++) memcpy(game_at(globals[g].addr), g_start[g], globals[g].size);
@@ -2025,6 +2100,12 @@ static void dp_sweep(void) {
 static int32_t send_answer, drop_answer, pop5_answer, pop2_answer;
 MOCK_SEND(send, FN_SEND)
 MOCK_SEND(send_2, FN_SEND_2)
+static int(THISCALL *orig_m_dp_error)(void *t, int hr);
+static struct hook_stats stats_m_dp_error = {"(jacknet_lib mock dp_error)"};
+static int THISCALL shadow_m_dp_error(void *t, int hr) {
+    if (!on_sweep()) return orig_m_dp_error(t, hr);
+    return rec(FN_DP_ERROR, norm(t), hr, 0, 0, 0);
+}
 static int(THISCALL *orig_m_drop)(void *t, int id, int quiet);
 static struct hook_stats stats_m_drop = {"(jacknet_lib mock player_drop)"};
 static int THISCALL shadow_m_drop(void *t, int id, int quiet) {
@@ -2538,6 +2619,11 @@ static int run_version_check(int ours) {
     const char *v = (const char *)obj + 0xf00;
     return ours ? jn_version_check(v) : orig_jn_version_check(v);
 }
+static int so_null;
+static int run_service_open(int ours) {
+    const uint8_t *b = so_null ? NULL : obj + 0xdb8;
+    return ours ? jn_service_open(obj, b) : orig_jn_service_open(obj, b);
+}
 static void callback_sweep(void) {
     for (int round = 0; round < 12; round++) {
         make_net();
@@ -2551,6 +2637,16 @@ static void callback_sweep(void) {
         compare(&stats_jn_service_found, "service found", run_service_found, 1);
         compare(&stats_jn_session_found, "session found", run_session_found, 1);
         compare(&stats_jn_version_check, "version check", run_version_check, 1);
+        // A service opened: started, created, asked for its interface, its caps read (each may fail).
+        so_null = !sweep_rand(8);
+        exec_answer = sweep_rand(2) ? 0x20 : sweep_rand(0x15);
+        create_answer = sweep_rand(4) ? 0 : 0x88770000 + sweep_rand(0x100);
+        qi_answer = sweep_rand(4) ? 0 : (int32_t)0x80004002;
+        caps_answer = sweep_rand(4) ? 0 : 0x88770000 + sweep_rand(0x100);
+        caps_latency = sweep_rand(2) ? 0 : 1 + sweep_rand(500);
+        *word(DPLAY) = sweep_rand(2) ? (int32_t)(intptr_t)dp_object : 0;
+        compare(&stats_jn_service_open, "service open", run_service_open, 1);
+        *word(DPLAY) = 0;
     }
 }
 
@@ -2582,7 +2678,8 @@ static void vt_init(void) {
     vt_dp[22] = (void *)dp22, vt_dp[31] = (void *)dp31;
     vt_dp[26] = (void *)dp26;
     vt_dp[13] = (void *)dp13, vt_dp[20] = (void *)dp20, vt_dp[29] = (void *)dp29;
-    vt_dp[10] = (void *)dp10, vt_dp[25] = (void *)dp25;
+    vt_dp[10] = (void *)dp10, vt_dp[25] = (void *)dp25, vt_dp[14] = (void *)dp14;
+    dp1_object[0] = vt_dp1;
     vt_net[1] = (void *)vn1, vt_net[2] = (void *)vn2, vt_net[5] = (void *)vn5;
     vt_sub[8] = (void *)vs8, vt_sub[34] = (void *)vs34, vt_sub[35] = (void *)vs35, vt_sub[37] = (void *)vs37;
     vt_list[1] = (void *)vl1, vt_item[2] = (void *)vi2, vt_item[33] = (void *)vi33, vt_node_base[0] = (void *)vb0;
@@ -2626,8 +2723,10 @@ static const struct hook jacknet_lib_hooks[] = {
     HOOK(0x630bf0, jn_service_found, 0x56, 0x8b, 0x74, 0x24, 0x08),
     HOOK(0x630c30, jn_session_found, 0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0),
     HOOK(0x62d570, jn_version_check, 0x8b, 0x44, 0x24, 0x04, 0x68, 0x78, 0x74, 0x69, 0x00),
+    HOOK(0x62e2a0, jn_service_open, 0x8b, 0x44, 0x24, 0x04, 0x56, 0x85, 0xc0),
     // The sweep's mocks (shadow mode only; those on functions hooked above go in front of them).
     MOCK(0x62f8a0, send, 0x81, 0xec, 0xe0, 0x00, 0x00, 0x00),
+    MOCK(0x631ba0, dp_error, 0x8b, 0x44, 0x24, 0x04, 0x3d, 0xaa, 0x00, 0x77, 0x88),
     MOCK(0x6320e0, tick_2, 0x51, 0xa1, 0x00, 0xe6, 0x9b, 0x00),
     MOCK(0x62f390, send_2, 0x81, 0xec, 0xe4, 0x00, 0x00, 0x00),
     MOCK(0x632350, drop, 0x81, 0xec, 0x00, 0x01, 0x00, 0x00),
