@@ -17,8 +17,8 @@
 // planted wrong value in it changed a snap (messagewin.scene, messagewin_select.scene; show_queue, 0x51e530, which control_turn's
 // hotseat hand-over calls: its answer planted as one more, turnflow_hotseat.scene's faction-2 and faction-1 frames; leaving out
 // its emptying of the list first changed nothing there, since the list is empty at the hand-over). Written but NOT hooked: the two
-// empty slots (a lone ret 0x14 and ret 4, which nothing a scene does calls) and the destructor (run as the game exits,
-// after a scene's last snap): no plant in them can change a snap, so they stay with the original.
+// empty slots (a lone ret 0x14 and ret 4, which nothing a scene does calls): no plant in them can change a snap, so they stay
+// with the original. The destructor (run as the game exits, after a scene's last snap) is hooked in uilife.c, checked on twins.
 //
 // Differences from the original that can't be seen: the exception frames are not reproduced; init gives the Font its face the same
 // way on every screen width (the original tests for 800 and reads the same word in both cases). The three places where the original
@@ -432,7 +432,7 @@ static void *UI_THIS messagewin_ctor(struct game_messagewin *mw) {
     return mw;
 }
 
-static __attribute__((unused)) void UI_THIS messagewin_dtor(struct game_messagewin *mw) {
+void UI_THIS messagewin_dtor(struct game_messagewin *mw) {
     stringbox_dtor(mw->sbox);
     uint8_t *lb = (uint8_t *)&mw->lb;
     listbox_dtor(lb + 0x48);
@@ -462,7 +462,7 @@ static const struct hook messagewin_hooks[] = {
     UI_HOOK(0x471d50, messagewin_init, SEH_PROLOGUE),
     UI_HOOK(0x471f70, messagewin_listbox_fill, PROLOGUE, 0x83, 0xec, 0x10),
     UI_HOOK(0x471fd0, messagewin_listbox_write, PROLOGUE, 0x8b, 0x45, 0x08),
-    // NOT HOOKED (see the header): UI_HOOK(0x472020, messagewin_dtor, SEH_PROLOGUE),
+    // (the destructor 0x472020: hooked in uilife.c, checked on twins)
     UI_HOOK(0x472190, messagewin_ctor, SEH_PROLOGUE),
 };
 

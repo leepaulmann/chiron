@@ -347,6 +347,7 @@ static void statinit_sweep(void) {
     }
 }
 
-struct hook_module statinit_module = {"statinit", statinit_hooks, UI_HOOK_COUNT(statinit_hooks), statinit_sweep, NULL, -1};
+extern struct hook_module uilife_module;
+struct hook_module statinit_module = {"statinit", statinit_hooks, UI_HOOK_COUNT(statinit_hooks), statinit_sweep, &uilife_module, -1};
 struct hook_module statinit_mocks_module = {"statinit_mocks", statinit_mock_hooks, UI_HOOK_COUNT(statinit_mock_hooks), NULL,
                                             NULL, -1};

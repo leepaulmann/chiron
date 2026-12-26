@@ -30,7 +30,7 @@ struct hook {
     void **original;  // receives the trampoline to the original
     struct hook_stats *stats;
     int shadow_only;  // installed in shadow mode only, to keep checks quiet
-    int ends_in_call;  // the prologue's last 5 bytes are a relative call, re-aimed in the trampoline
+    int ends_in_call;  // the prologue's last 5 bytes are a relative call (or jump), re-aimed in the trampoline
 };
 
 // A module: its hooks, and in shadow mode a sweep that checks every one of

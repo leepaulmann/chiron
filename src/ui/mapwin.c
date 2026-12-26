@@ -17,9 +17,10 @@
 // `ret 8`, do_image_buttons (0x46fb80) and 0x467960, each a lone `ret`, and on_resize (0x46fa00), which calls only
 // do_image_buttons.
 // Not hooked (still the original's): on_sys_close and on_lose_mouse_capture (no scene resizes, closes or loses the
-// capture of a map window), the constructor (0x4626e0) and destructor (static: they run before a scene's first step or
-// after its last, so no plant can show), and the virtual-table thunks at 0x421820..0x421950 (they only step `this` back by
-// the word before it, which is 0, and jump; they stay as the original's bytes). The rest of the life cycle: STATUS (M8).
+// capture of a map window), and the virtual-table thunks at 0x421870..0x421950 (they only step `this` back by the word
+// before it, which is 0, and jump; they stay as the original's bytes). The constructor (0x4626e0), the destructors
+// (0x420f90, 0x4210d0, 0x421830) and the deleting destructor's thunk 0x421820 are hooked in uilife.c, checked on twins
+// (static: they run before a scene's first step or after its last, so no plant can show in a scene). The rest of the life cycle: STATUS (M8).
 // clear_terrain, clear_alt and get_relative_alt: see STATUS (M7).
 // STATUS (M2). All eight hooked, each with the plant that changed a snap. On a scene loading the first-turn save and snapping
 // the map (first_turn.scene's start, with the mouse wheel turned, which does not zoom): calculate_dimensions (0x462980; the
