@@ -1,8 +1,8 @@
 // The ratings window, the game's RatingWin, which the game shows at the end of a game (and when a game is retired): the
 // picture of the 24 ranks, the player's rating, and the leaders the game was rated as. The window is one global object
-// (0x872cb0) built by a static initializer and destroyed by an atexit handler; the functions that open it (0x496610 and
-// 0x496670, called by the game's end and retire code) set it modal and are left to the original: they reach this class
-// through its own vtable and constructor-built object only.
+// (0x872cb0) built by a static initializer and destroyed by an atexit handler; the functions that open it (rating_open
+// 0x496610 and quayle 0x496670, called by the game's end and retire code) set its last leader and make it modal. quiet.c's
+// hold of quayle stays chained in front in shadow mode.
 //
 // The window first shows a list: under a heading, one line for each leader the game's rating might be compared to (the
 // lines stack upwards from the bottom of the list's rectangle and each is a clickable spot of the Spot list), and a
@@ -136,7 +136,7 @@ GAME_AT(struct game_ratingwin, back2, 0x3234);
 _Static_assert(sizeof(struct game_ratingwin) == 0x37bc, "layout of the game's RatingWin");
 
 // The slots of the window's vtable the screen uses (byte offsets).
-enum { VT_SHOW = 0x4, VT_HIDE = 0x8, VT_RELEASE_MODAL = 0xe8, VT_REDRAW = 0xf8 };
+enum { VT_SHOW = 0x4, VT_HIDE = 0x8, VT_SET_MODAL = 0xe4, VT_RELEASE_MODAL = 0xe8, VT_REDRAW = 0xf8 };
 // The vtables the constructor sets: the window's and the Buffer's.
 enum { VTABLE_WIN = 0x66d598, VTABLE_BUF = 0x66d590 };
 
@@ -326,6 +326,37 @@ static int UI_THIS ratingwin_on_key_click(struct game_ratingwin *rw, int a, int 
     }
     close_window(rw);
     return 1;
+}
+
+// ---- Opening -----------------------------------------------------------------------------------------------
+
+// The window object (built by its static initializer) and the page and last leader words of it the openers write.
+enum { RATINGWIN = 0x872cb0 };
+
+// rating_open (0x496610): the window shown modal with `last` (clamped to -1..24) as the last leader of its list, on the
+// list. Nothing happens in a network game or when the window's init fails.
+static void open_at(int last) {
+    struct game_ratingwin *rw = game_at(RATINGWIN);
+    if (*game_net_multiplayer || ratingwin_init(rw)) return;
+    if (last >= 25) last = 24;
+    else if (last < -1) last = -1;
+    rw->last = last;
+    rw->page = -1;
+    UI_VCALL(void(UI_THIS *)(void *, int, int, int), rw, VT_SET_MODAL, 0, 0, 0);
+}
+
+static void ratingwin_open(int last) { open_at(last); }
+
+// quayle (0x496670, the retire code's): the faction's rating, from its score, gives the last leader: the number of
+// leaders i from 2 up to 25 whose (i * i) / 2 the rating reaches, counting until the first it doesn't.
+static void ratingwin_retire(int faction) {
+    int rating = get_rating(faction, game_factions[faction].score);
+    int last = 0;
+    for (int i = 2; i - 2 < 24; i++) {
+        if (rating < i * i / 2) break;
+        last++;
+    }
+    open_at(last);
 }
 
 // ---- Drawing ----------------------------------------------------------------------------------------------
@@ -533,6 +564,8 @@ static const struct hook ratingwin_hooks[] = {
     UI_HOOK(0x4964d0, ratingwin_on_left_click, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1, 0x8b, 0x0d),
     UI_HOOK(0x496540, ratingwin_on_selected, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x8b, 0x11),
     UI_HOOK(0x496560, ratingwin_on_button_clicked, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x56, 0x3d),
+    UI_HOOK(0x496610, ratingwin_open, 0x55, 0x8b, 0xec, 0xa1, 0x60, 0xf6, 0x93, 0x00),  // push ebp; mov ebp, esp; mov eax, [0x93f660]
+    UI_HOOK(0x496670, ratingwin_retire, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),          // push ebp; mov ebp, esp; mov eax, [ebp+8]
     UI_HOOK(0x4965c0, ratingwin_on_key_click, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x44, 0x21, 0x00, 0x00),
     UI_HOOK(0x496710, ratingwin_dtor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x9e, 0x8c, 0x65, 0x00),
     UI_HOOK(0x496810, ratingwin_ctor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xfe, 0x8c, 0x65, 0x00),

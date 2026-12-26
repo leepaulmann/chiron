@@ -4,7 +4,8 @@
 // (the pattern of a rebuilt screen, see "Rebuilding a screen" in CLAUDE.md): the same code runs in on and shadow mode, and
 // CHIRON_SKIP=listui gives all of it back.
 //
-// Scroll: init lays the bar out (thickness, the thumb, the range from 0 to the length the arrows leave), makes its window
+// Scroll: the mouse held on a bar: on_mouse_move drags the thumb or pages a held track click, on_button_pressed repeats a
+// held arrow (both on the clock, timeGetTime, so they have no place in scroll.c's checks). init lays the bar out (thickness, the thumb, the range from 0 to the length the arrows leave), makes its window
 // and its two arrow buttons (BaseButton's init, another class, called at its game address) and shows it; the wrappers take a
 // rectangle or the system's scroll bar width (0x9b8dd4, which a static initializer fills from GetSystemMetrics). The _nc
 // ones raise a word (0x9b8e24) that makes the window a non-client one; init clears it when it gets that far.
@@ -27,7 +28,8 @@
 // addresses): lines after the section's label up to the next label, each line expanded by parse_string, a line of carets
 // giving the line a kind (^ 1, ^^ 2, a lone ^ 3) and a blank line ending what is taken.
 //
-// Hooked, each after a planted wrong value in it changed a snap (the scene that caught it in brackets): Scroll's init
+// Hooked, each after a planted wrong value in it changed a snap (the scene that caught it in brackets): Scroll's
+// on_mouse_move (scroll_mouse: the thumb's place and the page) and on_button_pressed (scroll_mouse's held arrow), init
 // (datalink_keys), init_rect (numdlg, basewin_panels), init_vert (listui), init_bar (prefwin_sound) and init_vert_nc
 // (listui); ListBox's attach (pickwin), item (datalink_keys, messagewin), update_changes (messagewin), on_left_down
 // (pickwin), on_key_down (pickwin, datalink_keys), on_scrolling, on_mouse_move (pickwin, listui), the dialog focus entry
@@ -53,8 +55,8 @@
 // - the deleting destructor's three entries (0x60ce40, 0x60d010, 0x60d030): a list box left undeleted shows nothing;
 // - StringBox's remove_id (0x6298b0) and keep_range (0x629980): nothing in the game calls them (no call, no pointer);
 // - StringBox's on_scrolling (0x629d40): no scene drags a string box's bar.
-// The CRT initializers at 0x60d060 and 0x60d0a0 (two sprites built and their destructors registered with atexit) are not
-// written: they run once at start on zeroed memory, so nothing could show a difference.
+// The CRT initializers at 0x60d060 and 0x60d0a0 (two sprites built and their destructors registered with atexit) are in
+// statinit.c's table, checked by its sweep.
 //
 // Differences that can't be seen: the exception frame of StringList's load is not reproduced. Neither OpenSMACX nor Thinker
 // has these bodies; the names are theirs where they have one (Scroll's init, ListBox's attach and item, StringBox's add and
@@ -220,6 +222,121 @@ int LUI_THIS scroll_init_horz_nc(struct game_scroll *s, int x, int y, int w, str
 
 // The static initializer that keeps the system's scroll bar width (SM_CXVSCROLL).
 UNHOOKED static void scroll_metrics_init(void) { *word(BAR_WIDTH) = game_get_system_metrics(3); }
+
+// ---- Scroll: the mouse held -----------------------------------------------------------------------------------------
+
+#define STD_ __attribute__((stdcall))
+// timeGetTime, PostMessageA and Sleep through the game's import slots, read at each call (the journal and the sweeps put
+// their own functions there).
+static uint32_t now(void) { return (*(uint32_t(STD_ **)(void))game_at(0x669368))(); }
+static void post_mouse_move(int x, int y) {
+    (*(int(STD_ **)(uint32_t, unsigned, uintptr_t, intptr_t))game_at(0x669314))(
+        *(uint32_t *)word(HWND_WORD), 0x200, 0, (intptr_t)(((uint32_t)y & 0xffff) << 16 | ((uint32_t)x & 0xffff)));
+}
+static void sleep_ms(uint32_t ms) { (*(void(STD_ **)(uint32_t))game_at(0x66912c))(ms); }
+
+enum { VT_SCROLLING = 0xc4, SND_BAR_DRAG = 0x84 };
+
+// The bar's parent hears that the position moved (slot 0xc4, the drag's), then the function a screen set for a drag
+// (read after the parent's handler ran), each with the id and the position (its mirror for an inverted bar, as the bar
+// was before the parent's handler), and the parent's drag sound starts unless it is playing.
+static void tell_drag(struct game_scroll *s) {
+    int inverted = s->inverted;
+    vcall2(s->win.parent, VT_SCROLLING, s->id, inverted ? s->lo - s->pos + s->hi : s->pos);
+    void(__attribute__((cdecl)) * fn)(int, int) = s->on_drag;
+    if (fn) fn(s->id, inverted ? s->lo - s->pos + s->hi : s->pos);
+    void *snd = *(void **)((uint8_t *)s->win.parent + SND_BAR_DRAG);
+    if (snd && !vcall0(snd, VT_SOUND_BUSY)) vcall0(snd, VT_SOUND_PLAY);
+}
+
+// Scroll's on_mouse_move (0x605d90, slot 0x44): only while the bar holds the mouse (the press, else the hover, is the
+// bar), the button is down and the mouse is inside the bar. With no track click held (`dir` 0) the thumb follows the
+// mouse: the position is the mouse's place along the bar, less the thumb's length and half of it (and a line for a
+// frame), scaled by the range over the room (the bar less three thumbs, and two lines for a frame) and kept in the
+// range; `drag` keeps the place. A held track click pages towards the mouse: until twice the repeat delay has passed
+// since the click began, the bar only posts itself another mouse move (the mouse's place in the window) while the
+// button is down; after that (or at the click's first move, which starts the clock) the position moves a page while
+// the mouse is beyond the thumb on the click's side, and the move is posted again. Either way, the parent and the drag
+// function hear of a changed position and the bar is redrawn.
+static void LUI_THIS scroll_on_mouse_move(struct game_scroll *s, int x, int y) {
+    if (!s->win.parent) return;
+    struct game_win *held = *game_win_press1 ? *game_win_press1 : *game_win_press2;
+    if (held != &s->win || !*game_win_press_inside) return;
+    int w = s->buf.full[2] - s->buf.full[0], h = s->buf.full[3] - s->buf.full[1];
+    if (x < 0 || x >= w || y < 0 || y >= h) return;
+    *word(MOVED_BY_KEY) = 0;
+    int old = s->pos;
+    int horz = s->buf.width > -s->buf.neg_height;
+    if (s->dir == 0) {
+        int len = s->bar[2] - s->bar[0];
+        int room = -3 * len;
+        if (s->border != -1) room -= 2;
+        int at;
+        if (horz) {
+            room += s->buf.width;
+            at = x - len;
+        } else {
+            room -= s->buf.neg_height;
+            at = y - len;
+        }
+        if (s->border != -1) at--;
+        s->pos = (at - (len >> 1)) * (s->hi - s->lo) / room + s->lo;
+        s->drag = at;
+        int lo = s->lo, hi = s->hi, pos = s->pos;
+        if (lo > (hi < pos ? hi : pos)) s->pos = lo;
+        else s->pos = pos > hi ? hi : pos;
+    } else {
+        uint32_t began = s->press_time;
+        uint32_t t = now();
+        if (began && (int)(t - began) < s->delay * 2) {
+            if (!win_get_lbutton_state()) return;
+            win_get_mouse_pos(&s->win, &x, &y);
+            post_mouse_move(x, y);
+            return;
+        }
+        if (!began) s->press_time = now();
+        int v = horz ? x : y;
+        int far = horz ? s->bar[2] : s->bar[3], near = horz ? s->bar[0] : s->bar[1];
+        if (v > far && s->dir > 0) {
+            s->pos += s->paging;
+            if (s->pos > s->hi) s->pos = s->hi;
+        } else if (v < near && s->dir < 0) {
+            s->pos -= s->paging;
+            if (s->pos < s->lo) s->pos = s->lo;
+        }
+        win_get_mouse_pos(&s->win, &x, &y);
+        if (win_get_lbutton_state()) post_mouse_move(x, y);
+    }
+    *game_win_cur = s->win.parent;
+    if (old != s->pos) tell_drag(s);
+    vcall0(s, VT_REDRAW);
+}
+
+// Scroll's on_button_pressed (0x6069a0, slot 0xa4): an arrow held down (1 lowers the position, 2 raises it). A step is
+// taken at once and then each time the repeat delay has passed since the press began; a changed position is told as a
+// drag. The thumb's hold is let go and the bar redrawn, and the call then sleeps out the rest of a repeat (1000 / rate
+// ms from its start). Answers 1.
+static int LUI_THIS scroll_on_button_pressed(struct game_scroll *s, int which) {
+    if (!s->win.parent) return 1;
+    uint32_t start = now();
+    uint32_t began = s->press_time;
+    if (began && (int)(now() - began) < s->delay) return 1;
+    if (!began) s->press_time = now();
+    *word(MOVED_BY_KEY) = 0;
+    int old = s->pos;
+    if (which == 1) {
+        if (s->pos > s->lo) s->pos--;
+    } else if (which == 2) {
+        if (s->pos < s->hi) s->pos++;
+    }
+    *game_win_cur = s->win.parent;
+    if (old != s->pos) tell_drag(s);
+    s->drag = -1;
+    vcall0(s, VT_REDRAW);
+    uint32_t spent = now() - start, step = 1000u / (uint32_t)s->rate;
+    if (spent < step) sleep_ms(step - spent);
+    return 1;
+}
 
 // ---- ListBox --------------------------------------------------------------------------------------------------------
 
@@ -961,6 +1078,8 @@ static const struct hook listui_hooks[] = {
     UI_HOOK(0x605890, scroll_init_vert, 0x8b, 0x54, 0x24, 0x10, 0x85, 0xd2),
     UI_HOOK(0x6058d0, scroll_init_bar, 0x8b, 0x54, 0x24, 0x10, 0x85, 0xd2),
     UI_HOOK(0x605910, scroll_init_vert_nc, 0x8b, 0x54, 0x24, 0x10, 0xc7, 0x05, 0x24, 0x8e, 0x9b, 0x00, 0x01, 0x00, 0x00, 0x00),
+    UI_HOOK(0x605d90, scroll_on_mouse_move, 0x83, 0xec, 0x14, 0x53, 0x55, 0x56),  // sub esp, 0x14; push ebx; push ebp; push esi
+    UI_HOOK(0x6069a0, scroll_on_button_pressed, 0x53, 0x55, 0x56, 0x8b, 0xf1, 0x57),
     UI_HOOK(0x60a670, listbox_attach, 0x8b, 0x44, 0x24, 0x04, 0x53, 0x55, 0x56),
     UI_HOOK(0x60aa60, listbox_on_left_down, 0x53, 0x55, 0x8b, 0xe9, 0x56, 0x57),
     UI_HOOK(0x60af90, listbox_on_key_down, 0x83, 0xec, 0x14, 0x53, 0x55, 0x56),

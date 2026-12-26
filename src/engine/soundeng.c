@@ -43,8 +43,8 @@
 // before. A scene's sound log (sound_log_install) chains in front of these hooks the same way.
 //
 // Left with the original: the constant stubs (`xor eax, eax; ret`, `ret 4`, `mov eax, 0xb; ret`, 0x4c6b00's
-// getter: under 5 bytes or nothing to plant), the static initializers and their atexit stubs (0x4c5c50-0x4c5cd0;
-// they run before any check and register with atexit), the list's remove 0x4c63d0 (its first instruction is 4 bytes
+// getter: under 5 bytes or nothing to plant), the static initializers and their atexit stubs (0x4c5c50-0x4c5cd0,
+// now statinit.c's, checked by its sweep), the list's remove 0x4c63d0 (its first instruction is 4 bytes
 // and the next a short jump, so no hook fits; unlink_sound is its body, inlined where the original inlines it), the
 // base sound's vtable-reset destructor 0x4c8450 (reached only by exception unwinding), the version warning dialog
 // 0x4c9080 (a whole window; only a soundx.dll of another version reaches it), and the code nothing calls (a byte scan

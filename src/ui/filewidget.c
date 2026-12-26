@@ -32,8 +32,8 @@
 //
 // What stays with the original, and why: four bodies nothing calls (0x6142d0, which sets the folder alone; 0x614320, which
 // empties the names and the extensions; 0x614b60, a cancel; and the lone `ret 4` at 0x614350 and `ret` at 0x614b80), and
-// the three static initializers of the icon Sprites (0x613790, 0x6137d0, 0x613810), which run before the game's own code
-// and construct Sprites that are zero anyway.
+// the static initializer of an icon Sprite (0x613790), which runs before the game's own code and constructs a Sprite
+// that is zero anyway (the other two, 0x6137d0 and 0x613810, are in statinit.c's table).
 //
 // Differences from the original that can't be seen: the exception frames (the constructor's and load_pics') are not
 // reproduced; the stack buffers are larger, so a path longer than the original's buffers is not written past them; the end

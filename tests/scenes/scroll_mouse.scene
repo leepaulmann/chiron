@@ -1,0 +1,41 @@
+# A scroll bar held by the mouse (Scroll's on_mouse_move 0x605d90 and on_button_pressed 0x6069a0, src/ui/listui.c), on the
+# Datalinks' (F1) Tech Advances list. The thumb (just under the up arrow when the list opens) dragged down in small steps,
+# then on past the bar's end (the position kept in range) and back past the top; a click on the track below the thumb (a
+# page down, the mouse let go before the repeat starts) and one above it (a page back); the down arrow held a fifth of a
+# second (the button's timer calls on_button_pressed, which steps at once and then waits out the 250 ms repeat delay).
+mask 275 588 595 651     # the info panel's typing
+25 load
+41 poke 0x7ad34c 1       # the info panel's clock held still
+42 key F1
+47 snap open
+49 move 230 300
+50 down 328 94           # the thumb
+50.5 move 328 110
+51 move 328 130
+51.5 move 328 175
+52 up 328 175
+56 snap dragged
+58 down 328 175
+58.5 move 328 300
+59 move 328 470
+59.5 move 328 600        # past the bar's end
+60 up 328 600
+64 snap dragged-end
+66 down 328 455
+66.5 move 328 300
+67 move 328 120
+67.5 move 328 -10        # past the top
+68 up 328 -10
+72 snap dragged-top
+74 down 328 300          # the track below the thumb
+74.1 up 328 300
+78 snap track-down
+80 down 328 120          # the track above the thumb
+80.1 up 328 120
+84 snap track-up
+86 down 328 477          # the down arrow, held
+86.2 up 328 477
+90 snap arrow
+92 key Escape
+96 snap closed
+98 close

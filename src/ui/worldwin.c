@@ -35,7 +35,7 @@
 //   map, so no double click reaches it here;
 // - the destructor (0x4c4a70; it runs at exit, after every scene), the scalar deleting destructor (0x4c4c70) and the
 //   Buffer's operator-delete thunk (0x4c4ca0) (the object is static: nothing deletes it), the static initializer
-//   (0x4c38b0) and its atexit thunk (0x4c38d0) (they only call the constructor and the destructor);
+//   (0x4c38b0) and its atexit thunk (0x4c38d0) are statinit.c's (they only call the constructor and the destructor);
 // - clear_terrain (0x4c45e0), an empty `ret` that world_climate calls: nothing to plant;
 // - the dead functions, which nothing calls and no table holds: 0x4c38e0 and 0x4c3910 (close and open without the mode
 //   word), 0x4c3a70 (the video rectangle, inlined in init), 0x4c4230 (a full redraw), 0x4c4610 (redraw_update's
