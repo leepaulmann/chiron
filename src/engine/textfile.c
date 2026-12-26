@@ -416,7 +416,7 @@ uint32_t *TF_THIS rng_ctor(uint32_t *r) {
 }
 void TF_THIS rng_clear(uint32_t *r) { *r = 0; }
 
-// A ring of ten 0x14-byte edge records after two words (3, then the next record's index): the constructor (0x6252a0),
+// A ring of ten 0x3c-byte edge records after two words (3, then the next record's index): the constructor (0x6252a0),
 // its reset (0x6252b0, also the destructor the static initializers register) and the next record (0x6252c0, taken in
 // turn, the index wrapping at ten).
 uint32_t *TF_THIS edge_ring_ctor(uint32_t *r) {
@@ -427,7 +427,7 @@ void TF_THIS edge_ring_reset(uint32_t *r) { r[0] = 3, r[1] = 0; }
 uint32_t *TF_THIS edge_ring_next(uint32_t *r) {
     uint32_t i = r[1];
     r[1] = i + 1 == 10 ? 0 : i + 1;
-    return r + 2 + i * 5;
+    return r + 2 + i * 15;
 }
 
 // The static set-ups 0x5fd4c0 and 0x5fd4d0 (the reader's two buffer pointers from the global Text's), and the seed's
@@ -841,7 +841,7 @@ static void textfile_sweep(void) {
     }
     uint32_t r = 77;
     check_rng_ctor(&r), check_rng_clear(&r);
-    static uint32_t ring[2 + 50];
+    static uint32_t ring[2 + 150];  // ten 0x3c-byte records
     ring[0] = (uint32_t)rnd(100), ring[1] = (uint32_t)rnd(10);
     check_edge_ring_ctor(ring);
     ring[0] = (uint32_t)rnd(100), ring[1] = (uint32_t)rnd(10);
