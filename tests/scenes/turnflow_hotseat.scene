@@ -4,6 +4,7 @@
 # ended the same way, the round's other factions move, and the screen is handed back to the player. The tutorial's notes
 # are switched off and the info panel's clock is held. The Console's selection and move words (not those its timers
 # write) are state.
+mask 500 625 560 651     # the info panel's typing, which the held clock still leaves differing: the original against itself differs there too
 25 load
 42 click 362 734         # the tutorial note's Close
 43 open tut_off
