@@ -1221,4 +1221,6 @@ static const struct hook uilife_hooks[] = {
     HOOK(0x406a90, radio_parts_dtor, 0x8b, 0xc1, 0x56, 0x8b, 0x50, 0xe8),  // mov eax, ecx; push esi; mov edx, [eax-0x18]
     HOOK(0x47ad70, netmsg_scalar_dtor, SCALAR_ENTRY),
 };
-struct hook_module uilife_module = {"uilife", uilife_hooks, HOOK_COUNT(uilife_hooks), uilife_sweep, NULL, -1};
+// The recorder checks (uirec.c) run after the twins, once a turn.
+extern struct hook_module uirec_module;
+struct hook_module uilife_module = {"uilife", uilife_hooks, HOOK_COUNT(uilife_hooks), uilife_sweep, &uirec_module, -1};

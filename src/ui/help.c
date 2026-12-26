@@ -471,12 +471,9 @@ static const struct hook help_hooks[] = {
     UI_HOOK(0x44b380, help_tech_lines, 0x55, 0x8b, 0xec, 0x51, 0x56),                    // push; mov; push; push
     UI_HOOK(0x44cb60, help_topic, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),                    // push; mov; mov eax, [ebp+12]
     UI_HOOK(0x44c9e0, help_project, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0xb9, 0xa0, 0x3e, 0x70, 0x00),
-};
-
-// Nothing in the executable reaches these (see the file's header): the kind table at 0x945a60 that holds nine of them
-// is filled at start-up and read only by the dead menu-item class, and the others have no caller at all. A plant in any
-// of them can change no snap, so they stay off.
-static const struct hook help_unproven[] __attribute__((unused)) = {
+    // Nothing in the executable reaches these (see the file's header): the kind table at 0x945a60 that holds nine of
+    // them is filled at start-up and read only by the dead menu-item class, and the others have no caller at all. No
+    // snap can show them; uirec.c's sweep checks each against recorders of the calls it makes.
     UI_HOOK(0x44c860, help_flag_set, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),                       // push; mov; mov
     UI_HOOK(0x44c870, help_flag_toggle, 0x83, 0x35, 0xc4, 0x91, 0x75, 0x00, 0x01),              // xor [word], 1
     UI_HOOK(0x44c880, help_open_tech, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0xb9, 0xa0, 0x3e, 0x70, 0x00),

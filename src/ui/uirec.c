@@ -1,0 +1,919 @@
+// Small functions of 0x400000-0x47ffff that no screen module hooks, checked against recorders: module `uirec`.
+//
+// What is here: the screens' slot stubs (a bare `ret n`, `xor eax, eax; ret n`, a field read or a flag set), the
+// thunks a class's virtual table holds for a part reached through a virtual base or a fixed offset (`sub ecx, k; jmp
+// X`, `sub ecx, [ecx-4]; jmp X`), the one-line forwards of the screens' handlers, the functions nothing in the
+// executable calls (each listed with its case below), and some written in the screens' own files that no scene's plant
+// showed (their bodies stay there; they are hooked and checked here, as uilife.c does for the destructors).
+//
+// The check (a sweep, chained from uilife's): every hooked function is run twice on scratch memory, the original
+// through its trampoline and ours, with every function it calls replaced for the moment by a recorder. A recorder is a
+// jump written over the callee's first five bytes (or a pointer put in an import slot) for the length of the two runs;
+// it writes down which callee was reached, `this` and the stack arguments, pops what the callee pops and answers a
+// value the case gives. A virtual call reaches a recorder through a stand-in virtual table that the scratch object
+// points to. The two runs are compared on: the answer, the bytes the function popped, the calls in order with their
+// arguments, the scratch object after the run, and the game's globals the case names (put back after each run). A word
+// that points into the scratch object is compared by its offset in it, and a pointer into the caller's stack (a
+// rectangle on the frame) by the 16 bytes it points to. The functions run only on the sweep's thread, with the clock
+// and the message pump untouched; a callee is replaced only while the two runs last, so nothing else can reach a
+// recorder.
+//
+// The game's own calls of these functions run ours in shadow mode as in normal mode (no shadow entries: what they do is
+// a jump on, a constant, or a call the recorders see, and the sweep is the check).
+//
+// Left out, with the reason:
+// (filled in at the end of the work)
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../engine/code.h"
+#include "../engine/game.h"
+#include "../engine/hooks.h"
+#include "ui.h"
+
+#define UR_THIS __attribute__((thiscall))
+#define UR_STD __attribute__((stdcall))
+#define UR_CDECL __attribute__((cdecl))
+#define U32(p, off) (*(uint32_t *)((uint8_t *)(p) + (off)))
+#define U8(p, off) (*(uint8_t *)((uint8_t *)(p) + (off)))
+
+extern struct hook_module uirec_module;
+
+// ---- The recorders --------------------------------------------------------------------------------------------------
+//
+// Recorder ids: 0..0x3f the case's callees (by their place in its list), 0x40 + i slot i*4 of the stand-in virtual
+// table. Each id has a 10-byte entry `push id; jmp uirec_rec_common`.
+#define UR_MOCKS 0x40
+#define UR_SLOTS 0x100
+#define UR_IDS (UR_MOCKS + UR_SLOTS)
+
+uint32_t uirec_pop_now, uirec_save_eax, uirec_save_ret;
+uint32_t uirec_harness_esp, uirec_call_esp, uirec_popped;
+static uint8_t *ur_entries;
+static void *ur_vtable[UR_SLOTS];
+static uint8_t ur_pops[UR_IDS], ur_nargs[UR_IDS], ur_cdecl[UR_IDS];
+static uint32_t ur_answer[UR_IDS];
+static uint32_t ur_who[UR_IDS];  // what the log writes for an id (a callee's address, or 0x40000000 | slot)
+
+uint32_t UR_CDECL uirec_log(uint32_t id, uint32_t ecx, const uint32_t *args);
+
+// The recorders' common part. On entry [esp] is the id, [esp+4] the return address, the arguments above. uirec_log
+// writes the call down and sets the bytes to pop; the answer goes back in eax, ecx and edx as they were.
+__asm__(".text\n"
+        ".globl uirec_rec_common\n"
+        "uirec_rec_common:\n"
+        "  pushl %edx\n"
+        "  pushl %ecx\n"
+        "  leal 16(%esp), %eax\n"
+        "  pushl %eax\n"
+        "  pushl %ecx\n"
+        "  pushl 16(%esp)\n"
+        "  call uirec_log\n"
+        "  addl $12, %esp\n"
+        "  popl %ecx\n"
+        "  popl %edx\n"
+        "  movl %eax, uirec_save_eax\n"
+        "  movl 4(%esp), %eax\n"
+        "  movl %eax, uirec_save_ret\n"
+        "  movl uirec_pop_now, %eax\n"
+        "  leal 8(%esp,%eax), %esp\n"
+        "  movl uirec_save_eax, %eax\n"
+        "  jmp *uirec_save_ret\n");
+void uirec_rec_common(void);
+
+// Calls fn with ecx and eight stack words; the bytes it popped go to uirec_popped, and the stack is put back whatever
+// it popped. Answers eax.
+uint32_t UR_CDECL uirec_call(void *fn, uint32_t ecx, const uint32_t *args);
+__asm__(".text\n"
+        ".globl uirec_call\n"
+        "uirec_call:\n"
+        "  pushl %ebp\n"
+        "  movl %esp, %ebp\n"
+        "  pushl %ebx\n"
+        "  pushl %esi\n"
+        "  pushl %edi\n"
+        "  movl %esp, uirec_harness_esp\n"
+        "  movl 16(%ebp), %eax\n"
+        "  pushl 28(%eax)\n"
+        "  pushl 24(%eax)\n"
+        "  pushl 20(%eax)\n"
+        "  pushl 16(%eax)\n"
+        "  pushl 12(%eax)\n"
+        "  pushl 8(%eax)\n"
+        "  pushl 4(%eax)\n"
+        "  pushl 0(%eax)\n"
+        "  movl 12(%ebp), %ecx\n"
+        "  movl 8(%ebp), %edx\n"
+        "  movl %esp, uirec_call_esp\n"
+        "  call *%edx\n"
+        "  movl %esp, %ecx\n"
+        "  subl uirec_call_esp, %ecx\n"
+        "  movl %ecx, uirec_popped\n"
+        "  movl uirec_harness_esp, %esp\n"
+        "  popl %edi\n"
+        "  popl %esi\n"
+        "  popl %ebx\n"
+        "  popl %ebp\n"
+        "  ret\n");
+
+static int ur_init(void) {
+    if (ur_entries) return 1;
+    ur_entries = code_stub_alloc(UR_IDS * 10);
+    if (!ur_entries) return 0;
+    for (int i = 0; i < UR_IDS; i++) {
+        uint8_t *e = ur_entries + i * 10;
+        e[0] = 0x68;
+        memcpy(e + 1, &(uint32_t){(uint32_t)i}, 4);
+        code_put_rel32(e + 5, 0xe9, (uint32_t)(uintptr_t)uirec_rec_common);
+    }
+    for (int i = 0; i < UR_SLOTS; i++) ur_vtable[i] = ur_entries + (UR_MOCKS + i) * 10;
+    return 1;
+}
+
+// ---- What a run writes down -------------------------------------------------------------------------------------------
+
+struct ur_rec {
+    uint32_t who, ecx, n, arg[8];
+};
+#define UR_LOG 96
+static struct ur_rec ur_log_buf[2][UR_LOG];
+static int ur_log_n[2], ur_side;
+static uintptr_t ur_obj, ur_objsize;
+
+// A word as the comparison sees it: a pointer into the scratch object by its offset, a pointer into the stack below
+// the harness by a hash of the 16 bytes there.
+#define TAG_OBJ 0xf0000000u
+#define TAG_STACK 0xe0000000u
+static uint32_t ur_norm(uint32_t v) {
+    if (v - ur_obj < ur_objsize) return TAG_OBJ | (uint32_t)(v - ur_obj);
+    if (v < uirec_harness_esp && v + 0x4000 > uirec_harness_esp) {
+        uint32_t h = 2166136261u;
+        for (int i = 0; i < 16; i++) h = (h ^ ((uint8_t *)(uintptr_t)v)[i]) * 16777619u;
+        return TAG_STACK | (h & 0x0fffffff);
+    }
+    return v;
+}
+
+static void (*ur_on_call)(int n);
+uint32_t UR_CDECL uirec_log(uint32_t id, uint32_t ecx, const uint32_t *args) {
+    uirec_pop_now = id < UR_IDS ? ur_pops[id] : 0;
+    if (id >= UR_IDS) return 0;
+    if (ur_on_call) ur_on_call(ur_log_n[ur_side]);
+    if (ur_log_n[ur_side] < UR_LOG) {
+        struct ur_rec *r = &ur_log_buf[ur_side][ur_log_n[ur_side]++];
+        r->who = ur_who[id];
+        r->ecx = ur_cdecl[id] ? 0 : ur_norm(ecx);
+        r->n = ur_nargs[id] > 8 ? 8 : ur_nargs[id];
+        for (uint32_t k = 0; k < 8; k++) r->arg[k] = k < r->n ? ur_norm(args[k]) : 0;
+    }
+    return ur_answer[id];
+}
+
+// ---- Cases ------------------------------------------------------------------------------------------------------------
+
+// A callee replaced by a recorder: its address (or an import slot's, with UR_SLOT in kind), the bytes it pops, how many
+// stack arguments to write down, and its answer (UR_RND: 0, 1, 2 and -1 in the four rounds).
+#define UR_RND 0x7eadbeefu
+#define UR_SLOTK 1  // an import slot, not code
+#define UR_CDECLK 2  // a cdecl callee: ecx not written down
+struct ur_mock {
+    uint32_t addr;
+    uint8_t pops, nargs, kind;
+    uint32_t answer;
+};
+struct ur_vslot {
+    uint16_t slot;
+    uint8_t pops, nargs;
+    uint32_t answer;
+};
+struct ur_span {
+    uint32_t addr, size;
+};
+struct ur_ctx {
+    uint8_t *obj;
+    uint32_t ecx, args[8];
+    int round;
+};
+
+// flags
+#define UR_VOID 1     // the original's eax is whatever it was: the answers are not compared
+#define UR_RAWECX 2   // ecx is the round's number, not the scratch object
+
+struct ur_case {
+    uint32_t addr;
+    uint32_t flags;
+    uint32_t ecx_off;  // ecx is the scratch object plus this
+    uint32_t objsize;  // the scratch object's bytes (0: 0x1000)
+    void (*setup)(struct ur_ctx *c);
+    struct ur_mock mocks[10];
+    struct ur_vslot vs[8];
+    struct ur_span globals[6];
+    void (*on_call)(int n);  // called at each recorded call (n: its place), for a callee's effect on the globals
+};
+
+static uint8_t *ur_a, *ur_b;
+static uint32_t ur_cap;
+
+static uint32_t mix(uint32_t x) {
+    x ^= x >> 16, x *= 0x7feb352d, x ^= x >> 15, x *= 0x846ca68b, x ^= x >> 16;
+    return x;
+}
+
+// The scratch object for a round: words a little random (small numbers, flags), the stand-in virtual table at the start,
+// and the stack words.
+static void ur_fill(const struct ur_case *c, uint8_t *o, uint32_t size, struct ur_ctx *x, int round) {
+    for (uint32_t k = 0; k + 4 <= size; k += 4) {
+        uint32_t r = mix(k * 2654435761u + (uint32_t)round * 0x9e3779b9u + c->addr);
+        U32(o, k) = (r & 3) == 0 ? (r >> 8) & 1 : (r & 3) == 1 ? (r >> 8) & 0xff : (r >> 4) & 0xffff;
+    }
+    U32(o, 0) = (uint32_t)(uintptr_t)ur_vtable;
+    x->obj = o;
+    x->round = round;
+    x->ecx = (uint32_t)(uintptr_t)o + c->ecx_off;
+    static const uint32_t small[4][8] = {{0, 1, 2, 3, 0, 1, 0, 0},
+                                         {1, 0, 3, 2, 1, 0, 1, 1},
+                                         {2, 5, 1, 0, 7, 3, 2, 0},
+                                         {0xd, 0x1b, 0x1000, 9, 0xffffffff, 2, 4, 1}};
+    memcpy(x->args, small[round & 3], sizeof x->args);
+    if (c->flags & UR_RAWECX) x->ecx = (uint32_t)round * 3 + 1;
+}
+
+static int ur_room(uint32_t size) {
+    if (size <= ur_cap) return 1;
+    free(ur_a), free(ur_b);
+    ur_a = aligned_alloc(16, (size + 15) & ~15u);
+    ur_b = aligned_alloc(16, (size + 15) & ~15u);
+    ur_cap = ur_a && ur_b ? size : 0;
+    return ur_cap != 0;
+}
+
+// Callees put back after the runs.
+struct ur_patch {
+    uint8_t *at;
+    uint8_t saved[5];
+    uint8_t len;
+};
+static struct ur_patch ur_patches[10];
+static int ur_npatch;
+
+static void ur_install(const struct ur_case *c, int round) {
+    memset(ur_pops, 0, sizeof ur_pops);
+    memset(ur_nargs, 0, sizeof ur_nargs);
+    memset(ur_cdecl, 0, sizeof ur_cdecl);
+    for (int i = 0; i < UR_IDS; i++) ur_answer[i] = 0, ur_who[i] = i < UR_MOCKS ? 0 : 0x40000000u | (uint32_t)(i - UR_MOCKS) * 4;
+    static const uint32_t rnd[4] = {0, 1, 2, 0xffffffff};
+    for (int i = 0; i < 8 && c->vs[i].slot; i++) {
+        int id = UR_MOCKS + c->vs[i].slot / 4;
+        ur_pops[id] = c->vs[i].pops;
+        ur_nargs[id] = c->vs[i].nargs;
+        ur_answer[id] = c->vs[i].answer == UR_RND ? rnd[round & 3] : c->vs[i].answer;
+    }
+    ur_on_call = c->on_call;
+    ur_npatch = 0;
+    for (int i = 0; i < 10 && c->mocks[i].addr; i++) {
+        const struct ur_mock *m = &c->mocks[i];
+        ur_pops[i] = m->pops;
+        ur_nargs[i] = m->nargs;
+        ur_answer[i] = m->answer == UR_RND ? rnd[(round + i) & 3] : m->answer;
+        ur_who[i] = m->addr;
+        ur_cdecl[i] = (m->kind & UR_CDECLK) != 0;
+        struct ur_patch *p = &ur_patches[ur_npatch++];
+        p->at = game_at(m->addr);
+        if (m->kind & UR_SLOTK) {
+            p->len = 4;
+            memcpy(p->saved, p->at, 4);
+            U32(p->at, 0) = (uint32_t)(uintptr_t)(ur_entries + i * 10);
+        } else {
+            p->len = 5;
+            memcpy(p->saved, p->at, 5);
+            code_put_rel32(p->at, 0xe9, (uint32_t)(uintptr_t)(ur_entries + i * 10));
+        }
+    }
+}
+
+static void ur_uninstall(void) {
+    while (ur_npatch > 0) {
+        struct ur_patch *p = &ur_patches[--ur_npatch];
+        memcpy(p->at, p->saved, p->len);
+    }
+}
+
+// The game's globals a case names: saved, put back, and compared (a word pointing into the scratch object by its
+// offset).
+static uint32_t ur_gtotal(const struct ur_case *c) {
+    uint32_t t = 0;
+    for (int i = 0; i < 6 && c->globals[i].size; i++) t += c->globals[i].size;
+    return t;
+}
+static void ur_gcopy(const struct ur_case *c, uint8_t *buf, int out) {
+    uint32_t off = 0;
+    for (int i = 0; i < 6 && c->globals[i].size; i++) {
+        uint8_t *g = game_at(c->globals[i].addr);
+        if (out) memcpy(buf + off, g, c->globals[i].size);
+        else memcpy(g, buf + off, c->globals[i].size);
+        off += c->globals[i].size;
+    }
+}
+
+// Words a and b, each normalized against its own run's object: equal?
+static int ur_same(uint32_t x, uint32_t y) {
+    if (x == y) return 1;
+    uintptr_t o = ur_obj;
+    ur_obj = (uintptr_t)ur_a;
+    uint32_t nx = ur_norm(x);
+    ur_obj = (uintptr_t)ur_b;
+    uint32_t ny = ur_norm(y);
+    ur_obj = o;
+    return nx == ny && (nx & 0xf0000000u) == TAG_OBJ;
+}
+
+static void ur_check(const struct ur_case *c, void *orig, void *ours, struct hook_stats *s) {
+    uint32_t size = c->objsize ? c->objsize : 0x1000;
+    if (!ur_room(size)) return;
+    uint32_t gtotal = ur_gtotal(c);
+    uint8_t *gsave = gtotal ? malloc(gtotal) : NULL, *gafter = gtotal ? malloc(gtotal) : NULL;
+    if (gtotal) ur_gcopy(c, gsave, 1);
+    for (int round = 0; round < 4; round++) {
+        struct ur_ctx xa, xb;
+        ur_fill(c, ur_a, size, &xa, round);
+        ur_fill(c, ur_b, size, &xb, round);
+        ur_objsize = size;
+        ur_install(c, round);
+        // The original's run.
+        ur_obj = (uintptr_t)ur_a;
+        if (c->setup) c->setup(&xa);
+        ur_side = 0, ur_log_n[0] = 0;
+        uint32_t ret_a = uirec_call(orig, xa.ecx, xa.args), pop_a = uirec_popped;
+        ret_a = ur_norm(ret_a);
+        if (gtotal) ur_gcopy(c, gafter, 1), ur_gcopy(c, gsave, 0);
+        // Ours.
+        ur_obj = (uintptr_t)ur_b;
+        if (c->setup) c->setup(&xb);
+        ur_side = 1, ur_log_n[1] = 0;
+        uint32_t ret_b = uirec_call(ours, xb.ecx, xb.args), pop_b = uirec_popped;
+        ret_b = ur_norm(ret_b);
+        ur_uninstall();
+        const char *what = NULL;
+        char buf[200];
+        if (pop_a != pop_b) snprintf(buf, sizeof buf, "popped %u, ours %u", pop_a, pop_b), what = buf;
+        else if (!(c->flags & UR_VOID) && ret_a != ret_b)
+            snprintf(buf, sizeof buf, "answer 0x%x, ours 0x%x", ret_a, ret_b), what = buf;
+        else if (ur_log_n[0] != ur_log_n[1])
+            snprintf(buf, sizeof buf, "%d calls, ours %d", ur_log_n[0], ur_log_n[1]), what = buf;
+        for (int i = 0; !what && i < ur_log_n[0]; i++)
+            if (memcmp(&ur_log_buf[0][i], &ur_log_buf[1][i], sizeof(struct ur_rec))) {
+                const struct ur_rec *p = &ur_log_buf[0][i], *q = &ur_log_buf[1][i];
+                snprintf(buf, sizeof buf, "call %d: 0x%x(this 0x%x, 0x%x 0x%x 0x%x 0x%x), ours 0x%x(this 0x%x, 0x%x 0x%x 0x%x 0x%x)",
+                         i, p->who, p->ecx, p->arg[0], p->arg[1], p->arg[2], p->arg[3], q->who, q->ecx, q->arg[0], q->arg[1],
+                         q->arg[2], q->arg[3]);
+                what = buf;
+            }
+        for (uint32_t k = 0; !what && k + 4 <= size; k += 4)
+            if (!ur_same(U32(ur_a, k), U32(ur_b, k)))
+                snprintf(buf, sizeof buf, "object +0x%x: 0x%x, ours 0x%x", k, U32(ur_a, k), U32(ur_b, k)), what = buf;
+        uint32_t off = 0;
+        for (int i = 0; i < 6 && c->globals[i].size; i++) {
+            uint8_t *g = game_at(c->globals[i].addr);
+            uint32_t n = c->globals[i].size;
+            for (uint32_t k = 0; !what && k < n; k += 4) {
+                uint32_t x = 0, y = 0;
+                memcpy(&x, gafter + off + k, n - k < 4 ? n - k : 4);
+                memcpy(&y, g + k, n - k < 4 ? n - k : 4);
+                if (!ur_same(x, y))
+                    snprintf(buf, sizeof buf, "global 0x%x: 0x%x, ours 0x%x", c->globals[i].addr + k, x, y), what = buf;
+            }
+            off += n;
+        }
+        if (gtotal) ur_gcopy(c, gsave, 0);
+        s->calls++;
+        if (what) {
+            hooks_mismatch(s, " (round %d): %s", round, what);
+            break;
+        }
+    }
+    free(gsave), free(gafter);
+}
+
+// ---- The functions ----------------------------------------------------------------------------------------------------
+
+// The recorders' entries are hooked like the screens' (the trampoline kept for the sweep), named by their address.
+#define UR_HOOK(addr, name, ...)                                                                                    \
+    {addr, (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}), (void *)name, (void *)name, \
+     &(void *){0}, &(struct hook_stats){"uirec " #addr}}
+#define UR_HOOK_CALL(addr, name, ...)                                                                               \
+    {addr, (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}), (void *)name, (void *)name, \
+     &(void *){0}, &(struct hook_stats){"uirec " #addr}, 0, 1}
+#define LONE_RET 0xc3, 0x90, 0x90, 0x90, 0x90
+#define RET4 0xc2, 0x04, 0x00, 0x90, 0x90
+#define RET8 0xc2, 0x08, 0x00, 0x90, 0x90
+
+typedef uint32_t(UR_THIS *th0)(void *);
+typedef uint32_t(UR_THIS *th1)(void *, uint32_t);
+typedef uint32_t(UR_THIS *th2)(void *, uint32_t, uint32_t);
+typedef uint32_t(UR_THIS *th3)(void *, uint32_t, uint32_t, uint32_t);
+typedef uint32_t(UR_THIS *th4)(void *, uint32_t, uint32_t, uint32_t, uint32_t);
+typedef uint32_t(UR_CDECL *cd0)(void);
+typedef uint32_t(UR_CDECL *cd1)(uint32_t);
+
+// ---- Slot stubs ---------------------------------------------------------------------------------------------------
+//
+// The screens' and the sound classes' virtual slots that do nothing (a bare `ret` or `ret n`, padded), answer a
+// constant, or touch one field.
+static void UR_THIS nothing_0(void *t) { (void)t; }
+static void UR_THIS nothing_4(void *t, int a) { (void)t, (void)a; }
+static void UR_THIS nothing_8(void *t, int a, int b) { (void)t, (void)a, (void)b; }
+static void UR_THIS nothing_12(void *t, int a, int b, int c) { (void)t, (void)a, (void)b, (void)c; }
+static int UR_THIS zero_0(void *t) { return (void)t, 0; }
+static int UR_THIS zero_4(void *t, int a) { return (void)t, (void)a, 0; }
+static int UR_THIS zero_8(void *t, int a, int b) { return (void)t, (void)a, (void)b, 0; }
+static int UR_THIS zero_12(void *t, int a, int b, int c) { return (void)t, (void)a, (void)b, (void)c, 0; }
+static int UR_THIS zero_16(void *t, int a, int b, int c, int d) { return (void)t, (void)a, (void)b, (void)c, (void)d, 0; }
+static int UR_THIS one_0(void *t) { return (void)t, 1; }
+static int UR_THIS one_8(void *t, int a, int b) { return (void)t, (void)a, (void)b, 1; }
+static void *UR_THIS self_0(void *t) { return t; }
+static int UR_THIS arg_4(void *t, int a) { return (void)t, a; }
+
+// 0x404210 and 0x404200, the MCI window's slots (its vtable 0x669458): its virtual slot 0xe8 (Win's show-all), then 1
+// (two arguments ignored), or that slot's answer.
+static int UR_THIS show_one_8(void *t, int a, int b) {
+    (void)a, (void)b;
+    UI_VCALL(void(UR_THIS *)(void *), t, 0xe8);
+    return 1;
+}
+static uint32_t UR_THIS show_0(void *t) { return UI_VCALL(th0, t, 0xe8); }
+
+// 0x404290: 0x5d56b0 (thiscall, one argument) given 0.
+static void UR_THIS push0_5d56b0(void *t) { ((th1)game_at(0x5d56b0))(t, 0); }
+
+// The sound classes' small slots (sound.c's objects): the "playing" and "looping" bytes at 0x6c and 0x6d, the counter at
+// 0x58, three getters, the low bit of 0x40 spread over the word, and the part at 0x3c asked through its slot 0x60.
+static void UR_THIS sound_set_6c(uint8_t *s) { s[0x6c] = 1; }
+static void UR_THIS sound_clear_6c(uint8_t *s) { s[0x6c] = 0; }
+static void UR_THIS sound_set_6d(uint8_t *s) { s[0x6d] = 1; }
+static void UR_THIS sound_clear_6d(uint8_t *s) { s[0x6d] = 0; }
+// (0x447be0 leaves the flag in al, which no caller reads)
+static void UR_THIS sound_set_6c_once(uint8_t *s) {
+    if (!s[0x6c]) s[0x6c] = 1;
+}
+static void UR_THIS sound_count_58(uint8_t *s) { U32(s, 0x58)++; }
+static uint32_t UR_THIS sound_get_48(uint8_t *s) { return U32(s, 0x48); }
+static uint32_t UR_THIS sound_get_44(uint8_t *s) { return U32(s, 0x44); }
+static uint32_t UR_THIS sound_get_50(uint8_t *s) { return U32(s, 0x50); }
+static int32_t UR_THIS sound_flag_40(uint8_t *s) { return -(int32_t)(U32(s, 0x40) & 1); }
+static uint32_t UR_THIS sound_part_60(uint8_t *s) {
+    void *part = *(void **)(s + 0x3c);
+    return part ? UI_VCALL(th0, part, 0x60) : 0;
+}
+
+// ---- Thunks -------------------------------------------------------------------------------------------------------
+//
+// A virtual table's entry for a part of an object reached through its virtual base (`sub ecx, [ecx-4]`, the
+// displacement word before the part, or [ecx-0x448] for the Buffer side of such a part) or at a fixed offset (`sub
+// ecx, 0x444`, a GraphicWin's Buffer), then a jump to the class's method; a lone jump; or an atexit handler's
+// `mov ecx, object; jmp destructor`. The methods are called by the game's address with the arguments the jump
+// passed on.
+#define THUNK_THIS(p, vb, k) ((uint8_t *)(p) - ((vb) ? *(int32_t *)((uint8_t *)(p) - (vb)) : 0) - (k))
+#define THUNK_0(name, vb, k, to) \
+    static uint32_t UR_THIS name(void *p) { return ((th0)game_at(to))(THUNK_THIS(p, vb, k)); }
+#define THUNK_1(name, vb, k, to) \
+    static uint32_t UR_THIS name(void *p, uint32_t a) { return ((th1)game_at(to))(THUNK_THIS(p, vb, k), a); }
+#define THUNK_2(name, vb, k, to)                                  \
+    static uint32_t UR_THIS name(void *p, uint32_t a, uint32_t b) { \
+        return ((th2)game_at(to))(THUNK_THIS(p, vb, k), a, b);      \
+    }
+#define THUNK_4(name, vb, k, to)                                                          \
+    static uint32_t UR_THIS name(void *p, uint32_t a, uint32_t b, uint32_t c, uint32_t d) { \
+        return ((th4)game_at(to))(THUNK_THIS(p, vb, k), a, b, c, d);                        \
+    }
+#define THUNK(name, vb, k, to, n) THUNK_##n(name, vb, k, to)
+#define FIXED(name, obj, to, n) \
+    static uint32_t UR_CDECL name(void) { return ((th0)game_at(to))(game_at(obj)); }
+FIXED(thunk_402f30, 0x6a7090, 0x4c67c0, 0)  // mov ecx, 0x6a7090; jmp 0x4c67c0
+THUNK(thunk_404420, 0x0, 0x444, 0x4042b0, 0)
+THUNK(thunk_404430, 0x0, 0x444, 0x4043a0, 1)
+THUNK(thunk_404b00, 0x0, 0x0, 0x604ab0, 0)
+THUNK(thunk_406f50, 0x4, 0x0, 0x406f60, 1)
+THUNK(thunk_406ff0, 0x4, 0x0, 0x60e220, 0)
+THUNK(thunk_407000, 0x4, 0x0, 0x60e320, 2)
+THUNK(thunk_407010, 0x4, 0x0, 0x60e4a0, 2)
+THUNK(thunk_407020, 0x4, 0x0, 0x60de10, 2)
+THUNK(thunk_407030, 0x4, 0x0, 0x60e020, 1)
+THUNK(thunk_407040, 0x4, 0x0, 0x60e1e0, 2)
+THUNK(thunk_407050, 0x4, 0x0, 0x60e300, 1)
+THUNK(thunk_407060, 0x448, 0x444, 0x406f60, 1)
+THUNK(thunk_407080, 0x4, 0xa18, 0x406f60, 1)
+THUNK(thunk_407090, 0x4, 0x0, 0x60d1f0, 4)
+THUNK(thunk_4070a0, 0x4, 0xa18, 0x60e220, 0)
+THUNK(thunk_4070b0, 0x0, 0x444, 0x406b40, 1)
+THUNK(thunk_4070c0, 0x0, 0x444, 0x406f20, 1)
+THUNK(thunk_4070d0, 0x0, 0x444, 0x406bd0, 1)
+THUNK(thunk_4070e0, 0x0, 0x444, 0x4068e0, 1)
+THUNK(thunk_407150, 0x4, 0x0, 0x613220, 0)
+THUNK(thunk_407160, 0x4, 0x0, 0x613260, 1)
+THUNK(thunk_407170, 0x4, 0x0, 0x612e00, 0)
+THUNK(thunk_407180, 0x4, 0x0, 0x612fc0, 1)
+THUNK(thunk_407190, 0x4, 0x0, 0x612b80, 2)
+THUNK(thunk_4071a0, 0x4, 0x0, 0x612ae0, 2)
+THUNK(thunk_4071b0, 0x4, 0x0, 0x612e80, 2)
+THUNK(thunk_4071c0, 0x4, 0x0, 0x612c20, 2)
+THUNK(thunk_4071d0, 0x4, 0x0, 0x612f10, 2)
+THUNK(thunk_4071e0, 0x4, 0x0, 0x612f60, 2)
+THUNK(thunk_4071f0, 0x4, 0x0, 0x612ed0, 2)
+THUNK(thunk_407200, 0x4, 0x0, 0x612f40, 2)
+THUNK(thunk_407210, 0x4, 0x0, 0x612cc0, 1)
+THUNK(thunk_407220, 0x4, 0x0, 0x612d60, 2)
+THUNK(thunk_407230, 0x4, 0x0, 0x612ef0, 2)
+THUNK(thunk_407240, 0x4, 0x0, 0x612f80, 2)
+THUNK(thunk_407250, 0x4, 0x0, 0x612fa0, 2)
+THUNK(thunk_407260, 0x4, 0x0, 0x6130e0, 1)
+THUNK(thunk_407270, 0x4, 0x0, 0x613180, 0)
+THUNK(thunk_4072b0, 0x4, 0x0, 0x612fe0, 4)
+THUNK(thunk_4072c0, 0x4, 0xa18, 0x612e00, 0)
+THUNK(thunk_407910, 0x0, 0x0, 0x5d4e40, 0)
+THUNK(thunk_4083a0, 0x0, 0x444, 0x408080, 1)
+THUNK(thunk_421870, 0x4, 0x0, 0x46eb90, 0)
+THUNK(thunk_421880, 0x4, 0x0, 0x46b1d0, 0)
+THUNK(thunk_421890, 0x4, 0x0, 0x46fa00, 2)
+THUNK(thunk_4218a0, 0x4, 0x0, 0x46f880, 0)
+THUNK(thunk_4218b0, 0x4, 0x0, 0x46f000, 2)
+THUNK(thunk_4218c0, 0x4, 0x0, 0x46eba0, 2)
+THUNK(thunk_4218d0, 0x4, 0x0, 0x46ed30, 2)
+THUNK(thunk_4218e0, 0x4, 0x0, 0x46eff0, 2)
+THUNK(thunk_4218f0, 0x4, 0x0, 0x46ebe0, 2)
+THUNK(thunk_421900, 0x4, 0x0, 0x46ec10, 2)
+THUNK(thunk_421910, 0x4, 0x0, 0x46ebd0, 2)
+THUNK(thunk_421920, 0x4, 0x0, 0x46f700, 2)
+THUNK(thunk_421930, 0x4, 0x0, 0x46f8c0, 1)
+THUNK(thunk_421940, 0x4, 0x0, 0x46f660, 2)
+THUNK(thunk_421950, 0x448, 0x444, 0x421830, 1)
+FIXED(thunk_4243c0, 0x6fec80, 0x428550, 0)  // mov ecx, 0x6fec80; jmp 0x428550
+FIXED(thunk_428770, 0x703e30, 0x4c67c0, 0)  // mov ecx, 0x703e30; jmp 0x4c67c0
+THUNK(thunk_428f80, 0x0, 0x444, 0x428e60, 1)
+FIXED(thunk_428fb0, 0x703ea0, 0x432290, 0)  // mov ecx, 0x703ea0; jmp 0x432290
+THUNK(thunk_432830, 0x0, 0x444, 0x432770, 1)
+THUNK(thunk_4406f0, 0x0, 0x0, 0x5ee280, 0)
+THUNK(thunk_445120, 0x0, 0x444, 0x445080, 1)
+THUNK(thunk_4482c0, 0x0, 0x0, 0x4c67c0, 0)
+THUNK(thunk_4483c0, 0x0, 0x0, 0x4c7670, 0)
+THUNK(thunk_47a760, 0x0, 0x444, 0x47a6c0, 1)
+FIXED(thunk_47a790, 0x805338, 0x47ada0, 0)  // mov ecx, 0x805338; jmp 0x47ada0
+FIXED(thunk_47a7c0, 0x7fff80, 0x47ada0, 0)  // mov ecx, 0x7fff80; jmp 0x47ada0
+THUNK(thunk_47afe0, 0x0, 0x444, 0x47ad70, 1)
+
+// ---- Static initializers of the screens' objects ---------------------------------------------------------------------
+//
+// The C runtime's start-up table runs these before WinMain (statinit.c has the rest, in its four shapes; these four lie
+// in the blocks it left out): the constructor on the global object, then atexit with the handler (a thunk above).
+#define INIT_ONE(name, obj, ctor, handler)                     \
+    static uint32_t UR_CDECL name(void) {                      \
+        ((th0)game_at(ctor))(game_at(obj));                    \
+        return ((cd1)game_at(0x645398))(game_va(handler));     \
+    }
+INIT_ONE(init_402f10, 0x6a7090, 0x4c66e0, 0x402f30)  // the menu bar's Wave
+INIT_ONE(init_4243a0, 0x6fec80, 0x428620, 0x4243c0)  // the Planetary Council's window (councwin)
+INIT_ONE(init_428750, 0x703e30, 0x4c66e0, 0x428770)  // the credits' Wave
+INIT_ONE(init_428f90, 0x703ea0, 0x428fc0, 0x428fb0)  // the Datalinks
+
+// ---- Set-ups ----------------------------------------------------------------------------------------------------------
+
+// The displacement words a virtual-base thunk reads (at this-4 and this-0x448), one per round.
+static void su_vb(struct ur_ctx *c) {
+    uint32_t d = 0x40 + (uint32_t)c->round * 8;
+    U32(c->obj, 0x1800 - 4) = d;
+    U32(c->obj, 0x1800 - 0x448) = d + 0x10;
+}
+// 0x448340's part at 0x3c: none in the even rounds, an object with the stand-in table in the odd ones.
+static void su_part_3c(struct ur_ctx *c) {
+    U32(c->obj, 0x3c) = c->round & 1 ? (uint32_t)(uintptr_t)(c->obj + 0x100) : 0;
+    U32(c->obj, 0x100) = (uint32_t)(uintptr_t)ur_vtable;
+}
+
+// 0x44cb40's word holds an old index, and the index is negative in one round.
+static void su_menu_index(struct ur_ctx *c) {
+    static const uint32_t v[4] = {0, 0xffffffff, 7, 1};
+    c->args[0] = v[c->round & 3];
+    U32(game_at(0x7591ac), 0) = 0x55;
+}
+// 0x447be0's flag clear in the even rounds.
+static void su_flag_6c(struct ur_ctx *c) { c->obj[0x6c] = (uint8_t)(c->round & 1); }
+
+#define HELP_CASE(addr) {addr, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0x429180, 8, 2, 0, UR_RND}}}
+#define INIT_CASE(addr, ctor) {addr, UR_RAWECX, 0, 0, NULL, {{ctor, 0, 0, 0, UR_RND}, {0x645398, 0, 1, UR_CDECLK, UR_RND}}}
+static const struct ur_case ur_cases[] = {
+    {0x404210, 0, 0, 0, NULL, {{0}}, {{0xe8, 0, 0, UR_RND}}},
+    {0x404200, 0, 0, 0, NULL, {{0}}, {{0xe8, 0, 0, UR_RND}}},
+    {0x404290, UR_VOID, 0, 0, NULL, {{0x5d56b0, 4, 1, 0, UR_RND}}},
+    {0x448340, 0, 0, 0, su_part_3c, {{0}}, {{0x60, 0, 0, UR_RND}}},
+    // help.c's dead glue (hooked in help's own table)
+    {0x44c860, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
+    {0x44c870, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
+    {0x44cb40, UR_VOID | UR_RAWECX, 0, 0, su_menu_index, {{0}}, {{0}}, {{0x7591ac, 4}}},
+    {0x447be0, UR_VOID, 0, 0, su_flag_6c},
+    {0x44ca90, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0x5bf330, 0, 3, UR_CDECLK, UR_RND}}},
+    HELP_CASE(0x44c880), HELP_CASE(0x44c910), HELP_CASE(0x44c940), HELP_CASE(0x44c980), HELP_CASE(0x44c9b0),
+    HELP_CASE(0x44ca10), HELP_CASE(0x44ca40), HELP_CASE(0x44ca70), HELP_CASE(0x44cad0),
+    INIT_CASE(0x402f10, 0x4c66e0), INIT_CASE(0x4243a0, 0x428620), INIT_CASE(0x428750, 0x4c66e0),
+    INIT_CASE(0x428f90, 0x428fc0),
+    {0x402f30, UR_RAWECX, 0x1800, 0x2000, su_vb, {{0x4c67c0, 0, 0, 0, UR_RND}}},
+    {0x404420, 0, 0x1800, 0x2000, su_vb, {{0x4042b0, 0, 0, 0, UR_RND}}},
+    {0x404430, 0, 0x1800, 0x2000, su_vb, {{0x4043a0, 4, 1, 0, UR_RND}}},
+    {0x404b00, 0, 0x1800, 0x2000, su_vb, {{0x604ab0, 0, 0, 0, UR_RND}}},
+    {0x406f50, 0, 0x1800, 0x2000, su_vb, {{0x406f60, 4, 1, 0, UR_RND}}},
+    {0x406ff0, 0, 0x1800, 0x2000, su_vb, {{0x60e220, 0, 0, 0, UR_RND}}},
+    {0x407000, 0, 0x1800, 0x2000, su_vb, {{0x60e320, 8, 2, 0, UR_RND}}},
+    {0x407010, 0, 0x1800, 0x2000, su_vb, {{0x60e4a0, 8, 2, 0, UR_RND}}},
+    {0x407020, 0, 0x1800, 0x2000, su_vb, {{0x60de10, 8, 2, 0, UR_RND}}},
+    {0x407030, 0, 0x1800, 0x2000, su_vb, {{0x60e020, 4, 1, 0, UR_RND}}},
+    {0x407040, 0, 0x1800, 0x2000, su_vb, {{0x60e1e0, 8, 2, 0, UR_RND}}},
+    {0x407050, 0, 0x1800, 0x2000, su_vb, {{0x60e300, 4, 1, 0, UR_RND}}},
+    {0x407060, 0, 0x1800, 0x2000, su_vb, {{0x406f60, 4, 1, 0, UR_RND}}},
+    {0x407080, 0, 0x1800, 0x2000, su_vb, {{0x406f60, 4, 1, 0, UR_RND}}},
+    {0x407090, 0, 0x1800, 0x2000, su_vb, {{0x60d1f0, 16, 4, 0, UR_RND}}},
+    {0x4070a0, 0, 0x1800, 0x2000, su_vb, {{0x60e220, 0, 0, 0, UR_RND}}},
+    {0x4070b0, 0, 0x1800, 0x2000, su_vb, {{0x406b40, 4, 1, 0, UR_RND}}},
+    {0x4070c0, 0, 0x1800, 0x2000, su_vb, {{0x406f20, 4, 1, 0, UR_RND}}},
+    {0x4070d0, 0, 0x1800, 0x2000, su_vb, {{0x406bd0, 4, 1, 0, UR_RND}}},
+    {0x4070e0, 0, 0x1800, 0x2000, su_vb, {{0x4068e0, 4, 1, 0, UR_RND}}},
+    {0x407150, 0, 0x1800, 0x2000, su_vb, {{0x613220, 0, 0, 0, UR_RND}}},
+    {0x407160, 0, 0x1800, 0x2000, su_vb, {{0x613260, 4, 1, 0, UR_RND}}},
+    {0x407170, 0, 0x1800, 0x2000, su_vb, {{0x612e00, 0, 0, 0, UR_RND}}},
+    {0x407180, 0, 0x1800, 0x2000, su_vb, {{0x612fc0, 4, 1, 0, UR_RND}}},
+    {0x407190, 0, 0x1800, 0x2000, su_vb, {{0x612b80, 8, 2, 0, UR_RND}}},
+    {0x4071a0, 0, 0x1800, 0x2000, su_vb, {{0x612ae0, 8, 2, 0, UR_RND}}},
+    {0x4071b0, 0, 0x1800, 0x2000, su_vb, {{0x612e80, 8, 2, 0, UR_RND}}},
+    {0x4071c0, 0, 0x1800, 0x2000, su_vb, {{0x612c20, 8, 2, 0, UR_RND}}},
+    {0x4071d0, 0, 0x1800, 0x2000, su_vb, {{0x612f10, 8, 2, 0, UR_RND}}},
+    {0x4071e0, 0, 0x1800, 0x2000, su_vb, {{0x612f60, 8, 2, 0, UR_RND}}},
+    {0x4071f0, 0, 0x1800, 0x2000, su_vb, {{0x612ed0, 8, 2, 0, UR_RND}}},
+    {0x407200, 0, 0x1800, 0x2000, su_vb, {{0x612f40, 8, 2, 0, UR_RND}}},
+    {0x407210, 0, 0x1800, 0x2000, su_vb, {{0x612cc0, 4, 1, 0, UR_RND}}},
+    {0x407220, 0, 0x1800, 0x2000, su_vb, {{0x612d60, 8, 2, 0, UR_RND}}},
+    {0x407230, 0, 0x1800, 0x2000, su_vb, {{0x612ef0, 8, 2, 0, UR_RND}}},
+    {0x407240, 0, 0x1800, 0x2000, su_vb, {{0x612f80, 8, 2, 0, UR_RND}}},
+    {0x407250, 0, 0x1800, 0x2000, su_vb, {{0x612fa0, 8, 2, 0, UR_RND}}},
+    {0x407260, 0, 0x1800, 0x2000, su_vb, {{0x6130e0, 4, 1, 0, UR_RND}}},
+    {0x407270, 0, 0x1800, 0x2000, su_vb, {{0x613180, 0, 0, 0, UR_RND}}},
+    {0x4072b0, 0, 0x1800, 0x2000, su_vb, {{0x612fe0, 16, 4, 0, UR_RND}}},
+    {0x4072c0, 0, 0x1800, 0x2000, su_vb, {{0x612e00, 0, 0, 0, UR_RND}}},
+    {0x407910, 0, 0x1800, 0x2000, su_vb, {{0x5d4e40, 0, 0, 0, UR_RND}}},
+    {0x4083a0, 0, 0x1800, 0x2000, su_vb, {{0x408080, 4, 1, 0, UR_RND}}},
+    {0x421870, 0, 0x1800, 0x2000, su_vb, {{0x46eb90, 0, 0, 0, UR_RND}}},
+    {0x421880, 0, 0x1800, 0x2000, su_vb, {{0x46b1d0, 0, 0, 0, UR_RND}}},
+    {0x421890, 0, 0x1800, 0x2000, su_vb, {{0x46fa00, 8, 2, 0, UR_RND}}},
+    {0x4218a0, 0, 0x1800, 0x2000, su_vb, {{0x46f880, 0, 0, 0, UR_RND}}},
+    {0x4218b0, 0, 0x1800, 0x2000, su_vb, {{0x46f000, 8, 2, 0, UR_RND}}},
+    {0x4218c0, 0, 0x1800, 0x2000, su_vb, {{0x46eba0, 8, 2, 0, UR_RND}}},
+    {0x4218d0, 0, 0x1800, 0x2000, su_vb, {{0x46ed30, 8, 2, 0, UR_RND}}},
+    {0x4218e0, 0, 0x1800, 0x2000, su_vb, {{0x46eff0, 8, 2, 0, UR_RND}}},
+    {0x4218f0, 0, 0x1800, 0x2000, su_vb, {{0x46ebe0, 8, 2, 0, UR_RND}}},
+    {0x421900, 0, 0x1800, 0x2000, su_vb, {{0x46ec10, 8, 2, 0, UR_RND}}},
+    {0x421910, 0, 0x1800, 0x2000, su_vb, {{0x46ebd0, 8, 2, 0, UR_RND}}},
+    {0x421920, 0, 0x1800, 0x2000, su_vb, {{0x46f700, 8, 2, 0, UR_RND}}},
+    {0x421930, 0, 0x1800, 0x2000, su_vb, {{0x46f8c0, 4, 1, 0, UR_RND}}},
+    {0x421940, 0, 0x1800, 0x2000, su_vb, {{0x46f660, 8, 2, 0, UR_RND}}},
+    {0x421950, 0, 0x1800, 0x2000, su_vb, {{0x421830, 4, 1, 0, UR_RND}}},
+    {0x4243c0, UR_RAWECX, 0x1800, 0x2000, su_vb, {{0x428550, 0, 0, 0, UR_RND}}},
+    {0x428770, UR_RAWECX, 0x1800, 0x2000, su_vb, {{0x4c67c0, 0, 0, 0, UR_RND}}},
+    {0x428f80, 0, 0x1800, 0x2000, su_vb, {{0x428e60, 4, 1, 0, UR_RND}}},
+    {0x428fb0, UR_RAWECX, 0x1800, 0x2000, su_vb, {{0x432290, 0, 0, 0, UR_RND}}},
+    {0x432830, 0, 0x1800, 0x2000, su_vb, {{0x432770, 4, 1, 0, UR_RND}}},
+    {0x4406f0, 0, 0x1800, 0x2000, su_vb, {{0x5ee280, 0, 0, 0, UR_RND}}},
+    {0x445120, 0, 0x1800, 0x2000, su_vb, {{0x445080, 4, 1, 0, UR_RND}}},
+    {0x4482c0, 0, 0x1800, 0x2000, su_vb, {{0x4c67c0, 0, 0, 0, UR_RND}}},
+    {0x4483c0, 0, 0x1800, 0x2000, su_vb, {{0x4c7670, 0, 0, 0, UR_RND}}},
+    {0x47a760, 0, 0x1800, 0x2000, su_vb, {{0x47a6c0, 4, 1, 0, UR_RND}}},
+    {0x47a790, UR_RAWECX, 0x1800, 0x2000, su_vb, {{0x47ada0, 0, 0, 0, UR_RND}}},
+    {0x47a7c0, UR_RAWECX, 0x1800, 0x2000, su_vb, {{0x47ada0, 0, 0, 0, UR_RND}}},
+    {0x47afe0, 0, 0x1800, 0x2000, su_vb, {{0x47ad70, 4, 1, 0, UR_RND}}},
+};
+
+static const struct hook uirec_hooks[] = {
+    UR_HOOK_CALL(0x402f10, init_402f10, 0xb9, 0x90, 0x70, 0x6a, 0x00, 0xe8, 0xc6, 0x37, 0x0c, 0x00),
+    UR_HOOK_CALL(0x4243a0, init_4243a0, 0xb9, 0x80, 0xec, 0x6f, 0x00, 0xe8, 0x76, 0x42, 0x00, 0x00),
+    UR_HOOK_CALL(0x428750, init_428750, 0xb9, 0x30, 0x3e, 0x70, 0x00, 0xe8, 0x86, 0xdf, 0x09, 0x00),
+    UR_HOOK_CALL(0x428f90, init_428f90, 0xb9, 0xa0, 0x3e, 0x70, 0x00, 0xe8, 0x26, 0x00, 0x00, 0x00),
+    UR_HOOK_CALL(0x402f30, thunk_402f30, 0xb9, 0x90, 0x70, 0x6a, 0x00, 0xe9, 0x86, 0x38, 0x0c, 0x00),
+    UR_HOOK_CALL(0x404420, thunk_404420, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0x85, 0xfe, 0xff, 0xff),
+    UR_HOOK_CALL(0x404430, thunk_404430, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0x65, 0xff, 0xff, 0xff),
+    UR_HOOK_CALL(0x404b00, thunk_404b00, 0xe9, 0xab, 0xff, 0x1f, 0x00),
+    UR_HOOK_CALL(0x406f50, thunk_406f50, 0x2b, 0x49, 0xfc, 0xe9, 0x08, 0x00, 0x00, 0x00),
+    UR_HOOK_CALL(0x406ff0, thunk_406ff0, 0x2b, 0x49, 0xfc, 0xe9, 0x28, 0x72, 0x20, 0x00),
+    UR_HOOK_CALL(0x407000, thunk_407000, 0x2b, 0x49, 0xfc, 0xe9, 0x18, 0x73, 0x20, 0x00),
+    UR_HOOK_CALL(0x407010, thunk_407010, 0x2b, 0x49, 0xfc, 0xe9, 0x88, 0x74, 0x20, 0x00),
+    UR_HOOK_CALL(0x407020, thunk_407020, 0x2b, 0x49, 0xfc, 0xe9, 0xe8, 0x6d, 0x20, 0x00),
+    UR_HOOK_CALL(0x407030, thunk_407030, 0x2b, 0x49, 0xfc, 0xe9, 0xe8, 0x6f, 0x20, 0x00),
+    UR_HOOK_CALL(0x407040, thunk_407040, 0x2b, 0x49, 0xfc, 0xe9, 0x98, 0x71, 0x20, 0x00),
+    UR_HOOK_CALL(0x407050, thunk_407050, 0x2b, 0x49, 0xfc, 0xe9, 0xa8, 0x72, 0x20, 0x00),
+    UR_HOOK_CALL(0x407060, thunk_407060, 0x2b, 0x89, 0xb8, 0xfb, 0xff, 0xff, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0xef, 0xfe, 0xff, 0xff),
+    UR_HOOK_CALL(0x407080, thunk_407080, 0x2b, 0x49, 0xfc, 0x81, 0xe9, 0x18, 0x0a, 0x00, 0x00, 0xe9, 0xd2, 0xfe, 0xff, 0xff),
+    UR_HOOK_CALL(0x407090, thunk_407090, 0x2b, 0x49, 0xfc, 0xe9, 0x58, 0x61, 0x20, 0x00),
+    UR_HOOK_CALL(0x4070a0, thunk_4070a0, 0x2b, 0x49, 0xfc, 0x81, 0xe9, 0x18, 0x0a, 0x00, 0x00, 0xe9, 0x72, 0x71, 0x20, 0x00),
+    UR_HOOK_CALL(0x4070b0, thunk_4070b0, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0x85, 0xfa, 0xff, 0xff),
+    UR_HOOK_CALL(0x4070c0, thunk_4070c0, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0x55, 0xfe, 0xff, 0xff),
+    UR_HOOK_CALL(0x4070d0, thunk_4070d0, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0xf5, 0xfa, 0xff, 0xff),
+    UR_HOOK_CALL(0x4070e0, thunk_4070e0, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0xf5, 0xf7, 0xff, 0xff),
+    UR_HOOK_CALL(0x407150, thunk_407150, 0x2b, 0x49, 0xfc, 0xe9, 0xc8, 0xc0, 0x20, 0x00),
+    UR_HOOK_CALL(0x407160, thunk_407160, 0x2b, 0x49, 0xfc, 0xe9, 0xf8, 0xc0, 0x20, 0x00),
+    UR_HOOK_CALL(0x407170, thunk_407170, 0x2b, 0x49, 0xfc, 0xe9, 0x88, 0xbc, 0x20, 0x00),
+    UR_HOOK_CALL(0x407180, thunk_407180, 0x2b, 0x49, 0xfc, 0xe9, 0x38, 0xbe, 0x20, 0x00),
+    UR_HOOK_CALL(0x407190, thunk_407190, 0x2b, 0x49, 0xfc, 0xe9, 0xe8, 0xb9, 0x20, 0x00),
+    UR_HOOK_CALL(0x4071a0, thunk_4071a0, 0x2b, 0x49, 0xfc, 0xe9, 0x38, 0xb9, 0x20, 0x00),
+    UR_HOOK_CALL(0x4071b0, thunk_4071b0, 0x2b, 0x49, 0xfc, 0xe9, 0xc8, 0xbc, 0x20, 0x00),
+    UR_HOOK_CALL(0x4071c0, thunk_4071c0, 0x2b, 0x49, 0xfc, 0xe9, 0x58, 0xba, 0x20, 0x00),
+    UR_HOOK_CALL(0x4071d0, thunk_4071d0, 0x2b, 0x49, 0xfc, 0xe9, 0x38, 0xbd, 0x20, 0x00),
+    UR_HOOK_CALL(0x4071e0, thunk_4071e0, 0x2b, 0x49, 0xfc, 0xe9, 0x78, 0xbd, 0x20, 0x00),
+    UR_HOOK_CALL(0x4071f0, thunk_4071f0, 0x2b, 0x49, 0xfc, 0xe9, 0xd8, 0xbc, 0x20, 0x00),
+    UR_HOOK_CALL(0x407200, thunk_407200, 0x2b, 0x49, 0xfc, 0xe9, 0x38, 0xbd, 0x20, 0x00),
+    UR_HOOK_CALL(0x407210, thunk_407210, 0x2b, 0x49, 0xfc, 0xe9, 0xa8, 0xba, 0x20, 0x00),
+    UR_HOOK_CALL(0x407220, thunk_407220, 0x2b, 0x49, 0xfc, 0xe9, 0x38, 0xbb, 0x20, 0x00),
+    UR_HOOK_CALL(0x407230, thunk_407230, 0x2b, 0x49, 0xfc, 0xe9, 0xb8, 0xbc, 0x20, 0x00),
+    UR_HOOK_CALL(0x407240, thunk_407240, 0x2b, 0x49, 0xfc, 0xe9, 0x38, 0xbd, 0x20, 0x00),
+    UR_HOOK_CALL(0x407250, thunk_407250, 0x2b, 0x49, 0xfc, 0xe9, 0x48, 0xbd, 0x20, 0x00),
+    UR_HOOK_CALL(0x407260, thunk_407260, 0x2b, 0x49, 0xfc, 0xe9, 0x78, 0xbe, 0x20, 0x00),
+    UR_HOOK_CALL(0x407270, thunk_407270, 0x2b, 0x49, 0xfc, 0xe9, 0x08, 0xbf, 0x20, 0x00),
+    UR_HOOK_CALL(0x4072b0, thunk_4072b0, 0x2b, 0x49, 0xfc, 0xe9, 0x28, 0xbd, 0x20, 0x00),
+    UR_HOOK_CALL(0x4072c0, thunk_4072c0, 0x2b, 0x49, 0xfc, 0x81, 0xe9, 0x18, 0x0a, 0x00, 0x00, 0xe9, 0x32, 0xbb, 0x20, 0x00),
+    UR_HOOK_CALL(0x407910, thunk_407910, 0xe9, 0x2b, 0xd5, 0x1c, 0x00),
+    UR_HOOK_CALL(0x4083a0, thunk_4083a0, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0xd5, 0xfc, 0xff, 0xff),
+    UR_HOOK_CALL(0x421870, thunk_421870, 0x2b, 0x49, 0xfc, 0xe9, 0x18, 0xd3, 0x04, 0x00),
+    UR_HOOK_CALL(0x421880, thunk_421880, 0x2b, 0x49, 0xfc, 0xe9, 0x48, 0x99, 0x04, 0x00),
+    UR_HOOK_CALL(0x421890, thunk_421890, 0x2b, 0x49, 0xfc, 0xe9, 0x68, 0xe1, 0x04, 0x00),
+    UR_HOOK_CALL(0x4218a0, thunk_4218a0, 0x2b, 0x49, 0xfc, 0xe9, 0xd8, 0xdf, 0x04, 0x00),
+    UR_HOOK_CALL(0x4218b0, thunk_4218b0, 0x2b, 0x49, 0xfc, 0xe9, 0x48, 0xd7, 0x04, 0x00),
+    UR_HOOK_CALL(0x4218c0, thunk_4218c0, 0x2b, 0x49, 0xfc, 0xe9, 0xd8, 0xd2, 0x04, 0x00),
+    UR_HOOK_CALL(0x4218d0, thunk_4218d0, 0x2b, 0x49, 0xfc, 0xe9, 0x58, 0xd4, 0x04, 0x00),
+    UR_HOOK_CALL(0x4218e0, thunk_4218e0, 0x2b, 0x49, 0xfc, 0xe9, 0x08, 0xd7, 0x04, 0x00),
+    UR_HOOK_CALL(0x4218f0, thunk_4218f0, 0x2b, 0x49, 0xfc, 0xe9, 0xe8, 0xd2, 0x04, 0x00),
+    UR_HOOK_CALL(0x421900, thunk_421900, 0x2b, 0x49, 0xfc, 0xe9, 0x08, 0xd3, 0x04, 0x00),
+    UR_HOOK_CALL(0x421910, thunk_421910, 0x2b, 0x49, 0xfc, 0xe9, 0xb8, 0xd2, 0x04, 0x00),
+    UR_HOOK_CALL(0x421920, thunk_421920, 0x2b, 0x49, 0xfc, 0xe9, 0xd8, 0xdd, 0x04, 0x00),
+    UR_HOOK_CALL(0x421930, thunk_421930, 0x2b, 0x49, 0xfc, 0xe9, 0x88, 0xdf, 0x04, 0x00),
+    UR_HOOK_CALL(0x421940, thunk_421940, 0x2b, 0x49, 0xfc, 0xe9, 0x18, 0xdd, 0x04, 0x00),
+    UR_HOOK_CALL(0x421950, thunk_421950, 0x2b, 0x89, 0xb8, 0xfb, 0xff, 0xff, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0xcf, 0xfe, 0xff, 0xff),
+    UR_HOOK_CALL(0x4243c0, thunk_4243c0, 0xb9, 0x80, 0xec, 0x6f, 0x00, 0xe9, 0x86, 0x41, 0x00, 0x00),
+    UR_HOOK_CALL(0x428770, thunk_428770, 0xb9, 0x30, 0x3e, 0x70, 0x00, 0xe9, 0x46, 0xe0, 0x09, 0x00),
+    UR_HOOK_CALL(0x428f80, thunk_428f80, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0xd5, 0xfe, 0xff, 0xff),
+    UR_HOOK_CALL(0x428fb0, thunk_428fb0, 0xb9, 0xa0, 0x3e, 0x70, 0x00, 0xe9, 0xd6, 0x92, 0x00, 0x00),
+    UR_HOOK_CALL(0x432830, thunk_432830, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0x35, 0xff, 0xff, 0xff),
+    UR_HOOK_CALL(0x4406f0, thunk_4406f0, 0xe9, 0x8b, 0xdb, 0x1a, 0x00),
+    UR_HOOK_CALL(0x445120, thunk_445120, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0x55, 0xff, 0xff, 0xff),
+    UR_HOOK_CALL(0x4482c0, thunk_4482c0, 0xe9, 0xfb, 0xe4, 0x07, 0x00),
+    UR_HOOK_CALL(0x4483c0, thunk_4483c0, 0xe9, 0xab, 0xf2, 0x07, 0x00),
+    UR_HOOK_CALL(0x47a760, thunk_47a760, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0x55, 0xff, 0xff, 0xff),
+    UR_HOOK_CALL(0x47a790, thunk_47a790, 0xb9, 0x38, 0x53, 0x80, 0x00, 0xe9, 0x06, 0x06, 0x00, 0x00),
+    UR_HOOK_CALL(0x47a7c0, thunk_47a7c0, 0xb9, 0x80, 0xff, 0x7f, 0x00, 0xe9, 0xd6, 0x05, 0x00, 0x00),
+    UR_HOOK_CALL(0x47afe0, thunk_47afe0, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0x85, 0xfd, 0xff, 0xff),
+    UR_HOOK(0x404280, nothing_0, LONE_RET),
+    UR_HOOK(0x408710, nothing_0, LONE_RET),
+    UR_HOOK(0x42bea0, nothing_0, LONE_RET),
+    UR_HOOK(0x42bf00, nothing_0, LONE_RET),
+    UR_HOOK(0x447220, nothing_0, LONE_RET),
+    UR_HOOK(0x447230, nothing_0, LONE_RET),
+    UR_HOOK(0x447240, nothing_0, LONE_RET),
+    UR_HOOK(0x447250, nothing_0, LONE_RET),
+    UR_HOOK(0x447260, nothing_0, LONE_RET),
+    UR_HOOK(0x4472b0, nothing_0, LONE_RET),
+    UR_HOOK(0x4472c0, nothing_0, LONE_RET),
+    UR_HOOK(0x4472d0, nothing_0, LONE_RET),
+    UR_HOOK(0x4472e0, nothing_0, LONE_RET),
+    UR_HOOK(0x4472f0, nothing_0, LONE_RET),
+    UR_HOOK(0x447300, nothing_0, LONE_RET),
+    UR_HOOK(0x447690, nothing_0, LONE_RET),
+    UR_HOOK(0x4476a0, nothing_0, LONE_RET),
+    UR_HOOK(0x4476b0, nothing_0, LONE_RET),
+    UR_HOOK(0x447c60, nothing_0, LONE_RET),
+    UR_HOOK(0x447ca0, nothing_0, LONE_RET),
+    UR_HOOK(0x447cb0, nothing_0, LONE_RET),
+    UR_HOOK(0x447cc0, nothing_0, LONE_RET),
+    UR_HOOK(0x44c820, nothing_0, LONE_RET),
+    UR_HOOK(0x44c850, nothing_0, LONE_RET),
+    UR_HOOK(0x44c8a0, nothing_0, LONE_RET),
+    UR_HOOK(0x44c8b0, nothing_0, LONE_RET),
+    UR_HOOK(0x44c8d0, nothing_0, LONE_RET),
+    UR_HOOK(0x44c8e0, nothing_0, LONE_RET),
+    UR_HOOK(0x44c8f0, nothing_0, LONE_RET),
+    UR_HOOK(0x44c900, nothing_0, LONE_RET),
+    UR_HOOK(0x44c930, nothing_0, LONE_RET),
+    UR_HOOK(0x44c960, nothing_0, LONE_RET),
+    UR_HOOK(0x44c9a0, nothing_0, LONE_RET),
+    UR_HOOK(0x44c9d0, nothing_0, LONE_RET),
+    UR_HOOK(0x44ca30, nothing_0, LONE_RET),
+    UR_HOOK(0x44ca60, nothing_0, LONE_RET),
+    UR_HOOK(0x44cac0, nothing_0, LONE_RET),
+    UR_HOOK(0x44caf0, nothing_0, LONE_RET),
+    UR_HOOK(0x44cb00, nothing_0, LONE_RET),
+    UR_HOOK(0x44cb10, nothing_0, LONE_RET),
+    UR_HOOK(0x44cb20, nothing_0, LONE_RET),
+    UR_HOOK(0x45c170, nothing_0, LONE_RET),
+    UR_HOOK(0x404270, nothing_4, RET4),
+    UR_HOOK(0x428db0, nothing_4, RET4),
+    UR_HOOK(0x4321f0, nothing_4, RET4),
+    UR_HOOK(0x443e20, nothing_4, RET4),
+    UR_HOOK(0x404260, nothing_8, RET8),
+    UR_HOOK(0x404f80, nothing_8, RET8),
+    UR_HOOK(0x41b4e0, nothing_8, RET8),
+    UR_HOOK(0x41df40, nothing_8, RET8),
+    UR_HOOK(0x41e4c0, nothing_8, RET8),
+    UR_HOOK(0x431eb0, nothing_8, RET8),
+    UR_HOOK(0x431fb0, nothing_8, RET8),
+    UR_HOOK(0x432000, nothing_8, RET8),
+    UR_HOOK(0x432160, nothing_8, RET8),
+    UR_HOOK(0x432170, nothing_8, RET8),
+    UR_HOOK(0x432180, nothing_8, RET8),
+    UR_HOOK(0x432190, nothing_8, RET8),
+    UR_HOOK(0x4321a0, nothing_8, RET8),
+    UR_HOOK(0x4321b0, nothing_8, RET8),
+    UR_HOOK(0x4321c0, nothing_8, RET8),
+    UR_HOOK(0x4321d0, nothing_8, RET8),
+    UR_HOOK(0x4321e0, nothing_8, RET8),
+    UR_HOOK(0x432200, nothing_8, RET8),
+    UR_HOOK(0x443d80, nothing_8, RET8),
+    UR_HOOK(0x443d90, nothing_8, RET8),
+    UR_HOOK(0x443da0, nothing_8, RET8),
+    UR_HOOK(0x443db0, nothing_8, RET8),
+    UR_HOOK(0x443dc0, nothing_8, RET8),
+    UR_HOOK(0x443dd0, nothing_8, RET8),
+    UR_HOOK(0x443de0, nothing_8, RET8),
+    UR_HOOK(0x443df0, nothing_8, RET8),
+    UR_HOOK(0x443e00, nothing_8, RET8),
+    UR_HOOK(0x443e10, nothing_8, RET8),
+    UR_HOOK(0x443e30, nothing_8, RET8),
+    UR_HOOK(0x45cc80, nothing_8, RET8),
+    UR_HOOK(0x45cc90, nothing_8, RET8),
+    UR_HOOK(0x45cca0, nothing_8, RET8),
+    UR_HOOK(0x45cdb0, nothing_8, RET8),
+    UR_HOOK(0x47f940, nothing_8, RET8),
+    UR_HOOK(0x47f950, nothing_8, RET8),
+    UR_HOOK(0x406b20, nothing_12, 0xc2, 0x0c, 0x00, 0x90, 0x90),
+    UR_HOOK(0x406b30, zero_0, 0x33, 0xc0, 0xc3, 0x90, 0x90),
+    UR_HOOK(0x44c8c0, zero_0, 0x33, 0xc0, 0xc3, 0x90, 0x90),
+    UR_HOOK(0x44c970, zero_0, 0x33, 0xc0, 0xc3, 0x90, 0x90),
+    UR_HOOK(0x404250, zero_4, 0x33, 0xc0, 0xc2, 0x04, 0x00),
+    UR_HOOK(0x405b10, zero_4, 0x33, 0xc0, 0xc2, 0x04, 0x00),
+    UR_HOOK(0x443e40, zero_4, 0x33, 0xc0, 0xc2, 0x04, 0x00),
+    UR_HOOK(0x45d160, zero_4, 0x33, 0xc0, 0xc2, 0x04, 0x00),
+    UR_HOOK(0x406a80, zero_8, 0x33, 0xc0, 0xc2, 0x08, 0x00),
+    UR_HOOK(0x404220, zero_12, 0x33, 0xc0, 0xc2, 0x0c, 0x00),
+    UR_HOOK(0x404240, zero_16, 0x33, 0xc0, 0xc2, 0x10, 0x00),
+    UR_HOOK(0x406840, one_0, 0xb8, 0x01, 0x00, 0x00, 0x00),
+    UR_HOOK(0x4042a0, one_8, 0xb8, 0x01, 0x00, 0x00, 0x00),
+    UR_HOOK(0x47b750, one_8, 0xb8, 0x01, 0x00, 0x00, 0x00),
+    UR_HOOK(0x4042b0, self_0, 0x8b, 0xc1, 0xc3, 0x90, 0x90),
+    UR_HOOK(0x404230, arg_4, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
+    UR_HOOK(0x404210, show_one_8, 0x8b, 0x01, 0xff, 0x90, 0xe8, 0x00, 0x00, 0x00),
+    UR_HOOK(0x404200, show_0, 0x8b, 0x01, 0xff, 0xa0, 0xe8, 0x00, 0x00, 0x00),
+    UR_HOOK_CALL(0x404290, push0_5d56b0, 0x6a, 0x00, 0xe8, 0x19, 0x14, 0x1d, 0x00),
+    UR_HOOK(0x447270, sound_set_6c, 0xc6, 0x41, 0x6c, 0x01, 0xc3),
+    UR_HOOK(0x447280, sound_clear_6c, 0xc6, 0x41, 0x6c, 0x00, 0xc3),
+    UR_HOOK(0x447290, sound_set_6d, 0xc6, 0x41, 0x6d, 0x01, 0xc3),
+    UR_HOOK(0x4472a0, sound_clear_6d, 0xc6, 0x41, 0x6d, 0x00, 0xc3),
+    UR_HOOK(0x447ab0, sound_set_6d, 0xc6, 0x41, 0x6d, 0x01, 0xc3),
+    UR_HOOK(0x447bf0, sound_clear_6c, 0xc6, 0x41, 0x6c, 0x00, 0xc3),
+    UR_HOOK(0x447be0, sound_set_6c_once, 0x8a, 0x41, 0x6c, 0x84, 0xc0),
+    UR_HOOK(0x4476e0, sound_count_58, 0xff, 0x41, 0x58, 0xc3, 0x90),
+    UR_HOOK(0x448280, sound_count_58, 0xff, 0x41, 0x58, 0xc3, 0x90),
+    UR_HOOK(0x448310, sound_get_48, 0x8b, 0x41, 0x48, 0xc3, 0x90),
+    UR_HOOK(0x448320, sound_get_44, 0x8b, 0x41, 0x44, 0xc3, 0x90),
+    UR_HOOK(0x448330, sound_get_50, 0x8b, 0x41, 0x50, 0xc3, 0x90),
+    UR_HOOK(0x448380, sound_flag_40, 0x8b, 0x41, 0x40, 0xc1, 0xe0, 0x1f),
+    UR_HOOK(0x448340, sound_part_60, 0x8b, 0x49, 0x3c, 0x85, 0xc9),
+};
+#define UR_HOOK_COUNT ((int)(sizeof uirec_hooks / sizeof uirec_hooks[0]))
+
+// ---- Hooks and the sweep ----------------------------------------------------------------------------------------------
+
+// The modules whose hooks have cases here (the functions written in the screens' files stay hooked in their own
+// modules, so that CHIRON_SKIP gives them back with the rest of their class).
+extern struct hook_module help_module;
+static struct hook_module *const ur_modules[] = {&uirec_module, &help_module};
+
+static void uirec_sweep(void) {
+    if (!ur_init()) return;
+    int sweeping = hooks_sweeping;
+    hooks_sweeping = 1;
+    for (unsigned m = 0; m < sizeof ur_modules / sizeof ur_modules[0]; m++)
+        for (int i = 0; i < ur_modules[m]->count; i++) {
+            const struct hook *h = &ur_modules[m]->hooks[i];
+            const struct ur_case *c = NULL;
+            for (int k = 0; k < (int)(sizeof ur_cases / sizeof ur_cases[0]); k++)
+                if (ur_cases[k].addr == h->addr) c = &ur_cases[k];
+            struct ur_case dflt = {0};
+            if (!c && m) continue;  // another module's function without a case here
+            if (!c) {
+                dflt.addr = h->addr, c = &dflt;
+                // (the bare `ret` stubs leave eax as it was, which no caller reads)
+                static void *const voids[] = {nothing_0,      nothing_4,         nothing_8,     nothing_12,
+                                              sound_set_6c,   sound_clear_6c,    sound_set_6d,  sound_clear_6d,
+                                              sound_set_6c_once, sound_count_58};
+                for (unsigned v = 0; v < sizeof voids / sizeof voids[0]; v++)
+                    if (h->ours == voids[v]) dflt.flags = UR_VOID;
+            }
+            if (!h->original || !*h->original) continue;
+            ur_check(c, *h->original, h->ours, h->stats);
+        }
+    hooks_sweeping = sweeping;
+}
+
+struct hook_module uirec_module = {"uirec", uirec_hooks, UR_HOOK_COUNT, uirec_sweep, NULL, -1};
