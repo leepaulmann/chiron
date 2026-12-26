@@ -20,20 +20,22 @@
 //
 // Not rebuilt (they stay with the original, and what is hooked calls them by address):
 //  - the constructor, the destructors and the static initializer: they run at start-up and exit, where no scene can plant a value;
-//  - chat_line (0x4412f0): the chat box it fills is drawn in the interface's panel, which only a network game sets up (0x7d3930); a
-//    scene step that called chat_line showed nothing, so a planted wrong value changed no snap;
 //  - key_forward (0x442560, the window's key-down slot, which passes keys other than Return and Escape on to the EditBox): the
 //    EditBox, the dialog's focus, takes them first, so no key reaches it in a scene, and a plant changed nothing;
-//  - hide (0x443c50, the vtable's hide: lets the modal loop go if the window is up): nothing calls it while the window is open in
-//    a scene (a plant changed nothing); and iface_item_back (0x443e50, the interface's call to draw a button's back while mode 0xb is
-//    on): the interface's panels are not up outside a network game, so a plant changed nothing;
-//  - propose (0x442740) and propose_armed (0x4426f0), which start the comm session of a network game (not written: propose_armed
-//    calls propose only with the network flag 0x93a95c set, and propose's other callers, 0x44168a and the comm code at 0x535a8d,
-//    are the window's network button and the network game's message handler), clear_selections, clear_side and reset (0x4413b0,
-//    0x4413c0, 0x4429c0), which only the comm code calls, the chat record's replay of the message list (0x441100, called only on
-//    open()'s play-by-e-mail branch, which no scene reaches; not written) and the dead functions (0x441040, 0x4411f0, the bare
-//    `ret`s 0x4429f0 and 0x442a00);
-//  - the interface part's stubs that do nothing (0x443d80..0x443e40): a function that does nothing can have no plant that changes a snap.
+//  - the dead functions (0x441040, 0x4411f0, the bare `ret`s 0x4429f0 and 0x442a00), and the interface part's stubs that do
+//    nothing (0x443d80..0x443e40): a function that does nothing can have no plant that changes a snap.
+//
+// Written but not hooked: iface_item_back (0x443e50, the interface part's slot 0x48, the back of the interface's children while
+// the window's mode is on). The chat box and the line typed are children of the interface, but in a scene they never draw (lines
+// added to the box show nothing, even with the panels' word 0x7d3930 poked), and a print in the function showed it is never
+// called, so no plant can be seen.
+//
+// Rebuilt and hooked since tests/scenes/diplowin_pbem.scene reaches them, with the play-by-e-mail word 0x93a95c poked (a hotseat
+// or e-mail game, which needs no network): open()'s play-by-e-mail branches (the records loaded and stored, the chat's last lines
+// kept in the pair's chat record), and through `host dw_call` the functions the comm code calls: propose (0x442740, also reached by
+// Accept with both sides accepted), propose_armed (0x4426f0), clear_selections (0x4413b0), clear_side (0x4413c0), reset
+// (0x4429c0), the vtable's hide (0x443c50), chat_line (0x4412f0) and the chat replay (0x441100, from open()). The chat box shows
+// nothing in a scene (see above), so `host dw_chat_state` puts its lines and the pair's chat record's in a state region.
 //
 // Rebuilt and hooked since tests/scenes/diplowin_records.scene calls them by hand (open entries diplo_clear_offers,
 // diplo_clear_chat, diplo_line_color_3/_5 in scene.c) on a loaded game after pokes fill the words they clear, with the records
@@ -41,10 +43,10 @@
 // `offers`), clear_hotseat_chat (0x440f80, likewise; each record's +0x18 left: `chats`) and line_color (0x4412a0, the chat
 // StringBox's colour callback; the next faction's colours: `chat_color`).
 //
-// What no scene reaches: open()'s play-by-e-mail branches (loading and storing the records, replaying the last lines of the message
-// list into the pair's chat record, marking the faction's flag), which need game_pbem set; on_key_click's Return with a line typed
-// (the EditBox is in the interface's panel, see above); and on_button_clicked's ids 0 and 1 (no button has them), the network and
-// play-by-e-mail proposal, the maps of a third faction and the vendetta list with a faction in it.
+// What no scene reaches: on_key_click's Return with a line typed (the EditBox is in the interface's panel, see above; typed keys
+// went past the window); on_button_clicked's ids 0 and 1 (no button has them), the network proposal, the maps of a third faction
+// and the vendetta list with a faction in it; propose's vendetta and tech offers (the tech's New Tech window, the double cross's
+// notices) and its refused lock.
 //
 // Differences from the original that can't be seen: none known.
 // Differences from OpenSMACX/Thinker: they have none of these functions' bodies; the names here are our own.
@@ -666,8 +668,8 @@ enum { S_ASK_ENERGY = 0x683978, S_ASK_TECH = 0x683984, S_THEY_HAVE_OPEN = 0x6839
        S_END_PACT = 0x6839b4, S_ASK_ENEMY = 0x6839c4, S_ENEMY_LINE = 0x6839d4, S_NO_ENEMY = 0x6839e4, L_ALL_MAPS = 0x132,
        ALL_MAPS = 9999, MAPS = 0x59 };
 
-// propose (0x442740, not rebuilt): a network game's proposal sent.
-static void propose(struct game_diplowin *dw) { ((void(UI_THIS *)(void *))game_at(0x442740))(dw); }
+static void UI_THIS diplowin_propose(struct game_diplowin *dw);
+static void propose(struct game_diplowin *dw) { diplowin_propose(dw); }
 static uint32_t standing(int f, int g) { return game_factions[f].diplo_status[g]; }
 static int offered(struct game_diplowin *dw, int type, int value) {
     for (int i = 0; i < dw->count[0]; i++)
@@ -1066,6 +1068,153 @@ static void UI_CDECL diplowin_line_color(int faction) {
     buffer_set_text_color((struct game_buffer *)game_at(CHAT_BOX_BUF), color_of(faction), shadow_of(faction), 1, 1);
 }
 
+// ---- What the comm code calls: the proposal carried out, the chat, the offers cleared -------------------------------
+
+// propose (0x442740): both sides have accepted, so every offer is carried out, through the network wrappers (which, outside a
+// network game, make the single-player call at once): from the player's side to the other faction and back, a truce, treaty or
+// pact (status 4, 2, 1) set from the giver's towards the taker, a tech (or maps) given unless the taker has the tech already, the
+// energy offered (no more than the giver's credits, none when either is negative) moved, and a vendetta against a third faction
+// (that faction told first, if human and not already at war with the giver: message 0x150f) with the double cross after it. A
+// type the original's jump table does not have (above 5, or negative) does nothing. The talks' state is 2 while it runs (an
+// earlier proposal still running, a state above 1, or the lock refused leaves at once: the state then stays 2), the lock held
+// throughout; after it the states are 3, the offers emptied, message 0x150d sent and the window drawn again. Only the lower
+// faction's window proposes, outside a play-by-e-mail game.
+static void UI_THIS diplowin_propose(struct game_diplowin *dw) {
+    if (dw->us > dw->them && !*game_pbem) return;
+    if (word(TALK_STATE) > 1) return;
+    put_word(TALK_STATE, 2);
+    if (game_diplo_lock(0xc8)) return;
+    for (int side = 0; side < 2; side++) {
+        for (int i = 0; i < dw->count[side]; i++) {
+            int giver = side ? dw->them : dw->us, taker = side ? dw->us : dw->them;
+            int v = dw->value[side][i];
+            switch ((uint32_t)dw->type[side][i]) {
+            case DIPLO_TECH:
+                if (v < MAPS && has_tech(v, taker)) break;
+                game_net_tech(taker, v, giver, 1);
+                break;
+            case DIPLO_ENERGY: {
+                int credits = game_factions[giver].energy_credits;
+                if (v < 0 || credits < 0) v = 0;
+                else if (v > credits) v = credits;
+                game_net_energy(giver, -v, taker, v, 1);
+                break;
+            }
+            case DIPLO_PACT: game_net_treaty_on(giver, taker, 1, 1); break;
+            case DIPLO_TREATY: game_net_treaty_on(giver, taker, 2, 1); break;
+            case DIPLO_TRUCE: game_net_treaty_on(giver, taker, 4, 1); break;
+            case DIPLO_VENDETTA:
+                if ((*(uint8_t *)game_human_factions & (uint8_t)(1u << v)) && !(standing(giver, v) & 0x10))
+                    game_message_data(0x150f, v, giver, taker, 0, 0);
+                game_net_treaty_on(giver, v, 8, 0);
+                ((void (*)(int, int, int, int))game_at(0x5397b0))(giver, v, taker, 1);
+                break;
+            default: break;
+            }
+        }
+    }
+    game_diplo_unlock();
+    put_word(TALK_STATE, 1);
+    dw->state[1] = dw->state[0] = 3;
+    dw->count[1] = dw->count[0] = 0;
+    game_message_data(0x150d, dw->them, 0, 0, 0, 0);
+    redraw(dw);
+}
+
+// propose_armed (0x4426f0): when both sides have accepted, the other player is told (message 0x150a) and, in a play-by-e-mail
+// game, the proposal is carried out.
+static void UI_THIS diplowin_propose_armed(struct game_diplowin *dw) {
+    if (dw->state[0] != 1 || dw->state[1] != 1) return;
+    game_message_data(0x150a, dw->them, 0, 0, 0, 0);
+    if (*game_pbem) diplowin_propose(dw);
+}
+
+// clear_selections (0x4413b0): both sides' states back to none.
+static void UI_THIS diplowin_clear_selections(struct game_diplowin *dw) { dw->state[0] = dw->state[1] = 0; }
+
+// clear_side (0x4413c0): one side's offers dropped, both states back to none.
+static void UI_THIS diplowin_clear_side(struct game_diplowin *dw, int side) {
+    dw->count[side] = 0;
+    dw->state[0] = dw->state[1] = 0;
+}
+
+// reset (0x4429c0): after the other side's proposal went through: both states 3, the offers emptied, the window drawn again.
+static void UI_THIS diplowin_reset(struct game_diplowin *dw) {
+    dw->state[1] = dw->state[0] = 3;
+    dw->count[1] = dw->count[0] = 0;
+    redraw(dw);
+}
+
+// hide (0x443c50, the vtable's hide): a window that is up lets its modal loop go.
+static void UI_THIS diplowin_hide(struct game_diplowin *dw) {
+    if (win_is_visible(&dw->win)) release_modal(dw);
+}
+
+// chat_line (0x4412f0): a line the other player said, put in the chat as "NAME: line" (the leader's name in capitals, the
+// parse's gender and plural set for it as the original does), in the speaker's colour; the offers count as changed.
+static void UI_THIS diplowin_chat_line(struct game_diplowin *dw, const char *said, int faction) {
+    char line[0x100];
+    line[0] = 0;
+    *game_parse_plural = 0;
+    *game_parse_gender = def(faction)->leader_female;
+    strcat(line, def(faction)->leader_name);
+    upper(line);
+    strcat(line, text(S_SEP));
+    strcat(line, text(S_SPACE));
+    strcat(line, said);
+    game_stringbox_add(stringbox(dw), line, faction, 1);
+    put_word(CHANGED, 1);
+}
+
+// The chat replay (0x441100, cdecl, from open()'s play-by-e-mail branch): the chat box and the line typed emptied, then the last
+// three lines of the pair's chat record (the lower faction first) put in the box, each in its speaker's colour. The record is a
+// list (first node +8, cursor +0xc, count +0x10, the cursor's index +0x14); the cursor is walked from the first node to each line
+// (while the line is inside the count, read again each time), and with no first node a line is empty, in colour 0.
+static void UI_CDECL diplowin_chat_replay(int a, int b) {
+    int32_t lo = a, hi = b;
+    if (lo > hi) game_swap_ints(&lo, &hi);
+    struct game_diplowin *dw = game_at(DIPLOWIN);
+    game_stringbox_clear(stringbox(dw));
+    edit_set_text(&dw->edit, NULL);
+    uint32_t *rec = game_at(CHAT_RECORDS + 0x30 * (uint32_t)(hi + 8 * lo));
+    int count = (int32_t)rec[4];
+    for (int k = count - 3; k < count; k++) {
+        if (k < 0) continue;
+        if (k <= (int32_t)rec[4] - 1) {
+            rec[3] = rec[2];
+            for (int j = k; j > 0; j--) rec[3] = *(uint32_t *)((uint8_t *)(uintptr_t)rec[3] + 0xc);
+            rec[5] = (uint32_t)k;
+        }
+        int color = rec[2] ? *(int32_t *)((uint8_t *)(uintptr_t)rec[3] + 4) : 0;
+        const char *line = NULL;
+        if (rec[2]) {
+            uint8_t *node = (uint8_t *)(uintptr_t)rec[3];
+            line = *(const char **)((uint8_t *)(uintptr_t) * (uint32_t *)(node + 8) + 4);
+        }
+        game_stringbox_add(stringbox(dw), line, color, 1);
+    }
+}
+
+// iface_item_back (0x443e50, the interface part's slot 0x48): the back of a child of the interface (the chat box, the line typed)
+// while the window's mode is on: the child's Buffer unclipped and given look k's colours (the tables at 0x8c6c9c, 8 bytes a look,
+// counted downwards), then with look 0 the rectangle filled with colour 0, else framed with look k's frame. 0 with no window or
+// rectangle, else 1. Written but not hooked (see the header).
+int UI_THIS graphic_win_fill_rect(struct game_win *w, const int32_t *rect, int color);  // graphicwin.c
+__attribute__((unused)) static int UI_THIS diplowin_iface_item_back(void *iface, struct game_win *win, int unused, int look, const int32_t *r) {
+    (void)iface, (void)unused;
+    if (!win || !r) return 0;
+    struct game_buffer *b = (struct game_buffer *)((uint8_t *)win + 0x444);
+    buffer_set_clip(b, (const int32_t *)((uint8_t *)b + 0x30));
+    int32_t rect[4] = {r[0], r[1], r[2], r[3]};
+    buffer_set_text_color(b, word(0x8c6c9c - 8 * (uint32_t)look), word(0x8c6ca0 - 8 * (uint32_t)look), 1, 1);
+    if (look == 0) {
+        graphic_win_fill_rect(win, r, 0);
+        return 1;
+    }
+    buffer_box_sprite(b, rect, frame_at(0x78d960 + 40 * (uint32_t)look));
+    return 1;
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 static const struct hook diplowin_hooks[] = {
@@ -1085,6 +1234,14 @@ static const struct hook diplowin_hooks[] = {
     UI_HOOK(0x441250, diplowin_clear_all_offers, 0x56, 0x57, 0xbf, 0xdc, 0x88, 0x73, 0x00),  // push esi; push edi; mov edi, 0x7388dc
     UI_HOOK(0x440f80, diplowin_clear_hotseat_chat, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08),
     UI_HOOK(0x4412a0, diplowin_line_color, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
+    UI_HOOK(0x442740, diplowin_propose, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x14),
+    UI_HOOK(0x4426f0, diplowin_propose_armed, 0x56, 0x8b, 0xf1, 0xb8, 0x01, 0x00, 0x00, 0x00),  // push esi; mov esi, ecx; mov eax, 1
+    UI_HOOK(0x4413b0, diplowin_clear_selections, 0x8d, 0x81, 0x24, 0x0a, 0x00, 0x00),           // lea eax, [ecx+0xa24]
+    UI_HOOK(0x4413c0, diplowin_clear_side, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
+    UI_HOOK(0x4429c0, diplowin_reset, 0xb8, 0x03, 0x00, 0x00, 0x00),                            // mov eax, 3
+    UI_HOOK_CALL(0x443c50, diplowin_hide, 0x56, 0x8b, 0xf1, 0xe8, 0x38, 0x42, 0x1b, 0x00),       // push esi; mov esi, ecx; call win_is_visible
+    UI_HOOK(0x4412f0, diplowin_chat_line, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x00, 0x01, 0x00, 0x00),
+    UI_HOOK(0x441100, diplowin_chat_replay, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
 };
 
 struct hook_module diplowin_module = {"diplowin", diplowin_hooks, UI_HOOK_COUNT(diplowin_hooks), NULL, NULL, -1};

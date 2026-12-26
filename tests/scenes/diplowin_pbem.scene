@@ -1,0 +1,72 @@
+# The trade window (DiploWin, src/ui/diplowin.c) in a made-up play-by-e-mail game (0x93a95c poked): opened with diplo_win_open(1, 2),
+# it loads the pair's record (empty, so no made-up offers) and replays the pair's chat record into the chat box (0x441100). Lines
+# said by the other player (`host dw_call 6`, chat_line) fill the chat; offers poked (energy and a pact from the player, a treaty
+# from faction 2, which has accepted) and Accept carry the proposal out (propose: credits moved, treaties set, the states 3 and
+# the offers emptied). End Transmission stores the chat's last three lines in the pair's record; opened again, the window replays
+# them. The comm code's helpers by hand: clear_selections, clear_side, reset, propose_armed (with both sides accepted) and the
+# vtable's hide, which closes the window.
+# The chat box is drawn in the interface's panel, which only a network game puts up, so it shows nothing here: `host dw_chat_state`
+# puts its lines (and the pair's chat record's) in a state region before the snaps that should compare them.
+# The window at 0x73acd8: counts 0x73b6f4, states 0x73b6fc, types 0x73b704 (side 1 0x73b724), values 0x73b744 (side 1 0x73b764).
+mask 268 627 307 676     # the base screen's leader portrait
+25 load
+41 poke 0x7ad34c 1       # the info panel's clock held still
+42 state dw_offers 0x73b6f4 0xa0
+42 state dw_talk 0x7492cc 8
+42 state dw_record 0x738e78 0x90
+42 state dw_record_b 0x739268 0x90
+42 state dw_chat_count 0x737ec8 8
+42 state dw_pair_flags 0x93f698 0x100
+44 click 362 735
+45 open tut_off
+46 poke 0x93a95c 1
+47 open diplo_open
+53 snap open
+56 host dw_call 6 2 1     # chat_line: faction 2's line 1, then the player's, then two more of faction 2's
+57 host dw_call 6 1 2
+58 host dw_call 6 2 3
+59 host dw_call 6 2 4
+60 host dw_chat_state 0
+61.5 snap chat
+64 poke 0x73b6f4 2
+64.2 poke 0x73b6f8 1
+64.4 poke 0x73b704 1
+64.6 poke 0x73b744 10
+64.8 poke 0x73b708 2
+65 poke 0x73b724 3
+65.2 poke 0x73b700 1
+66 open diplo_redraw
+68 snap offers
+71 click 330 518         # Accept Offer: both sides have accepted, and the proposal is carried out
+73 snap proposed
+76 click 690 518         # End Transmission
+78 host dw_chat_state 0
+79.5 snap closed
+82 open diplo_open
+86 host dw_chat_state 0
+87.5 snap reopened
+90 poke 0x73b6fc 1
+90.2 poke 0x73b700 2
+90.4 poke 0x73b6f4 1
+90.6 poke 0x73b704 4
+91 host dw_call 2        # clear_selections
+92 open diplo_redraw
+94 snap cleared-selections
+97 poke 0x73b6f8 1
+97.2 poke 0x73b724 3
+97.4 poke 0x73b6fc 2
+97.6 host dw_call 3 0    # clear_side(0)
+98.6 open diplo_redraw
+100 snap cleared-side
+103 host dw_call 4       # reset
+105 snap reset
+108 poke 0x73b6fc 1
+108.2 poke 0x73b700 1
+108.4 poke 0x73b6f4 1
+108.6 poke 0x73b704 1
+108.8 poke 0x73b744 5
+109.5 host dw_call 1     # propose_armed
+111.5 snap armed
+114.5 host dw_call 5     # the vtable's hide
+117 snap hidden
+120 close
