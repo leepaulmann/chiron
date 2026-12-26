@@ -212,7 +212,8 @@ add_executable(chiron
   src/engine/eacodec.c
   src/engine/codecstate.c
   src/ui/debugwin.c
-  src/engine/zlib.c)
+  src/engine/zlib.c
+  src/ui/uilife.c)
 target_include_directories(chiron PRIVATE src/win32)
 target_link_libraries(chiron PRIVATE Threads::Threads PkgConfig::SDL2 PkgConfig::FREETYPE PkgConfig::FONTCONFIG m)
 

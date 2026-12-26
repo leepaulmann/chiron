@@ -22,10 +22,11 @@
 // reimplement, at the original's addresses. Checked with tests/scenes/filebox.scene; each hooked function's plant is listed in
 // the hook table.
 //
-// What stays with the original, and why (each is written below but not hooked): the destructor (0x408170), the scalar
-// destructor (0x408140) and the Buffer's thunk (0x408390): every caller inlines the destructor's body, so these are reached
-// only when an exception unwinds a caller's frame (no scene can throw one) or through the vtable's slot 0 (nothing deletes a
-// box on the stack). close (0x407910, a lone jmp to GraphicWin_close) and hide_scroll (0x407ed0): their plants changed no
+// The destructor (0x408170), the scalar destructor (0x408140) and the Buffer's thunk (0x408390) are written here and hooked in
+// uilife.c, which checks them on twins: every caller inlines the destructor's body, so these are reached only when an
+// exception unwinds a caller's frame or through the vtable's slot 0, and no scene can show them.
+//
+// What stays with the original, and why (each is written below but not hooked): close (0x407910, a lone jmp to GraphicWin_close) and hide_scroll (0x407ed0): their plants changed no
 // snap (the box is hidden before it is closed; the scene's list never gets short enough to drop its bar). on_scrolling
 // (0x408110): reached only by dragging the bar's thumb, and the scene leaves the bar alone, since after a turn of the wheel or
 // a click on an arrow the bar goes on stepping by fields of the Scroll its constructor leaves as the stack had them (the box
@@ -211,7 +212,7 @@ static void button_member_end(uint8_t *m) {
 
 // The destructor (not hooked: see the header): the window closed, the sprites, the Scroll and its two arrows, then the file
 // widget's own part and its members, as the original inlines them.
-static void UI_THIS filebox_dtor(struct game_filebox *fb) {
+void UI_THIS filebox_dtor(struct game_filebox *fb) {
     uint8_t *o = (uint8_t *)fb;
     put32(fb, 0, game_va(VTABLE_WIN));
     put32(fb, 0x444, game_va(VTABLE_BUF));
@@ -241,13 +242,13 @@ static void UI_THIS filebox_dtor(struct game_filebox *fb) {
     graphic_win_dtor(&fb->win);
 }
 
-__attribute__((unused)) static void *UI_THIS filebox_scalar_dtor(struct game_filebox *fb, int flags) {
+void *UI_THIS filebox_scalar_dtor(struct game_filebox *fb, int flags) {
     filebox_dtor(fb);
     if (flags & 1) game_free(fb);
     return fb;
 }
 
-__attribute__((unused)) static void *UI_THIS filebox_operator_delete(struct game_buffer *buf, int flags) {
+void *UI_THIS filebox_operator_delete(struct game_buffer *buf, int flags) {
     return filebox_scalar_dtor((struct game_filebox *)((uint8_t *)buf - offsetof(struct game_filebox, buf)), flags);
 }
 
@@ -471,9 +472,7 @@ static const struct hook filebox_hooks[] = {
     // Not hooked: reached only by dragging the scroll bar's thumb, which the scene leaves alone (see the header).
     // UI_HOOK(0x408110, filebox_on_scrolling, PROLOGUE, 0x8b, 0x81, 0x80, 0x32, 0x00, 0x00),
     // Not hooked (see the header): reached only by an exception's unwinding or a delete through slot 0.
-    // UI_HOOK_CALL(0x408140, filebox_scalar_dtor, PROLOGUE, 0x56, 0x8b, 0xf1, 0xe8, 0x25, 0x00, 0x00, 0x00),
-    // UI_HOOK(0x408170, filebox_dtor, PROLOGUE, 0x6a, 0xff, 0x68, 0x16, 0x0e, 0x65, 0x00),
-    // UI_HOOK(0x408390, filebox_operator_delete, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00),
+    // (the destructors 0x408140, 0x408170 and 0x408390: hooked in uilife.c)
 };
 
 struct hook_module filebox_module = {"filebox", filebox_hooks, UI_HOOK_COUNT(filebox_hooks), NULL, NULL, -1};

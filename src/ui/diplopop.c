@@ -33,8 +33,8 @@
 // - set_modal and release_modal (slots 0xe4 and 0xe8): the window is never made modal, and plants changed nothing;
 // - reset (0x43f0f0), leader_frame (0x43f190) and anim_frame (0x43f1c0): nothing in the game calls them (no call and no address
 //   of them anywhere in the image), so no plant can show;
-// - the destructor, the atexit handler, the scalar destructor and the Buffer's deleting destructor: they run as the game exits,
-//   after a scene's last snap.
+// - the atexit handler (statinit.c's). The destructor, the scalar destructor and the Buffer's deleting destructor run as the
+//   game exits, after a scene's last snap; they are hooked in uilife.c, which checks them on twins.
 // What the scenes cannot reach: the 800-wide screen's branches (the fonts, the window's height, the portraits drawn in one
 // colour, the talking flic's place), the expansion's alien factions' talking flic, and a flic that fails to load.
 //
@@ -240,7 +240,7 @@ static void close_parts(struct game_diplopop *dp) {
     dp->unused_2154 = 1;
 }
 
-static void UI_THIS diplopop_dtor(struct game_diplopop *dp) {
+void UI_THIS diplopop_dtor(struct game_diplopop *dp) {
     dp->win.vtable = (void **)(uintptr_t)game_va(VTABLE_WIN);
     dp->buf.vtable = (void **)(uintptr_t)game_va(VTABLE_BUF);
     dp->iface_vtable = (void **)(uintptr_t)game_va(VTABLE_IFACE);
@@ -254,14 +254,14 @@ static void UI_THIS diplopop_dtor(struct game_diplopop *dp) {
     graphic_win_dtor(&dp->win);
 }
 
-static __attribute__((unused)) void *UI_THIS diplopop_scalar_dtor(struct game_diplopop *dp, int flags) {
+void *UI_THIS diplopop_scalar_dtor(struct game_diplopop *dp, int flags) {
     diplopop_dtor(dp);
     if (flags & 1) game_free(dp);
     return dp;
 }
 
 // The Buffer's deleting destructor: the Buffer is the window's second part.
-static __attribute__((unused)) void *UI_THIS diplopop_operator_delete(struct game_buffer *buf, int flags) {
+void *UI_THIS diplopop_operator_delete(struct game_buffer *buf, int flags) {
     return diplopop_scalar_dtor((struct game_diplopop *)((uint8_t *)buf - offsetof(struct game_diplopop, buf)), flags);
 }
 
@@ -750,11 +750,8 @@ static const struct hook diplopop_hooks[] = {
     // NOT HOOKED (see the header): UI_HOOK(0x4406d0, diplopop_set_modal, PROLOGUE, 0x8b, 0x55, 0x08),
     // NOT HOOKED (see the header): UI_HOOK_CALL(0x4406f0, diplopop_release_modal, 0xe9, 0x8b, 0xdb, 0x1a, 0x00),  // jmp win_release_modal
     UI_HOOK(0x440700, diplopop_init, PROLOGUE, 0x6a, 0xff, 0x68, 0x15, 0x49, 0x65, 0x00),
-    // NOT HOOKED (see the header): the destructor, the atexit handler, the scalar destructor, the Buffer's deleting destructor.
     // UI_HOOK(0x43efe0, diplopop_atexit, 0xb9, 0x90, 0x39, 0x73, 0x00),
-    // UI_HOOK(0x440d50, diplopop_dtor, PROLOGUE, 0x6a, 0xff, 0x68, 0x67, 0x48, 0x65, 0x00),
-    // UI_HOOK(0x440ec0, diplopop_scalar_dtor, PROLOGUE, 0x56, 0x8b, 0xf1),
-    // UI_HOOK(0x440ef0, diplopop_operator_delete, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00),
+    // (the destructors 0x440d50, 0x440ec0 and 0x440ef0: hooked in uilife.c, checked on twins)
     // NOT HOOKED (nothing calls them): reset 0x43f0f0, leader_frame 0x43f190, anim_frame 0x43f1c0.
 };
 

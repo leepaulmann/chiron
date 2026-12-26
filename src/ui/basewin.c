@@ -46,8 +46,8 @@
 // doesn't come up). Not caught, so unhooked: hide and on_status's hiding half (the hiding plants changed nothing: Escape closes the
 // screen by another path, BaseWin_exit, phase 5, and the buttons are hidden with the window), on_key_click (Escape doesn't reach
 // it), on_left_double_click (the double click on a square looks the same without it), and the functions no scene step reaches yet
-// (the destructors, close, the timer callback, UNK5, mouse leave, the Scrolls' handlers, the toggles, the sub interface's double
-// clicks and button handlers). on_status is hooked whole on the strength of its showing half.
+// (close, the timer callback, UNK5, mouse leave, the Scrolls' handlers, the toggles, the sub interface's double
+// clicks and button handlers; the destructors are hooked in uilife.c, checked on twins). on_status is hooked whole on the strength of its showing half.
 //
 // STATUS (phases 2 and 3). Hooked, each with the plant a snap of tests/scenes/basewin.scene caught: init (a frame's left edge
 // moved by one: the governor's frame drawn a pixel over, and the fields' state), on_nc_hittest (always "caption": the click on a
@@ -489,7 +489,7 @@ static void *UI_THIS basewin_ctor(struct game_basewin *bw) {
 // The parts unbuilt in the reverse order: the Scrolls, the Buffer, the Spots, the Font, the map view (its MapWin, then that as a
 // GraphicWin), the model, the Time, the buttons, the sprites, the alien button, the second GraphicWin, the production picker, and
 // the window.
-static void UI_THIS basewin_dtor(struct game_basewin *bw) {
+void UI_THIS basewin_dtor(struct game_basewin *bw) {
     bw->win.vtable = (void **)(uintptr_t)game_va(VTABLE_WIN);
     bw->buf.vtable = (void **)(uintptr_t)game_va(VTABLE_BUF);
     bw->iface_vtable = (void **)(uintptr_t)game_va(VTABLE_IFACE);
@@ -520,14 +520,14 @@ static void UI_THIS basewin_dtor(struct game_basewin *bw) {
     graphic_win_dtor(&bw->win);
 }
 
-static void *UI_THIS basewin_scalar_dtor(struct game_basewin *bw, int flags) {
+void *UI_THIS basewin_scalar_dtor(struct game_basewin *bw, int flags) {
     basewin_dtor(bw);
     if (flags & 1) game_free(bw);
     return bw;
 }
 
 // The Buffer's deleting destructor: the Buffer is the window's second part.
-static void *UI_THIS basewin_operator_delete(struct game_buffer *buf, int flags) {
+void *UI_THIS basewin_operator_delete(struct game_buffer *buf, int flags) {
     return basewin_scalar_dtor((struct game_basewin *)((uint8_t *)buf - offsetof(struct game_basewin, buf)), flags);
 }
 
@@ -5315,10 +5315,8 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x41e790, basewin_on_redraw, 0xa1, 0x2c, 0x39, 0x7d, 0x00, 0x56, 0x8b, 0xf1),  // mov eax, [0x7d392c]; push esi; mov esi, ecx
     UI_HOOK_CALL(0x41e890, basewin_show, 0x56, 0x8b, 0xf1, 0xe8, 0xf8, 0x95, 0x1d, 0x00),  // push esi; mov esi, ecx; call Win_is_visible
     // UI_HOOK_CALL(0x41e8b0, basewin_hide, 0x56, 0x8b, 0xf1, 0xe8, 0xd8, 0x95, 0x1d, 0x00),
-    // UI_HOOK(0x420a70, basewin_dtor, SEH_PROLOGUE, 0x7a, 0x11, 0x65, 0x00),
-    // push ebp; mov ebp, esp; push esi; mov esi, ecx; call the destructor
-    // UI_HOOK_CALL(0x4213d0, basewin_scalar_dtor, PROLOGUE, 0x56, 0x8b, 0xf1, 0xe8, 0x95, 0xf6, 0xff, 0xff),
-    // UI_HOOK(0x421810, basewin_operator_delete, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00),  // sub ecx, 0x444 (then a jump to the scalar destructor)
+    // The destructor (0x420a70), the deleting destructor (0x4213d0) and the Buffer's thunk (0x421810) are hooked in uilife.c,
+    // which checks them on twins.
 };
 
 struct hook_module basewin_module = {"basewin", basewin_hooks, UI_HOOK_COUNT(basewin_hooks), NULL, NULL, -1};
