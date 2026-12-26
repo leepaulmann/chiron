@@ -167,6 +167,56 @@ int main(void) {
     texture_draw_coast(&st, &b, rect, z0, &over, ctab, 4, rect_uv);
     EXPECT(px(3, 3), 99);
 
+    // The fills no game code calls. The cached key fill wraps too, but its rows have their exact
+    // width (x = 2 to 5), and it leaves the key colour's pixels alone. With the cache's flag 2 the
+    // edges' steps are worked out and stored (without it they are read from the cache); at its
+    // end the cache's first word says the polygon lay inside the clip.
+    {
+        uint8_t cache[8 + 10 * 0x3c];
+        memset(cache, 0, sizeof cache);
+        cache[0] = 2;
+        SCR(0x9bb548) = (uint32_t)texel(11, 21);  // the key colour
+        reset();
+        texture_cwrap_key(&tex, &b, rect, 4, rect_uv, cache);
+        for (int y = 2; y < 6; y++)
+            for (int x = 2; x < 6; x++) {
+                int want = texel(10 + (x - 2), 20 + (y - 2));
+                EXPECT(px(x, y), want == texel(11, 21) ? 0 : want);
+            }
+        EXPECT(px(6, 2), 0), EXPECT(px(1, 2), 0), EXPECT(px(2, 6), 0);
+        EXPECT(*(int32_t *)cache, 1), EXPECT(*(int32_t *)(cache + 4), 2);
+        // Cut by the clip, the cache is left as it was; the wrapper draws only with colour -1.
+        cache[0] = 2, cache[1] = cache[2] = cache[3] = 0;
+        reset();
+        b.clip[0] = 3;
+        texture_cwrap_key_2(&tex, &b, rect, 4, rect_uv, cache, 7);
+        EXPECT(px(3, 3), 0), EXPECT(cache[0], 2);
+        texture_cwrap_key_2(&tex, &b, rect, 4, rect_uv, cache, -1);
+        EXPECT(px(3, 3), 0), EXPECT(px(4, 3), texel(12, 21)), EXPECT(px(2, 3), 0);
+        EXPECT(cache[0], 2);
+
+        // A shading fill with no shading draws the texture.
+        int32_t zz[4] = {0, 0, 0, 0};
+        reset();
+        texture_wrap_shade(&tex, &b, rect, zz, 0);
+        EXPECT(b.locks, 0);
+
+        // An integer span: from two edges set up on the rectangle, row 3 is the texture's row 21
+        // from u = 10, one texel a pixel (the row is a number here, and the pitch 0x9bb50c's).
+        SCR(0x9bb4f4) = (uint32_t)(uintptr_t)rect, SCR(0x9bb490) = (uint32_t)(uintptr_t)rect_uv;
+        SCR(0x9bb4b0) = 4, SCR(0x9bb4b4) = 2;
+        int32_t ea[15] = {-1}, eb[15] = {1};
+        EXPECT(texture_setup_edge(ea, 0), 1);
+        EXPECT(texture_setup_edge(eb, 0), 1);
+        reset();
+        SCR(0x9bb544) = (uint32_t)(uintptr_t)texdata, SCR(0x9bb50c) = 256;
+        SCR(0x9bb4ec) = (uint32_t)(uintptr_t)pixels, SCR(0x9bb49c) = PITCH;
+        SCR(0x9bb4dc) = 0, SCR(0x9bb534) = W, SCR(0x9bb508) = 3;
+        texture_span_copy(ea, eb);
+        EXPECT(px(1, 3), 0), EXPECT(px(6, 3), 0), EXPECT(px(2, 2), 0);
+        EXPECT(px(2, 3) != 0, 1);
+    }
+
     // Cutting a texture out of the buffer: 6 by 4 pixels from (2, 3), row after row, with the
     // corner tables for a four-point and an eight-point polygon.
     {
