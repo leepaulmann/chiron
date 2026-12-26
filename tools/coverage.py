@@ -27,6 +27,9 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOGIC = (0x4E0000, 0x5D0000)
 LIBRARY = 0x644dc0  # the C runtime starts here, after the game's zlib 1.0.2 (0x63cf00-0x644dbf)
+# That range is not all zlib: 0x63e540-0x63e85f is the Jackal video player's queue (called from 0x636300-0x637fff),
+# 0x63e860 the Caviar engine's CPU check and 0x63e950-0x640a4f the engine's splats and fixed-point tables (caviar.c).
+# They are real function starts, not false ones.
 # Starts the heuristics find inside a function, checked by hand: 0x45a81a (a stray call
 # target in the middle of an instruction, after a c3 byte) and 0x45a880 lie in
 # maininterface_init (0x459680), and 0x5dcb19 in buffer_write_multi_font_raw_l (the

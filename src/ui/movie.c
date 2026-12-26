@@ -46,7 +46,8 @@
 //   ever opens a stream: the stream class's constructor (0x636400) has no caller, call or pointer, and the only code that
 //   puts a stream in the list (0x636740) is reached only from itself. So the count is always 0 and do_video returns at
 //   once: no plant can show. Its callees (0x6365b0 to 0x638130: close, decode, read and play a frame, advance the audio)
-//   and the rest of the class stay the original's, since none of it can run.
+//   and the rest of the class stay the original's, since none of it can run, and so do its frame queue (0x63e540 to
+//   0x63e85f, called only from 0x636300..0x637fff) and 0x6381e0.
 // - The EA player's DirectDraw branch of the release (the preference DirectDraw set: the game's own display mode put back,
 //   0x5f2c40) is written but walked by no scene: the preferences have DirectDraw off.
 //

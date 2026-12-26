@@ -39,13 +39,21 @@
 // Hooks. The game reaches the engine through a few entry points; five are hooked here as UI_HOOKs (no shadow
 // check: the same code runs in on and shadow mode): the loader (from the Model's CaviarData), the context set-up
 // (from the engine's class set-up at start, 0x6185a0, which stays the original's), the render pass, the bounds and
-// the 16-bit fill (from model.c, which calls them directly, and at start). The rest is reached only from these, so
-// it is not hooked. Written but left unhooked, since no scene can show a wrong value in them without a crash or an
-// error dialog: the class set-up (0x6392e0, at start: it stores the six callbacks, whose only use is the loader's
-// calls, and checks the CPU, whose two answers choose byte-identical span set-ups; its failure path is an error
-// dialog), the model free (0x638430; the models are freed only when replaced or at exit, and model.c calls the
-// original by address), the context free (0x639630, at exit) and the class close (0x639380, a lone ret, too short
-// to hook).
+// the 16-bit fill (from model.c, which calls them directly, and at start). The pieces under them are reached only
+// from these, which call Chiron's code directly; they are hooked too where a planted wrong value showed in a scene:
+// the loader's lod pick, allocation, reads and its version, name, header, model, part, frame-header and part-frame
+// chunks (artload's art_models), the camera, the extent, the box, the splat set-ups, the fixed-point matrix, block
+// rectangle and step tables and the shade index (selpart_armor's pixels, or mapdraw's pixels and md_ hashes), and
+// the span set-up 0x63ad60 that the game's CPU kind picks (Alpha Centauri.ini's ForceOldVoxelAlgorithm=1 makes the
+// kind 1 whatever the CPU check finds). Written but left unhooked: the part's extra chunk (0x638f30), the morph
+// chunk (0x639090) and the old palette (0x6391f0), which no model file has (a reader that fails changed nothing);
+// the two view normals (0x63fe00, 0x63ffe0), whose octant word a plant set wrong with no change in any scene, so no
+// model drawn has the per-voxel normal flags;
+// the other span set-up (0x63ae20, CPU kinds 3 and 5 only); the row tables (0x63f9b0), which the class set-up writes
+// over; the error text (0x639390, error paths only); the class set-up (0x6392e0, at start: it stores the six
+// callbacks, whose only use is the loader's calls, and checks the CPU; its failure path is an error dialog), the
+// model free (0x638430; the models are freed only when replaced or at exit, and model.c calls the original by
+// address), the context free (0x639630, at exit) and the class close (0x639380, a lone ret, too short to hook).
 
 // Checks. The loader and the context set-up allocate and read files, and the render pass and the splats draw
 // through the span drawers into the work Buffers, so they have no shadow check and are compared by the scenes that
@@ -1586,6 +1594,29 @@ static const struct hook caviar_hooks[] = {
     UI_HOOK(0x639e60, caviar_render, 0xa0, 0xc4, 0xe6, 0x9b, 0x00),                // mov al, [0x9be6c4]
     UI_HOOK(0x63a6f0, caviar_bounds, 0x83, 0xec, 0x7c, 0x53, 0x57),                // sub esp, 0x7c; push ebx; push edi
     UI_HOOK(0x63af60, caviar_fill16, 0x53, 0x66, 0x8b, 0x44, 0x24, 0x0c),          // push ebx; mov ax, [esp+12]
+    // The pieces, reached only from the entry points above (whose callers are Chiron's), hooked so that the
+    // original's bodies are Chiron's too; each has the original's cdecl arguments.
+    UI_HOOK(0x6385d0, caviar_lod, 0x8b, 0x54, 0x24, 0x04, 0xf6, 0x02, 0x01),       // mov edx, [esp+4]; test byte [edx], 1
+    UI_HOOK(0x638620, alloc_into, 0x8b, 0x44, 0x24, 0x04, 0x50),                   // mov eax, [esp+4]; push eax
+    UI_HOOK(0x638650, read_all, 0x53, 0x55, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x1c),   // push ebx..edi; mov edi, [esp+0x1c]
+    UI_HOOK(0x6386b0, read_version, 0x8b, 0x44, 0x24, 0x08, 0x8b, 0x4c, 0x24, 0x04),  // mov eax, [esp+8]; mov ecx, [esp+4]
+    UI_HOOK(0x6386d0, read_name, 0x8b, 0x44, 0x24, 0x08, 0x56),                    // mov eax, [esp+8]; push esi
+    UI_HOOK(0x638720, read_header, 0x8b, 0x44, 0x24, 0x0c, 0x83, 0xec, 0x08),      // mov eax, [esp+12]; sub esp, 8
+    UI_HOOK(0x6388c0, read_model, 0x8b, 0x44, 0x24, 0x0c, 0x83, 0xec, 0x08),       // mov eax, [esp+12]; sub esp, 8
+    UI_HOOK(0x638ad0, read_part, 0x8b, 0x44, 0x24, 0x10, 0x83, 0xec, 0x08),        // mov eax, [esp+16]; sub esp, 8
+    UI_HOOK(0x638cc0, read_frame_header, 0x8b, 0x44, 0x24, 0x0c, 0x83, 0xec, 0x08),  // mov eax, [esp+12]; sub esp, 8
+    UI_HOOK(0x638de0, read_part_frames, 0x8b, 0x44, 0x24, 0x0c, 0x83, 0xec, 0x08),   // mov eax, [esp+12]; sub esp, 8
+    UI_HOOK(0x6396a0, caviar_camera, 0x83, 0xec, 0x3c, 0x53, 0x55),                // sub esp, 0x3c; push ebx; push ebp
+    UI_HOOK(0x63a280, caviar_extent, 0x81, 0xec, 0x84, 0x00, 0x00, 0x00),          // sub esp, 0x84
+    UI_HOOK(0x63a9d0, caviar_box, 0x8b, 0x44, 0x24, 0x04, 0x83, 0xec, 0x0c),       // mov eax, [esp+4]; sub esp, 12
+    UI_HOOK(0x63ad60, caviar_spans_a, 0x8b, 0x44, 0x24, 0x04, 0x33, 0xd2),         // mov eax, [esp+4]; xor edx, edx
+    UI_HOOK(0x63e950, caviar_splat, 0x83, 0xec, 0x50, 0x53, 0x55),                 // sub esp, 0x50; push ebx; push ebp
+    UI_HOOK(0x63f000, caviar_splat_shadow, 0x83, 0xec, 0x58, 0x53, 0x55),          // sub esp, 0x58; push ebx; push ebp
+    UI_HOOK(0x63f5e0, caviar_splat_rect, 0x83, 0xec, 0x50, 0x33, 0xc0),            // sub esp, 0x50; xor eax, eax
+    UI_HOOK(0x63fa80, caviar_fixed_matrix, 0x8b, 0x44, 0x24, 0x04, 0xb9, 0x7c, 0x0a, 0x9c, 0x00),  // mov eax, [esp+4]; mov ecx, 0x9c0a7c
+    UI_HOOK(0x63fca0, caviar_shade, 0x83, 0xec, 0x10, 0xd9, 0x44, 0x24, 0x1c),     // sub esp, 16; fld dword [esp+0x1c]
+    UI_HOOK(0x6401b0, caviar_block_rect, 0x83, 0xec, 0x18, 0x8b, 0x44, 0x24, 0x1c),  // sub esp, 0x18; mov eax, [esp+0x1c]
+    UI_HOOK(0x6404f0, caviar_steps, 0x83, 0xec, 0x34, 0x0f, 0xbf, 0x15, 0x42, 0x0a, 0x9c, 0x00),  // sub esp, 0x34; movsx edx, word [0x9c0a42]
 };
 
 struct hook_module caviar_module = {"caviar", caviar_hooks, UI_HOOK_COUNT(caviar_hooks), NULL, NULL, -1};

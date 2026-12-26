@@ -11,7 +11,7 @@
 // Reimplemented from terranx.exe 2.0's disassembly; neither OpenSMACX nor Thinker has them.
 //
 // Left to the original: the session create and join (0x62eaa0, 0x62e540, 0x62d8e0) and the network thread 0x632740
-// (threads, events and the session's set-up), the library's start
+// with its DirectPlay receive 0x6327e0 (threads, events and the session's set-up), the library's start
 // and close (0x62d3a0, 0x62d500: the toolkit's set-up), the session dialogs (0x62c850, 0x62c8e0, 0x62d100,
 // 0x630d70, 0x631050, 0x63bb20-0x63caa0: without DirectPlay no scene opens them), the static constructors and
 // destructors and the address list (0x62d6a0, 0x633010-0x633740, owned by arena's list code), the 16-byte stubs

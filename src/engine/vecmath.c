@@ -1,7 +1,8 @@
 // The game's 3-D vector and matrix helpers (0x627d00..0x6282e0), which the unit renderer (vehdraw.c), the Model
 // (model.c), the art loader and the Caviar voxel engine call, and two small integer helpers: the number of times a
 // number can be halved before it is 0 (0x628ab0, the graphic window's redraw) and an integer square root
-// (quick_root, 0x6290e0, the map's set-up and lighting). Reimplemented from terranx.exe 2.0's disassembly.
+// (quick_root, 0x6290e0, the map's set-up and lighting), and the Vector3 and Matrix3 classes' methods
+// (0x6343c0..0x634b70, see below). Reimplemented from terranx.exe 2.0's disassembly.
 //
 // Floats. The originals are x87 code: each loads floats, keeps its sums and products on the FPU stack (rounded only
 // to the precision control's width, 53 bits as Windows starts a thread) and stores floats. Here the same arithmetic
@@ -215,6 +216,178 @@ int quick_root(int x) {
     return last;
 }
 
+// ---- The Vector3 and Matrix3 classes ----------------------------------------------------------------------
+
+// A second set of helpers, compiled as methods of small vector and matrix classes (thiscall: the object in ecx), at
+// 0x6343c0..0x634b70. The original veh_scoot and base_draw called a few of them (the zero vector, sub, add_to,
+// sub_from and scale); Chiron's vehanim.c and vehdraw.c do that arithmetic inline, and nothing else calls any, so
+// they are checked by the sweep alone. A method that answers a vector or a matrix by value writes it through a
+// pointer passed first on the stack and answers that pointer; the copies are made after every element is worked
+// out, so the answer may overlap the object or the argument. A method that changes the object in place stores each
+// element before it reads the next, and answers the object. The equality tests take fcomp's "equal" flag, which an
+// unordered compare sets too: a NaN equals anything. normalized takes the C runtime's square root (0x646544) of the
+// sum of squares rounded to a double, keeps 1 / length unrounded and leaves the vector as it is when the length is
+// 1 (or a NaN). The first zeroing method and two of the identities answer the object, the others 0. They were also
+// compared with the originals bit for bit by a harness outside the repository that maps terranx.exe, at precision
+// controls 0x27f and 0x37f, on 400,000 sets of values with the answers over the object and the argument.
+//
+// 0x634ba0 (mov eax, ecx; ret) is three bytes, shorter than a jump, and stays the original's.
+
+enum { CRT_SQRT = 0x646544 };
+
+// 0x6343c0, 0x6343d0
+float *THISCALL v3_zero(float *t) {
+    t[0] = t[1] = t[2] = 0;
+    return t;
+}
+void THISCALL v3_zero_b(float *t) { t[0] = t[1] = t[2] = 0; }
+
+// 0x6343e0: v + this, into out.
+float *THISCALL v3_add(const float *t, float *out, const float *v) {
+    float x = rf((ld)v[0] + t[0]), y = rf((ld)v[1] + t[1]), z = rf((ld)v[2] + t[2]);
+    out[0] = x, out[1] = y, out[2] = z;
+    return out;
+}
+// 0x634430: this - v, into out.
+float *THISCALL v3_sub(const float *t, float *out, const float *v) {
+    float x = rf((ld)t[0] - v[0]), y = rf((ld)t[1] - v[1]), z = rf((ld)t[2] - v[2]);
+    out[0] = x, out[1] = y, out[2] = z;
+    return out;
+}
+// 0x634480, 0x6344b0: this += v, this -= v.
+float *THISCALL v3_add_to(float *t, const float *v) {
+    t[0] = rf((ld)v[0] + t[0]);
+    t[1] = rf((ld)v[1] + t[1]);
+    t[2] = rf((ld)v[2] + t[2]);
+    return t;
+}
+float *THISCALL v3_sub_from(float *t, const float *v) {
+    t[0] = rf((ld)t[0] - v[0]);
+    t[1] = rf((ld)t[1] - v[1]);
+    t[2] = rf((ld)t[2] - v[2]);
+    return t;
+}
+// 0x6344e0: each element equal (or unordered).
+uint8_t THISCALL v3_equal(const float *t, const float *v) {
+    for (int i = 0; i < 3; i++)
+        if ((ld)t[i] < v[i] || (ld)t[i] > v[i]) return 0;
+    return 1;
+}
+// 0x634520: this over its length, into out.
+float *THISCALL v3_normalized(const float *t, float *out) {
+    ld sum = ((ld)t[0] * t[0] + (ld)t[1] * t[1]) + (ld)t[2] * t[2];
+    volatile double d = (double)sum;
+    ld len = ((ld(*)(double))game_at(CRT_SQRT))(d);
+    ld one = gfloat(0x66aa34);
+    if (!(len < one) && !(len > one)) {
+        for (int i = 0; i < 3; i++) memcpy(&out[i], &t[i], 4);  // word copies, a signalling NaN kept
+        return out;
+    }
+    ld k = one / len;
+    float x = rf(k * t[0]), y = rf(k * t[1]), z = rf(k * t[2]);
+    out[0] = x, out[1] = y, out[2] = z;
+    return out;
+}
+// 0x6345e0: this x v, into out.
+float *THISCALL v3_cross(const float *t, float *out, const float *v) {
+    float x = rf((ld)t[1] * v[2] - (ld)v[1] * t[2]);
+    float y = rf((ld)v[0] * t[2] - (ld)t[0] * v[2]);
+    float z = rf((ld)v[1] * t[0] - (ld)t[1] * v[0]);
+    out[0] = x, out[1] = y, out[2] = z;
+    return out;
+}
+// 0x634650: this . v, left unrounded on the x87 stack.
+ld THISCALL v3_dot(const float *t, const float *v) { return ((ld)v[2] * t[2] + (ld)v[1] * t[1]) + (ld)v[0] * t[0]; }
+// 0x634670: this *= k, and a copy into out.
+float *THISCALL v3_scale(float *t, float *out, float k) {
+    t[0] = rf((ld)k * t[0]);
+    t[1] = rf((ld)k * t[1]);
+    t[2] = rf((ld)k * t[2]);
+    for (int i = 0; i < 3; i++) memcpy(&out[i], &t[i], 4);
+    return out;
+}
+
+static void m3_set_identity(float *m) {
+    static const float id[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    memcpy(m, id, 36);
+}
+// 0x6346c0, 0x634b70 (the same code) and 0x6346f0.
+float *THISCALL m3_identity(float *t) {
+    m3_set_identity(t);
+    return t;
+}
+float *THISCALL m3_identity_c(float *t) {
+    m3_set_identity(t);
+    return t;
+}
+void THISCALL m3_identity_b(float *t) { m3_set_identity(t); }
+// 0x634720: m + this, into out.
+float *THISCALL m3_add(const float *t, float *out, const float *m) {
+    float r[9];
+    for (int i = 0; i < 9; i++) r[i] = rf((ld)m[i] + t[i]);
+    memcpy(out, r, 36);
+    return out;
+}
+// 0x6347c0, 0x6348f0: this += m, this -= m.
+float *THISCALL m3_add_to(float *t, const float *m) {
+    for (int i = 0; i < 9; i++) t[i] = rf((ld)m[i] + t[i]);
+    return t;
+}
+float *THISCALL m3_sub_from(float *t, const float *m) {
+    for (int i = 0; i < 9; i++) t[i] = rf((ld)t[i] - m[i]);
+    return t;
+}
+// this times m, each element summed from a stored 0 in the order k = 0, 1, 2.
+static void m3_product(const float *t, const float *m, float *r) {
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) {
+            volatile float zero = 0;
+            ld s = zero;
+            for (int k = 0; k < 3; k++) s += (ld)m[3 * k + j] * t[3 * i + k];
+            r[3 * i + j] = rf(s);
+        }
+}
+// 0x6347f0: this = this m.
+float *THISCALL m3_mul_by(float *t, const float *m) {
+    float r[9];
+    m3_product(t, m, r);
+    memcpy(t, r, 36);
+    return t;
+}
+// 0x6348c0: this *= k.
+float *THISCALL m3_scale_by(float *t, float k) {
+    for (int i = 0; i < 9; i++) t[i] = rf((ld)k * t[i]);
+    return t;
+}
+// 0x634920: each element equal (or unordered).
+uint8_t THISCALL m3_equal(const float *t, const float *m) {
+    for (int i = 0; i < 9; i++)
+        if ((ld)t[i] < m[i] || (ld)t[i] > m[i]) return 0;
+    return 1;
+}
+// 0x634980: this m, into out.
+float *THISCALL m3_mul(const float *t, float *out, const float *m) {
+    float r[9];
+    m3_product(t, m, r);
+    memcpy(out, r, 36);
+    return out;
+}
+// 0x634a50: this v, into out.
+float *THISCALL m3_apply(const float *t, float *out, const float *v) {
+    float x = rf(((ld)t[1] * v[1] + (ld)t[2] * v[2]) + (ld)v[0] * t[0]);
+    float y = rf(((ld)t[4] * v[1] + (ld)t[3] * v[0]) + (ld)t[5] * v[2]);
+    float z = rf(((ld)t[7] * v[1] + (ld)t[6] * v[0]) + (ld)t[8] * v[2]);
+    out[0] = x, out[1] = y, out[2] = z;
+    return out;
+}
+// 0x634ad0: this times k, into out.
+float *THISCALL m3_scaled(const float *t, float *out, float k) {
+    float r[9];
+    for (int i = 0; i < 9; i++) r[i] = rf((ld)k * t[i]);
+    memcpy(out, r, 36);
+    return out;
+}
+
 // ---- Shadow checks ----------------------------------------------------------------------------------------
 
 extern struct hook_module vecmath_module;
@@ -260,6 +433,54 @@ static uint8_t check_vec_off_view(const float *p, float r, const void *view) {
 }
 SHADOW_ENTRY(&vecmath_module, uint8_t, vec_off_view, (const float *p, float r, const void *view), (p, r, view))
 
+// The class methods: writers over their outputs, the answer (a pointer, or the equality's byte) compared too.
+typedef float *fptr;
+typedef uint8_t byte_t;
+#define SHADOW_RESULT_fptr(v) fptr v =
+#define SHADOW_INT_fptr(v) ((int)(uintptr_t)(v))
+#define SHADOW_RETURN_fptr(v) return v
+#define SHADOW_TAIL_fptr(call) return call
+#define SHADOW_RESULT_byte_t(v) byte_t v =
+#define SHADOW_INT_byte_t(v) ((int)(v))
+#define SHADOW_RETURN_byte_t(v) return v
+#define SHADOW_TAIL_byte_t(call) return call
+#define VT(t) (double)(t)[0], (double)(t)[1], (double)(t)[2]
+#define CLASS_OP(ret, name, params, args, writes) \
+    SHADOW_WRITER_T(&vecmath_module, ret, name, params, args, writes, "%a, %a, %a", VT(a))
+CLASS_OP(fptr, v3_zero, (float *a), (a), WRITES(a, 12))
+CLASS_OP(void, v3_zero_b, (float *a), (a), WRITES(a, 12))
+CLASS_OP(fptr, v3_add, (const float *a, float *b, const float *c), (a, b, c), WRITES(b, 12))
+CLASS_OP(fptr, v3_sub, (const float *a, float *b, const float *c), (a, b, c), WRITES(b, 12))
+CLASS_OP(fptr, v3_add_to, (float *a, const float *b), (a, b), WRITES(a, 12))
+CLASS_OP(fptr, v3_sub_from, (float *a, const float *b), (a, b), WRITES(a, 12))
+CLASS_OP(byte_t, v3_equal, (const float *a, const float *b), (a, b), (void)0)
+CLASS_OP(fptr, v3_normalized, (const float *a, float *b), (a, b), WRITES(b, 12))
+CLASS_OP(fptr, v3_cross, (const float *a, float *b, const float *c), (a, b, c), WRITES(b, 12))
+CLASS_OP(fptr, v3_scale, (float *a, float *b, float c), (a, b, c), WRITES(a, 12); WRITES(b, 12))
+CLASS_OP(fptr, m3_identity, (float *a), (a), WRITES(a, 36))
+CLASS_OP(fptr, m3_identity_c, (float *a), (a), WRITES(a, 36))
+CLASS_OP(void, m3_identity_b, (float *a), (a), WRITES(a, 36))
+CLASS_OP(fptr, m3_add, (const float *a, float *b, const float *c), (a, b, c), WRITES(b, 36))
+CLASS_OP(fptr, m3_add_to, (float *a, const float *b), (a, b), WRITES(a, 36))
+CLASS_OP(fptr, m3_sub_from, (float *a, const float *b), (a, b), WRITES(a, 36))
+CLASS_OP(fptr, m3_mul_by, (float *a, const float *b), (a, b), WRITES(a, 36))
+CLASS_OP(fptr, m3_scale_by, (float *a, float b), (a, b), WRITES(a, 36))
+CLASS_OP(byte_t, m3_equal, (const float *a, const float *b), (a, b), (void)0)
+CLASS_OP(fptr, m3_mul, (const float *a, float *b, const float *c), (a, b, c), WRITES(b, 36))
+CLASS_OP(fptr, m3_apply, (const float *a, float *b, const float *c), (a, b, c), WRITES(b, 12))
+CLASS_OP(fptr, m3_scaled, (const float *a, float *b, float c), (a, b, c), WRITES(b, 36))
+
+SHADOW_DECLARE_T(ld, v3_dot, (const float *a, const float *b))
+static ld check_v3_dot(const float *a, const float *b) {
+    hooks_nested++;
+    ld want = orig_v3_dot(a, b);
+    hooks_nested--;
+    ld got = v3_dot(a, b);
+    if (memcmp(&got, &want, 10)) hooks_mismatch(&stats_v3_dot, "(%a, %a, %a) = %La, original %La", VT(a), got, want);
+    return want;
+}
+SHADOW_ENTRY_T(&vecmath_module, ld, v3_dot, (const float *a, const float *b), (a, b))
+
 // ---- The sweep ------------------------------------------------------------------------------------------
 
 static float bits_float(uint32_t bits) {
@@ -281,6 +502,61 @@ static float sweep_float(uint32_t *seed) {
     case 2: return (float)(int)((r >> 8) % 200001) / 100.0f - 1000.0f;
     case 3: return (float)(int)((r >> 8) % 64) - 32.0f;
     default: return bits_float((r & 0x807fffffu) | (((r >> 23) % 40 + 107) << 23));  // exponents 2^-20 .. 2^19
+    }
+}
+
+// The class methods over the same values, with answers over the object or the argument, and equal and unequal
+// pairs for the tests (the special values put a NaN and signed zeros in some). normalized is left out for a vector
+// with a NaN: the C runtime's square root of a NaN goes through its math-error path (_matherr), which no caller ever
+// reached.
+static int nan3(const float *v) { return isnan(v[0]) || isnan(v[1]) || isnan(v[2]); }
+static void class_sweep(uint32_t *seed) {
+    float a[9], b[9], out[9], k;
+    for (int n = 0; n < 200; n++) {
+        for (int j = 0; j < 9; j++) a[j] = sweep_float(seed), b[j] = sweep_float(seed), out[j] = sweep_float(seed);
+        k = sweep_float(seed);
+        if (n % 8 == 0) a[n / 8 % 3] = bits_float(SPECIAL[n / 8 % NSPECIAL]);
+        if (n % 5 == 0) memcpy(b, a, sizeof b);  // equal pairs
+        if (n % 10 == 5) b[n % 9] = -a[n % 9];    // signed zeros, or one element off
+        check_v3_zero(out);
+        check_v3_zero_b(out);
+        check_v3_add(a, out, b);
+        check_v3_sub(a, out, b);
+        check_v3_equal(a, b);
+        if (!nan3(a)) check_v3_normalized(a, out);
+        check_v3_cross(a, out, b);
+        check_v3_dot(a, b);
+        check_m3_identity(out);
+        check_m3_identity_c(out);
+        check_m3_identity_b(out);
+        check_m3_add(a, out, b);
+        check_m3_equal(a, b);
+        check_m3_mul(a, out, b);
+        check_m3_apply(a, out, b);
+        check_m3_scaled(a, out, k);
+        // In place (on copies, so a and b stay for the next).
+        float t[9];
+        memcpy(t, a, sizeof t);
+        check_v3_add_to(t, b);
+        check_v3_sub_from(t, b);
+        check_v3_scale(t, out, k);
+        check_m3_add_to(t, b);
+        check_m3_sub_from(t, b);
+        check_m3_mul_by(t, b);
+        check_m3_scale_by(t, k);
+        // Answers over the object and over the argument.
+        memcpy(t, a, sizeof t);
+        check_v3_add(t, t, b);
+        check_v3_cross(t, b, t);
+        if (!nan3(t)) check_v3_normalized(t, t);
+        check_v3_scale(t, t, k);
+        check_m3_mul(t, t, b);
+        check_m3_mul(b, t, t);
+        check_m3_apply(t, t, b);
+        check_m3_add(t, b, t);
+        check_m3_scaled(t, t, k);
+        check_m3_mul_by(t, t);
+        check_v3_sub_from(t, t);
     }
 }
 
@@ -346,6 +622,7 @@ static void vecmath_sweep(void) {
         check_vec_off_view(p, k, view);
         check_vec_off_view(a, b[0], view);
     }
+    class_sweep(&seed);
     for (int x = -2; x < 70000; x += x < 64 ? 1 : x >> 6) check_quick_root(x);
     check_quick_root(0x7fffffff);
     for (int x = 0; x < 64; x++) check_bit_count_signed((x * x * x * 977) & 0x7fffffff);
@@ -367,6 +644,29 @@ static const struct hook vecmath_hooks[] = {
     HOOK(0x6282e0, vec_off_view, 0x8b, 0x4c, 0x24, 0x04, 0x8b, 0x54, 0x24, 0x0c),      // mov ecx, [esp+4]; mov edx, [esp+12]
     HOOK(0x628ab0, bit_count_signed, 0x8b, 0x4c, 0x24, 0x04, 0x33, 0xc0),              // mov ecx, [esp+4]; xor eax, eax
     HOOK(0x6290e0, quick_root, 0x57, 0x8b, 0x7c, 0x24, 0x08),                          // push edi; mov edi, [esp+8]
+    HOOK(0x6343c0, v3_zero, 0x8b, 0xc1, 0x33, 0xc9, 0x89, 0x08),                       // mov eax, ecx; xor ecx, ecx; mov [eax], ecx
+    HOOK(0x6343d0, v3_zero_b, 0x33, 0xc0, 0x89, 0x01, 0x89, 0x41, 0x04),               // xor eax, eax; mov [ecx], eax; mov [ecx+4], eax
+    HOOK(0x6343e0, v3_add, 0x83, 0xec, 0x10, 0x8b, 0x44, 0x24, 0x18),                  // sub esp, 16; mov eax, [esp+0x18]
+    HOOK(0x634430, v3_sub, 0x83, 0xec, 0x10, 0x8b, 0x44, 0x24, 0x18),                  // sub esp, 16; mov eax, [esp+0x18]
+    HOOK(0x634480, v3_add_to, 0x8b, 0xc1, 0x8b, 0x4c, 0x24, 0x04),                     // mov eax, ecx; mov ecx, [esp+4]
+    HOOK(0x6344b0, v3_sub_from, 0x8b, 0xc1, 0x8b, 0x4c, 0x24, 0x04),                   // mov eax, ecx; mov ecx, [esp+4]
+    HOOK(0x6344e0, v3_equal, 0x8b, 0x54, 0x24, 0x04, 0xd9, 0x01),                      // mov edx, [esp+4]; fld dword [ecx]
+    HOOK(0x634520, v3_normalized, 0x83, 0xec, 0x10, 0x56, 0x8b, 0xf1),                 // sub esp, 16; push esi; mov esi, ecx
+    HOOK(0x6345e0, v3_cross, 0x83, 0xec, 0x10, 0x8b, 0x44, 0x24, 0x18),                // sub esp, 16; mov eax, [esp+0x18]
+    HOOK(0x634650, v3_dot, 0x8b, 0x44, 0x24, 0x04, 0xd9, 0x40, 0x08),                  // mov eax, [esp+4]; fld dword [eax+8]
+    HOOK(0x634670, v3_scale, 0x51, 0xd9, 0x44, 0x24, 0x0c),                            // push ecx; fld dword [esp+12]
+    HOOK(0x6346c0, m3_identity, 0x8b, 0xc1, 0xba, 0x00, 0x00, 0x80, 0x3f),             // mov eax, ecx; mov edx, 1.0f
+    HOOK(0x6346f0, m3_identity_b, 0xba, 0x00, 0x00, 0x80, 0x3f),                       // mov edx, 1.0f
+    HOOK(0x634720, m3_add, 0x83, 0xec, 0x28, 0x53, 0x8b, 0x5c, 0x24, 0x34),            // sub esp, 0x28; push ebx; mov ebx, [esp+0x34]
+    HOOK(0x6347c0, m3_add_to, 0x53, 0x8b, 0xc1, 0x8b, 0x4c, 0x24, 0x08),               // push ebx; mov eax, ecx; mov ecx, [esp+8]
+    HOOK(0x6347f0, m3_mul_by, 0x83, 0xec, 0x30, 0x53, 0x55),                           // sub esp, 0x30; push ebx; push ebp
+    HOOK(0x6348c0, m3_scale_by, 0x56, 0x8b, 0xc1, 0x57, 0x8b, 0xd0),                   // push esi; mov eax, ecx; push edi; mov edx, eax
+    HOOK(0x6348f0, m3_sub_from, 0x53, 0x8b, 0xc1, 0x8b, 0x4c, 0x24, 0x08),             // push ebx; mov eax, ecx; mov ecx, [esp+8]
+    HOOK(0x634920, m3_equal, 0x51, 0x53, 0x55, 0x8b, 0x6c, 0x24, 0x10),                // push ecx; push ebx; push ebp; mov ebp, [esp+16]
+    HOOK(0x634980, m3_mul, 0x83, 0xec, 0x2c, 0x53, 0x55),                              // sub esp, 0x2c; push ebx; push ebp
+    HOOK(0x634a50, m3_apply, 0x83, 0xec, 0x10, 0x8b, 0x44, 0x24, 0x18),                // sub esp, 16; mov eax, [esp+0x18]
+    HOOK(0x634ad0, m3_scaled, 0x83, 0xec, 0x28, 0x56, 0x57),                           // sub esp, 0x28; push esi; push edi
+    HOOK(0x634b70, m3_identity_c, 0x8b, 0xc1, 0xba, 0x00, 0x00, 0x80, 0x3f),           // mov eax, ecx; mov edx, 1.0f
 };
 
 struct hook_module vecmath_module = {"vecmath", vecmath_hooks, HOOK_COUNT(vecmath_hooks), vecmath_sweep, NULL, -1};
