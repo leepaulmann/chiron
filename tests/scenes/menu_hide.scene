@@ -1,0 +1,27 @@
+# The menu bar's hide_menus (menuevt.c, 0x5fc620), which the main screen's MENU button handler calls (iface_btn_1003)
+# when the column of titles is up: GAME's PullDown is opened, then the button's handler is called with it down, so
+# that hide_menus closes the PullDown before the column slides away. The bar's titles and lines are state
+# (`menu_state`), with the hovered title; the slides' frames are compared through `flips`, the column's second slide up
+# too. The panel's right info box changes on its own clock: masked, in the frames and in `flips`.
+mask 496 584 726 676
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state menu_words 0x696e3c 4      # the title under the mouse
+44.5 host flips 1
+45 host flips_mask 496 584 726 676
+45.5 host menu_state 0
+46 snap start
+50 click 62 538          # MENU: the column slides up
+52 move 500 200
+55 click 40 358          # GAME's PullDown
+58 host menu_state 0
+59 snap game
+61 open iface_btn_1003   # the MENU button's handler with the PullDown down: hide_menus, the column away
+66 host menu_state 0
+67 snap hidden
+70 click 62 538          # MENU: the column slides up again
+72 move 500 200
+75 host menu_state 0
+76 snap up-again
+79 close

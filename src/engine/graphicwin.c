@@ -22,16 +22,25 @@
 //   The functions between these that nothing calls (0x5d50f0, 0x5d5470..0x5d54d0, 0x5d5590,
 //   0x5d5b70..0x5d5c47, 0x5d6350..0x5d63b0, 0x5d6ec0) and the child window procedure 0x5d5c50 (a pointer
 //   stored by code Chiron's host never runs: it makes no child HWNDs).
-//   Written here but unhooked, since a plant in them changed no snap or state of any scene (first_turn,
-//   popups, menubar_popup, mapwin_mouse, credits, winplumb, artload, menuevt): fill_3 (0x5d5440), whose fill
-//   the map's callers draw over; load_pcx (0x5d5500), whose game callers are rebuilt screens that load
-//   their pictures themselves; on_size (0x5d6210) and set_rects (0x5d63e0), since Chiron's user32 sends no
-//   WM_SIZE and the windows' rectangles are set elsewhere; on_set_cursor (0x5d6330), whose WM_SETCURSOR the
-//   host never sends to these windows; overlay_nonclient (0x5d6ac0, still called by the rebuilt redraw) and
-//   load_all_nc_sprites_from_defs (0x5d6f50), since no window the scenes open has a sprite frame. Their hook
-//   entries are kept in graphicwin_unhooked. init_2 (0x5d50a0) is unhooked too, though first_turn shows a
-//   plant in it: hooked, the labs report's slide in menubar_popup (F2) copied other rows to the window on the
-//   first attempt of six runs out of six (its `flips` state), and none of three runs without it; why is open.
+//   Written here but unhooked: load_pcx (0x5d5500), on_size (0x5d6210) and on_set_cursor (0x5d6330), which
+//   a trace of 18 scenes saw no call of (the game callers of load_pcx are rebuilt screens that load their
+//   pictures themselves; Chiron's user32 sends no WM_SIZE, nor WM_SETCURSOR to these windows); set_rects
+//   (0x5d63e0), which win_init calls for every window through the vtable, but whose plant (the rectangles not
+//   set) changed nothing but the `flips` of the menu scenes' slides, which differed by the timing of the unit cursor's blink
+//   (see init_2 below), not by the plant; overlay_nonclient (0x5d6ac0), whose one caller is the redraw,
+//   rebuilt here, and whose plant (no frame drawn) changed no snap, since no window the scenes open has a
+//   sprite frame; load_all_nc_sprites_from_defs (0x5d6f50), called once by the art loader, whose plant
+//   changed nothing for the same reason. Their hook entries are kept in graphicwin_unhooked.
+//   fill_3 (0x5d5440) is hooked: console_view.scene's centred snap shows its plant (the colour one more) over the
+//   whole main map.
+//   init_2 (0x5d50a0) is hooked: first_turn and menubar_popup show its plant (the window two rows lower). It was
+//   left unhooked for a while because the labs report's slide in menubar_popup (F2) then copied other rows to the
+//   window on some first attempts (its `flips` state, at lab and lab-closed), and an unused environment variable did
+//   the same with it unhooked, which looked like a read of memory never set. It was the unit cursor at the map's
+//   middle, under the slide: it blinks on the Console's 150 ms timer, and which phase the back buffer holds when F2
+//   comes depends on wall time, so the frames differed in the original's runs as well (a diamond of 53 rows at
+//   (480..573, 283..335), present in one run, not in the other). The scene now masks it in `flips`, as
+//   transitions.scene does.
 #include <stdint.h>
 #include <string.h>
 
@@ -270,7 +279,9 @@ void *UI_THIS graphic_win_scalar_dtor(struct game_win *w, int flag) {
 }
 
 static const struct hook graphicwin_hooks[] = {
+    UI_HOOK(0x5d50a0, graphic_win_init_2, 0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0),
     UI_HOOK(0x5d5350, graphic_win_fill_rect, 0x57, 0x8b, 0xf9, 0xf7, 0x87, 0x98, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00),
+    UI_HOOK(0x5d5440, graphic_win_fill_3, 0x8b, 0x44, 0x24, 0x14, 0x8b, 0x54, 0x24, 0x10),
     UI_HOOK(0x5d5540, graphic_win_resize, 0x8b, 0x44, 0x24, 0x0c, 0x56, 0x85, 0xc0),
     UI_HOOK(0x5d5a70, graphic_win_redraw, 0xa1, 0x28, 0x7b, 0x9b, 0x00),
     UI_HOOK(0x5d6310, graphic_win_on_mouse_move, 0x8b, 0x44, 0x24, 0x10, 0x8b, 0x54, 0x24, 0x0c),
@@ -280,8 +291,6 @@ static const struct hook graphicwin_hooks[] = {
 
 // Written but unhooked (see the header): no scene shows a plant in them. Their hook entries are kept here.
 static const struct hook graphicwin_unhooked[] __attribute__((unused)) = {
-    UI_HOOK(0x5d50a0, graphic_win_init_2, 0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0),
-    UI_HOOK(0x5d5440, graphic_win_fill_3, 0x8b, 0x44, 0x24, 0x14, 0x8b, 0x54, 0x24, 0x10),
     UI_HOOK(0x5d5500, graphic_win_load_pcx, 0xf7, 0x81, 0x98, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00),
     UI_HOOK(0x5d6210, graphic_win_on_size, 0x8b, 0x44, 0x24, 0x04, 0x56, 0x83, 0xf8, 0x01),
     UI_HOOK(0x5d6330, graphic_win_on_set_cursor, 0x8b, 0x44, 0x24, 0x0c, 0x8b, 0x4c, 0x24, 0x08),

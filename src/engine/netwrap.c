@@ -144,7 +144,8 @@ static char *text(uint32_t addr) { return (char *)game_at(addr); }
 static int32_t *field(void *d, int off) { return (int32_t *)((uint8_t *)d + off); }
 static void *daemon(void) { return game_at(DAEMON); }
 static struct net_locks *locks_of(void *d) { return (struct net_locks *)((uint8_t *)d + D_LOCKS); }
-static uint32_t now(void) { return game_time_get_time(); }
+// (Read from the import table at each call, as the original does, so that a sweep's swapped clock reaches both.)
+static uint32_t now(void) { return (*(uint32_t(STD **)(void))game_at(0x669368))(); }
 static void log_say(uint32_t t, int a, int b, int c) { game_log_say(text(t), a, b, c); }
 static void netmsg_pop(uint32_t t, int delay, int unk, int sound) {
     game_netmsg_pop(game_at(NETMSG), text(t), delay, unk, (char *)(intptr_t)sound);
@@ -1116,12 +1117,24 @@ static reg_query_fn reg_query(void) { return *(reg_query_fn *)game_at(IMP_REG_QU
 static reg_set_fn reg_set(void) { return *(reg_set_fn *)game_at(IMP_REG_SET); }
 static reg_close_fn reg_close(void) { return *(reg_close_fn *)game_at(IMP_REG_CLOSE); }
 
-// The tamper table written back to the registry: its next slot and the 50 records.
-static void tamper_save(void) {
+// 0x51e090: the tamper table written back to the registry: its next slot and the 50 records. (Nothing calls the
+// function: check_tamper has its own copy. Unhooked, compared against the game's code by the sweep.)
+void tamper_save(void) {
     uint32_t key;
     if (reg_create()(HKLM, text(T_TAMPER_KEY_W), 0, text(TAMPER_CLASS_W), 0, 0xf003f, NULL, &key, NULL)) return;
     reg_set()(key, text(T_TAMPER_NEXT_W), 0, 3, word(TAMPER_NEXT), 4);
     reg_set()(key, text(T_TAMPER_TABLE_W), 0, 3, word(TAMPER_TABLE), 0x4b0);
+    reg_close()(key);
+}
+
+// 0x51e000: the tamper table read from the registry. (Uncalled likewise.)
+void tamper_load(void) {
+    uint32_t key, type, size;
+    if (reg_create()(HKLM, text(T_TAMPER_KEY_R), 0, text(TAMPER_CLASS_R), 0, 0xf003f, NULL, &key, NULL)) return;
+    size = 4;
+    reg_query()(key, text(T_TAMPER_NEXT_R), NULL, &type, word(TAMPER_NEXT), &size);
+    size = 0x4b0;
+    reg_query()(key, text(T_TAMPER_TABLE_R), NULL, &type, word(TAMPER_TABLE), &size);
     reg_close()(key);
 }
 
@@ -1133,14 +1146,7 @@ static void tamper_save(void) {
 // e-mail game it returns at once.
 void check_tamper(void) {
     if (!*word(EMAIL) || !*word(GAME_ID)) return;
-    uint32_t key, type, size;
-    if (!reg_create()(HKLM, text(T_TAMPER_KEY_R), 0, text(TAMPER_CLASS_R), 0, 0xf003f, NULL, &key, NULL)) {
-        size = 4;
-        reg_query()(key, text(T_TAMPER_NEXT_R), NULL, &type, word(TAMPER_NEXT), &size);
-        size = 0x4b0;
-        reg_query()(key, text(T_TAMPER_TABLE_R), NULL, &type, word(TAMPER_TABLE), &size);
-        reg_close()(key);
-    }
+    tamper_load();
     int32_t id = *word(GAME_ID), id2 = *word(GAME_ID + 4), turn = *game_turn;
     for (int i = 0; i < 50; i++) {
         int32_t *r = word(TAMPER_TABLE + 0x18 * i);
@@ -1428,13 +1434,16 @@ static int mock_last_size;
 
 static uint32_t mix(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
 
+static int mock_heap_used;  // (the mocked mem_get's arena, below: each run starts it afresh)
 static void mock_start(void) {
+    mock_heap_used = 0;
     mock_mode = MOCK_RECORD;
     mock_n = mock_cursor = mock_overflow = 0;
     mock_diff[0] = 0;
     mock_polls = mock_pumps = 0;
 }
 static void mock_replay(void) {
+    mock_heap_used = 0;
     mock_mode = MOCK_REPLAY;
     mock_cursor = 0;
     mock_polls = mock_pumps = 0;
@@ -1512,7 +1521,7 @@ MOCK_C(action, 0x4cf740, (int a), (a), a)
 MOCK_C(action_go_to, 0x4cb310, (int a), (a), a)
 MOCK_C(action_road_to, 0x4cb580, (int a), (a), a)
 
-// The network sweep's mocks. do_all_tasks and the network's pump: the latter ends each wait after a few passes.
+// The network sweep's mocks. wait_task (0x5fc700; tasks.c, listed before netwrap in hooks.c so that this mock chains in front of its hook) and the network's pump: the latter ends each wait after a few passes.
 static void (*orig_mock_do_all_tasks)(void);
 static struct hook_stats stats_mock_do_all_tasks = {"(netwrap mock do_all_tasks)"};
 static void shadow_mock_do_all_tasks(void) {
@@ -1590,23 +1599,34 @@ static int THISCALL shadow_mock_send_raw(void *d, void *p, int size, int to, int
     }
     return orig_mock_send_raw(d, p, size, to, flag);
 }
-// The synch's packets come from mem_get and go back to free: while mocking, a static block. quiet.c's heap guard,
-// chained in front of the free, lets this block through (quiet_heap_exempt).
-static uint8_t mock_heap[0x1000];
+// The synch's packets (and the message handler's file transfer) come from mem_get and go back to free: while
+// mocking, blocks of a static arena, used up from the start in each run. quiet.c's heap guard, chained in front of
+// the free, lets the arena through (quiet_heap_exempt).
+enum { MOCK_HEAP_SIZE = 0x30000 };
+static uint8_t mock_heap[MOCK_HEAP_SIZE] __attribute__((aligned(16)));
 static void *(*orig_mock_mem_get)(int n);
 static struct hook_stats stats_mock_mem_get = {"(netwrap mock mem_get)"};
+// A block of the arena (NULL when it is used up), filled alike for each run: the packet's header has words the
+// synch never sets.
+void *netwrap_mock_block(int n) {
+    int size = (n + 15) & ~15;
+    if (n < 0 || size > MOCK_HEAP_SIZE - mock_heap_used) return NULL;
+    uint8_t *p = mock_heap + mock_heap_used;
+    mock_heap_used += size;
+    memset(p, 0xa5, (size_t)size);
+    return p;
+}
 static void *shadow_mock_mem_get(int n) {
     int32_t r, args[1] = {n};
     if (!mock_enter(0x5d4510, args, 1, 0, &r)) return orig_mock_mem_get(n);
-    // (Filled alike for each run: the packet's header has words the synch never sets.)
-    memset(mock_heap, 0xa5, sizeof mock_heap);
-    return mock_heap;
+    return netwrap_mock_block(n);
 }
 static void (*orig_mock_free)(void *p);
 static struct hook_stats stats_mock_free = {"(netwrap mock free)"};
 static void shadow_mock_free(void *p) {
     int32_t r;
-    if (p == mock_heap && mock_enter(0x644ef2, NULL, 0, 0, &r)) return;
+    if ((uint8_t *)p >= mock_heap && (uint8_t *)p < mock_heap + MOCK_HEAP_SIZE && mock_enter(0x644ef2, NULL, 0, 0, &r))
+        return;
     orig_mock_free(p);
 }
 
@@ -2035,7 +2055,35 @@ static void sweep_packets(void) {
 
 // The small questions over made-up words, the password's check number over made-up passwords, the check-box bit,
 // and the tamper check: outside an e-mail game, and in one with the registry mocked.
+static void (*orig_tamper_load)(void), (*orig_tamper_save)(void);
+static struct hook_stats stats_tamper_load = {"tamper_load (unhooked)"}, stats_tamper_save = {"tamper_save (unhooked)"};
+// The registry's load and save, which nothing calls, against the game's code with the registry mocked.
+static void tamper_io_run(int save) {
+    struct hook_writes w_ = {0};
+    struct hook_stats *s = save ? &stats_tamper_save : &stats_tamper_load;
+    tamper_writes(&w_);
+    mock_answer_base = 0;
+    mock_start();
+    reg_swap(1);
+    hooks_writes_begin(&w_);
+    hooks_nested++;
+    (save ? orig_tamper_save : orig_tamper_load)();
+    hooks_nested--;
+    hooks_writes_middle(&w_);
+    mock_replay();
+    s->calls++;
+    if (save) tamper_save();
+    else tamper_load();
+    const char *diff = hooks_writes_end(&w_, 0, 0);
+    reg_swap(0);
+    const char *calls = mock_end();
+    if (diff) hooks_mismatch(s, "(fail %d, next %d) %s", reg_fail, reg_next, diff);
+    if (calls) hooks_mismatch(s, "(fail %d, next %d) %s", reg_fail, reg_next, calls);
+}
 static void tamper_run(void) {
+    orig_tamper_load = game_at(0x51e000), orig_tamper_save = game_at(0x51e090);
+    tamper_io_run(0);
+    tamper_io_run(1);
     struct hook_writes w_ = {0};
     tamper_writes(&w_);
     mock_answer_base = 0;
@@ -2462,7 +2510,7 @@ static void netwrap_sweep(void) {
     orig_lock_entry_take = game_at(0x590000), orig_lock_entry_take_second = game_at(0x5900a0);
     orig_net_agenda_on = game_at(0x539310), orig_net_withdrawal = game_at(0x5396d0);
     orig_console_check_bit = game_at(0x51dcc0);
-    quiet_heap_exempt = mock_heap;
+    quiet_heap_exempt = mock_heap, quiet_heap_exempt_size = MOCK_HEAP_SIZE;
     if (!*word(NET)) {
         if (*game_turn % 4 == 1) log_compare(d);
         struct hook_writes outer = {.protect_only = 1};
@@ -2482,6 +2530,18 @@ static void netwrap_sweep(void) {
     }
     hooks_sweeping = sweeping;
 }
+
+// ---- For netgame.c's sweep: the mocks and the network runs ----
+
+int netwrap_mock_enter(uint32_t addr, const int32_t *a, int n, uint32_t hash, int32_t *answer) {
+    return mock_enter(addr, a, n, hash, answer);
+}
+void netwrap_run_begin(struct hook_writes *w, int effect, int poll_after) { net_run_begin(w, effect, poll_after); }
+void netwrap_run_middle(struct hook_writes *w) { net_run_middle(w); }
+void netwrap_run_end(struct hook_writes *w, struct hook_stats *s, const char *what, int got, int want) {
+    net_run_end(w, s, what, got, want);
+}
+uint32_t netwrap_packet_hash(const void *p, int size) { return packet_hash(p, size); }
 
 // ---- The hooks ----
 
@@ -2597,5 +2657,5 @@ static const struct hook netwrap_hooks[] = {
     MOCK(0x644ef2, free, 0x56, 0x8b, 0x74, 0x24, 0x08),
 };
 
-extern struct hook_module jackalnet_module;
-struct hook_module netwrap_module = {"netwrap", netwrap_hooks, HOOK_COUNT(netwrap_hooks), netwrap_sweep, &jackalnet_module, -1};
+extern struct hook_module netgame_module;
+struct hook_module netwrap_module = {"netwrap", netwrap_hooks, HOOK_COUNT(netwrap_hooks), netwrap_sweep, &netgame_module, -1};

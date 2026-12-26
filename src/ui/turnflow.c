@@ -47,7 +47,9 @@
 // - wait_loop (0x51f200, the turn's waits' pump pass): the pump left out outside a network game (first_turn.scene: the game
 //   hangs at the first wait and no snap is taken).
 // Written but NOT hooked: pump (0x51f2c0, the modal base screen's pump): leaving the pump out changed nothing in
-// basewin.scene nor popups_front.scene (their base screens never wait in the modal loop that calls it).
+// basewin.scene nor popups_front.scene, and a trace of 18 scenes saw no call. Its one caller is basewin_zoom's modal
+// loop, reached when a base is founded (basewin.scene's `b`) or upkeep zooms to a base, but the base screen's show
+// makes the window modal and runs the modal loop itself, so by the time zoom gets to its loop the screen has closed.
 // Not walked by a scene or a soak: the network game's paths (net_control_turn, the network words in veh_turn, the network
 // branches of wait_loop and pump, written from the disassembly), the
 // e-mail game, the hand-over's password checks (a scene presses Return with no password), its save and exit, its
