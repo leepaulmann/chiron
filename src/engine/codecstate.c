@@ -6,7 +6,9 @@
 // their own; a TGV key frame (tgv_unpack) followed by four inter frames and a draw into a 16- or 32-bit target or an 8-bit one;
 // then MAD's row conversion, the luma and chroma block copiers, three MAD frames (an intra frame, then intra, inter or kept
 // frames with valid bit streams: macroblock modes, motion codes, DC values and run/level codes taken from the code table the
-// first frame builds, each block closed by its end code) and one macroblock on its own. The game's words the codecs use as
+// first frame builds, each block closed by its end code) and one macroblock on its own; then TGV's key frame header, the XA
+// and IMA sound decoders and TGQ's fills, coefficient reader (on valid streams) and row writers (called with their registers
+// set, by cs_regcall). The game's words the codecs use as
 // scratch (MAD's code and quantizer tables, the colour conversion tables, the frame buffers' allocation flag) are saved and put
 // back around the step; the frames are allocated from the game's heap and freed afterwards.
 #include <stdint.h>
@@ -391,19 +393,177 @@ static void round_mad(void) {
     free_ctx();
 }
 
+// The game's words from 0x9c314c to 0x9c980c as the step found them (round_mad fills part of them with made-up tables).
+static uint8_t cs_keep_b[0x9c980c - 0x9c314c];
+
+// Calls a game routine that takes and leaves its values in registers: cs_rin and cs_rout hold eax, ecx, edx, ebx,
+// esi, edi and ebp, in that order.
+uint32_t cs_rin[7], cs_rout[7], cs_rfn, cs_rsave[4];
+void cs_regcall(void);
+__asm__(".text\n.globl cs_regcall\ncs_regcall:\n"
+        "    movl %ebx, cs_rsave\n    movl %esi, cs_rsave+4\n    movl %edi, cs_rsave+8\n    movl %ebp, cs_rsave+12\n"
+        "    movl cs_rin, %eax\n    movl cs_rin+4, %ecx\n    movl cs_rin+8, %edx\n    movl cs_rin+12, %ebx\n"
+        "    movl cs_rin+16, %esi\n    movl cs_rin+20, %edi\n    movl cs_rin+24, %ebp\n"
+        "    call *cs_rfn\n"
+        "    movl %eax, cs_rout\n    movl %ecx, cs_rout+4\n    movl %edx, cs_rout+8\n    movl %ebx, cs_rout+12\n"
+        "    movl %esi, cs_rout+16\n    movl %edi, cs_rout+20\n    movl %ebp, cs_rout+24\n"
+        "    movl cs_rsave, %ebx\n    movl cs_rsave+4, %esi\n    movl cs_rsave+8, %edi\n    movl cs_rsave+12, %ebp\n    ret\n");
+static uint32_t regs_hash(uint32_t h, int mask) {
+    for (int k = 0; k < 7; k++) h = fnv32(h, mask >> k & 1 ? cs_rout[k] : 0);
+    return h;
+}
+
+// A TGQ block's stream as its coefficient reader takes it: bits from the bottom of each byte, the DC byte, then codes
+// that end exactly at the block's last position (a run never passes it, since the original would write outside the
+// block): 0, 2 and 6 (3 bits) one position, 4 two, 1 and 5 (8 bits) twice the top five bits' zeros (and one more),
+// 3 and 7 a 6-bit value or, all ones, an escape byte after.
+static uint8_t *lw_p;
+static uint32_t lw_acc, lw_n;
+static void lw_put(uint32_t v, int n) {
+    for (int i = 0; i < n; i++) {
+        lw_acc |= (v >> i & 1) << lw_n;
+        if (++lw_n == 8) *lw_p++ = lw_acc, lw_acc = 0, lw_n = 0;
+    }
+}
+static void gen_tgq(void) {
+    lw_put(rnd() & 0xff, 8);
+    for (int n = 63; n > 0;) {
+        int k = rnd() % 8, zmax = (k == 5 ? n - 1 : n) / 2;
+        if (k == 0 || k == 2 || k == 6) lw_put(k, 3), n -= 1;
+        else if (k == 4 && n >= 2) lw_put(4, 3), n -= 2;
+        else if ((k == 1 || k == 5) && zmax >= 1) {
+            int z = rnd() % (zmax < 31 ? zmax : 31) + 1;
+            lw_put(z << 3 | k, 8);
+            n -= 2 * z + (k == 5);
+        } else if (k == 3 || k == 7) {
+            int top = rnd() % 8 == 0 ? 0x3f : rnd() & 0x3f;
+            lw_put(top << 2 | 3, 8);
+            if (top == 0x3f) lw_put(rnd() & 0xff, 8);
+            n -= 1;
+        }
+    }
+}
+
+// TGV's key frame header, the XA and IMA sound decoders, and TGQ's fills, coefficient reader and row writers. TGQ's
+// block decoders, which always fault (see eacodec.c), are left out; the writers are reached only from here.
+static void round_more(void) {
+    // the key frame header: sizes, two words and a palette scaled by the brightness
+    setup_params(64, 32, 16, 0);
+    P32(0x78) = rnd() % 4 ? rnd() % 300 : rnd();
+    fill(data, 0x1000);
+    data[6] = rnd(), data[7] = 0;
+    if (rnd() % 2) data[7] = 1, data[6] = rnd() % 0x60;
+    ((void(FAST *)(void *, const void *))game_at(0x5cd750))(ctx, data);
+    slot(fnv(fnv(12, ctx, sizeof ctx), par, sizeof par));
+    // XA ADPCM, mono into stereo
+    int32_t w[4];
+    fill(data, 0x4000);
+    fill(target, 0x8000);
+    w[0] = rnd() % 4 ? (int32_t)(rnd() % 200) : (int32_t)(rnd() % 400) - 200;
+    w[1] = (int16_t)rnd(), w[2] = (int16_t)rnd();
+    uint8_t *out = target + 0x40;
+    int count = rnd() % 8 == 0 ? -(int)(rnd() % 3) : (int)(rnd() % 1500) + 1;
+    int a = ((int (*)(int, int32_t *, int32_t *, int32_t *, const void *, uint8_t **))game_at(0x5cdb90))(
+        count, &w[0], &w[1], &w[2], data + 0x800, &out);
+    uint32_t h = fnv(fnv32(13, (uint32_t)a), w, 12);
+    slot(fnv(fnv32(h, (uint32_t)(out - target)), target, 0x8000));
+    // IMA ADPCM, stereo; its working words are put back
+    uint8_t keep[16];
+    memcpy(keep, game_at(0x694e14), 16);
+    fill(data, 0x2000);
+    fill(target, 0x4000);
+    w[0] = (int32_t)rnd();
+    w[1] = (int32_t)((rnd() % 89) * 64 << 16 | (rnd() % 89) * 64);
+    count = rnd() % 8 == 0 ? -(int)(rnd() % 3) : (int)(rnd() % 2000) + 1;
+    ((void (*)(const void *, void *, int, int32_t *, int32_t *))game_at(0x5ce6e3))(data, target, count, &w[0], &w[1]);
+    h = fnv(fnv(14, w, 8), game_at(0x694e14), 16);
+    slot(fnv(h, target, 0x4000));
+    memcpy(game_at(0x694e14), keep, 16);
+    // TGQ: a quantizer and pixel tables (put back with the other scratch words), the two fills
+    for (int i = 0; i < 64; i++) G32(0x9c5820 + 4 * i) = rnd() % 3 ? rnd() % 0x40000 : rnd();
+    fill(game_at(0x9c592c), 0x600);
+    int pitch = (int)(rnd() % 64 + 16) * 4 + (int)(rnd() % 4), y[6];
+    for (int i = 0; i < 6; i++) y[i] = rnd() % 2 ? (int)(rnd() & 0xff) : (int)rnd();
+    typedef void (*fn_fill)(int, int, int, int, int, int, void *, int);
+    fill(target, 0x20000);
+    ((fn_fill)game_at(0x5cd3b0))(y[0], y[1], y[2], y[3], y[4], y[5], target + 0x100, pitch);
+    slot(fnv(15, target, 0x20000));
+    ((fn_fill)game_at(0x5cd560))(y[0], y[1], y[2], y[3], y[4], y[5], target + 0x100, pitch);
+    slot(fnv(16, target, 0x20000));
+    // the coefficient reader over a few blocks of a valid stream, with its scan order (0x9c95a8, which round_mad's
+    // made-up tables cover) as the game has it
+    memcpy(game_at(0x9c95a8), cs_keep_b + (0x9c95a8 - 0x9c314c), 0x100);
+    lw_p = data, lw_acc = 0, lw_n = 0;
+    int blocks = rnd() % 4 + 1, head = rnd() % 3 + 1;
+    for (int b = 0; b < blocks; b++) gen_tgq();
+    for (int i = 0; i < 64; i++) lw_put(rnd() & 0xff, 8);
+    uint32_t bits = 0;
+    for (int i = 0; i < head; i++) bits |= (uint32_t)data[i] << (8 * i);
+    G32(0x9c5928) = bits, G32(0x9c5924) = 8 * head, G32(0x9c5920) = (uint32_t)(uintptr_t)(data + head);
+    fill(game_at(0x9c5600), 0x100);
+    for (int b = 0; b < blocks; b++) {
+        for (int k = 0; k < 7; k++) cs_rin[k] = rnd();
+        cs_rfn = (uint32_t)(uintptr_t)game_at(0x5cf150);
+        cs_regcall();
+        cs_rout[4] -= (uint32_t)(uintptr_t)data;
+        h = fnv(regs_hash(17, 0x7f), game_at(0x9c5600), 0x100);
+        slot(fnv(fnv32(h, G32(0x9c5920) - (uint32_t)(uintptr_t)data), game_at(0x9c5924), 8));
+    }
+    // MAD's IDCT passes and the packer's row helper, which only the IDCT and the packer call (Chiron's call their own
+    // C), with their registers set: a coefficient block with some rows lacking AC, a row pass into a column of the
+    // transposed rows, a column pass into a row; then the helper over made-up samples with ecx's and edx's upper bits
+    for (int i = 0; i < 64; i++) G32(0x9c314c + 4 * i) = i % 8 && rnd() % 3 == 0 ? 0 : (uint32_t)(rnd() % 0x40000) - 0x20000;
+    for (int r = 0; r < 8; r++)
+        if (rnd() % 3 == 0) memset(game_at(0x9c314c + 0x20 * r + 4), 0, 28);
+    for (int pass = 0; pass < 2; pass++) {
+        fill(target, 0x1000);
+        G32(0x9c3004) = (uint32_t)(uintptr_t)(target + 0x100 + 4 * (rnd() % 16));
+        for (int k = 0; k < 7; k++) cs_rin[k] = rnd();
+        cs_rin[4] = 0x9c314c + 0x20 * (rnd() % 8);
+        cs_rfn = (uint32_t)(uintptr_t)game_at(pass ? 0x5cee80 : 0x5ced1d);
+        cs_regcall();
+        h = fnv(fnv(20 + pass, target, 0x1000), game_at(0x9c3008), 0x9c302c - 0x9c3008);
+        slot(fnv32(h, G32(0x9c3004) - (uint32_t)(uintptr_t)target));
+    }
+    fill(game_at(0x9c5f2c), 0x400);
+    fill(work, 0x2000);
+    for (int k = 0; k < 7; k++) cs_rin[k] = rnd();
+    cs_rin[4] = (uint32_t)(uintptr_t)(work + 0x40 * (rnd() % 16));
+    cs_rin[5] = (uint32_t)(uintptr_t)(work + 0x800 + 0x20 * (rnd() % 8));
+    cs_rin[6] = (uint32_t)(uintptr_t)(work + 0x1000 + 0x40 * (rnd() % 32));
+    cs_rin[1] = rnd() % 2 ? 0 : (rnd() % 4) << 8;
+    cs_rin[2] = rnd() % 2 ? 0 : (rnd() % 4) << 8;
+    cs_rfn = (uint32_t)(uintptr_t)game_at(0x5ceb12);
+    cs_regcall();
+    slot(fnv(regs_hash(22, 0x0f), work, 0x2000));
+    // the row writers, 32-bit and 16-bit
+    for (int wide = 1; wide >= 0; wide--) {
+        fill(work, 0x2000);
+        for (int k = 0; k < 7; k++) cs_rin[k] = rnd();
+        cs_rin[4] = (uint32_t)(uintptr_t)(work + 4 * (rnd() % 256));
+        cs_rin[3] = (uint32_t)(uintptr_t)(work + 4 * (rnd() % 256));
+        cs_rin[5] = (uint32_t)(uintptr_t)(work + 0x1000 + 4 * (rnd() % 256));
+        cs_rfn = (uint32_t)(uintptr_t)game_at(wide ? 0x5cf5c7 : 0x5cf852);
+        cs_regcall();
+        for (int k = 3; k <= 5; k++) cs_rout[k] -= (uint32_t)(uintptr_t)work;
+        slot(fnv(regs_hash(18 + wide, 0x7f), work, 0x2000));
+    }
+}
+
 int scene_ea_codec(int seed, int rounds, int c, int d) {
     // the game's words used as scratch, put back afterwards
-    static uint8_t keep_a[0x9b3370 - 0x9b2d64], keep_b[0x9c980c - 0x9c314c];
+    static uint8_t keep_a[0x9b3370 - 0x9b2d64];
     memcpy(keep_a, game_at(0x9b2d64), sizeof keep_a);
-    memcpy(keep_b, game_at(0x9c314c), sizeof keep_b);
+    memcpy(cs_keep_b, game_at(0x9c314c), sizeof cs_keep_b);
     cs_seed = (uint32_t)seed;
     int start = cs_n;
     for (int r = 0; r < (rounds > 0 ? rounds : 1); r++) {
         round_tgv();
         round_mad();
+        round_more();
     }
     memcpy(game_at(0x9b2d64), keep_a, sizeof keep_a);
-    memcpy(game_at(0x9c314c), keep_b, sizeof keep_b);
+    memcpy(game_at(0x9c314c), cs_keep_b, sizeof cs_keep_b);
     const char *dir = getenv("CHIRON_USER_DIR");
     char out[512];
     FILE *f = dir && snprintf(out, sizeof out, "%s/eacodec.txt", dir) < (int)sizeof out ? fopen(out, "a") : NULL;
