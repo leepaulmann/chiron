@@ -325,6 +325,74 @@ static void test_life(void) {
     EXPECT(strings_shutdown((struct game_strings *)tab), 0), EXPECT(ll_data_closed, 3), EXPECT(OW(tab, 0x14), 0);
 }
 
+// The other list classes: the derived class's constructor (over its base's), the 0x60-byte item's add (its list made whole), the
+// destructors' frees, the base's delete and the array helper.
+static void LT_THIS vec_standin(void *o) { (*(int *)o)++; }
+static void test_lists(void) {
+    uint32_t *head = game_at(0x9b3374);
+    static uint8_t obj[0x40];
+    life_vbtable(0x669424, 0x20, 0);
+    memset(obj, 0xcc, sizeof obj), *head = 0x2468;
+    EXPECT(list_41c_ctor((struct game_strlist *)obj, 1) == (void *)obj, 1);
+    EXPECT(OW(obj, 0), game_va(0x66941c)), EXPECT(OW(obj, 4), game_va(0x669424)), EXPECT(OW(obj, 0x24), game_va(0x669418));
+    EXPECT(OW(obj, 0x28), 0x2468), EXPECT(*head, 0), EXPECT(OW(obj, 8), 0), EXPECT(OW(obj, 0x18), 0), EXPECT(OW(obj, 0x1c), 0xcccccccc);
+    // A part keeps the global and its base's words.
+    *head = 0x99, OW(obj, 0x28) = 5;
+    list_41c_ctor((struct game_strlist *)obj, 0);
+    EXPECT(*head, 0x99), EXPECT(OW(obj, 0x28), 5), EXPECT(OW(obj, 0x24), game_va(0x669418));
+    // The plain classes: their own vtables, the base 0x1c in.
+    life_vbtable(0x6693fc, 0x18, 0);
+    memset(obj, 0xcc, sizeof obj), *head = 0x31;
+    list_f4_ctor((struct game_strlist *)obj, 1);
+    EXPECT(OW(obj, 0), game_va(0x6693f4)), EXPECT(OW(obj, 4), game_va(0x6693fc)), EXPECT(OW(obj, 0x1c), game_va(0x6693f0)), EXPECT(OW(obj, 0x20), 0x31);
+    // The deleting destructor: nothing to free with an arena saved; the heap's object freed; the global cleared either way.
+    for (int saved = 0; saved < 2; saved++) {
+        uint8_t *heap = calloc(1, 0x40);
+        *head = saved ? 0x66 : 0;
+        list_d4_ctor((struct game_strlist *)heap, 1);
+        life_freed = 0, *head = 0x77;
+        EXPECT(list_d4_scalar_dtor(heap + 0x1c, 1) == heap, 1);
+        EXPECT(life_freed, saved ? 0 : 1), EXPECT(*head, 0);
+        if (saved) free(heap);
+    }
+
+    // The 0x60-byte item's add: the item's vtables and its list made whole (the global clear by then), from the heap.
+    IMGW(0x669430 + 4) = 0x58;
+    memset(obj, 0, sizeof obj), ll_fail_after = -1, ll_alloc_fail = 0, ll_slot0_calls = 0;
+    struct game_strlist *l = (struct game_strlist *)obj;
+    l->vtable = ll_add_vtable, l->vbptr = (void *)(uintptr_t)game_va(0x6693b0);
+    *head = 0x1357;
+    EXPECT(list_add_60(l, 4), 0);
+    uint8_t *it = l->head->item;
+    EXPECT(OW(it, 0), game_va(0x669430)), EXPECT(OW(it, 0x58), game_va(0x66942c)), EXPECT(OW(it, 0x5c), 0);
+    EXPECT(OW(it, 0x2c), game_va(0x66941c)), EXPECT(OW(it, 0x30), game_va(0x669424)), EXPECT(OW(it, 0x50), game_va(0x669418)), EXPECT(OW(it, 0x54), 0);
+    EXPECT(OW(it, 0x34), 0), EXPECT(ll_slot0_calls, 1), EXPECT(l->count, 1);
+    // Its deleting destructor closes the list and frees the item.
+    life_freed = 0;
+    EXPECT(item60_scalar_dtor(it + 0x58, 1) == it, 1);
+    EXPECT(life_freed, 1), EXPECT(life_freed_has(it), 1), EXPECT(*head, 0);
+    // The 0x20-byte item's.
+    IMGW(0x6693e8 + 4) = 0x18;
+    EXPECT(list_add_20(l, 5), 0);
+    EXPECT(OW(l->cur->item, 0), game_va(0x6693e8)), EXPECT(OW(l->cur->item, 0x18), game_va(0x6693e4)), EXPECT(l->count, 2);
+
+    // The base's delete: freed only when the global is clear, which it then is.
+    void *p = calloc(1, 8);
+    *head = 5, life_freed = 0;
+    listbase_delete(p);
+    EXPECT(life_freed, 0), EXPECT(*head, 0);
+    listbase_delete(p);
+    EXPECT(life_freed, 1);
+    listbase_delete(NULL);
+
+    // The array helper: each object once, none for a count of 0 or less.
+    int a[4] = {0};
+    vector_ctor(a, 4, 3, vec_standin);
+    EXPECT(a[0], 1), EXPECT(a[2], 1), EXPECT(a[3], 0);
+    vector_ctor(a, 4, 0, vec_standin), vector_ctor(a, 4, -2, vec_standin);
+    EXPECT(a[0], 1);
+}
+
 int main(void) {
     game_time_kill_event = s_kill_event, game_kill_timer = s_kill_timer, game_time_set_event = s_set_event;
     game_set_timer = s_set_timer, game_time_flush = s_flush, game_time_flush_flag = &flush_flag;
@@ -475,6 +543,7 @@ int main(void) {
 
     test_life();
     test_add();
+    test_lists();
     test_procs();
 
     if (failures) printf("%d failures\n", failures);
