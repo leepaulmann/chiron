@@ -39,3 +39,20 @@ void THISCALL jn_player_add(void *net, const char *name, int id, int flags);  //
 int THISCALL jn_player_drop(void *net, int id, int quiet);              // 0x632350
 int THISCALL jn_enum_sessions(void *net, void *list, const char *password);  // 0x62e420
 int THISCALL jn_send(void *net, const void *data, int size, int to, int flags, int wait);  // 0x62f8a0
+int THISCALL jn_send_group(void *net, const void *data, int size, int group, int flags, int wait);  // 0x62f390
+int THISCALL jn_send_group4(void *net, const void *data, int size, int group, int wait);           // 0x62eea0
+int THISCALL jn_send_raw(void *net, const void *data, int size, int to, int wait);                 // 0x630080
+uint32_t jn_dp_error_text(int32_t hr);  // the message text's address for a code, or 0
+int THISCALL jn_dp_error(void *net, int32_t hr);                                   // 0x631ba0
+void *THISCALL jn_poll(void *net, int32_t *from, int32_t *size);                   // 0x630a00
+void *THISCALL jn_poll_peek(void *net, int32_t *from, int32_t *size);              // 0x630980
+void *THISCALL jn_poll_peek_from(void *net, int from, int32_t *size);              // 0x6309c0
+void *THISCALL jn_poll_from(void *net, int from, int32_t *size);                   // 0x630a40
+void *THISCALL jn_poll_wait(void *net, int32_t *from, int32_t *size);              // 0x630a80
+void *THISCALL jn_poll_wait_from(void *net, int from, int32_t *size);              // 0x630b00
+void THISCALL jn_drain(void *net, int from);                                       // 0x630b80
+int THISCALL jn_seen(void *net, int player, uint32_t seq);                         // 0x632fa0
+int __attribute__((stdcall)) jn_service_found(const void *guid, const char *name, int a, int b, int c);  // 0x630bf0
+int __attribute__((stdcall)) jn_session_found(const int32_t *desc, void *timeout, int flags, void *ctx);  // 0x630c30
+int __attribute__((stdcall)) jn_player_found(int id, int type, const int32_t *name, int flags, void *ctx);  // 0x630c80
+int jn_version_check(const char *version);                                         // 0x62d570
