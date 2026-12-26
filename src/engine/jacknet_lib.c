@@ -3,16 +3,21 @@
 // thin DirectPlay wrappers (0x62ed40, 0x62edb0, 0x62edd0, 0x62ee00, the player-flag callback 0x62ee20, the
 // session flag 0x631b30/0x632070, the service and session enumerations 0x62e250 and 0x62e420), the network
 // object's player-record helpers (0x631a20, 0x632300, the player list send 0x62d5f0, add 0x632cc0 and drop 0x632350),
-// the keep-alive ticks (0x631a60, 0x6320e0) and the send (0x62f8a0, with its waits for answers, resends and the
-// timed-out question). Reimplemented from terranx.exe 2.0's disassembly; neither OpenSMACX nor Thinker has them.
+// the keep-alive ticks (0x631a60, 0x6320e0), the sends (0x62f8a0, with its waits for answers, resends and the
+// timed-out question; the group sends 0x62f390 and 0x62eea0; the raw send 0x630080), the DirectPlay error text
+// 0x631ba0, the receive side (the poll 0x630a00 and its uncalled siblings 0x630980..0x630b80, the packet check
+// 0x632fa0), the enumeration callbacks (0x630bf0, 0x630c30, the uncalled 0x630c80), the service open 0x62e2a0
+// (DirectPlayCreate, the interface and the caps) and the version check 0x62d570.
+// Reimplemented from terranx.exe 2.0's disassembly; neither OpenSMACX nor Thinker has them.
 //
-// Left to the original: the group send 0x62f390 (the send's shape over EnumGroupPlayers) and the other senders
-// 0x62eea0 and 0x630080, the receive poll 0x630a00, the session create and join (0x62eaa0, 0x62e540, 0x62d8e0) and
-// the network thread 0x632740 (threads, events and DirectPlay creation), the DPERR message switch 0x631ba0, the
-// session dialogs (0x62c850, 0x62c8e0, 0x62d100, 0x63bb20-0x63caa0: without DirectPlay no scene opens them), the
-// static constructors and destructors and the address list (0x62d6a0, 0x633010-0x633740, owned by arena's list
-// code) and the 16-byte stubs 0x6339a0/0x6339b0. DirectPlay (0x9be600) is never set in Chiron, so the DirectPlay
-// paths are reached only by the sweep.
+// Left to the original: the session create and join (0x62eaa0, 0x62e540, 0x62d8e0) and the network thread 0x632740
+// (threads, events and the session's set-up), the library's start
+// and close (0x62d3a0, 0x62d500: the toolkit's set-up), the session dialogs (0x62c850, 0x62c8e0, 0x62d100,
+// 0x630d70, 0x631050, 0x63bb20-0x63caa0: without DirectPlay no scene opens them), the static constructors and
+// destructors and the address list (0x62d6a0, 0x633010-0x633740, owned by arena's list code), the 16-byte stubs
+// 0x6339a0/0x6339b0 and the constant stubs (0x62d390, 0x62ed30, the lone rets 0x62ee80, 0x62ee90, 0x631a10).
+// DirectPlay (0x9be600) is never set in Chiron, so the DirectPlay paths are reached only by the sweep; the sweep swaps
+// WinExec and DirectPlayCreate too, so it starts no program and creates nothing.
 //
 // The queue (0x24 bytes): head, tail, count and a critical section at 0xc. A node (0x18 bytes, from mem_get) holds
 // three words a (0), b (4) and c (8), a data block (0xc, from mem_get) and its size (0x10), and the next node (0x14).
@@ -43,7 +48,11 @@
 // jacknet_lib_late, listed after jackalnet so that they chain in front; the module itself sits between arena and
 // netwrap, so that netwrap's and jackalnet's mocks chain in front of its hooks and its mem_get mock in front of
 // arena's. The wait (WaitForMultipleObjects), ResetEvent and MessageBoxA are swapped in the import table on the
-// sweep thread too: the sweep never shows a message box.
+// sweep thread too: the sweep never shows a message box. The group sends read words of their frame they never set;
+// their entries are assembly that hands the body the words under the entry stack pointer, and the sweep calls both
+// runs through jl_stale_call, which puts the same words there. The mocks on functions other modules hook (the error
+// popup 0x627260, the set-up search 0x628f30, the lists' adds 0x401760 and 0x401d80) are in jacknet_lib_mocks,
+// listed after netturn_mocks. scene.c's `host net_sends` writes its recorder over the raw send's hook.
 #include "jacknet_lib.h"
 
 #include <pthread.h>
@@ -938,6 +947,587 @@ done:
     return *f32(o, 0xe4);
 }
 
+// ---- The group sends (0x62f390 with a flags word, 0x62eea0 without) ----
+//
+// The send's shape over a DirectPlay group: the local paths, the packet and the single send are the send's (the
+// single send's flags word is `flags`, or 1 for 0x62eea0; a waited packet's is flags | 4, or 4). A waited packet goes
+// to the group's members: the waiting words are cleared, *0x9be4bc set to the records, and EnumGroupPlayers (slot 10)
+// with the mark callback 0x62ee20 marks the members that are to answer. Only the first marked record is then entered
+// in the frame's waiting and interval arrays (a quirk of the original, whose loop stops at the first): the other
+// fifteen entries keep whatever the stack held under the call, and the answer loop reads them all. A stale waiting
+// entry for a record that is not marked rewrites its round trip on the first pass; one for a marked record waits on
+// a stale interval. The entries (jn_send_group, jn_send_group4 below) are assembly that hands the C body the 0x80
+// bytes under the entry stack pointer, where the original's arrays lie (waiting at -0x80, interval at -0x40). The
+// packet goes to the group, the wait and resends follow the send's to-all path (a failed first send shows no message
+// box), and after 20 seconds the players still waited for are asked about (0 sends to the group again, 1 resets the
+// object, 2 leaves the game; none of them shows a message box).
+struct group_texts {
+    uint32_t fail_text, fail_caption, tail, ask_file, ask_label;
+};
+static const struct group_texts group_texts_flags = {0x6976a8, 0x697688, 0x6976c0, 0x6976d8, 0x6976c4};
+static const struct group_texts group_texts_plain = {0x697650, 0x697630, 0x697668, 0x697680, 0x69766c};
+enum { FN_MARK = 0x62ee20 };
+
+static void *dplay(void) { return (void *)(intptr_t)*word(DPLAY); }
+static void queue_put_call(uint8_t *o, const void *data, int size, int b) {
+    ((int(THISCALL *)(void *, const void *, int, int, int, int))game_at(FN_QUEUE_PUT))(o + 0x10c, data, size, b, 0, -1);
+}
+// The timed-out players' names, each after the first preceded by the two separators, then the tail.
+static void name_waiting(uint8_t *o, uint32_t tail) {
+    *(char *)game_at(STRBUF) = 0;
+    int first = 1;
+    for (int i = 0; i < 16; i++) {
+        uint8_t *r = o + 0x154 + 0x58 * i;
+        if (!*f32(r, 8)) continue;
+        strbuf_cat(name_of(o, *f32(r, 0)));
+        if (!first) {
+            strbuf_cat(say_text(0x682e90));
+            strbuf_cat(say_text(0x682820));
+        }
+        first = 0;
+    }
+    strbuf_cat(say_text(tail));
+}
+
+static int send_group(uint8_t *o, const void *data, int size, int group, int gate, int once_flag, int wait_flag, int wait,
+                      const uint32_t *stale, const struct group_texts *t) {
+    int32_t handles[2] = {*f32(o, 8), *f32(o, 0xc)};
+    uint32_t sent_at[16], interval[16];
+    int32_t waiting[16];
+    for (int i = 0; i < 16; i++) waiting[i] = (int32_t)stale[i], interval[i] = stale[16 + i];
+    if (!dplay()) return 0;
+    if (size < 0 || size > *f32(o, 0x6e4)) return 0;
+    ((void(THISCALL *)(void *))game_at(FN_TICK_2_ADDR))(o);
+    if (gate && ((o[0xd8] & 1) || (wait & 4))) {
+        int32_t me = *f32(o, 0x760);
+        if (group == me) {
+            queue_put_call(o, data, size, me);
+            return *f32(o, 0xe4);
+        }
+        if (!group) {
+            queue_put_call(o, data, size, me);
+            if (*f32(o, 0x6dc) < 2) return *f32(o, 0xe4);
+        }
+    }
+    int bsize = size + 0xc;
+    uint8_t *p = mem_get(bsize);
+    if (!p) return 0;
+    if (wait & 1) *f32(p, 4) = ++*f32(o, 0xe4);
+    else *f32(p, 4) = 0;
+    if (data) mem_copy(p + 8, data, size);
+    if (!(wait & 1) || (*f32(o, 0xd8) & 0x10000000)) {
+        *(uint16_t *)p = (uint16_t)once_flag;
+        void *dp = dplay();
+        if (!dp || dp_send(dp, *f32(o, 0x760), group, (wait & 1) != 0, p, bsize)) goto dropped;
+        goto done;
+    }
+    *(uint16_t *)p = (uint16_t)wait_flag;
+    for (int i = 0; i < 16; i++) *f32(o, 0x15c + 0x58 * i) = 0;
+    *word(PLAYER_RECORDS) = (int32_t)(intptr_t)(o + 0x154);
+    void *dp = dplay();
+    if (!dp) goto dropped;
+    ((int(STD *)(void *, int, void *, void *, void *, int))dp_vtable(dp)[10])(dp, group, NULL, game_at(FN_MARK), NULL, 0);
+    uint32_t least = 0xffffffff;
+    int first = 0;
+    while (first < 16 && !*f32(o, 0x15c + 0x58 * first)) first++;
+    if (first == 16) goto done;
+    waiting[first] = 1;
+    interval[first] = (uint32_t)*f32(o, 0x160 + 0x58 * first);
+    if (interval[first] < 0xffffffff) least = interval[first];
+    if (!dplay()) goto dropped;
+    for (;;) {
+        uint32_t t0 = time_now();
+        for (int i = 0; i < 16; i++) sent_at[i] = t0;
+        if (dp_send(dplay(), *f32(o, 0x760), group, 0, p, bsize)) goto dropped;
+        uint32_t start = time_now();
+        while (time_now() - start < 20000) {
+            wait_answer(o, handles, least);
+            uint32_t now = time_now();
+            int pending = 0;
+            for (int i = 0; i < 16; i++) {
+                uint8_t *r = o + 0x154 + 0x58 * i;
+                if (!waiting[i]) continue;
+                if (!*f32(r, 0)) {
+                    waiting[i] = 0;
+                    continue;
+                }
+                if (!*f32(r, 8)) {
+                    uint32_t tm = time_now();
+                    waiting[i] = 0;
+                    *f32(r, 0xc) = (int32_t)((tm + ((uint32_t)*f32(r, 0xc) - sent_at[i]) + 0x14) >> 1);
+                    continue;
+                }
+                if (now - sent_at[i] > interval[i]) {
+                    interval[i] = interval[i] * 3 >> 1;
+                    if (!dplay()) goto dropped;
+                    sent_at[i] = time_now();
+                    if (dp_send(dplay(), *f32(o, 0x760), *f32(r, 0), 0, p, bsize)) {
+                        message_box(t->fail_text, t->fail_caption);
+                        goto dropped;
+                    }
+                }
+                pending = 1;
+            }
+            if (!pending) goto done;
+        }
+        name_waiting(o, t->tail);
+        int answer = ask_timed_out(t->ask_file, t->ask_label);
+        if (answer == 0) {
+            if (!dplay()) goto dropped;
+            continue;
+        }
+        if (answer == 1) net_reset(o);
+        else if (answer == 2) *word(LEAVE_WORD) = 1;
+        goto dropped;
+    }
+dropped:
+    mem_free(p);
+    return 0;
+done:
+    mem_free(p);
+    return *f32(o, 0xe4);
+}
+
+// The C bodies, called by the assembly entries with the stale words last.
+int jn_send_group_body(void *net, const void *data, int size, int group, int flags, int wait, const uint32_t *stale);
+int jn_send_group_body(void *net, const void *data, int size, int group, int flags, int wait, const uint32_t *stale) {
+    return send_group(net, data, size, group, !(flags & 0xfff0), flags, flags | 4, wait, stale, &group_texts_flags);
+}
+int jn_send_group4_body(void *net, const void *data, int size, int group, int wait, const uint32_t *stale);
+int jn_send_group4_body(void *net, const void *data, int size, int group, int wait, const uint32_t *stale) {
+    return send_group(net, data, size, group, 1, 1, 4, wait, stale, &group_texts_plain);
+}
+// The entries: 0x80 bytes reserved at once, so the words under the entry stack pointer stay as the caller left them,
+// the arguments pushed again (each `pushl 0x98(%esp)` takes the next one down), the body called, `ret` popping the
+// original's argument bytes.
+__asm__(".text\n"
+        ".globl jn_send_group\n"
+        "jn_send_group:\n"
+        "    subl $0x80, %esp\n"
+        "    movl %esp, %eax\n"
+        "    pushl %eax\n"
+        "    pushl 0x98(%esp)\n"
+        "    pushl 0x98(%esp)\n"
+        "    pushl 0x98(%esp)\n"
+        "    pushl 0x98(%esp)\n"
+        "    pushl 0x98(%esp)\n"
+        "    pushl %ecx\n"
+        "    call jn_send_group_body\n"
+        "    addl $0x9c, %esp\n"
+        "    ret $0x14\n"
+        ".globl jn_send_group4\n"
+        "jn_send_group4:\n"
+        "    subl $0x80, %esp\n"
+        "    movl %esp, %eax\n"
+        "    pushl %eax\n"
+        "    pushl 0x94(%esp)\n"
+        "    pushl 0x94(%esp)\n"
+        "    pushl 0x94(%esp)\n"
+        "    pushl 0x94(%esp)\n"
+        "    pushl %ecx\n"
+        "    call jn_send_group4_body\n"
+        "    addl $0x98, %esp\n"
+        "    ret $0x10\n");
+
+// ---- The raw send (0x630080) ----
+//
+// The send for packets the caller has built: data must be given and the size above 0 (else a message box, and
+// without DirectPlay too, which is why every call outside a network game shows one: netsetup's scene replaces it).
+// The local paths are the send's without the flags test (the object's flag 1 or wait bit 4); the single send's flags
+// word is 1, a waited packet's 4. To one player: the last record with that id and the answer bit (no flag 0x10
+// override), waited for alone, its interval grown by half on each resend, the round trip averaged in on its answer;
+// the wait's bound is the record's round trip, read again after each timed-out question. To all: as the send. A
+// failed DirectPlay send shows a message box on every path, and the timed-out question's answers show none.
+int THISCALL jn_send_raw(void *net, const void *data, int size, int to, int wait) {
+    uint8_t *o = net;
+    int32_t handles[2] = {*f32(o, 8), *f32(o, 0xc)};
+    uint32_t sent_at[16], interval[16];
+    int32_t waiting[16];
+    if (!data || !dplay()) {
+        message_box(0x697854, 0x697848);
+        return 0;
+    }
+    if (size <= 0 || size > *f32(o, 0x6e4)) {
+        message_box(0x697878, 0x69786c);
+        return 0;
+    }
+    ((void(THISCALL *)(void *))game_at(FN_TICK_2_ADDR))(o);
+    if ((o[0xd8] & 1) || (wait & 4)) {
+        int32_t me = *f32(o, 0x760);
+        if (to == me) {
+            queue_put_call(o, data, size, me);
+            return *f32(o, 0xe4);
+        }
+        if (!to) {
+            queue_put_call(o, data, size, me);
+            if (*f32(o, 0x6dc) < 2) return *f32(o, 0xe4);
+        }
+    }
+    int bsize = size + 0xc;
+    uint8_t *p = mem_get(bsize);
+    if (!p) return 0;
+    if (wait & 1) *f32(p, 4) = ++*f32(o, 0xe4);
+    else *f32(p, 4) = 0;
+    mem_copy(p + 8, data, size);
+    if (!(wait & 1) || (*f32(o, 0xd8) & 0x10000000)) {
+        *(uint16_t *)p = 1;
+        void *dp = dplay();
+        if (!dp) goto dropped;
+        if (dp_send(dp, *f32(o, 0x760), to, (wait & 1) != 0, p, bsize)) {
+            message_box(0x6978b4, 0x697894);
+            goto dropped;
+        }
+        goto done;
+    }
+    *(uint16_t *)p = 4;
+    if (to) {
+        int found = 0, at = 0;
+        for (int i = 0; i < 16; i++) {
+            uint8_t *r = o + 0x154 + 0x58 * i;
+            if (*f32(r, 0) == to && (r[0x14] & 2)) {
+                interval[i] = (uint32_t)*f32(r, 0xc);
+                at = i;
+                *f32(r, 8) = 1;
+                found = 1;
+            } else *f32(r, 8) = 0;
+        }
+        if (!found) goto done;
+        uint8_t *r = o + 0x154 + 0x58 * at;
+        sent_at[at] = time_now();
+        if (dp_send(dplay(), *f32(o, 0x760), to, 0, p, bsize)) goto failed_one;
+        for (;;) {
+            uint32_t least = (uint32_t)*f32(r, 0xc);
+            uint32_t start = time_now();
+            while (time_now() - start < 20000) {
+                wait_answer(o, handles, least);
+                if (!*f32(r, 8) || !*f32(r, 0)) {
+                    uint32_t tm = time_now();
+                    *f32(r, 0xc) = (int32_t)((tm + ((uint32_t)*f32(r, 0xc) - sent_at[at]) + 0x14) >> 1);
+                    goto done;
+                }
+                uint32_t iv = interval[at];
+                if (time_now() - sent_at[at] > iv) {
+                    interval[at] = iv * 3 >> 1;
+                    if (!dplay()) goto dropped;
+                    sent_at[at] = time_now();
+                    if (dp_send(dplay(), *f32(o, 0x760), *f32(r, 0), 0, p, bsize)) {
+                        message_box(0x697924, 0x697904);
+                        goto dropped;
+                    }
+                }
+            }
+            *(char *)game_at(STRBUF) = 0;
+            strbuf_cat(name_of(o, *f32(r, 0)));
+            strbuf_cat(say_text(0x69793c));
+            int answer = ask_timed_out(0x697954, 0x697940);
+            if (answer == 0) {
+                sent_at[at] = time_now();
+                if (dp_send(dplay(), *f32(o, 0x760), to, 0, p, bsize)) goto failed_one;
+                continue;
+            }
+            if (answer == 1) net_reset(o);
+            else if (answer == 2) *word(LEAVE_WORD) = 1;
+            goto dropped;
+        }
+    failed_one:
+        message_box(0x6978ec, 0x6978cc);
+        goto dropped;
+    }
+    uint32_t least = 0xffffffff;
+    int any = 0;
+    for (int i = 0; i < 16; i++) {
+        uint8_t *r = o + 0x154 + 0x58 * i;
+        if (*f32(r, 0) && *f32(r, 0) != *f32(o, 0x760) && (r[0x14] & 2)) {
+            *f32(r, 8) = 1;
+            waiting[i] = 1;
+            interval[i] = (uint32_t)*f32(r, 0xc);
+            any = 1;
+            if ((uint32_t)*f32(r, 0xc) < least) least = (uint32_t)*f32(r, 0xc);
+        } else *f32(r, 8) = 0, waiting[i] = 0;
+    }
+    if (!any) goto done;
+    if (!dplay()) goto dropped;
+    for (;;) {
+        uint32_t t0 = time_now();
+        for (int i = 0; i < 16; i++) sent_at[i] = t0;
+        if (dp_send(dplay(), *f32(o, 0x760), 0, 0, p, bsize)) {
+            message_box(0x69797c, 0x69795c);
+            goto dropped;
+        }
+        uint32_t start = time_now();
+        while (time_now() - start < 20000) {
+            wait_answer(o, handles, least);
+            uint32_t now = time_now();
+            int pending = 0;
+            for (int i = 0; i < 16; i++) {
+                uint8_t *r = o + 0x154 + 0x58 * i;
+                if (!waiting[i]) continue;
+                if (!*f32(r, 0)) {
+                    waiting[i] = 0;
+                    continue;
+                }
+                if (!*f32(r, 8)) {
+                    uint32_t tm = time_now();
+                    waiting[i] = 0;
+                    *f32(r, 0xc) = (int32_t)((tm + ((uint32_t)*f32(r, 0xc) - sent_at[i]) + 0x14) >> 1);
+                    continue;
+                }
+                if (now - sent_at[i] > interval[i]) {
+                    interval[i] = interval[i] * 3 >> 1;
+                    if (!dplay()) goto dropped;
+                    sent_at[i] = time_now();
+                    if (dp_send(dplay(), *f32(o, 0x760), *f32(r, 0), 0, p, bsize)) {
+                        message_box(0x6979b4, 0x697994);
+                        goto dropped;
+                    }
+                }
+                pending = 1;
+            }
+            if (!pending) goto done;
+        }
+        name_waiting(o, 0x6979cc);
+        int answer = ask_timed_out(0x6979e4, 0x6979d0);
+        if (answer == 0) {
+            if (!dplay()) goto dropped;
+            continue;
+        }
+        if (answer == 1) net_reset(o);
+        else if (answer == 2) *word(LEAVE_WORD) = 1;
+        goto dropped;
+    }
+dropped:
+    mem_free(p);
+    return 0;
+done:
+    mem_free(p);
+    return *f32(o, 0xe4);
+}
+
+// ---- DirectPlay's error codes (0x631ba0) ----
+//
+// The message text of a DPERR (or COM) code goes to say slot 0 (unknown codes leave it as it is), then the NETERROR
+// popup (0x627260, flags 0x10040); an answer of -1 answers 0, any other runs 0x628f30 (the CD-ROM search for the
+// DirectX set-up) and answers what it does. The code→text pairs are the original's switch.
+static const struct {
+    int32_t hr;
+    uint32_t text;
+} dp_error_texts[] = {
+    {(int32_t)0x80004001, 0x697d34}, {(int32_t)0x80004002, 0x697d68}, {(int32_t)0x80004005, 0x697c18},
+    {(int32_t)0x8007000e, 0x697c9c}, {(int32_t)0x80070057, 0x697c50}, {(int32_t)0x88770005, 0x697b34},
+    {(int32_t)0x8877000a, 0x697b50}, {(int32_t)0x88770014, 0x697b64}, {(int32_t)0x8877001e, 0x697b78},
+    {(int32_t)0x88770028, 0x697b90}, {(int32_t)0x88770032, 0x697ba4}, {(int32_t)0x8877003c, 0x697bbc},
+    {(int32_t)0x88770046, 0x697bd4}, {(int32_t)0x88770050, 0x697bec}, {(int32_t)0x8877005a, 0x697c08},
+    {(int32_t)0x88770078, 0x697c28}, {(int32_t)0x88770082, 0x697c3c}, {(int32_t)0x88770096, 0x697c64},
+    {(int32_t)0x887700a0, 0x697c78}, {(int32_t)0x887700aa, 0x697c88}, {(int32_t)0x887700be, 0x697cac},
+    {(int32_t)0x887700c8, 0x697cc0}, {(int32_t)0x887700d2, 0x697cd8}, {(int32_t)0x887700dc, 0x697ce8},
+    {(int32_t)0x887700e6, 0x697cfc}, {(int32_t)0x887700f0, 0x697d10}, {(int32_t)0x887700fa, 0x697d20},
+    {(int32_t)0x8877010e, 0x697d48}, {(int32_t)0x88770118, 0x697d54}, {(int32_t)0x88770122, 0x697d7c},
+    {(int32_t)0x8877012c, 0x697d98}, {(int32_t)0x88770136, 0x697dac}, {(int32_t)0x887703e8, 0x697dc0},
+    {(int32_t)0x887703f2, 0x697dd8}, {(int32_t)0x887703fc, 0x697df0}, {(int32_t)0x88770406, 0x697e04},
+    {(int32_t)0x88770410, 0x697e1c}, {(int32_t)0x8877041a, 0x697e34}, {(int32_t)0x8877042e, 0x697e50},
+};
+enum { FN_POPUP_7 = 0x627260, FN_DX_SETUP = 0x628f30 };
+uint32_t jn_dp_error_text(int32_t hr) {
+    for (size_t k = 0; k < sizeof dp_error_texts / sizeof dp_error_texts[0]; k++)
+        if (dp_error_texts[k].hr == hr) return dp_error_texts[k].text;
+    return 0;
+}
+int THISCALL jn_dp_error(void *net, int32_t hr) {
+    (void)net;
+    uint32_t text = jn_dp_error_text(hr);
+    if (text) says(0, say_text(text));
+    int r = ((int (*)(const char *, const char *, int, int))game_at(FN_POPUP_7))(say_text(0x697e70), say_text(0x697e64),
+                                                                                  0x10040, 0);
+    if (r == -1) return 0;
+    return ((int (*)(void))game_at(FN_DX_SETUP))();
+}
+
+// ---- The receive side: the poll and its siblings (0x630980..0x630b80), over the queue at 0x10c ----
+//
+// A message is copied to the buffer at 0x9bc4bc, which the poll answers (0 when there was none, without DirectPlay,
+// or without the first argument). 0x630a00 (the poll, the only one with callers) takes the first message, its sender
+// to *from and its size to *size; 0x630980 peeks at it; 0x6309c0 peeks and 0x630a40 takes the first from a given
+// sender; 0x630a80 and 0x630b00 take the first (from anyone, from the sender) as soon as there is one, within the
+// object's time-out 0x6fc; 0x630b80 hands DirectPlay's own receive (slot 25: all messages to us, or those from a
+// player, into the buffer) every message there is until it fails. None but the poll is called.
+enum { RECV_BUF = 0x9bc4bc, FN_QUEUE_TAKE = 0x633f70, FN_QUEUE_TAKE_B = 0x633d90, FN_QUEUE_PEEK = 0x634200,
+       FN_QUEUE_PEEK_B = 0x6340c0 };
+typedef int(THISCALL *queue_get_fn)(void *q, void *dst, int32_t b, int32_t *a_out, int32_t *size_out);
+static void *queue_get(uint8_t *o, uint32_t fn, int32_t b, int32_t *size) {
+    int c = ((queue_get_fn)game_at(fn))(o + 0x10c, game_at(RECV_BUF), b, NULL, size);
+    return c ? game_at(RECV_BUF) : NULL;
+}
+// 0x630a00
+void *THISCALL jn_poll(void *net, int32_t *from, int32_t *size) {
+    if (!dplay() || !from) return NULL;
+    return queue_get(net, FN_QUEUE_TAKE, (int32_t)(intptr_t)from, size);
+}
+// 0x630980 (no caller)
+void *THISCALL jn_poll_peek(void *net, int32_t *from, int32_t *size) {
+    if (!dplay() || !from) return NULL;
+    return queue_get(net, FN_QUEUE_PEEK, (int32_t)(intptr_t)from, size);
+}
+// 0x6309c0 (no caller)
+void *THISCALL jn_poll_peek_from(void *net, int from, int32_t *size) {
+    if (!dplay() || !from) return NULL;
+    return queue_get(net, FN_QUEUE_PEEK_B, from, size);
+}
+// 0x630a40 (no caller)
+void *THISCALL jn_poll_from(void *net, int from, int32_t *size) {
+    if (!dplay() || !from) return NULL;
+    return queue_get(net, FN_QUEUE_TAKE_B, from, size);
+}
+static void *poll_wait(uint8_t *o, uint32_t fn, int32_t b, int32_t *size) {
+    if (!dplay() || !b) return NULL;
+    uint32_t start = time_now();
+    while (time_now() - start < (uint32_t)*f32(o, 0x6fc)) {
+        void *m = queue_get(o, fn, b, size);
+        if (m) return m;
+    }
+    return NULL;
+}
+// 0x630a80 (no caller)
+void *THISCALL jn_poll_wait(void *net, int32_t *from, int32_t *size) {
+    return poll_wait(net, FN_QUEUE_TAKE, (int32_t)(intptr_t)from, size);
+}
+// 0x630b00 (no caller)
+void *THISCALL jn_poll_wait_from(void *net, int from, int32_t *size) { return poll_wait(net, FN_QUEUE_TAKE_B, from, size); }
+// 0x630b80 (no caller): each pass from `from` (or anyone) to our id, at most 0x6e4 bytes.
+void THISCALL jn_drain(void *net, int from) {
+    uint8_t *o = net;
+    void *dp = dplay();
+    if (!dp) return;
+    for (;;) {
+        int32_t to = *f32(o, 0x760), size = *f32(o, 0x6e4), sender = from;
+        if (((int(STD *)(void *, int32_t *, int32_t *, int, void *, int32_t *))dp_vtable(dp)[25])(
+                dp, &sender, &to, from ? 6 : 3, game_at(RECV_BUF), &size))
+            return;
+        dp = dplay();
+    }
+}
+
+// 0x632fa0 (no caller): whether a packet from `player` with sequence `seq` was seen: 1 when the record's last number
+// (word 4) is not below it, else the number kept and 0; 0 for an unknown player. (The message box for an object at
+// -0x154 is the original's, unreachable.)
+int THISCALL jn_seen(void *net, int player, uint32_t seq) {
+    uint8_t *r = (uint8_t *)net + 0x154;
+    if (!(uintptr_t)r) {
+        message_box(0x697f10, 0x697efc);
+        return 1;
+    }
+    int i = 0;
+    while (i < 16 && *f32(r + 0x58 * i, 0) != player) i++;
+    if (i == 16) return 0;
+    uint32_t *last = (uint32_t *)(r + 0x58 * i + 4);
+    if (*last >= seq) return 1;
+    *last = seq;
+    return 0;
+}
+
+// ---- The enumeration callbacks ----
+
+// 0x630bf0: a service provider (GUID, name, ...) other than the GUID at 0x697558 is added to the list in 0x9be5f0
+// (words 0x1c and 0x20 set, then its add 0x401760). Answers 1 (go on).
+int STD jn_service_found(const void *guid, const char *name, int a, int b, int c) {
+    (void)a, (void)b, (void)c;
+    if (((int (*)(const void *, const void *, size_t))game_at(0x645c70))(guid, game_at(0x697558), 0x10)) {
+        uint8_t *list = (uint8_t *)(intptr_t)*word(ENUM_CONTEXT);
+        *f32(list, 0x1c) = (int32_t)(intptr_t)name;
+        *f32(list, 0x20) = (int32_t)(intptr_t)guid;
+        ((int(THISCALL *)(void *, int))game_at(0x401760))(list, 0);
+    }
+    return 1;
+}
+// 0x630c30: a session found (its description; NULL on a time-out answers 0): the list in 0x9be4e8 gets the name
+// (0x30), the instance GUID's address (desc + 8), the flags (4) and the words 0x28, 0x2c and 0x34, then its add
+// 0x401d80. Answers 1.
+int STD jn_session_found(const int32_t *desc, void *timeout, int flags, void *ctx) {
+    (void)timeout, (void)flags, (void)ctx;
+    if (!desc) return 0;
+    uint8_t *list = (uint8_t *)(intptr_t)*word(SESSION_LIST);
+    *f32(list, 0x1c) = desc[0xc];
+    *f32(list, 0x20) = (int32_t)(intptr_t)(desc + 2);
+    *f32(list, 0x24) = desc[1];
+    *f32(list, 0x28) = desc[0xa];
+    *f32(list, 0x2c) = desc[0xb];
+    *f32(list, 0x30) = desc[0xd];
+    ((int(THISCALL *)(void *, int))game_at(0x401d80))(list, 0);
+    return 1;
+}
+// 0x630c80 (no caller): a player enumerated into the record at the counter 0x9bc4b8: the id, the flags byte from
+// the player's DirectPlay data (GetPlayerData, slot 20, one byte read into the id's own argument slot, so the id's low
+// byte when it writes nothing), bit 2 added when the NetDaemon (0x9be608) has flag 2, the name (the name block's
+// word 0xc); a data byte with bit 1 makes the player the NetDaemon's host. The counter goes up; answers 1.
+int STD jn_player_found(int id, int type, const int32_t *name, int flags, void *ctx) {
+    (void)type, (void)flags, (void)ctx;
+    uint8_t *records = (uint8_t *)(intptr_t)*word(PLAYER_RECORDS);
+    int32_t k = *word(0x9bc4b8);
+    *f32(records + 0x58 * k, 0) = id;
+    int32_t data = id, size = 1;
+    void *dp = dplay();
+    ((int(STD *)(void *, int, void *, int32_t *, int))dp_vtable(dp)[20])(dp, id, &data, &size, 0);
+    uint8_t *r = records + 0x58 * *word(0x9bc4b8);
+    r[0x14] = (uint8_t)data;
+    uint8_t *daemon = (uint8_t *)(intptr_t)*word(0x9be608);
+    if (daemon && (daemon[0xd8] & 2)) r[0x14] |= 2;
+    r[0x15] = 0;
+    ((char *(*)(char *, const char *))game_at(FN_STRCAT))((char *)r + 0x15, (const char *)(intptr_t)name[3]);
+    if ((data & 1) && *word(0x9be608)) *f32((void *)(intptr_t)*word(0x9be608), 0x764) = id;
+    (*word(0x9bc4b8))++;
+    return 1;
+}
+
+
+// 0x62e2a0: a service provider opened (its block's GUID at 8, kept at 0x6ec): the one at 0x697558 runs mplaynow.exe
+// (WinExec; 0x16 when it started, else 1); any other is created (DirectPlayCreate), asked for the IDirectPlay3
+// interface into 0x9be600 (also kept at the object's word 0x1c) and released, then the caps read into 0x9be4c0 (size
+// 0x28, flag 1): their latency (or 100 when none) becomes every record's round trip and the word 0x6d4, and the flag
+// 0x10000000 is cleared. A failed create or interface shows the error text (0x631ba0) and answers 1, as does a failed
+// caps read; 0x10 without a block, else 0.
+enum { IMP_WIN_EXEC = 0x669180, IMP_DP_CREATE = 0x66902c, DP_CAPS = 0x9be4c0, FN_DP_ERROR = 0x631ba0 };
+int THISCALL jn_service_open(void *net, const uint8_t *service) {
+    uint8_t *o = net;
+    if (!service) return 0x10;
+    const uint8_t *guid = service + 8;
+    for (int k = 0; k < 4; k++) *f32(o, 0x6ec + 4 * k) = *(const int32_t *)(guid + 4 * k);
+    if (!((int (*)(const void *, const void *, size_t))game_at(0x645c70))(guid, game_at(0x697558), 0x10)) {
+        uint32_t r = ((uint32_t(STD *)(const char *, int))import(IMP_WIN_EXEC))(say_text(0x697578), 5);
+        return r < 0x15 ? 1 : 0x16;
+    }
+    void *dp1;
+    int hr = ((int(STD *)(const void *, void **, void *))import(IMP_DP_CREATE))(guid, &dp1, NULL);
+    if (hr) {
+        ((int(THISCALL *)(void *, int))game_at(FN_DP_ERROR))(o, hr);
+        return 1;
+    }
+    hr = ((int(STD *)(void *, const void *, void *))dp_vtable(dp1)[0])(dp1, game_at(0x6717c0), game_at(DPLAY));
+    *f32(o, 0x1c) = *word(DPLAY);
+    ((int(STD *)(void *))dp_vtable(dp1)[2])(dp1);
+    if (hr) {
+        ((int(THISCALL *)(void *, int))game_at(FN_DP_ERROR))(o, hr);
+        return 1;
+    }
+    ((void *(*)(void *, int, size_t))game_at(FN_MEMSET))(game_at(DP_CAPS), 0, 0x28);
+    *word(DP_CAPS) = 0x28;
+    void *dp = dplay();
+    if (((int(STD *)(void *, void *, int))dp_vtable(dp)[14])(dp, game_at(DP_CAPS), 1)) return 1;
+    *f32(o, 0xd8) &= ~0x10000000;
+    int32_t latency = *word(DP_CAPS + 0x18) ? *word(DP_CAPS + 0x18) : 100;
+    for (int i = 0; i < 16; i++) *f32(o, 0x160 + 0x58 * i) = latency;
+    *f32(o, 0x6d4) = latency;
+    return 0;
+}
+
+// 0x62d570: the library's version check at start (WinMain): a version string other than the library's (0x697478,
+// compared by the C library's strcmp 0x645660) shows a message box and answers 1, else 0.
+int jn_version_check(const char *version) {
+    if (((int (*)(const char *, const char *))game_at(0x645660))(version, game_at(0x697478))) {
+        message_box(0x6974b0, 0x697480);
+        return 1;
+    }
+    return 0;
+}
+
 // ---- Shadow mode: the game's calls run the original; the sweep checks ours ----
 
 // The passes start no sweep (module NULL): the static initializer calls jq_init before the game is set up, and the
@@ -979,6 +1569,15 @@ SHADOW_PASS_T(NULL, void, jn_player_add, (void *o, const char *n, int id, int f)
 SHADOW_PASS_T(NULL, int, jn_player_drop, (void *o, int id, int q), (o, id, q))
 SHADOW_PASS_T(NULL, int, jn_enum_sessions, (void *o, void *l, const char *p), (o, l, p))
 SHADOW_PASS_T(NULL, int, jn_send, (void *o, const void *d, int n, int to, int f, int w), (o, d, n, to, f, w))
+SHADOW_PASS_T(NULL, int, jn_send_group, (void *o, const void *d, int n, int g, int f, int w), (o, d, n, g, f, w))
+SHADOW_PASS_T(NULL, int, jn_send_group4, (void *o, const void *d, int n, int g, int w), (o, d, n, g, w))
+SHADOW_PASS_T(NULL, int, jn_send_raw, (void *o, const void *d, int n, int to, int w), (o, d, n, to, w))
+SHADOW_PASS_T(NULL, int, jn_dp_error, (void *o, int32_t hr), (o, hr))
+SHADOW_PASS_T(NULL, void *, jn_poll, (void *o, int32_t *from, int32_t *size), (o, from, size))
+SHADOW_PASS_STD(NULL, int, jn_service_found, (const void *g, const char *n, int a, int b, int c), (g, n, a, b, c))
+SHADOW_PASS_STD(NULL, int, jn_session_found, (const int32_t *d, void *t, int f, void *c), (d, t, f, c))
+SHADOW_PASS(NULL, int, jn_version_check, (const char *v), (v))
+SHADOW_PASS_T(NULL, int, jn_service_open, (void *o, const uint8_t *b), (o, b))
 
 // The game's own code of the functions with no caller, compared by the sweep.
 #define GAME_T(addr, ret, ...) ((ret(THISCALL *)(__VA_ARGS__))game_at(addr))
@@ -996,9 +1595,10 @@ static struct {
 } start, after;
 static const struct {
     uint32_t addr, size;
-} globals[] = {{PLAYER_RECORDS, 4}, {ENUM_CONTEXT, 0x24}, {SESSION_LIST, 4}, {LEAVE_WORD, 4}};
+} globals[] = {{PLAYER_RECORDS, 4}, {ENUM_CONTEXT, 0x24}, {SESSION_LIST, 4}, {LEAVE_WORD, 4}, {0x9bc4bc, 0x24},
+               {0x9bc4b8, 4}, {0x9be608, 4}, {DPLAY, 4}, {0x9be4c0, 0x28}};
 enum { N_GLOBALS = sizeof globals / sizeof globals[0] };
-static uint8_t g_keep[N_GLOBALS][0x24], g_start[N_GLOBALS][0x24], g_after[N_GLOBALS][0x24];
+static uint8_t g_keep[N_GLOBALS][0x40], g_start[N_GLOBALS][0x40], g_after[N_GLOBALS][0x40];
 
 static int pop2_calls, pop2_first = -1;  // the popup_2 mock's answers (see the send's checks)
 
@@ -1062,9 +1662,10 @@ static int32_t enum_answer;
         if (!on_sweep()) return ((int(STD *)(void *))real_imports[i])(a);         \
         return rec(0x500 + i, norm(a), 0, 0, 0, 0) & 1;                           \
     }
-static void *real_imports[9];
-static const uint32_t import_slots[9] = {IMP_INIT_CS, IMP_DELETE_CS, IMP_ENTER_CS, IMP_LEAVE_CS, IMP_DP_ENUMERATE,
-                                         IMP_TIME_GET_TIME, 0x669188, 0x669184, 0x669318};
+enum { N_IMPORTS = 11 };
+static void *real_imports[N_IMPORTS];
+static const uint32_t import_slots[N_IMPORTS] = {IMP_INIT_CS, IMP_DELETE_CS, IMP_ENTER_CS, IMP_LEAVE_CS, IMP_DP_ENUMERATE,
+                                                 IMP_TIME_GET_TIME, 0x669188, 0x669184, 0x669318, 0x669180, 0x66902c};
 IMPORT_STUB1(0, init_cs)
 IMPORT_STUB1(1, delete_cs)
 IMPORT_STUB1(2, enter_cs)
@@ -1100,11 +1701,25 @@ static int STD imp_message_box(void *w, const char *text, const char *caption, u
     rec(0x508, norm(w), norm(text), norm(caption), (int32_t)flags, 0);
     return 1;
 }
+// (Never the real ones: the sweep starts no program and creates no DirectPlay.)
+static int32_t exec_answer, create_answer;
+static void *dp1_object[1];
+static uint32_t STD imp_win_exec(const char *cmd, int show) {
+    if (!on_sweep()) return ((uint32_t(STD *)(const char *, int))real_imports[9])(cmd, show);
+    rec(0x509, norm(cmd), (int32_t)hash_text(cmd), show, 0, 0);
+    return (uint32_t)exec_answer;
+}
+static int STD imp_dp_create(const void *guid, void **out, void *outer) {
+    if (!on_sweep()) return ((int(STD *)(const void *, void **, void *))real_imports[10])(guid, out, outer);
+    rec(0x50a, norm(guid), (int32_t)hash_bytes(guid, 16), norm(out), norm(outer), 0);
+    *out = create_answer ? (void *)(intptr_t)side_rand(100) : dp1_object;
+    return create_answer;
+}
 static void imports_swap(int on) {
-    void *stubs[9] = {(void *)imp_init_cs, (void *)imp_delete_cs, (void *)imp_enter_cs, (void *)imp_leave_cs,
-                      (void *)imp_dp_enumerate, (void *)imp_time_get_time, (void *)imp_reset_event,
-                      (void *)imp_wait_multiple, (void *)imp_message_box};
-    for (int i = 0; i < 9; i++) {
+    void *stubs[N_IMPORTS] = {(void *)imp_init_cs, (void *)imp_delete_cs, (void *)imp_enter_cs, (void *)imp_leave_cs,
+                              (void *)imp_dp_enumerate, (void *)imp_time_get_time, (void *)imp_reset_event,
+                              (void *)imp_wait_multiple, (void *)imp_message_box, (void *)imp_win_exec, (void *)imp_dp_create};
+    for (int i = 0; i < N_IMPORTS; i++) {
         void **slot = game_at(import_slots[i]);
         if (on) real_imports[i] = *slot, *slot = stubs[i];
         else *slot = real_imports[i];
@@ -1155,8 +1770,24 @@ static int STD dp20(void *t, int id, uint8_t *data, int32_t *size, int flags) {
     return dp_answer;
 }
 static int STD dp29(void *t, int id, uint8_t *data, int size, int flags) { return rec(0x61e, norm(t), id, *data, size, flags); }
+static void *dp_object_ref(void);
+// The DirectPlay 1 object DirectPlayCreate gives: QueryInterface puts the made-up IDirectPlay3 in place, Release.
+static int32_t qi_answer, caps_answer, caps_latency;
+static int STD dp1_qi(void *t, const void *iid, void **out) {
+    rec(0x680, norm(t), (int32_t)hash_bytes(iid, 16), norm(out), 0, 0);
+    *out = qi_answer ? NULL : (void *)dp_object_ref();
+    return qi_answer;
+}
+static int STD dp1_release(void *t) { return rec(0x682, norm(t), 0, 0, 0, 0); }
+static void *vt_dp1[3] = {(void *)dp1_qi, NULL, (void *)dp1_release};
+static int STD dp14(void *t, int32_t *caps, int flags) {
+    rec(0x60e, norm(t), norm(caps), caps[0], flags, (int32_t)hash_bytes(caps, 0x28));
+    if (!caps_answer) caps[6] = caps_latency, caps[2] = 77;
+    return caps_answer;
+}
 static void *vt_dp[40];
 static void *dp_object[1] = {vt_dp};
+static void *dp_object_ref(void) { return dp_object; }
 
 static uint32_t sweep_seed;
 static int sweep_rand(int n) {
@@ -1170,7 +1801,7 @@ static void compare(struct hook_stats *s, const char *what, run_fn run, int comp
     memcpy(start.obj, obj, OBJ_SIZE), memcpy(start.pool, pool, POOL_SIZE), start.pool_used = pool_used;
     for (int g = 0; g < N_GLOBALS; g++) memcpy(g_start[g], game_at(globals[g].addr), globals[g].size);
     int answers[2];
-    uint8_t g_ours[N_GLOBALS][0x24];
+    uint8_t g_ours[N_GLOBALS][0x40];
     for (int side = 0; side < 2; side++) {
         memcpy(obj, start.obj, OBJ_SIZE), memcpy(pool, start.pool, POOL_SIZE), pool_used = start.pool_used;
         for (int g = 0; g < N_GLOBALS; g++) memcpy(game_at(globals[g].addr), g_start[g], globals[g].size);
@@ -1185,10 +1816,9 @@ static void compare(struct hook_stats *s, const char *what, run_fn run, int comp
             for (int g = 0; g < N_GLOBALS; g++) memcpy(g_after[g], game_at(globals[g].addr), globals[g].size);
         }
     }
-    for (int g = 0; g < N_GLOBALS; g++) {
-        memcpy(g_ours[g], game_at(globals[g].addr), globals[g].size);
-        memcpy(game_at(globals[g].addr), g_start[g], globals[g].size);
-    }
+    // Read every region before putting any back, since regions overlap (the enumeration context covers 0x9be600).
+    for (int g = 0; g < N_GLOBALS; g++) memcpy(g_ours[g], game_at(globals[g].addr), globals[g].size);
+    for (int g = 0; g < N_GLOBALS; g++) memcpy(game_at(globals[g].addr), g_start[g], globals[g].size);
     char diff[200] = "";
     if (compare_answer && answers[0] != answers[1])
         snprintf(diff, sizeof diff, "answer %#x, original %#x", answers[1], answers[0]);
@@ -1470,6 +2100,12 @@ static void dp_sweep(void) {
 static int32_t send_answer, drop_answer, pop5_answer, pop2_answer;
 MOCK_SEND(send, FN_SEND)
 MOCK_SEND(send_2, FN_SEND_2)
+static int(THISCALL *orig_m_dp_error)(void *t, int hr);
+static struct hook_stats stats_m_dp_error = {"(jacknet_lib mock dp_error)"};
+static int THISCALL shadow_m_dp_error(void *t, int hr) {
+    if (!on_sweep()) return orig_m_dp_error(t, hr);
+    return rec(FN_DP_ERROR, norm(t), hr, 0, 0, 0);
+}
 static int(THISCALL *orig_m_drop)(void *t, int id, int quiet);
 static struct hook_stats stats_m_drop = {"(jacknet_lib mock player_drop)"};
 static int THISCALL shadow_m_drop(void *t, int id, int quiet) {
@@ -1741,6 +2377,279 @@ static void send_sweep(void) {
     *word(DPLAY) = 0;
 }
 
+// ---- The checks of the group sends, the raw send, the error text, the receive side and the callbacks ----
+
+// Calls fn (thiscall, `nargs` stack words) with `fill` (0x40 words) under its entry stack pointer, so that both runs
+// of a function reading its frame's unset words read the same ones.
+int jl_stale_call(void *fn, void *self, const int32_t *args, int nargs, const uint32_t *fill);
+__asm__(".text\n"
+        "jl_stale_call:\n"
+        "    pushl %ebp\n"
+        "    movl %esp, %ebp\n"
+        "    pushl %esi\n"
+        "    pushl %edi\n"
+        "    pushl %ebx\n"
+        "    movl 20(%ebp), %ebx\n"     // nargs
+        "    leal 0(,%ebx,4), %eax\n"
+        "    movl %esp, %edi\n"
+        "    subl %eax, %edi\n"
+        "    subl $0x104, %edi\n"       // under the callee's entry stack pointer (the return address's slot)
+        "    movl 24(%ebp), %esi\n"
+        "    movl $0x40, %ecx\n"
+        "    cld\n"
+        "    rep movsl\n"
+        "    movl 16(%ebp), %esi\n"
+        "1:  testl %ebx, %ebx\n"
+        "    jz 2f\n"
+        "    pushl -4(%esi,%ebx,4)\n"
+        "    decl %ebx\n"
+        "    jmp 1b\n"
+        "2:  movl 12(%ebp), %ecx\n"
+        "    call *8(%ebp)\n"
+        "    leal -12(%ebp), %esp\n"
+        "    popl %ebx\n"
+        "    popl %edi\n"
+        "    popl %esi\n"
+        "    popl %ebp\n"
+        "    ret\n");
+
+static uint32_t stale_fill[0x40];
+// The words under the entry: the group sends' waiting entries (0x20..0x2f) now and then set, their intervals
+// (0x30..0x3f) small numbers.
+static void make_stale(void) {
+    for (int i = 0; i < 0x20; i++) stale_fill[i] = (uint32_t)sweep_rand(0x10000);
+    for (int i = 0x20; i < 0x30; i++) stale_fill[i] = sweep_rand(3) ? 0 : (uint32_t)(1 + sweep_rand(0x1000));
+    for (int i = 0x30; i < 0x40; i++) stale_fill[i] = (uint32_t)sweep_rand(4000);
+}
+
+// EnumGroupPlayers (slot 10): the mark callback called for some of the records' ids and now and then an unknown one.
+static int STD dp10(void *t, int group, void *guid, void *cb, void *ctx, int flags) {
+    rec(0x60a, norm(t), group, norm(guid), norm(cb), flags);
+    rec(0x61b, norm(ctx), 0, 0, 0, 0);
+    for (int i = 0; i < 16; i++)
+        if (side_rand(2)) ((int(STD *)(int, int, int, int, int))cb)(*f32(obj, 0x154 + 0x58 * i), 1, 0, 0, 0);
+    if (!side_rand(4)) ((int(STD *)(int, int, int, int, int))cb)(1000 + side_rand(9), 1, 0, 0, 0);
+    return dp_answer;
+}
+// DirectPlay's receive (slot 25): a few messages into the buffer, then none.
+static int STD dp25(void *t, int32_t *from, int32_t *to, int flags, uint8_t *buf, int32_t *size) {
+    rec(0x619, norm(t), *from, *to, flags, *size);
+    rec(0x629, norm(from), norm(to), norm(buf), norm(size), 0);
+    if (!side_rand(3)) return (int)0x887700be;
+    int n = side_rand(0x21);
+    for (int i = 0; i < n; i++) buf[i] = (uint8_t)side_rand(256);
+    *from = side_rand(6);
+    *size = n;
+    return 0;
+}
+
+static int ga_size, ga_group, ga_flags, ga_wait, ga_data;
+static int run_send_group(int ours) {
+    int32_t args[5] = {ga_data ? (int32_t)(intptr_t)(obj + SRC_OFF) : 0, ga_size, ga_group, ga_flags, ga_wait};
+    return jl_stale_call(ours ? (void *)jn_send_group : (void *)orig_jn_send_group, obj, args, 5, stale_fill);
+}
+static int run_send_group4(int ours) {
+    int32_t args[4] = {ga_data ? (int32_t)(intptr_t)(obj + SRC_OFF) : 0, ga_size, ga_group, ga_wait};
+    return jl_stale_call(ours ? (void *)jn_send_group4 : (void *)orig_jn_send_group4, obj, args, 4, stale_fill);
+}
+static int run_send_raw(int ours) {
+    const void *data = ga_data ? obj + SRC_OFF : NULL;
+    return ours ? jn_send_raw(obj, data, ga_size, ga_group, ga_wait) : orig_jn_send_raw(obj, data, ga_size, ga_group, ga_wait);
+}
+
+static void group_sweep(void) {
+    for (int round = 0; round < 32; round++) {
+        make_net_full(sweep_rand(3));
+        for (int i = 0; i < 0x100; i++) obj[SRC_OFF + i] = (uint8_t)sweep_rand(256);
+        *word(DPLAY) = sweep_rand(8) ? (int32_t)(intptr_t)dp_object : 0;
+        memset(obj + 0x10c, 0, 0x24);
+        *f32(obj, 0x6e4) = 0x40 + sweep_rand(0x80);
+        *f32(obj, 0xe4) = sweep_rand(1000);
+        *f32(obj, 0xd8) = sweep_rand(6) ? sweep_rand(2) : 0x10000000;
+        for (int i = 0; i < 16; i++) {
+            uint8_t *r = obj + 0x154 + 0x58 * i;
+            r[0x14] = (uint8_t)sweep_rand(4);
+            *f32(r, 0xc) = 200 + sweep_rand(3000);
+        }
+        ga_size = sweep_rand(0x90) - 4, ga_flags = sweep_rand(3) ? sweep_rand(0x20) : sweep_rand(0x10000);
+        ga_wait = sweep_rand(8), ga_data = sweep_rand(6) != 0;
+        int pick = sweep_rand(4);
+        ga_group = pick == 0 ? 0 : pick == 1 ? *f32(obj, 0x760) : sweep_rand(6);
+        dp_answer = sweep_rand(3) ? 0 : 0x88770000 + sweep_rand(0x100);
+        clock_step = 150 + (uint32_t)sweep_rand(2500);
+        clock_start = clock_now;
+        pop2_first = sweep_rand(5);
+        mem_fail_at = sweep_rand(10) ? 0 : 1;
+        make_stale();
+        compare(&stats_jn_send_group, "group send", run_send_group, 1);
+        compare(&stats_jn_send_group4, "group send (no flags)", run_send_group4, 1);
+        compare(&stats_jn_send_raw, "raw send", run_send_raw, 1);
+    }
+    pop2_first = -1;
+    *word(DPLAY) = 0;
+}
+
+// The error text: the popup and the set-up search mocked (jacknet_lib_mocks).
+static int32_t de_hr, pop7_answer;
+static int run_dp_error(int ours) { return ours ? jn_dp_error(obj, de_hr) : orig_jn_dp_error(obj, de_hr); }
+static void dp_error_sweep(void) {
+    int n = (int)(sizeof dp_error_texts / sizeof dp_error_texts[0]);
+    for (int round = 0; round < n + 8; round++) {
+        de_hr = round < n ? dp_error_texts[round].hr : (int32_t)(0x88770000 + sweep_rand(0x500));
+        if (round == n) de_hr = 0;
+        static const int answers[4] = {-1, 0, 1, 2};
+        pop7_answer = answers[sweep_rand(4)];
+        compare(&stats_jn_dp_error, "dp error", run_dp_error, 1);
+    }
+}
+
+// The receive side: a queue at 0x10c of the made-up object.
+static void build_queue(struct jq *q, int n) {
+    q->head = NULL, q->tail = NULL;
+    struct jq_node *prev = NULL;
+    for (int i = 0; i < n; i++) {
+        struct jq_node *node = (struct jq_node *)(pool + pool_used);
+        pool_used += 0x18;
+        node->a = sweep_rand(4), node->b = sweep_rand(4), node->c = sweep_rand(1000);
+        node->size = sweep_rand(0x21);
+        if (sweep_rand(4)) {
+            node->data = pool + pool_used;
+            pool_used = (pool_used + node->size + 7) & ~7;
+        } else node->data = NULL;
+        node->next = NULL;
+        if (prev) prev->next = node;
+        else q->head = node;
+        prev = node;
+    }
+    q->tail = prev;
+    q->count = n;
+}
+static int pr_from_ptr, pr_size_ptr, pr_from;
+static int32_t *pr_out(int on, int k) { return on ? (int32_t *)(obj + OUT_OFF + 4 * k) : NULL; }
+typedef void *(THISCALL *poll_p_fn)(void *, int32_t *, int32_t *);
+typedef void *(THISCALL *poll_b_fn)(void *, int, int32_t *);
+static int run_poll(int ours) {
+    return norm(ours ? jn_poll(obj, pr_out(pr_from_ptr, 0), pr_out(pr_size_ptr, 2))
+                     : orig_jn_poll(obj, pr_out(pr_from_ptr, 0), pr_out(pr_size_ptr, 2)));
+}
+static int run_poll_peek(int ours) {
+    return norm((ours ? (poll_p_fn)jn_poll_peek : (poll_p_fn)game_at(0x630980))(obj, pr_out(pr_from_ptr, 0), pr_out(pr_size_ptr, 2)));
+}
+static int run_poll_wait(int ours) {
+    return norm((ours ? (poll_p_fn)jn_poll_wait : (poll_p_fn)game_at(0x630a80))(obj, pr_out(pr_from_ptr, 0), pr_out(pr_size_ptr, 2)));
+}
+static int run_poll_peek_from(int ours) {
+    return norm((ours ? (poll_b_fn)jn_poll_peek_from : (poll_b_fn)game_at(0x6309c0))(obj, pr_from, pr_out(pr_size_ptr, 2)));
+}
+static int run_poll_from(int ours) {
+    return norm((ours ? (poll_b_fn)jn_poll_from : (poll_b_fn)game_at(0x630a40))(obj, pr_from, pr_out(pr_size_ptr, 2)));
+}
+static int run_poll_wait_from(int ours) {
+    return norm((ours ? (poll_b_fn)jn_poll_wait_from : (poll_b_fn)game_at(0x630b00))(obj, pr_from, pr_out(pr_size_ptr, 2)));
+}
+static int run_drain(int ours) {
+    if (ours) jn_drain(obj, pr_from);
+    else GAME_T(0x630b80, void, void *, int)(obj, pr_from);
+    return 0;
+}
+static uint32_t pr_seq;
+static int run_seen(int ours) {
+    return ours ? jn_seen(obj, pr_from, pr_seq) : GAME_T(0x632fa0, int, void *, int, uint32_t)(obj, pr_from, pr_seq);
+}
+static int run_player_found(int ours) {
+    const int32_t *name = (const int32_t *)(obj + 0xde0);
+    return ours ? jn_player_found(pr_from, 1, name, 0, NULL) : GAME_S(0x630c80, int, int, int, const int32_t *, int, void *)(pr_from, 1, name, 0, NULL);
+}
+static struct hook_stats stats_jn_poll_peek = {"jn_poll_peek"}, stats_jn_poll_peek_from = {"jn_poll_peek_from"},
+                         stats_jn_poll_from = {"jn_poll_from"}, stats_jn_poll_wait = {"jn_poll_wait"},
+                         stats_jn_poll_wait_from = {"jn_poll_wait_from"}, stats_jn_drain = {"jn_drain"},
+                         stats_jn_seen = {"jn_seen"}, stats_jn_player_found = {"jn_player_found"};
+
+static void receive_sweep(void) {
+    for (int round = 0; round < 24; round++) {
+        make_net();
+        build_queue((struct jq *)(obj + 0x10c), sweep_rand(5));
+        *word(DPLAY) = sweep_rand(6) ? (int32_t)(intptr_t)dp_object : 0;
+        pr_from_ptr = sweep_rand(5) != 0, pr_size_ptr = sweep_rand(4) != 0, pr_from = sweep_rand(5);
+        *f32(obj, 0x6fc) = sweep_rand(3) ? sweep_rand(3000) : 0;
+        *f32(obj, 0x6e4) = sweep_rand(0x40);
+        *f32(obj, 0x760) = sweep_rand(6);
+        clock_now = 50000 + (uint32_t)sweep_rand(1000), clock_step = 1 + (uint32_t)sweep_rand(1500), clock_start = clock_now;
+        mem_fail_at = 0;
+        compare(&stats_jn_poll, "poll", run_poll, 1);
+        compare(&stats_jn_poll_peek, "poll peek", run_poll_peek, 1);
+        compare(&stats_jn_poll_peek_from, "poll peek from", run_poll_peek_from, 1);
+        compare(&stats_jn_poll_from, "poll from", run_poll_from, 1);
+        compare(&stats_jn_poll_wait, "poll wait", run_poll_wait, 1);
+        compare(&stats_jn_poll_wait_from, "poll wait from", run_poll_wait_from, 1);
+        if (*word(DPLAY)) compare(&stats_jn_drain, "drain", run_drain, 0);
+        // The packet check: a sequence at, under or over the record's last one.
+        int i = sweep_rand(16);
+        uint32_t last = (uint32_t)*f32(obj, 0x158 + 0x58 * i);
+        pr_seq = last + (uint32_t)(sweep_rand(3) - 1);
+        if (sweep_rand(3)) pr_from = *f32(obj, 0x154 + 0x58 * i);
+        compare(&stats_jn_seen, "packet seen", run_seen, 1);
+        // A player enumerated (DirectPlay set; the name block's word 3 a string).
+        *word(DPLAY) = (int32_t)(intptr_t)dp_object;
+        dp_answer = sweep_rand(2) ? 0 : 0x88770000 + sweep_rand(0x100);
+        *word(PLAYER_RECORDS) = (int32_t)(intptr_t)(obj + 0x154);
+        *word(0x9bc4b8) = sweep_rand(16);
+        *word(0x9be608) = sweep_rand(3) ? (int32_t)(intptr_t)obj : 0;
+        int len = sweep_rand(20);
+        for (int c = 0; c < len; c++) obj[0xb00 + c] = (uint8_t)('a' + sweep_rand(26));
+        obj[0xb00 + len] = 0;
+        *f32(obj, 0xdec) = (int32_t)(intptr_t)(obj + 0xb00);
+        compare(&stats_jn_player_found, "player found", run_player_found, 1);
+    }
+    *word(DPLAY) = 0;
+}
+
+// The enumeration callbacks and the version check.
+static int cb_guid_null;
+static int run_service_found(int ours) {
+    const void *guid = obj + 0xdc0;
+    const char *name = (const char *)obj + 0xb00;
+    return ours ? jn_service_found(guid, name, 1, 2, 3) : orig_jn_service_found(guid, name, 1, 2, 3);
+}
+static int run_session_found(int ours) {
+    const int32_t *desc = cb_guid_null ? NULL : (const int32_t *)(obj + 0xd80);
+    return ours ? jn_session_found(desc, obj + 0xf80, 4, NULL) : orig_jn_session_found(desc, obj + 0xf80, 4, NULL);
+}
+static int run_version_check(int ours) {
+    const char *v = (const char *)obj + 0xf00;
+    return ours ? jn_version_check(v) : orig_jn_version_check(v);
+}
+static int so_null;
+static int run_service_open(int ours) {
+    const uint8_t *b = so_null ? NULL : obj + 0xdb8;
+    return ours ? jn_service_open(obj, b) : orig_jn_service_open(obj, b);
+}
+static void callback_sweep(void) {
+    for (int round = 0; round < 12; round++) {
+        make_net();
+        memcpy(obj + 0xdc0, game_at(0x697558), 0x10);
+        if (sweep_rand(2)) obj[0xdc0 + sweep_rand(0x10)] ^= (uint8_t)(1 + sweep_rand(255));
+        *word(ENUM_CONTEXT) = (int32_t)(intptr_t)(obj + 0xd00);
+        *word(SESSION_LIST) = (int32_t)(intptr_t)(obj + 0xd40);
+        cb_guid_null = !sweep_rand(5);
+        strcpy((char *)obj + 0xf00, (const char *)game_at(0x697478));
+        if (sweep_rand(2)) obj[0xf00 + sweep_rand((int)strlen((char *)obj + 0xf00) + 1)] = (uint8_t)('0' + sweep_rand(10));
+        compare(&stats_jn_service_found, "service found", run_service_found, 1);
+        compare(&stats_jn_session_found, "session found", run_session_found, 1);
+        compare(&stats_jn_version_check, "version check", run_version_check, 1);
+        // A service opened: started, created, asked for its interface, its caps read (each may fail).
+        so_null = !sweep_rand(8);
+        exec_answer = sweep_rand(2) ? 0x20 : sweep_rand(0x15);
+        create_answer = sweep_rand(4) ? 0 : 0x88770000 + sweep_rand(0x100);
+        qi_answer = sweep_rand(4) ? 0 : (int32_t)0x80004002;
+        caps_answer = sweep_rand(4) ? 0 : 0x88770000 + sweep_rand(0x100);
+        caps_latency = sweep_rand(2) ? 0 : 1 + sweep_rand(500);
+        *word(DPLAY) = sweep_rand(2) ? (int32_t)(intptr_t)dp_object : 0;
+        compare(&stats_jn_service_open, "service open", run_service_open, 1);
+        *word(DPLAY) = 0;
+    }
+}
+
 static void jacknet_lib_sweep(void) {
     if (!orig_jq_put || hooks_mode != HOOKS_SHADOW) return;
     int sweeping = hooks_sweeping;
@@ -1754,6 +2663,10 @@ static void jacknet_lib_sweep(void) {
     dp_sweep();
     players_sweep();
     send_sweep();
+    group_sweep();
+    dp_error_sweep();
+    receive_sweep();
+    callback_sweep();
     for (int g = 0; g < N_GLOBALS; g++) memcpy(game_at(globals[g].addr), g_keep[g], globals[g].size);
     *word(DPLAY) = dplay;
     hooks_sweeping = sweeping;
@@ -1765,6 +2678,8 @@ static void vt_init(void) {
     vt_dp[22] = (void *)dp22, vt_dp[31] = (void *)dp31;
     vt_dp[26] = (void *)dp26;
     vt_dp[13] = (void *)dp13, vt_dp[20] = (void *)dp20, vt_dp[29] = (void *)dp29;
+    vt_dp[10] = (void *)dp10, vt_dp[25] = (void *)dp25, vt_dp[14] = (void *)dp14;
+    dp1_object[0] = vt_dp1;
     vt_net[1] = (void *)vn1, vt_net[2] = (void *)vn2, vt_net[5] = (void *)vn5;
     vt_sub[8] = (void *)vs8, vt_sub[34] = (void *)vs34, vt_sub[35] = (void *)vs35, vt_sub[37] = (void *)vs37;
     vt_list[1] = (void *)vl1, vt_item[2] = (void *)vi2, vt_item[33] = (void *)vi33, vt_node_base[0] = (void *)vb0;
@@ -1800,8 +2715,18 @@ static const struct hook jacknet_lib_hooks[] = {
     HOOK(0x632350, jn_player_drop, 0x81, 0xec, 0x00, 0x01, 0x00, 0x00),
     HOOK(0x62e420, jn_enum_sessions, 0xa1, 0x00, 0xe6, 0x9b, 0x00),
     HOOK(0x62f8a0, jn_send, 0x81, 0xec, 0xe0, 0x00, 0x00, 0x00),
+    HOOK(0x62f390, jn_send_group, 0x81, 0xec, 0xe4, 0x00, 0x00, 0x00),
+    HOOK(0x62eea0, jn_send_group4, 0x81, 0xec, 0xe0, 0x00, 0x00, 0x00),
+    HOOK(0x630080, jn_send_raw, 0x81, 0xec, 0xe4, 0x00, 0x00, 0x00),
+    HOOK(0x631ba0, jn_dp_error, 0x8b, 0x44, 0x24, 0x04, 0x3d, 0xaa, 0x00, 0x77, 0x88),
+    HOOK(0x630a00, jn_poll, 0xa1, 0x00, 0xe6, 0x9b, 0x00),
+    HOOK(0x630bf0, jn_service_found, 0x56, 0x8b, 0x74, 0x24, 0x08),
+    HOOK(0x630c30, jn_session_found, 0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0),
+    HOOK(0x62d570, jn_version_check, 0x8b, 0x44, 0x24, 0x04, 0x68, 0x78, 0x74, 0x69, 0x00),
+    HOOK(0x62e2a0, jn_service_open, 0x8b, 0x44, 0x24, 0x04, 0x56, 0x85, 0xc0),
     // The sweep's mocks (shadow mode only; those on functions hooked above go in front of them).
     MOCK(0x62f8a0, send, 0x81, 0xec, 0xe0, 0x00, 0x00, 0x00),
+    MOCK(0x631ba0, dp_error, 0x8b, 0x44, 0x24, 0x04, 0x3d, 0xaa, 0x00, 0x77, 0x88),
     MOCK(0x6320e0, tick_2, 0x51, 0xa1, 0x00, 0xe6, 0x9b, 0x00),
     MOCK(0x62f390, send_2, 0x81, 0xec, 0xe4, 0x00, 0x00, 0x00),
     MOCK(0x632350, drop, 0x81, 0xec, 0x00, 0x01, 0x00, 0x00),
@@ -1828,3 +2753,39 @@ static const struct hook jacknet_lib_late_hooks[] = {
 };
 struct hook_module jacknet_lib_late_module = {"jacknet_lib_late", jacknet_lib_late_hooks, HOOK_COUNT(jacknet_lib_late_hooks), NULL,
                                               NULL, -1};
+
+// The mocks on functions that other modules hook or may hook (the popups, the 0x400000 lists): listed late, after
+// netturn_mocks, so that they chain in front of every real hook at their addresses.
+static int (*orig_m_pop7)(const char *a, const char *b, int c, int d);
+static struct hook_stats stats_m_pop7 = {"(jacknet_lib mock popup_7)"};
+static int shadow_m_pop7(const char *a, const char *b, int c, int d) {
+    if (!on_sweep()) return orig_m_pop7(a, b, c, d);
+    rec(FN_POPUP_7, norm(a), norm(b), c, d, 0);
+    return pop7_answer;
+}
+static int (*orig_m_dx_setup)(void);
+static struct hook_stats stats_m_dx_setup = {"(jacknet_lib mock dx_setup)"};
+static int shadow_m_dx_setup(void) {
+    if (!on_sweep()) return orig_m_dx_setup();
+    return rec(FN_DX_SETUP, 0, 0, 0, 0, 0);
+}
+static int(THISCALL *orig_m_list_add)(void *t, int a);
+static struct hook_stats stats_m_list_add = {"(jacknet_lib mock list add)"};
+static int THISCALL shadow_m_list_add(void *t, int a) {
+    if (!on_sweep()) return orig_m_list_add(t, a);
+    return rec(0x401760, norm(t), a, norm((void *)(intptr_t)*f32(t, 0x1c)), norm((void *)(intptr_t)*f32(t, 0x20)), 0);
+}
+static int(THISCALL *orig_m_session_add)(void *t, int a);
+static struct hook_stats stats_m_session_add = {"(jacknet_lib mock session add)"};
+static int THISCALL shadow_m_session_add(void *t, int a) {
+    if (!on_sweep()) return orig_m_session_add(t, a);
+    return rec(0x401d80, norm(t), a, *f32(t, 0x1c), norm((void *)(intptr_t)*f32(t, 0x20)), (int32_t)hash_bytes((uint8_t *)t + 0x24, 0x10));
+}
+static const struct hook jacknet_lib_mocks_hooks[] = {
+    MOCK(0x627260, pop7, 0x8b, 0x44, 0x24, 0x10, 0x8b, 0x4c, 0x24, 0x0c),
+    MOCK(0x628f30, dx_setup, 0x81, 0xec, 0x48, 0x03, 0x00, 0x00),
+    MOCK(0x401760, list_add, 0x55, 0x8b, 0xec, 0x51, 0x53),
+    MOCK(0x401d80, session_add, 0x55, 0x8b, 0xec, 0x6a, 0xff),
+};
+struct hook_module jacknet_lib_mocks_module = {"jacknet_lib_mocks", jacknet_lib_mocks_hooks, HOOK_COUNT(jacknet_lib_mocks_hooks),
+                                               NULL, NULL, -1};

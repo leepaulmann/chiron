@@ -2268,8 +2268,8 @@ static int host_net_call(int which, int a, int b, int d) {
 }
 static int host_net_sends(int a, int b, int c, int d) {
     (void)a, (void)b, (void)c, (void)d;
-    uint8_t *at = game_at(0x630080);
-    if (at[0] != 0xe9) code_put_rel32(at, 0xe9, (uint32_t)(uintptr_t)net_send_rec);
+    // (Written over whatever is there: jacknet_lib's hook of the send is a jmp too.)
+    code_put_rel32(game_at(0x630080), 0xe9, (uint32_t)(uintptr_t)net_send_rec);
     scene_live_state("net_sends", &net_sends, sizeof net_sends);
     return 0;
 }
