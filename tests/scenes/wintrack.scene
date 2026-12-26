@@ -1,0 +1,104 @@
+# Moving and sizing a window by hand (winplumb.c's win_do_tracking, 0x5f7580): the left button down on a framed window's
+# caption or an edge keeps it as the tracked window (win_OnLButtonDown), and each mouse move then goes to do_tracking. The
+# game has no framed window of its own on screen, so the scene opens a spare map window with the open entry
+# `map_win_open` (0x470fa0, a function nothing in the executable calls: the first spare map window that is off, centred
+# on a square, made with its caption and thick frame, 400 pixels square at (80, 80); its least size is 160 by 168). Then:
+# the caption dragged; the right, bottom, left and top edges dragged out and then past the least size (the right and
+# bottom ones carry the grab point back with them); three corners out, then past the least size, and along one axis
+# only; and the caption again. Each press is on an opaque pixel of the frame within its 11-pixel hit band (a
+# transparent pixel lets the click through to the map). The top right corner (code 14) is not walked: the frame's art
+# has no opaque pixel within the band there. The hit code and the grab point are state.
+# The info panel's text (the box left of the world map) types itself out on a clock: masked.
+mask 265 580 760 680
+25 load
+42 click 362 734         # the tutorial note's Close
+43 open tut_off
+44 state track_code 0x9b7aa8 4
+44 state track_grab 0x9b7ab0 8
+45 open map_win_open
+48 snap open
+50 down 280 105        # the caption: the window to (130, 125)
+50.5 move 305 127
+51 move 330 150
+51.5 up 330 150
+53 snap moved
+55.5 down 527 325        # the right edge out
+56 move 563 330
+56.5 move 600 335
+57 up 600 335
+58.5 snap right
+61 down 600 325        # and in past the least width (the grab point put back)
+61.5 move 375 325
+62 move 150 325
+62.5 up 150 325
+64 snap right-min
+66.5 down 210 518        # the bottom edge in
+67 move 210 458
+67.5 move 210 398
+68 up 210 398
+69.5 snap bottom
+72 down 210 398        # and past the least height
+72.5 move 210 273
+73 move 210 148
+73.5 up 210 148
+75 snap bottom-min
+77.5 down 133 209        # the left edge out
+78 move 96 209
+78.5 move 60 209
+79 up 60 209
+80.5 snap left
+83 down 60 209        # and in past the least width
+83.5 move 180 209
+84 move 300 209
+84.5 up 300 209
+86 snap left-min
+88.5 down 210 132        # the top edge out
+89 move 210 99
+89.5 move 210 67
+90 up 210 67
+91.5 snap top
+94 down 210 67        # and down past the least height
+94.5 move 210 212
+95 move 210 357
+95.5 up 210 357
+97 snap top-min
+99.5 down 285 290        # the corners out: bottom right
+100 move 350 345
+100.5 move 415 400
+101 up 415 400
+102.5 snap bottom-right
+105 down 132 134        # top left
+105.5 move 107 116
+106 move 82 99
+106.5 up 82 99
+108 snap top-left
+110.5 down 85 398        # bottom left
+111 move 65 423
+111.5 move 45 448
+112 up 45 448
+113.5 snap bottom-left
+116 down 415 450        # bottom right in past the least size both ways
+116.5 move 250 285
+117 move 85 120
+117.5 up 85 120
+119 snap bottom-right-min
+121.5 down 42 99        # top left in past it both ways
+122 move 172 224
+122.5 move 302 349
+123 up 302 349
+124.5 snap top-left-min
+127 down 42 99        # top left along x only (the corner still tells the size)
+127.5 move 27 99
+128 move 12 99
+128.5 up 12 99
+130 snap top-left-h
+132.5 down 15 253        # bottom left along y only
+133 move 15 288
+133.5 move 15 323
+134 up 15 323
+135.5 snap bottom-left-v
+138 down 105 115        # the caption again
+138.5 move 230 217
+139 move 355 320
+139.5 up 355 320
+141 snap last

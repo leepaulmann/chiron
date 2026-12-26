@@ -9,11 +9,22 @@
 // Reimplemented from terranx.exe 2.0's disassembly; the names are the inventory's. Neither OpenSMACX
 // nor Thinker has these functions laid out.
 //
+// Win_init_class (0x5f01f0), the game's window class and window, made once at start, is hooked (it runs after
+// hooks_apply, from the Jackal start): its plant, the class's style without CS_DBLCLKS (so the host sends two plain
+// clicks), changed pickwin_double.scene's snaps. do_tracking (0x5f7580), which moves or sizes a framed window while
+// the left button is held on its caption or an edge, is hooked and checked by wintrack.scene: the game shows no framed
+// window, so the scene opens a spare map window (400 pixels square with a caption and a thick frame) through 0x470fa0,
+// a function nothing in the executable calls, and drags its caption, edges and corners.
+//
 // Left with the original, with the reason:
-//   Win_init_class (0x5f01f0), Win_close_class (0x5f04e0), the screen metrics (0x5efd00) and
-//   Win_set_display_mode (0x5f2c40): run once at start or exit, before any scene step.
-//   do_tracking (0x5f7580): moves or sizes a window by hand while the mouse is down on its frame;
-//   none of the game's windows is moved or sized that way in any scene.
+//   Win_close_class (0x5f04e0, with its EnumThreadWindows walk 0x5f0510 and callback 0x5f0540), the screen metrics
+//   (0x5efd00) and Win_set_display_mode (0x5f2c40): run once at exit (or start, before any scene step).
+//   The default WM_SETCURSOR answer (0x5f2670) and the Win vtable's on_set_cursor (slot 0x154, 0x5f6a30, `mov eax, 1`):
+//   Chiron's host sends no WM_SETCURSOR, so only GraphicWin's on_set_cursor and the child window procedure, which
+//   nothing reaches, call them. The WM_SYSCOMMAND handler after it (0x5f2680) has no reference at all.
+//   The Win's small helpers its rebuilt callers have in line: the rectangle offset (0x5f8670, from win_hide), let_go
+//   (0x5f86a0, from the window procedure) and the rectangle set (0x5f86c0); the list clear after it (0x5f86f0) is
+//   reached only from an unwind funclet (0x662c71).
 //   get_mouse_window_recurse (0x5f6ab0) and the two coordinate recursions (0x5ed360, 0x5ed490):
 //   rebuilt in win.c (hit_window, win_client_to_screen_2 and friends), whose hooked callers were
 //   their only callers, so the game no longer reaches them.
@@ -61,6 +72,13 @@ enum {
     IMP_GET_CURSOR_POS = 0x669284, IMP_SET_CURSOR = 0x669288, IMP_LOAD_CURSOR = 0x66928c, IMP_DEF_WINDOW_PROC = 0x6692b0,
     IMP_IS_WINDOW = 0x6692c8, IMP_INVALIDATE_RECT = 0x669304, IMP_POST_MESSAGE = 0x669314, IMP_UNION_RECT = 0x669328,
     IMP_GET_KEY_STATE = 0x66932c, IMP_SHOW_CURSOR = 0x669354, IMP_PEEK_MESSAGE = 0x669358,
+    IMP_GET_MODULE_HANDLE = 0x669138, IMP_LOAD_ICON = 0x6692a0, IMP_GET_STOCK_OBJECT = 0x6690c0, IMP_REGISTER_CLASS = 0x66929c,
+    IMP_GET_SYSTEM_METRICS = 0x669334, IMP_CREATE_WINDOW = 0x669298, IMP_SET_BK_MODE = 0x669068,
+    IMP_SET_SYSTEM_PALETTE_USE = 0x669050, IMP_SELECT_PALETTE = 0x6690b8,
+    // The window class's set-up.
+    MODALS = 0x9b6ef8, INSTANCE = 0x9b7b14, WIN_PROC = 0x5f0650, CLASS_NAME = 0x696dc8, WINDOW_CLASS_NAME = 0x696dd4,
+    START_PICTURE = 0x696de0, CLASS_STYLE = 0x2b, IDI_APPLICATION = 0x7f00, BLACK_BRUSH = 4, WS_EX_APPWINDOW = 0x40000,
+    WS_POPUP = (int)0x80000000, SW_SHOW = 5,
     IDC_ARROW = 0x7f00, IDC_SIZENWSE = 0x7f82, IDC_SIZENESW = 0x7f83, IDC_SIZEWE = 0x7f84, IDC_SIZENS = 0x7f85,
     // Win fields past game.h's.
     F_LET_GO_SHOW = 0x0c, F_LET_GO_HIDE = 0x10, F_LET_GO_KEY_UP = 0x40, F_MIN_W = 0x134, F_MIN_H = 0x138, F_SHOWN = 0x1a0,
@@ -73,6 +91,8 @@ enum {
     VT_DLG_SHOWN = 0xcc, VT_MODAL_END = 0xe8, VT_MODAL_LOOP = 0xec, VT_HAS_NC = 0xf4, VT_POS_CHANGED = 0x108,
     VT_HIT_CODE = 0x12c, VT_LET_GO_KEEP = 0x5c, VT_LET_GO_FREE = 0x1c,
 };
+
+#define GAME_FN(addr, type) ((type)game_at(addr))
 
 static int32_t *w32(uint32_t addr) { return (int32_t *)game_at(addr); }
 static void *ptr_at(uint32_t addr) { return *(void **)game_at(addr); }
@@ -523,6 +543,213 @@ void UI_THIS win_on_char(struct game_win *w, int ch, int rep) {
     win_key_click_event(w, c, last);
 }
 
+// ---- The window class and the game's window --------------------------------------------------------
+
+// What Windows takes to register a window class (WNDCLASSA).
+struct wndclass {
+    uint32_t style;
+    void *proc;
+    int32_t cls_extra, wnd_extra;
+    void *instance, *icon, *cursor, *background;
+    const char *menu, *name;
+};
+
+// The game's window made, once at start (the Jackal start, 0x62d3a0, calls it with the window's title): the class
+// (style 0x2b: CS_OWNDC, CS_DBLCLKS and both redraws; the window procedure 0x5f0650; the application's icon, no
+// cursor, the black brush) is registered and a popup window the size of the screen made with it (with the screen
+// size in 0x9b7b1c/0x9b7b20 and the window in 0x9b7b28). Its device context, taken and given back as the game counts
+// it, gets a transparent background, the static system colours and the game's palette. The main Buffer (0x9b7490) is
+// made the screen's size and cleared, the start picture (0x696de0) is loaded into a Buffer on the stack and copied
+// into it centred, the window is shown (unless the environment's flag 4) and the screen flipped. Answers 1 when the
+// class or the window can't be made, else 0. The four words of 0x9b6ef8 (the modal windows) are cleared first.
+int win_init_class(const char *title) {
+    struct game_buffer pic;
+    GAME_FN(0x5d7210, void(UI_THIS *)(void *))(&pic);  // Buffer's constructor
+    memset(game_at(MODALS), 0, 16);
+    void *instance = ((void *(STD *)(const char *))import(IMP_GET_MODULE_HANDLE))(NULL);
+    *w32(INSTANCE) = (int32_t)(intptr_t)instance;
+    struct wndclass wc = {CLASS_STYLE, game_at(WIN_PROC), 0, 0, instance, NULL, NULL, NULL, NULL, game_at(CLASS_NAME)};
+    wc.icon = ((void *(STD *)(void *, uintptr_t))import(IMP_LOAD_ICON))(NULL, IDI_APPLICATION);
+    wc.background = ((void *(STD *)(int))import(IMP_GET_STOCK_OBJECT))(BLACK_BRUSH);
+    int result = 1;
+    if (!((uint16_t(STD *)(const struct wndclass *))import(IMP_REGISTER_CLASS))(&wc)) goto out;
+    int(STD * metrics)(int) = import(IMP_GET_SYSTEM_METRICS);
+    *game_win_screen_w = metrics(0);
+    *game_win_screen_h = metrics(1);
+    uint32_t hwnd = ((uint32_t(STD *)(uint32_t, const char *, const char *, uint32_t, int, int, int, int, void *, void *, void *,
+                                       void *))import(IMP_CREATE_WINDOW))(WS_EX_APPWINDOW, game_at(WINDOW_CLASS_NAME), title, WS_POPUP,
+                                                                          0, 0, *game_win_screen_w, *game_win_screen_h, NULL, NULL,
+                                                                          (void *)(intptr_t)*w32(INSTANCE), NULL);
+    *game_win_hwnd = hwnd;
+    if (!hwnd) goto out;
+    win_get_dc();
+    ((int(STD *)(void *, int))import(IMP_SET_BK_MODE))(*game_dc, 1);
+    ((unsigned(STD *)(void *, unsigned))import(IMP_SET_SYSTEM_PALETTE_USE))(*game_dc, 1);
+    ((void *(STD *)(void *, uintptr_t, int))import(IMP_SELECT_PALETTE))(*game_dc, *game_palette_handle, 0);
+    win_release_dc();
+    GAME_FN(0x5d7670, int(UI_THIS *)(void *, int, int, int, int))(game_win_back, *game_win_screen_w, *game_win_screen_h, 0, 0);
+    GAME_FN(0x5dfb50, int(UI_THIS *)(void *, int))(game_win_back, 0);  // filled with colour 0
+    if (!GAME_FN(0x5d7de0, int(UI_THIS *)(void *, const char *, void *, int, int))(&pic, game_at(START_PICTURE),
+                                                                                    *game_palette_copy, 10, 0xec)) {
+        // Heights as the Buffers keep them (minus the rows); the original's copy, with the picture's Buffer as `this`.
+        int w = pic.width, h = pic.neg_height, mw = game_win_back->width, mh = game_win_back->neg_height;
+        GAME_FN(0x5dff00, int(UI_THIS *)(void *, void *, int, int, int, int, int, int))(&pic, game_win_back, 0, 0, (mw - w) / 2,
+                                                                                         (h - mh) / 2, w, -h);
+    }
+    if (!(*(uint8_t *)game_at(ENV_FLAGS) & 4)) game_show_window(*game_win_hwnd, SW_SHOW);
+    win_flip(NULL);
+    result = 0;
+out:
+    GAME_FN(0x5d7410, void(UI_THIS *)(void *))(&pic);  // Buffer's destructor
+    return result;
+}
+
+// ---- Moving and sizing a window by hand ----------------------------------------------------------
+
+// A rectangle's own size at the origin, moved by (dx, dy).
+static void rect_at(int32_t *r, const int32_t *from, int dx, int dy) {
+    r[0] = dx, r[1] = dy, r[2] = from[2] - from[0] + dx, r[3] = from[3] - from[1] + dy;
+}
+
+// The window is told its new outer size (slot 0xc of the object at +0xa8).
+static void track_resize(struct game_win *w) {
+    UI_VCALL(void(UI_THIS *)(void *, int, int, int), w->root, WIN_VT_RESIZE, w->outer[2] - w->outer[0],
+             w->outer[3] - w->outer[1], 0);
+}
+
+// The right edge (or the bottom one, with the other index) kept at least `min` from the left: the edge and the
+// grab point move back by what was too little.
+static void track_keep_min(struct game_win *w, int lo, int hi, int32_t *grab, int min) {
+    if (w->outer[hi] - w->outer[lo] < min) {
+        int d = w->outer[lo] - w->outer[hi] + min;
+        w->outer[hi] += d;
+        *grab += d;
+    }
+}
+// The left (or top) edge kept at least `min` from the right.
+static void track_keep_min_lo(struct game_win *w, int lo, int hi, int min) {
+    if (w->outer[hi] - w->outer[lo] < min) w->outer[lo] = w->outer[hi] - min;
+}
+
+// The mouse moved to (x, y) (the screen's pixels) while a window is tracked (0x9b7aac): the left button went down
+// on its caption or an edge (win_OnLButtonDown keeps the hit code in 0x9b7aa8 and the point, in the window's own
+// pixels, in 0x9b7ab0). The point is put in the window's pixels: a window whose frame has its own hit test (flag
+// 0x4000000) counts from its outer and inner corners, and with flag 0x20 from its parent's client area (plus the
+// parent's inner corner with flag 0x8000); any other from its client area plus its inner corner. If it moved, the
+// least size (+0x134, +0x138) is made a frame's, and the window's rectangle on the screen is taken. The caption
+// (code 2) moves the inner rectangle (frame hit test) or the outer one by the move; an edge or corner (10 left,
+// 11 right, 12 top, 15 bottom, 13, 14, 16, 17 the corners) moves those sides of the outer rectangle, never below
+// the least size; the right and bottom sides carry the grab point with them, and a side that would make the
+// window too small is put back with it. The window is told its new size (the corners even when the mouse moved
+// along one axis only), and the old and new rectangles together are drawn again and flipped. Codes 3 to 9 and any
+// other code do nothing.
+void UI_THIS win_do_tracking(struct game_win *w, int x, int y) {
+    int32_t *grab = game_win_track_pos;
+    if (w->flags & WIN_F_TRACKED) {
+        x -= w->outer[0] + w->inner[0];
+        y -= w->outer[1] + w->inner[1];
+        if ((w->flags & WIN_F_CHILD) && w->parent) {
+            win_screen_to_client_2(w->parent, &x, &y);
+            if (w->flags & WIN_F_PARENT_INNER) x += w->parent->inner[0], y += w->parent->inner[1];
+        }
+    } else {
+        win_screen_to_client_2(w, &x, &y);
+        x += w->inner[0];
+        y += w->inner[1];
+    }
+    int dx = x - grab[0], dy = y - grab[1];
+    if (!dx && !dy) return;
+    int32_t min_w = *field(w, F_MIN_W), min_h = *field(w, F_MIN_H);
+    win_client_to_nonclient(w, &min_w, &min_h);
+    int32_t old[4], ox = 0, oy = 0;
+    if (w->flags & WIN_F_TRACKED) {
+        rect_at(old, w->inner, 0, 0);
+        win_client_to_screen_2(w, &ox, &oy);
+    } else {
+        rect_at(old, w->outer, 0, 0);
+        win_nonclient_to_screen_2(w, &ox, &oy);
+    }
+    old[0] += ox, old[2] += ox, old[1] += oy, old[3] += oy;
+    int32_t *o = w->outer;
+    switch (*game_win_track_code) {
+    case 2:
+        if (!dx && !dy) break;
+        {
+            int32_t *r = (w->flags & WIN_F_TRACKED) ? w->inner : w->outer;
+            r[0] += dx, r[2] += dx, r[1] += dy, r[3] += dy;
+        }
+        break;
+    case 10:
+        if (!dx) break;
+        o[0] += dx;
+        track_keep_min_lo(w, 0, 2, min_w);
+        track_resize(w);
+        break;
+    case 11:
+        if (!dx) break;
+        o[2] += dx;
+        grab[0] += dx;
+        track_keep_min(w, 0, 2, &grab[0], min_w);
+        track_resize(w);
+        break;
+    case 12:
+        if (!dy) break;
+        o[1] += dy;
+        track_keep_min_lo(w, 1, 3, min_h);
+        track_resize(w);
+        break;
+    case 15:
+        if (!dy) break;
+        o[3] += dy;
+        grab[1] += dy;
+        track_keep_min(w, 1, 3, &grab[1], min_h);
+        track_resize(w);
+        break;
+    case 13:
+        o[0] += dx, o[1] += dy;
+        track_keep_min_lo(w, 1, 3, min_h);
+        track_keep_min_lo(w, 0, 2, min_w);
+        track_resize(w);
+        break;
+    case 14:
+        o[2] += dx, o[1] += dy;
+        grab[0] += dx;
+        track_keep_min_lo(w, 1, 3, min_h);
+        track_keep_min(w, 0, 2, &grab[0], min_w);
+        track_resize(w);
+        break;
+    case 16:
+        o[0] += dx, o[3] += dy;
+        grab[1] += dy;
+        track_keep_min(w, 1, 3, &grab[1], min_h);
+        track_keep_min_lo(w, 0, 2, min_w);
+        track_resize(w);
+        break;
+    case 17:
+        o[2] += dx, o[3] += dy;
+        grab[0] += dx, grab[1] += dy;
+        track_keep_min(w, 1, 3, &grab[1], min_h);
+        track_keep_min(w, 0, 2, &grab[0], min_w);
+        track_resize(w);
+        break;
+    default:
+        return;
+    }
+    // The new rectangle on the screen: the window's own corner plus its outer one, through the parent's client area.
+    uint32_t flags = w->flags;
+    int32_t now[4], nx = w->outer[0] + w->inner[0], ny = w->outer[1] + w->inner[1];
+    rect_at(now, (flags & WIN_F_TRACKED) ? w->inner : w->outer, 0, 0);
+    if ((flags & WIN_F_CHILD) && w->parent) {
+        win_client_to_screen_2(w->parent, &nx, &ny);
+        if (w->flags & WIN_F_PARENT_INNER) nx -= w->parent->inner[0], ny -= w->parent->inner[1];
+    }
+    if (!(flags & WIN_F_TRACKED)) nx -= w->inner[0], ny -= w->inner[1];
+    now[0] += nx, now[2] += nx, now[1] += ny, now[3] += ny;
+    union_rect(old, old, now);
+    win_update_screen(old, NULL);
+    win_flip(old);
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------
 
 static const struct hook winplumb_hooks[] = {
@@ -547,6 +774,10 @@ static const struct hook winplumb_hooks[] = {
     // The wheel, which the ListBox's wheel handler passes on once a notch (wheel.scene: the Datalinks' list).
     UI_HOOK(0x5f85b0, win_wheel_down, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x7c, 0x24, 0x0c),  // push esi; mov esi, ecx; push edi; mov edi, [esp+12]
     UI_HOOK(0x5f85e0, win_wheel_up, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x7c, 0x24, 0x0c),
+    // sub esp, 0x30; push ebx; push ebp; push esi; mov esi, ecx
+    UI_HOOK(0x5f7580, win_do_tracking, 0x83, 0xec, 0x30, 0x53, 0x55, 0x56, 0x8b, 0xf1),
+    // push -1; push 0x662cd7 (the start's window class and window)
+    UI_HOOK(0x5f01f0, win_init_class, 0x6a, 0xff, 0x68, 0xd7, 0x2c, 0x66, 0x00),
 };
 
 // Written but not hooked (see the header): the activate and window-position handlers.
