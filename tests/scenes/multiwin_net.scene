@@ -9,6 +9,7 @@
 # the caller's stack.
 25 load
 mask 270 610 600 655      # the info panel's text, which types itself out on a clock of its own
+mask 480 283 574 336      # the unit cursor at the map's middle, which blinks on the Console's timer in whichever phase the run catches
 42 host net_sends 0
 42 state mw_clock 0x93a960 4
 42 state mw_council 0x6ff6bc 4
