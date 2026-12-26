@@ -207,7 +207,10 @@ add_executable(chiron
   src/engine/nethandler.c
   src/engine/netconsole.c
   src/engine/jacknet_lib.c
-  src/engine/netturn.c)
+  src/engine/netturn.c
+  src/engine/statinit.c
+  src/engine/eacodec.c
+  src/engine/codecstate.c)
 target_include_directories(chiron PRIVATE src/win32)
 target_link_libraries(chiron PRIVATE Threads::Threads PkgConfig::SDL2 PkgConfig::FREETYPE PkgConfig::FONTCONFIG m)
 
