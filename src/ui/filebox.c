@@ -26,7 +26,8 @@
 // uilife.c, which checks them on twins: every caller inlines the destructor's body, so these are reached only when an
 // exception unwinds a caller's frame or through the vtable's slot 0, and no scene can show them.
 //
-// What stays with the original, and why (each is written below but not hooked): close (0x407910, a lone jmp to GraphicWin_close) and hide_scroll (0x407ed0): their plants changed no
+// Hooked since and checked by uirec.c's sweep against recorders, for what no scene shows: close, hide_scroll and on_scrolling.
+// What stayed with the original, and why: close (0x407910, a lone jmp to GraphicWin_close) and hide_scroll (0x407ed0): their plants changed no
 // snap (the box is hidden before it is closed; the scene's list never gets short enough to drop its bar). on_scrolling
 // (0x408110): reached only by dragging the bar's thumb, and the scene leaves the bar alone, since after a turn of the wheel or
 // a click on an arrow the bar goes on stepping by fields of the Scroll its constructor leaves as the stack had them (the box
@@ -334,7 +335,8 @@ static int run(struct game_filebox *fb, int label, uint32_t widget_run) {
 static int UI_THIS filebox_save_run(struct game_filebox *fb) { return run(fb, LABEL_SAVE, W_SAVE); }
 static int UI_THIS filebox_load_run(struct game_filebox *fb) { return run(fb, LABEL_LOAD, W_LOAD); }
 
-__attribute__((unused)) static void UI_THIS filebox_close(struct game_filebox *fb) { graphic_win_close(&fb->win); }
+// (By the game's address, as the original's jmp goes, so that uirec.c's recorder sees it.)
+static void UI_THIS filebox_close(struct game_filebox *fb) { ((void(UI_THIS *)(void *))game_at(0x5d4e40))(&fb->win); }
 
 // ---- Showing and hiding ------------------------------------------------------------------------------------
 
@@ -371,8 +373,8 @@ static void *UI_THIS filebox_make_scroll(struct game_filebox *fb) {
     return scroll(fb);
 }
 
-__attribute__((unused)) static int UI_THIS filebox_hide_scroll(struct game_filebox *fb, void *bar) {
-    if (win_is_visible(&fb->win)) game_scroll_hide(fb, bar);
+static int UI_THIS filebox_hide_scroll(struct game_filebox *fb, void *bar) {
+    if (((int(UI_THIS *)(void *))game_at(0x5f7e90))(&fb->win)) game_scroll_hide(fb, bar);
     return 0;
 }
 
@@ -394,7 +396,7 @@ static int UI_THIS filebox_on_choose(struct game_filebox *fb, int a) { return ca
 static int UI_THIS filebox_on_scrolled(struct game_filebox *fb, int a, int b) {
     return UI_VCALL(int(UI_THIS *)(void *, int, int), list_win(fb), VT_SCROLLED, a, b);
 }
-__attribute__((unused)) static int UI_THIS filebox_on_scrolling(struct game_filebox *fb, int a, int b) {
+static int UI_THIS filebox_on_scrolling(struct game_filebox *fb, int a, int b) {
     return UI_VCALL(int(UI_THIS *)(void *, int, int), list_win(fb), VT_SCROLLING, a, b);
 }
 
@@ -447,7 +449,8 @@ static const struct hook filebox_hooks[] = {
     // The box 20 pixels to the right: every box.
     UI_HOOK(0x407410, filebox_init, PROLOGUE, 0x6a, 0xff, 0x68, 0x6b, 0x0c, 0x65, 0x00),
     // Not hooked: the plant (the window not closed) changed no snap; the box is already hidden when its callers close it.
-    // UI_HOOK(0x407910, filebox_close, 0xe9, 0x2b, 0xd5, 0x1c, 0x00),  // jmp GraphicWin_close
+    // Checked by uirec.c's sweep against recorders (see the header):
+    UI_HOOK_CALL(0x407910, filebox_close, 0xe9, 0x2b, 0xd5, 0x1c, 0x00),  // jmp GraphicWin_close
     // The other run's title (LOAD in the save box, SAVE in the load box): the title.
     UI_HOOK(0x407920, filebox_save_run, PROLOGUE, 0x83, 0xec, 0x10),  // ...; sub esp, 0x10
     UI_HOOK(0x407a80, filebox_load_run, PROLOGUE, 0x83, 0xec, 0x10),
@@ -466,11 +469,11 @@ static const struct hook filebox_hooks[] = {
     // NULL handed back (the bar at another place changed nothing: the list's layout places it): the list makes a bar of its own.
     UI_HOOK_CALL(0x407e80, filebox_make_scroll, 0x56, 0x57, 0x8b, 0xf9, 0xe8, 0xb7, 0x04, 0x18, 0x00),  // ...; call the scroll look
     // Not hooked: the plant (the bar not hidden) changed no snap; the list never gets short enough to drop its bar.
-    // UI_HOOK_CALL(0x407ed0, filebox_hide_scroll, PROLOGUE, 0x56, 0x8b, 0xf1, 0xe8, 0xb5, 0xff, 0x1e, 0x00),
+    UI_HOOK_CALL(0x407ed0, filebox_hide_scroll, PROLOGUE, 0x56, 0x8b, 0xf1, 0xe8, 0xb5, 0xff, 0x1e, 0x00),
     // Nothing passed to the list: Page Down and Up no longer move it (and the wheel, in a scene of its own).
     UI_HOOK(0x4080e0, filebox_on_scrolled, PROLOGUE, 0x8b, 0x81, 0x80, 0x32, 0x00, 0x00),  // ...; mov eax, [ecx+0x3280]
     // Not hooked: reached only by dragging the scroll bar's thumb, which the scene leaves alone (see the header).
-    // UI_HOOK(0x408110, filebox_on_scrolling, PROLOGUE, 0x8b, 0x81, 0x80, 0x32, 0x00, 0x00),
+    UI_HOOK(0x408110, filebox_on_scrolling, PROLOGUE, 0x8b, 0x81, 0x80, 0x32, 0x00, 0x00),
     // Not hooked (see the header): reached only by an exception's unwinding or a delete through slot 0.
     // (the destructors 0x408140, 0x408170 and 0x408390: hooked in uilife.c)
 };

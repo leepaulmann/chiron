@@ -179,6 +179,129 @@ uint32_t UR_CDECL uirec_log(uint32_t id, uint32_t ecx, const uint32_t *args) {
     return ur_answer[id];
 }
 
+// ---- The Hall of Fame's file (no caller in the executable) -------------------------------------------------------
+
+// The Hall of Fame's 35 entries of 0x8c bytes at 0x9a3840; 0x759194 says whether the file was last read (1) or
+// written (0).
+enum { FAME = 0x9a3840, FAME_SIZE = 0x1324, FAME_READ = 0x759194, FAME_NAME_R = 0x684610, FAME_MODE_R = 0x68460c,
+       FAME_NAME_W = 0x684624, FAME_MODE_W = 0x684620 };
+typedef void *(UR_CDECL *ur_fopen_fn)(const char *, const char *);
+typedef int(UR_CDECL *ur_fio_fn)(void *, int, int, void *);
+typedef int(UR_CDECL *ur_fclose_fn)(void *);
+// 0x44af70: every entry emptied (its first byte cleared).
+static void UR_CDECL fame_clear(void) {
+    for (uint32_t k = 0; k < FAME_SIZE; k += 0x8c) *(uint8_t *)game_at(FAME + k) = 0;
+}
+// 0x44af90: the table read from or written to an open file (fread 0x64603f, fwrite 0x646178), emptied when that
+// fails; always 0.
+static int UR_CDECL fame_file(void *file, int read) {
+    U32(game_at(FAME_READ), 0) = (uint32_t)read;
+    int got = ((ur_fio_fn)game_at(read ? 0x64603f : 0x646178))(game_at(FAME), FAME_SIZE, 1, file);
+    if (!got) fame_clear();
+    return 0;
+}
+// 0x44b000: the table read from its file; 1 when the file does not open (the table as it was).
+static int UR_CDECL fame_load(void) {
+    void *f = ((ur_fopen_fn)game_at(0x645646))(game_at(FAME_NAME_R), game_at(FAME_MODE_R));
+    if (!f) return 1;
+    U32(game_at(FAME_READ), 0) = 1;
+    if (!((ur_fio_fn)game_at(0x64603f))(game_at(FAME), FAME_SIZE, 1, f)) fame_clear();
+    ((ur_fclose_fn)game_at(0x645598))(f);
+    return 0;
+}
+// 0x44b070: the table written to its file; 1 when the file does not open (the table emptied).
+static int UR_CDECL fame_save(void) {
+    void *f = ((ur_fopen_fn)game_at(0x645646))(game_at(FAME_NAME_W), game_at(FAME_MODE_W));
+    if (!f) {
+        fame_clear();
+        return 1;
+    }
+    U32(game_at(FAME_READ), 0) = 0;
+    if (!((ur_fio_fn)game_at(0x646178))(game_at(FAME), FAME_SIZE, 1, f)) fame_clear();
+    ((ur_fclose_fn)game_at(0x645598))(f);
+    return 0;
+}
+
+// ---- Small functions with no caller in the executable -----------------------------------------------------------
+
+typedef void(UR_THIS *ur_th0)(void *);
+#define VA(a) ((uint32_t)(uintptr_t)game_va(a))
+
+// 0x407f00: a destructor body: the base part, a ListBox member at 0x28b4 (its list, its string list at 0x32cc and its
+// GraphicWin), a member at 0x1cf8 with its Time at 0xb4c, and two Buttons at 0x11ac and 0x660, each given its vtables
+// back before its destructors run.
+static void UR_THIS dtor_407f00(uint8_t *o) {
+    ((ur_th0)game_at(0x613900))(o);
+    ((ur_th0)game_at(0x609ec0))(o + 0x28b4);
+    ((ur_th0)game_at(0x608e10))(o + 0x32cc);
+    ((ur_th0)game_at(0x5d4dd0))(o + 0x28b4);
+    uint8_t *m = o + 0x1cf8;
+    U32(m, 0) = VA(0x66a038), U32(m, 0x444) = VA(0x66a030);
+    ((ur_th0)game_at(0x614f30))(m);
+    ((ur_th0)game_at(0x616200))(m + 0xb4c);
+    ((ur_th0)game_at(0x5d4dd0))(m);
+    for (int i = 0; i < 2; i++) {
+        m = o + (i ? 0x660 : 0x11ac);
+        U32(m, 0) = VA(0x669754), U32(m, 0x444) = VA(0x66974c);
+        ((ur_th0)game_at(0x607da0))(m);
+        ((ur_th0)game_at(0x607040))(m);
+    }
+}
+// 0x4080b0: a ListBox member's destructor body: the list at 0x48, its string list at 0xa60, its GraphicWin.
+static void UR_THIS dtor_4080b0(uint8_t *o) {
+    ((ur_th0)game_at(0x609ec0))(o + 0x48);
+    ((ur_th0)game_at(0x608e10))(o + 0xa60);
+    ((ur_th0)game_at(0x5d4dd0))(o + 0x48);
+}
+// 0x404900: a destructor body: the member at 0x3230 (0x605370), then the base (0x600f00).
+static void UR_THIS dtor_404900(uint8_t *o) {
+    ((ur_th0)game_at(0x605370))(o + 0x3230);
+    ((ur_th0)game_at(0x600f00))(o);
+}
+// 0x408470: where a span of n starts to centre it in a rectangle's width (its words 4 and 5), halved toward 0.
+static int UR_CDECL centre_408470(const int32_t *r, int n) { return (r[5] - r[4] + n) / 2; }
+// 0x4090c0: the first of 21 pairs of the tables 0x66efbc/0x66f440 that equals the pair at k in 0x66a1a0/0x66a1f4,
+// or 0 (also when the first pair matches).
+static int __attribute__((stdcall)) pair_index(int k) {
+    const int32_t *a = (const int32_t *)game_at(0x66a1a0), *b = (const int32_t *)game_at(0x66a1f4);
+    const int32_t *c = (const int32_t *)game_at(0x66efbc), *d = (const int32_t *)game_at(0x66f440);
+    for (int i = 0; i < 21; i++)
+        if (a[k] == c[i] && b[k] == d[i]) return i;
+    return 0;
+}
+// 0x40b120: the same call to 0x40b140 (stdcall, four arguments).
+static int __attribute__((stdcall)) fwd_40b120(int a, int b, int c, int d) {
+    return ((int(__attribute__((stdcall)) *)(int, int, int, int))game_at(0x40b140))(a, b, c, d);
+}
+// 0x404f90: the Win's hit test (0x5f5ad0) on the same object.
+static int UR_THIS fwd_404f90(void *o, int x, int y) {
+    return ((int(UR_THIS *)(void *, int, int))game_at(0x5f5ad0))(o, x, y);
+}
+// 0x406860: a hide that clears the word at 0xa9c when the one at 0xaa8 is 0, then Win's hide (0x5edcd0).
+static void UR_THIS hide_406860(uint8_t *o) {
+    if (!U32(o, 0xaa8)) U32(o, 0xa9c) = 0;
+    ((ur_th0)game_at(0x5edcd0))(o);
+}
+// 0x4620c0: whether any of the eight squares around (x, y) (offsets 0x66ef50/0x66ef74; the columns wrap unless the
+// map's flag 1 says not) is on the map and has its first byte's top three bits at 3 or above; 0 for a square off it.
+static int UR_CDECL land_near(int x, int y) {
+    int w = (int)U32(game_at(0x949870), 0), h = (int)U32(game_at(0x949874), 0);
+    if (y < 0 || y >= h || x < 0 || x >= w) return 0;
+    int nowrap = U32(game_at(0x94988c), 0) & 1;
+    const uint8_t *map = *(uint8_t **)game_at(0x94a30c);
+    for (int i = 0; i < 8; i++) {
+        int sx = ((int32_t *)game_at(0x66ef50))[i] + x;
+        if (!nowrap) {
+            if (sx < 0) sx += w;
+            else if (sx >= w) sx -= w;
+        }
+        int sy = ((int32_t *)game_at(0x66ef74))[i] + y;
+        if (sy < 0 || sy >= h || sx < 0 || sx >= w) continue;
+        if ((map[44 * ((int)U32(game_at(0x68faf0), 0) * sy + (sx >> 1))] & 0xe0) >= 0x60) return 1;
+    }
+    return 0;
+}
+
 // ---- Cases ------------------------------------------------------------------------------------------------------------
 
 // A callee replaced by a recorder: its address (or an import slot's, with UR_SLOT in kind), the bytes it pops, how many
@@ -542,7 +665,6 @@ THUNK(thunk_407260, 0x4, 0x0, 0x6130e0, 1)
 THUNK(thunk_407270, 0x4, 0x0, 0x613180, 0)
 THUNK(thunk_4072b0, 0x4, 0x0, 0x612fe0, 4)
 THUNK(thunk_4072c0, 0x4, 0xa18, 0x612e00, 0)
-THUNK(thunk_407910, 0x0, 0x0, 0x5d4e40, 0)
 THUNK(thunk_4083a0, 0x0, 0x444, 0x408080, 1)
 THUNK(thunk_421870, 0x4, 0x0, 0x46eb90, 0)
 THUNK(thunk_421880, 0x4, 0x0, 0x46b1d0, 0)
@@ -678,6 +800,56 @@ static void su_bw_iface(struct ur_ctx *c) {
     su_args(c);
     U32(c->obj, 0xa14) = (uint32_t)(uintptr_t)ur_vtable;
 }
+// The Hall of Fame: each entry's first byte set, the file argument and the read flag varied.
+#define FAME_IO                                                                                          \
+    {{0x645646, 0, 2, UR_CDECLK, UR_RND}, {0x64603f, 0, 4, UR_CDECLK, UR_RND},                         \
+     {0x646178, 0, 4, UR_CDECLK, UR_RND}, {0x645598, 0, 1, UR_CDECLK, UR_RND}}
+static void su_fame(struct ur_ctx *c) {
+    for (uint32_t k = 0; k < FAME_SIZE; k++) *(uint8_t *)game_at(FAME + k) = (uint8_t)(k * 7 + 1);
+    U32(game_at(FAME_READ), 0) = 0x55;
+    c->args[0] = 0x1000 + (uint32_t)c->round, c->args[1] = (uint32_t)c->round & 1;
+}
+// The caption: left, right or centred by the style (both bits in round 3); in rounds 1 and 2 of every other turn the
+// world map's window and no text, which draw nothing.
+static void su_caption(struct ur_ctx *c) {
+    static const uint32_t style[4] = {0x10000, 0x40000, 0x2000, 0x50000};
+    uint8_t *w = c->obj;
+    c->args[0] = (uint32_t)(uintptr_t)w;
+    memcpy(w + 0x300, "Caption", 8);
+    int odd = U32(game_at(0x9a64d4), 0) & 1;
+    c->args[1] = c->round == 2 && odd ? 0 : (uint32_t)(uintptr_t)(w + 0x300);
+    c->args[2] = (uint32_t)(uintptr_t)(w + 0x800);
+    U32(w, 0x9dc) = (uint32_t)(uintptr_t)(w + 0x400);
+    U32(w, 0x9e8) = (uint32_t)(uintptr_t)(w + 0x480);
+    U32(w, 0x98) = style[c->round];
+    if (c->round == 1 && odd) c->args[0] = (uint32_t)(uintptr_t)game_at(0x8e9f60);  // the world map's window: none
+}
+static void su_vb3280(struct ur_ctx *c) {
+    su_args(c);
+    U32(c->obj, 0x3280) = (uint32_t)(uintptr_t)(c->obj + 0x40);
+    U32(c->obj, 0x44) = 0x200;
+    U32(c->obj, 0x3480) = (uint32_t)(uintptr_t)ur_vtable;
+}
+static void su_centre(struct ur_ctx *c) {
+    c->args[0] = (uint32_t)(uintptr_t)(c->obj + 0x100);
+    U32(c->obj, 0x110) = 7 + 5 * (uint32_t)c->round, U32(c->obj, 0x114) = 100 - 40 * (uint32_t)c->round;
+    c->args[1] = (uint32_t)(c->round & 1 ? -3 : 30);
+}
+static void su_pair(struct ur_ctx *c) {
+    static const uint32_t k[4] = {0, 3, 9, 20};
+    c->args[0] = k[c->round];
+}
+static void su_hide_406860(struct ur_ctx *c) {
+    U32(c->obj, 0xaa8) = c->round & 1;
+    U32(c->obj, 0xa9c) = 0x77;
+}
+// Squares across the map, its edges and one off it (the real map, which the function only reads).
+static void su_land_near(struct ur_ctx *c) {
+    int w = (int)U32(game_at(0x949870), 0), h = (int)U32(game_at(0x949874), 0);
+    int turn = (int)U32(game_at(0x9a64d4), 0) + 1;
+    int x[4] = {(turn * 7) % (w ? w : 1), 0, w - 1, -1}, y[4] = {(turn * 3) % (h ? h : 1), h / 2, h - 1, 4};
+    c->args[0] = (uint32_t)x[c->round], c->args[1] = (uint32_t)y[c->round];
+}
 #define HELP_CASE(addr) {addr, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0x429180, 8, 2, 0, UR_RND}}}
 #define INIT_CASE(addr, ctor) {addr, UR_RAWECX, 0, 0, NULL, {{ctor, 0, 0, 0, UR_RND}, {0x645398, 0, 1, UR_CDECLK, UR_RND}}}
 static const struct ur_case ur_cases[] = {
@@ -721,6 +893,32 @@ static const struct ur_case ur_cases[] = {
     {0x41e8b0, UR_VOID, 0, 0x1000, NULL, {{0x5f7e90, 0, 0, 0, UR_RND}, {0x45d380, 0, 0, 0, UR_RND}}},
     {0x416540, UR_VOID | UR_STACK4, 0, 0, su_args, {{0x5ed240, 8, 2, 0, UR_RND}, {0x5f83d0, 8, 2, 0, UR_RND}}},
     {0x416580, UR_VOID | UR_STACK4, 0, 0, su_args, {{0x5ed240, 8, 2, 0, UR_RND}, {0x5f83d0, 8, 2, 0, UR_RND}}},
+    // the Hall of Fame's file (the CRT's file calls mocked)
+    {0x44af70, UR_VOID | UR_RAWECX, 0, 0, su_fame, {{0}}, {{0}}, {{FAME, FAME_SIZE}, {FAME_READ, 4}}},
+    {0x44af90, UR_RAWECX, 0, 0, su_fame, FAME_IO, {{0}}, {{FAME, FAME_SIZE}, {FAME_READ, 4}}},
+    {0x44b000, UR_RAWECX, 0, 0, su_fame, FAME_IO, {{0}}, {{FAME, FAME_SIZE}, {FAME_READ, 4}}},
+    {0x44b070, UR_RAWECX, 0, 0, su_fame, FAME_IO, {{0}}, {{FAME, FAME_SIZE}, {FAME_READ, 4}}},
+    // artload.c's caption callback: the window is the scratch object, its text and Buffer inside it
+    {0x4554c0, UR_VOID | UR_RAWECX, 0, 0x1000, su_caption, {{0x5dacb0, 16, 4, 0, UR_RND}, {0x5dac70, 16, 4, 0, UR_RND},
+     {0x5d8000, 4, 1, 0, UR_RND}, {0x6453e0, 0, 1, UR_CDECLK, UR_RND}, {0x5dcf40, 12, 3, 0, UR_RND},
+     {0x5dd450, 12, 3, 0, UR_RND}, {0x5dd130, 12, 3, 0, UR_RND}}},
+    // filebox.c's unreached functions
+    {0x407910, UR_VOID, 0, 0, NULL, {{0x5d4e40, 0, 0, 0, UR_RND}}},
+    {0x407ed0, 0, 0, 0, su_args, {{0x5f7e90, 0, 0, 0, UR_RND}, {0x45e540, 0, 2, UR_CDECLK, UR_RND}}},
+    {0x408110, 0, 0, 0x4000, su_vb3280, {{0}}, {{0xc4, 8, 2, UR_RND}}},
+    // the small functions with no caller
+    {0x407f00, UR_VOID, 0, 0x4000, NULL, {{0x613900, 0, 0, 0, UR_RND}, {0x609ec0, 0, 0, 0, UR_RND},
+     {0x608e10, 0, 0, 0, UR_RND}, {0x5d4dd0, 0, 0, 0, UR_RND}, {0x614f30, 0, 0, 0, UR_RND}, {0x616200, 0, 0, 0, UR_RND},
+     {0x607da0, 0, 0, 0, UR_RND}, {0x607040, 0, 0, 0, UR_RND}}},
+    {0x4080b0, UR_VOID, 0, 0x1000, NULL, {{0x609ec0, 0, 0, 0, UR_RND}, {0x608e10, 0, 0, 0, UR_RND},
+     {0x5d4dd0, 0, 0, 0, UR_RND}}},
+    {0x404900, UR_VOID, 0, 0x4000, NULL, {{0x605370, 0, 0, 0, UR_RND}, {0x600f00, 0, 0, 0, UR_RND}}},
+    {0x408470, UR_RAWECX, 0, 0, su_centre},
+    {0x4090c0, UR_RAWECX, 0, 0, su_pair},
+    {0x40b120, UR_RAWECX, 0, 0, su_args, {{0x40b140, 16, 4, UR_CDECLK, UR_RND}}},
+    {0x404f90, 0, 0, 0, su_args, {{0x5f5ad0, 8, 2, 0, UR_RND}}},
+    {0x406860, UR_VOID, 0, 0x1000, su_hide_406860, {{0x5edcd0, 0, 0, 0, UR_RND}}},
+    {0x4620c0, UR_RAWECX, 0, 0, su_land_near},
     // help.c's dead glue (hooked in help's own table)
     {0x44c860, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
     {0x44c870, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
@@ -772,7 +970,6 @@ static const struct ur_case ur_cases[] = {
     {0x407270, 0, 0x1800, 0x2000, su_vb, {{0x613180, 0, 0, 0, UR_RND}}},
     {0x4072b0, 0, 0x1800, 0x2000, su_vb, {{0x612fe0, 16, 4, 0, UR_RND}}},
     {0x4072c0, 0, 0x1800, 0x2000, su_vb, {{0x612e00, 0, 0, 0, UR_RND}}},
-    {0x407910, 0, 0x1800, 0x2000, su_vb, {{0x5d4e40, 0, 0, 0, UR_RND}}},
     {0x4083a0, 0, 0x1800, 0x2000, su_vb, {{0x408080, 4, 1, 0, UR_RND}}},
     {0x421870, 0, 0x1800, 0x2000, su_vb, {{0x46eb90, 0, 0, 0, UR_RND}}},
     {0x421880, 0, 0x1800, 0x2000, su_vb, {{0x46b1d0, 0, 0, 0, UR_RND}}},
@@ -850,7 +1047,6 @@ static const struct hook uirec_hooks[] = {
     UR_HOOK_CALL(0x407270, thunk_407270, 0x2b, 0x49, 0xfc, 0xe9, 0x08, 0xbf, 0x20, 0x00),
     UR_HOOK_CALL(0x4072b0, thunk_4072b0, 0x2b, 0x49, 0xfc, 0xe9, 0x28, 0xbd, 0x20, 0x00),
     UR_HOOK_CALL(0x4072c0, thunk_4072c0, 0x2b, 0x49, 0xfc, 0x81, 0xe9, 0x18, 0x0a, 0x00, 0x00, 0xe9, 0x32, 0xbb, 0x20, 0x00),
-    UR_HOOK_CALL(0x407910, thunk_407910, 0xe9, 0x2b, 0xd5, 0x1c, 0x00),
     UR_HOOK_CALL(0x4083a0, thunk_4083a0, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0xd5, 0xfc, 0xff, 0xff),
     UR_HOOK_CALL(0x421870, thunk_421870, 0x2b, 0x49, 0xfc, 0xe9, 0x18, 0xd3, 0x04, 0x00),
     UR_HOOK_CALL(0x421880, thunk_421880, 0x2b, 0x49, 0xfc, 0xe9, 0x48, 0x99, 0x04, 0x00),
@@ -975,6 +1171,19 @@ static const struct hook uirec_hooks[] = {
     UR_HOOK(0x406840, one_0, 0xb8, 0x01, 0x00, 0x00, 0x00),
     UR_HOOK(0x4042a0, one_8, 0xb8, 0x01, 0x00, 0x00, 0x00),
     UR_HOOK(0x47b750, one_8, 0xb8, 0x01, 0x00, 0x00, 0x00),
+    UR_HOOK(0x407f00, dtor_407f00, 0x55, 0x8b, 0xec, 0x6a, 0xff),
+    UR_HOOK(0x4080b0, dtor_4080b0, 0x56, 0x8b, 0xf1, 0x57, 0x8d, 0x7e, 0x48),
+    UR_HOOK(0x404900, dtor_404900, 0x56, 0x8b, 0xf1, 0x8d, 0x8e, 0x30, 0x32, 0x00, 0x00),
+    UR_HOOK(0x408470, centre_408470, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x08),
+    UR_HOOK(0x4090c0, pair_index, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x08),
+    UR_HOOK(0x40b120, fwd_40b120, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x14),
+    UR_HOOK(0x404f90, fwd_404f90, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),
+    UR_HOOK(0x406860, hide_406860, 0x8b, 0x81, 0xa8, 0x0a, 0x00, 0x00),
+    UR_HOOK(0x4620c0, land_near, 0x55, 0x8b, 0xec, 0x51, 0x8b, 0x45, 0x0c),
+    UR_HOOK(0x44af70, fame_clear, 0xb8, 0x40, 0x38, 0x9a, 0x00),
+    UR_HOOK(0x44af90, fame_file, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),
+    UR_HOOK(0x44b000, fame_load, 0x56, 0x68, 0x0c, 0x46, 0x68, 0x00),
+    UR_HOOK(0x44b070, fame_save, 0x56, 0x68, 0x20, 0x46, 0x68, 0x00),
     UR_HOOK(0x4042b0, self_0, 0x8b, 0xc1, 0xc3, 0x90, 0x90),
     UR_HOOK(0x404230, arg_4, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
     UR_HOOK(0x404210, show_one_8, 0x8b, 0x01, 0xff, 0x90, 0xe8, 0x00, 0x00, 0x00),
@@ -1002,8 +1211,8 @@ static const struct hook uirec_hooks[] = {
 // The modules whose hooks have cases here (the functions written in the screens' files stay hooked in their own
 // modules, so that CHIRON_SKIP gives them back with the rest of their class).
 extern struct hook_module help_module;
-extern struct hook_module maininterface_module, datalink_module, basewin_module;
-static struct hook_module *const ur_modules[] = {&uirec_module, &help_module, &maininterface_module, &datalink_module, &basewin_module};
+extern struct hook_module maininterface_module, datalink_module, basewin_module, artload_module, filebox_module;
+static struct hook_module *const ur_modules[] = {&uirec_module, &help_module, &maininterface_module, &datalink_module, &basewin_module, &artload_module, &filebox_module};
 
 static void uirec_sweep(void) {
     if (!ur_init()) return;
