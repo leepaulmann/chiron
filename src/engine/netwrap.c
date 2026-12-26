@@ -1434,13 +1434,16 @@ static int mock_last_size;
 
 static uint32_t mix(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
 
+static int mock_heap_used;  // (the mocked mem_get's arena, below: each run starts it afresh)
 static void mock_start(void) {
+    mock_heap_used = 0;
     mock_mode = MOCK_RECORD;
     mock_n = mock_cursor = mock_overflow = 0;
     mock_diff[0] = 0;
     mock_polls = mock_pumps = 0;
 }
 static void mock_replay(void) {
+    mock_heap_used = 0;
     mock_mode = MOCK_REPLAY;
     mock_cursor = 0;
     mock_polls = mock_pumps = 0;
@@ -1596,23 +1599,34 @@ static int THISCALL shadow_mock_send_raw(void *d, void *p, int size, int to, int
     }
     return orig_mock_send_raw(d, p, size, to, flag);
 }
-// The synch's packets come from mem_get and go back to free: while mocking, a static block. quiet.c's heap guard,
-// chained in front of the free, lets this block through (quiet_heap_exempt).
-static uint8_t mock_heap[0x1000];
+// The synch's packets (and the message handler's file transfer) come from mem_get and go back to free: while
+// mocking, blocks of a static arena, used up from the start in each run. quiet.c's heap guard, chained in front of
+// the free, lets the arena through (quiet_heap_exempt).
+enum { MOCK_HEAP_SIZE = 0x30000 };
+static uint8_t mock_heap[MOCK_HEAP_SIZE] __attribute__((aligned(16)));
 static void *(*orig_mock_mem_get)(int n);
 static struct hook_stats stats_mock_mem_get = {"(netwrap mock mem_get)"};
+// A block of the arena (NULL when it is used up), filled alike for each run: the packet's header has words the
+// synch never sets.
+void *netwrap_mock_block(int n) {
+    int size = (n + 15) & ~15;
+    if (n < 0 || size > MOCK_HEAP_SIZE - mock_heap_used) return NULL;
+    uint8_t *p = mock_heap + mock_heap_used;
+    mock_heap_used += size;
+    memset(p, 0xa5, (size_t)size);
+    return p;
+}
 static void *shadow_mock_mem_get(int n) {
     int32_t r, args[1] = {n};
     if (!mock_enter(0x5d4510, args, 1, 0, &r)) return orig_mock_mem_get(n);
-    // (Filled alike for each run: the packet's header has words the synch never sets.)
-    memset(mock_heap, 0xa5, sizeof mock_heap);
-    return mock_heap;
+    return netwrap_mock_block(n);
 }
 static void (*orig_mock_free)(void *p);
 static struct hook_stats stats_mock_free = {"(netwrap mock free)"};
 static void shadow_mock_free(void *p) {
     int32_t r;
-    if (p == mock_heap && mock_enter(0x644ef2, NULL, 0, 0, &r)) return;
+    if ((uint8_t *)p >= mock_heap && (uint8_t *)p < mock_heap + MOCK_HEAP_SIZE && mock_enter(0x644ef2, NULL, 0, 0, &r))
+        return;
     orig_mock_free(p);
 }
 
@@ -2496,7 +2510,7 @@ static void netwrap_sweep(void) {
     orig_lock_entry_take = game_at(0x590000), orig_lock_entry_take_second = game_at(0x5900a0);
     orig_net_agenda_on = game_at(0x539310), orig_net_withdrawal = game_at(0x5396d0);
     orig_console_check_bit = game_at(0x51dcc0);
-    quiet_heap_exempt = mock_heap;
+    quiet_heap_exempt = mock_heap, quiet_heap_exempt_size = MOCK_HEAP_SIZE;
     if (!*word(NET)) {
         if (*game_turn % 4 == 1) log_compare(d);
         struct hook_writes outer = {.protect_only = 1};

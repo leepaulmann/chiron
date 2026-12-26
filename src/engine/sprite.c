@@ -1316,4 +1316,6 @@ static const struct hook sprite_hooks[] = {
     // push ebx, ebp, esi, edi; mov edi, ecx; xor ebp, ebp
     HOOK(0x5eae4f, sprite_copy, 0x53, 0x55, 0x56, 0x57, 0x8b, 0xf9, 0x33, 0xed),
 };
-struct hook_module sprite_module = {"sprite", sprite_hooks, HOOK_COUNT(sprite_hooks), sprite_sweep, NULL, -1};
+// statinit.c's sweep has no game calls of its own to start it (its functions run at start-up and exit).
+extern struct hook_module statinit_module;
+struct hook_module sprite_module = {"sprite", sprite_hooks, HOOK_COUNT(sprite_hooks), sprite_sweep, &statinit_module, -1};
