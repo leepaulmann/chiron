@@ -8,7 +8,7 @@
 # The tick count is put back to even before each untick draw, since a draw without a tick reads the flash from an unset word of
 # the caller's stack.
 25 load
-mask 500 620 600 655      # the info panel's text, which types itself out on a clock of its own
+mask 270 610 600 655      # the info panel's text, which types itself out on a clock of its own
 42 host net_sends 0
 42 state mw_clock 0x93a960 4
 42 state mw_council 0x6ff6bc 4
