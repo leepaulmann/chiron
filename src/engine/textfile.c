@@ -38,16 +38,17 @@
 // own and compares them. pcx_dimensions is checked unprotected on each game call (it opens a file mapping), its two
 // outputs and answer compared.
 //
-// Left to the original: the static initializers (0x5fd400 clears the global Text and gets its two 0x200-byte buffers
-// from mem_get, with its atexit handler 0x5fd460; 0x5fd4c0 and 0x5fd4d0 copy the global Text's buffer pointers to
-// the reader's, 0x5fd4e0 builds the four text indexes, 0x625f20 makes the log's name and empties the log, 0x625700
-// clears the seed), which run once inside the entry point with nothing a check or a scene could compare; the
-// colour tables' builders (compare_palettes 0x422f20, colortables_init_faction 0x423000, colortables_init 0x423570),
-// which wait on files with the clock and write cache files of their own; the edge ring's set-up (0x6252a0, 0x6252b0),
-// whose value no code reads back that a check could see. Written here but not hooked, since no plant could be seen:
-// text_close (0x5fd530: the file it closes leaves no trace in game memory once the reader's next open has run, and
-// the rules check never calls it), Text's shutdown (0x5fd970) and close (0x5fd9d0), which only close the file and
-// free the buffers of the Datalinks' string list loader.
+// Left to the original: the static initializer 0x5fd400 (it clears the global Text and gets its two 0x200-byte buffers
+// from mem_get, with its atexit handler 0x5fd460: run again outside the entry point they would leak the buffers and free
+// them twice at exit) and 0x625f20 (it makes the log's name and empties the log); and the colour tables' builders
+// (compare_palettes 0x422f20, colortables_init_faction 0x423000, colortables_init 0x423570), which wait on files with the
+// clock and write cache files of their own. The text indexes' initializer 0x5fd4e0 is in statinit.c's table.
+// The reader's buffer set-ups (0x5fd4c0, 0x5fd4d0) and the seed's (0x625700 and its exit handler 0x625720) are hooked
+// with the same code in every mode and seen by text_life.scene; the edge ring (0x6252a0, 0x6252b0, 0x6252c0), which no
+// game code reads back, is checked by the sweep on a scratch ring.
+// The closes, text_close (0x5fd530), Text's shutdown (0x5fd970) and close (0x5fd9d0), are hooked with the same code in
+// every mode: what they leave (the global or a Text's file closed, the buffers freed) is seen by text_life.scene's host
+// step on a scratch Text, since in a game the reader's next open writes over it.
 //
 // Differences from OpenSMACX: text_get answers the line, empty, when fgets fails, but NULL at the end of the file;
 // Text_open's label search reads at most 0x1ff characters a line and compares case-blind; parse_num and parse_say
@@ -414,6 +415,30 @@ uint32_t *TF_THIS rng_ctor(uint32_t *r) {
     return r;
 }
 void TF_THIS rng_clear(uint32_t *r) { *r = 0; }
+
+// A ring of ten 0x14-byte edge records after two words (3, then the next record's index): the constructor (0x6252a0),
+// its reset (0x6252b0, also the destructor the static initializers register) and the next record (0x6252c0, taken in
+// turn, the index wrapping at ten).
+uint32_t *TF_THIS edge_ring_ctor(uint32_t *r) {
+    r[0] = 3, r[1] = 0;
+    return r;
+}
+void TF_THIS edge_ring_reset(uint32_t *r) { r[0] = 3, r[1] = 0; }
+uint32_t *TF_THIS edge_ring_next(uint32_t *r) {
+    uint32_t i = r[1];
+    r[1] = i + 1 == 10 ? 0 : i + 1;
+    return r + 2 + i * 5;
+}
+
+// The static set-ups 0x5fd4c0 and 0x5fd4d0 (the reader's two buffer pointers from the global Text's), and the seed's
+// (0x625700: cleared, with 0x625720, which clears it again, registered for exit).
+void tf_reader_buf_a(void) { *(uint32_t *)at(0x9b7d00) = *(uint32_t *)at(0x9b7cf8); }
+void tf_reader_buf_b(void) { *(uint32_t *)at(0x9b7d04) = *(uint32_t *)at(0x9b7cfc); }
+void tf_seed_exit(void) { *(uint32_t *)at(0x9bb568) = 0; }
+int tf_seed_init(void) {
+    *(uint32_t *)at(0x9bb568) = 0;
+    return game_crt_atexit((void (*)(void))at(0x625720));
+}
 uint32_t TF_THIS rng_seed(uint32_t *r, uint32_t seed) {
     uint32_t old = *r;
     *r = seed;
@@ -637,6 +662,9 @@ SHADOW_WRITER_T(TF, dlogp, dlog_ctor, (struct debug_log * l), (l), WRITES(l, siz
 // The generators: the object's word or the game's seed.
 SHADOW_WRITER_T(TF, u32p, rng_ctor, (uint32_t * r), (r), WRITES(r, 4), "%p", (void *)r)
 SHADOW_WRITER_T(TF, void, rng_clear, (uint32_t * r), (r), WRITES(r, 4), "%p", (void *)r)
+SHADOW_WRITER_T(TF, u32p, edge_ring_ctor, (uint32_t * r), (r), WRITES(r, 8), "%p", (void *)r)
+SHADOW_WRITER_T(TF, void, edge_ring_reset, (uint32_t * r), (r), WRITES(r, 8), "%p", (void *)r)
+SHADOW_WRITER_T(TF, u32p, edge_ring_next, (uint32_t * r), (r), WRITES(r, 8), "%u", r[1])
 SHADOW_WRITER_T(TF, u32, rng_seed, (uint32_t * r, uint32_t s), (r, s), WRITES(r, 4), "%#x", s)
 SHADOW_WRITER_T(TF, int, rng_get, (uint32_t * r, int lo, int hi), (r, lo, hi), WRITES(r, 4), "%#x, %d, %d", *r, lo, hi)
 SHADOW_WRITER(TF, u32, random_reseed, (uint32_t a), (a), WRITES(at(RANDOM_SEED), 4), "%#x", a)
@@ -813,6 +841,12 @@ static void textfile_sweep(void) {
     }
     uint32_t r = 77;
     check_rng_ctor(&r), check_rng_clear(&r);
+    static uint32_t ring[2 + 50];
+    ring[0] = (uint32_t)rnd(100), ring[1] = (uint32_t)rnd(10);
+    check_edge_ring_ctor(ring);
+    ring[0] = (uint32_t)rnd(100), ring[1] = (uint32_t)rnd(10);
+    check_edge_ring_reset(ring);
+    for (int i = 0; i < 12; i++) check_edge_ring_next(ring);
     uint32_t seed = *(uint32_t *)at(RANDOM_SEED);
     check_random_reseed(seed ^ 0x1234), check_random_reseed(seed);
     static const char hay[] = "a.b/c\\d.e";
@@ -840,6 +874,9 @@ static void textfile_sweep(void) {
 #define TF_HOOK(addr, name, ...)                                                                \
     {addr, (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}), (void *)entry_##name, \
      (void *)shadow_##name, (void **)&orig_##name, &stats_##name}
+#define TF_PLAIN(addr, name, ...)                                                                                  \
+    {addr, (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}), (void *)name, (void *)name, &(void *){0}, \
+     &(struct hook_stats){#name}}
 static const struct hook textfile_hooks[] = {
     TF_HOOK(0x5fd880, text_obj_init, 0x53, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x10),  // push ebx; push esi; push edi; mov edi, [esp+0x10]
     TF_HOOK(0x5fda00, text_obj_open, 0x83, 0xec, 0x54, 0x8b, 0x44, 0x24, 0x58),  // sub esp, 0x54; mov eax, [esp+0x58]
@@ -851,6 +888,10 @@ static const struct hook textfile_hooks[] = {
     TF_HOOK(0x5fd6d0, text_item_string, 0xa1, 0xf0, 0x7c, 0x9b, 0x00, 0x8b, 0x0d, 0xfc, 0x7c, 0x9b, 0x00),
     TF_HOOK(0x5fe1f0, text_make_index, 0x33, 0xc9, 0xb8, 0x08, 0x7e, 0x9b, 0x00),  // xor ecx, ecx; mov eax, 0x9b7e08
     TF_HOOK(0x5fe270, text_clear_index, 0x56, 0xbe, 0x08, 0x7e, 0x9b, 0x00),       // push esi; mov esi, 0x9b7e08
+    // The closes: the same code in every mode (an fclose and the fields cleared), checked by text_life.scene.
+    TF_PLAIN(0x5fd530, text_close, 0xa1, 0xf4, 0x7c, 0x9b, 0x00),  // mov eax, [0x9b7cf4]
+    TF_PLAIN(0x5fd970, text_obj_shutdown, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x54, 0x01, 0x00, 0x00),
+    TF_PLAIN(0x5fd9d0, text_obj_close, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x54, 0x01, 0x00, 0x00),
     HOOK(0x625e30, parse_num, 0x8b, 0x44, 0x24, 0x04, 0x83, 0xf8, 0x09),  // mov eax, [esp+4]; cmp eax, 9
     HOOK(0x625e50, parse_say, 0x8b, 0x44, 0x24, 0x04, 0x83, 0xf8, 0x09),
     HOOK(0x625ec0, parse_says, 0x8b, 0x54, 0x24, 0x08, 0x85, 0xd2),  // mov edx, [esp+8]; test edx, edx
@@ -865,6 +906,13 @@ static const struct hook textfile_hooks[] = {
     HOOK(0x626040, dlog_init, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x0c),  // push esi; push edi; mov edi, [esp+0xc]
     HOOK(0x6260d0, dlog_reset, 0x8b, 0x01, 0x68, 0x84, 0x73, 0x69, 0x00),  // mov eax, [ecx]; push 0x697384
     HOOK(0x6260f0, dlog_say, 0x8b, 0x01, 0x56, 0x85, 0xc0),  // mov eax, [ecx]; push esi; test eax, eax
+    HOOK(0x6252a0, edge_ring_ctor, 0x8b, 0xc1, 0xc7, 0x00, 0x03, 0x00, 0x00, 0x00),  // mov eax, ecx; mov [eax], 3
+    HOOK(0x6252b0, edge_ring_reset, 0xc7, 0x01, 0x03, 0x00, 0x00, 0x00),           // mov [ecx], 3
+    HOOK(0x6252c0, edge_ring_next, 0x8b, 0x51, 0x04, 0x8d, 0x04, 0x52),             // mov edx, [ecx+4]; lea eax, [edx+edx*2]
+    TF_PLAIN(0x5fd4c0, tf_reader_buf_a, 0xa1, 0xf8, 0x7c, 0x9b, 0x00),             // mov eax, [0x9b7cf8]
+    TF_PLAIN(0x5fd4d0, tf_reader_buf_b, 0xa1, 0xfc, 0x7c, 0x9b, 0x00),
+    TF_PLAIN(0x625700, tf_seed_init, 0x68, 0x20, 0x57, 0x62, 0x00),                // push 0x625720
+    TF_PLAIN(0x625720, tf_seed_exit, 0xc7, 0x05, 0x68, 0xb5, 0x9b, 0x00),
     HOOK(0x625730, rng_ctor, 0x8b, 0xc1, 0xc7, 0x00, 0x00, 0x00, 0x00, 0x00),
     HOOK(0x625740, rng_clear, 0xc7, 0x01, 0x00, 0x00, 0x00, 0x00),  // mov [ecx], 0
     HOOK(0x625750, rng_seed, 0x8b, 0x44, 0x24, 0x04, 0x8b, 0x11),  // mov eax, [esp+4]; mov edx, [ecx]

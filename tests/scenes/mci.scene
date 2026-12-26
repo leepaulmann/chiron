@@ -1,0 +1,7 @@
+# The MCI movie device (src/ui/movie.c, 0x5ffd80..0x600390), which Chiron's winmm (no MCI) never lets past its open: the
+# host's `mci_life` step runs a scratch device through every function with MCI's, the palette's and the window calls
+# answered by recorders in the import table (src/engine/lifestate.c); each step's calls and fields are a slot of the state
+# region `mci`.
+18 host mci_life 0
+20 snap title
+23 close

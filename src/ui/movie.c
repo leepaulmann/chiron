@@ -31,16 +31,20 @@
 // amovie_project_2 and the per-letter callback are reached by the game from outside (by call or by pointer); the rest are
 // reached through them, here as in the original, and hooked so that CHIRON_SKIP=movie gives the class back whole.
 //
+// The MCI device (0x5ffd80 to 0x600390: constructor, close, open, play, stop, the playing test, the window procedure the
+// device's window is subclassed with, and the uncalled mouse forwarders 0x5ffe40/0x5ffe80, position query 0x6002f0 and
+// paint 0x600330) is hooked too. With no MCI in Chiron's winmm, everything past the failed open is unreachable in a game,
+// so mci.scene's `host mci_life` runs a scratch device through all of it with MCI's and the window calls answered by
+// recorders in the import table (src/engine/lifestate.c), and compares the calls and the fields step by step.
+//
 // Written but not hooked (they are used by the hooked functions, or kept for the class's sake):
 // - The EA library's poll (0x4bf390): the play hands it to the library, but the library never calls it for the game's
 //   movies (a plant that stops the movie at the first call changed nothing; the play's own loop takes the keys).
-// - The MCI device (0x5ffd80 to 0x600320: constructor, close, open, play, stop, the playing test, and the window procedure
-//   the device's window is subclassed with), its destructor (0x4042c0), the MCI window's destructor (0x404310), deleting
-//   destructor (0x4043a0) and playing test (0x4041c0, a vtable slot of its modal loop). With no MCI in Chiron's winmm,
-//   everything past the failed open is unreachable. The constructor, the close and the two destructors run on every movie,
-//   on objects of amovie_project_2's stack, but what they do leaves no trace a scene sees (a plant that leaves the shown
-//   window unclosed changed nothing; the close's other effect is the mixer's resume call), and only the original's
-//   amovie_project_2 calls the destructors by address. The deleting destructor is reached only through the vtable.
+// - The MCI device's destructor (0x4042c0), the MCI window's destructor (0x404310), deleting destructor (0x4043a0) and
+//   playing test (0x4041c0, a vtable slot of its modal loop). The two destructors run on every movie, on objects of
+//   amovie_project_2's stack, but what they do leaves no trace a scene sees, and only the original's amovie_project_2
+//   calls them by address. The deleting destructor is reached only through the vtable; the playing test only past a
+//   good open.
 // - do_video (0x636300), the Jackal video player's step, which the task loop (0x5fcbb0) calls on every pass: it walks the
 //   list of open video streams (0x9be640, ten slots, the count at 0x9be68c) and steps each one that is playing. Nothing
 //   ever opens a stream: the stream class's constructor (0x636400) has no caller, call or pointer, and the only code that
@@ -52,8 +56,7 @@
 //
 // Left with the original: the functions nothing calls (a byte scan finds no call, jump or pointer): the MCI window's
 // constructor (0x404010, which amovie_project_2 inlines), the EA player's destructor (0x4043d0, likewise), a method twin of
-// the per-letter callback (0x4bedc0), two mouse-forwarding helpers of the MCI device (0x5ffe40, 0x5ffe80), its frame query
-// (0x6002f0) and its paint (0x600330); the MCI window's one-line vtable stubs (0x4041e0 to 0x4042b0); the EA player's
+// the per-letter callback (0x4bedc0); the MCI window's one-line vtable stubs (0x4041e0 to 0x4042b0); the EA player's
 // constructor (0x4bea30, outside the range: a Buffer's constructor and one word cleared) is called by address.
 //
 // Odd things the original does that are kept: the play's message loop takes messages with PeekMessage and GetMessage and
@@ -160,6 +163,9 @@ typedef struct {
 #define DefWindowProc_ IMPORT(long(STD *)(void *, unsigned, uint32_t, long), 0x6692b0)
 #define CallWindowProc_ IMPORT(long(STD *)(void *, void *, unsigned, uint32_t, long), 0x6692ac)
 #define SetWindowLong_ IMPORT(long(STD *)(void *, int, long), 0x6692d8)
+#define GetDC_ IMPORT(void *(STD *)(void *), 0x66927c)
+#define ReleaseDC_ IMPORT(int(STD *)(void *, void *), 0x669280)
+#define BitBlt_ IMPORT(int(STD *)(void *, int, int, int, int, void *, int, int, uint32_t), 0x669054)
 #define GetPaletteEntries_ IMPORT(unsigned(STD *)(void *, unsigned, unsigned, uint8_t *), 0x6690a0)
 // DirectDrawCreate, through the game's thunk (0x5d44fc: a jump through its import)
 #define DirectDrawCreate_ GAME_FN(long(STD *)(void *, void **, void *), 0x5d44fc)
@@ -169,6 +175,8 @@ typedef struct {
 #define c_strrchr CDECL_FN(char *, 0x6458a0, const char *, int)
 #define c_memset CDECL_FN(void *, 0x6465f0, void *, int, size_t)
 #define op_delete CDECL_FN(void, 0x64557f, void *)
+#define win_get_dc_ CDECL_FN(void *, 0x5ec690, void)
+#define win_release_dc_ CDECL_FN(void, 0x5ec6f0, void)
 #define text_open CDECL_FN(int, 0x5fd550, const char *, const char *)
 #define text_get CDECL_FN(char *, 0x5fd570, void)
 #define text_close CDECL_FN(void, 0x5fd530, void)
@@ -420,6 +428,37 @@ static void UI_THIS mci_stop(struct movie_mci *m) {
 }
 
 static int UI_THIS mci_playing(struct movie_mci *m) { return m->flags & 1; }
+
+// The movie's position (status item 2). Nothing calls it.
+static uint32_t UI_THIS mci_position(struct movie_mci *m) {
+    struct mci_status_parms s;
+    s.item = 2;
+    mciSendCommand_(m->id, MCI_STATUS, 0x100, &s);
+    return s.ret;
+}
+
+// Two mouse and key forwarders to the game's window's default handling, which nothing calls: a key down (only when
+// `down` is set; the answer is 0 otherwise) and a left button down or double click, with the point packed as Windows does.
+static long UI_CDECL mci_forward_key(int unused, uint32_t key, int down, int x, int y) {
+    (void)unused;
+    if (!down) return 0;
+    return DefWindowProc_(*(void **)game_at(MCI_HWND), 0x100, key, (long)((uint32_t)(y & 0xffff) << 16 | (uint32_t)(x & 0xffff)));
+}
+static long UI_CDECL mci_forward_click(int unused, int dbl, int x, int y, uint32_t keys) {
+    (void)unused;
+    return DefWindowProc_(*(void **)game_at(MCI_HWND), dbl ? 0x203 : 0x201, keys,
+                          (long)((uint32_t)(y & 0xffff) << 16 | (uint32_t)(x & 0xffff)));
+}
+
+// Copies the movie's window to its place in the game's window, when it plays in a Win. Nothing calls it.
+static void UI_THIS mci_paint(struct movie_mci *m) {
+    if (!m->parent) return;
+    void *dc = GetDC_(m->hwnd);
+    if (!dc) return;
+    BitBlt_(win_get_dc_(), m->x, m->y, m->width, m->height, dc, 0, 0, 0xcc0020);
+    win_release_dc_();
+    ReleaseDC_(m->hwnd, dc);
+}
 
 // ---- The MCI window ------------------------------------------------------------------------------------------
 
@@ -823,6 +862,18 @@ static const struct hook movie_hooks[] = {
     UI_HOOK(0x4bee60, ea_letters, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x8b, 0x1d, 0x54, 0xc2, 0x8c, 0x00),
     UI_HOOK(0x4bef00, ea_text, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x4b, 0x9d, 0x65, 0x00),
     UI_HOOK(0x4bf400, ea_release, 0x56, 0x57, 0x8b, 0xf1, 0x33, 0xff),                           // push esi; push edi; ...
+    // The MCI device: checked by mci.scene (`host mci_life`, with MCI's calls answered by recorders).
+    UI_HOOK(0x5ffd80, mci_ctor, 0x56, 0x8b, 0xf1, 0x8d, 0x4e, 0x10),                    // push esi; mov esi, ecx
+    UI_HOOK(0x5ffdb0, mci_close, 0x83, 0xec, 0x18, 0x53, 0x56),                         // sub esp, 0x18
+    UI_HOOK(0x5ffe40, mci_forward_key, 0x8b, 0x44, 0x24, 0x0c, 0x85, 0xc0),             // mov eax, [esp+0xc]
+    UI_HOOK(0x5ffe80, mci_forward_click, 0x8b, 0x44, 0x24, 0x10, 0x8b, 0x4c, 0x24, 0x0c),
+    UI_HOOK(0x5ffec0, mci_wndproc, 0x8b, 0x44, 0x24, 0x08, 0x3d, 0x00, 0x01, 0x00, 0x00),  // cmp eax, 0x100
+    UI_HOOK(0x5fff90, mci_open, 0x81, 0xec, 0x64, 0x04, 0x00, 0x00),                    // sub esp, 0x464
+    UI_HOOK(0x6001e0, mci_play, 0x83, 0xec, 0x1c, 0x56, 0x8b, 0xf1),
+    UI_HOOK(0x600270, mci_stop, 0x83, 0xec, 0x18, 0x56, 0x8b, 0xf1),
+    UI_HOOK(0x6002f0, mci_position, 0x83, 0xec, 0x18, 0x8d, 0x44, 0x24, 0x00),
+    UI_HOOK(0x600320, mci_playing, 0x8b, 0x01, 0x83, 0xe0, 0x01),                       // mov eax, [ecx]; and eax, 1
+    UI_HOOK(0x600330, mci_paint, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x86, 0x68, 0x04, 0x00, 0x00),
     UI_HOOK(0x4bf4b0, ea_open_screen, 0x55, 0x8b, 0xec, 0x81, 0xec, 0xe0, 0x00, 0x00, 0x00),     // sub esp, 0xe0
 };
 

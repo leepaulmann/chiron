@@ -38,7 +38,7 @@
 //
 // Hooks. The game reaches the engine through a few entry points; five are hooked here as UI_HOOKs (no shadow
 // check: the same code runs in on and shadow mode): the loader (from the Model's CaviarData), the context set-up
-// (from the engine's class set-up at start, 0x6185a0, which stays the original's), the render pass, the bounds and
+// (from the engine's class set-up at start, 0x6185a0, which is model.c's), the render pass, the bounds and
 // the 16-bit fill (from model.c, which calls them directly, and at start). The rest is reached only from these, so
 // it is not hooked. Written but left unhooked, since no scene can show a wrong value in them without a crash or an
 // error dialog: the class set-up (0x6392e0, at start: it stores the six callbacks, whose only use is the loader's

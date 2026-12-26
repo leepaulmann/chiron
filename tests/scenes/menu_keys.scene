@@ -1,0 +1,58 @@
+# The menu bar's own key handler and mouse move (menuevt.c: Menu_on_key_click 0x5fbf00, Menu_on_mouse_move 0x5fc680),
+# which the AlphaMenu inherits but the game never reaches (its keys go to the PullDown that is down), called on the bar
+# (0x9380dc) by open entries with the column up: a title's letter opens its PullDown, Right and Left (and the keypad's 6
+# and 4) step through the titles, Return with no line picked, Escape and Alt close it, a letter no title has does
+# nothing, and the mouse moved over two titles. The AlphaMenu keeps the open title (flag 1) where the Menu would move
+# on, so the scene clears that flag first. The bar's titles and lines are state (`menu_state`), with the hovered
+# title and the key words beside the PullDown-shown pointer (0x9b7b78, whose address differs between the modes);
+# the info box changes on its own clock: masked.
+mask 496 584 726 676
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+44 state menu_words 0x696e3c 4
+44.5 state menu_key 0x9b7b6c 0xc
+44.7 state menu_key2 0x9b7b7c 4
+45.5 host menu_state 0
+46 snap start
+50 click 62 538          # MENU: the column slides up
+52 move 500 200
+53.5 poke 0x938b04 4     # the bar's flags without 1, which keeps the open title when the mouse or a key moves on
+55 open menu_key_g
+57 host menu_state 0
+58 snap key-g
+61 open menu_key_right
+63 host menu_state 0
+64 snap right
+67 open menu_key_pad6
+69 host menu_state 0
+70 snap pad6
+73 open menu_key_left
+75 host menu_state 0
+76 snap left
+79 open menu_key_pad4
+81 host menu_state 0
+82 snap pad4
+85 open menu_move_5
+87 host menu_state 0
+88 snap move5
+91 open menu_move_2
+93 host menu_state 0
+94 snap move2
+97 open menu_key_esc
+99 host menu_state 0
+100 snap esc
+103 open menu_key_m
+105 host menu_state 0
+106 snap key-m
+109 open menu_key_alt
+111 host menu_state 0
+112 snap alt
+115 open menu_key_q
+117 host menu_state 0
+118 snap key-q
+121 open menu_key_g
+123 open menu_key_return
+125 host menu_state 0
+126 snap return
+129 close

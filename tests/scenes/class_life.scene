@@ -1,0 +1,10 @@
+# The toolkit classes' start-up and exit functions (dlgwidget.c's class pictures and close_class, basepop.c's init_class,
+# close_class, set_language and pops place, filewidget.c's class text): the host's `class_life` step hashes what the
+# start left, closes each class, sets it up again and hashes in between (src/engine/lifestate.c); state region
+# `class_life`. A loaded game's popup comes up after it, so the re-made questions' popups are used.
+25 load
+40 host class_life 0
+42 snap after
+44 click 362 734         # the note's Close
+47 snap closed
+50 close

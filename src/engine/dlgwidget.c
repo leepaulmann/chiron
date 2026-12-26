@@ -35,24 +35,25 @@
 // SpriteBox's click), console_dialogs (the landmark name popups' EditGroup) and scened_diplo (the scenario editor's
 // CheckBoxes), with popups, the preferences scenes, socialwin, designwin_open and first_turn kept matching.
 //
+// BaseButton's empty key handlers (0x6077f0, 0x607800, 0x607810: `xor eax, eax; ret n`, vtable slots no scene's button
+// gets a key through) are hooked and checked by widget_life.scene, which calls them on a stand-in button. The RadioButton's
+// and CheckBox's class pictures (0x60e4d0, 0x60fc60, run at start; the scenes' radio and check boxes show other
+// pictures) and the classes' close_class (0x60e5d0, 0x60fd60, run at exit) are hooked and checked by class_life.scene,
+// which closes the four pictures, cuts them again and hashes them in between (`host class_life`).
+//
 // Left to the original, and why:
 //  - the vtable thunks that step `this` back from a derived class's part (0x60fe40..0x60fef0, 0x611820..0x611930,
 //    the first instructions of 0x60fd80 and 0x6117d0): their targets are hooked, so the game's calls reach Chiron's
 //    code through them; a thunk itself only subtracts.
 //  - stubs shorter than a 5-byte jump: SpriteBox's on_mouse_move and on_mouse_leave (0x611040, 0x611050, `ret 8`)
 //    and 0x612960 (a lone `ret`).
-//  - the classes' close_class (0x60e5d0, 0x60fd60), run at exit (the CheckBox's sprites' static initializers, 0x60e5f0
-//    and 0x60e630, are statinit.c's).
 //  - the CheckBox's and SpriteBox's deleting destructors (0x60fd90, 0x6117e0) and the sprite list's destructor and
 //    remove_all (0x6116e0, 0x611730): they free heap memory, and nothing a scene can see shows a mistake there.
 //  - SpriteBox_init_2 and init_3 (0x610440, 0x610480): no caller in the game.
 // Written here but not hooked, since no planted mistake in them showed in a scene (their table lines are commented
 // out; hook one again only with a scene that catches a plant in it):
-//  - BaseButton's empty key handlers and its right click (0x6077f0, 0x607800, 0x607810, 0x607a00): vtable slots of
-//    four classes, reached in none of the scenes above (a planted answer of 1 changed nothing, and a right click that
-//    skipped the bubble neither, in socialwin's right clicks).
-//  - the RadioButton's and CheckBox's class pictures (0x60e4d0, 0x60fc60): they run at start, but no radio or check
-//    box in the scenes shows them (the scenario editor's sets its own), so cutting them 12 rows lower changed nothing.
+//  - BaseButton's right click (0x607a00): a vtable slot of four classes, reached in none of the scenes above (a right
+//    click that skipped the bubble changed nothing in socialwin's right clicks).
 //  - SpriteBox_init (0x610420): a popup group's set-up calls it, but the group writes over all it sets before the box
 //    is drawn (skipping it, or setting a size and flags, changed nothing).
 //  - SpriteBox_init_4 (0x6104b0): its group set-up (0x6136b0) never ran in a scene; init_5 and init_6 (0x6104d0,
@@ -441,6 +442,13 @@ static int class_pictures(uint32_t file, int y, uint32_t off, uint32_t on) {
     return r;
 }
 int radio_init_class(void) { return class_pictures(0x6970f8, 0x23, 0x9b8ef8, 0x9b8f28); }
+// The classes' close_class (0x60e5d0, 0x60fd60): both pictures closed (the second first), by the Sprite's game address.
+static void close_pictures(uint32_t a, uint32_t b) {
+    ((void(DW_THIS *)(void *))game_at(0x5e3820))(game_at(a));
+    ((void(DW_THIS *)(void *))game_at(0x5e3820))(game_at(b));
+}
+static void __attribute__((cdecl)) radio_close_class(void) { close_pictures(0x9b8f28, 0x9b8ef8); }
+static void __attribute__((cdecl)) checkbox_close_class(void) { close_pictures(0x9b8f60, 0x9b8f90); }
 int checkbox_init_class(void) { return class_pictures(0x69710c, 0x44, 0x9b8f60, 0x9b8f90); }
 
 // ---- BaseButton and the Dialog ------------------------------------------------------------------------------------
@@ -784,30 +792,32 @@ int DW_THIS edit_init_font(struct game_editbox *e, void *font, int x, int y, int
 
 // ---- Hooks ------------------------------------------------------------------------------------------------------------
 
-// The classes' picture cutters as the game calls them (not hooked: see the header).
-static int __attribute__((cdecl, unused)) radio_init_class_entry(void) { return radio_init_class(); }
-static int __attribute__((cdecl, unused)) checkbox_init_class_entry(void) { return checkbox_init_class(); }
+// The classes' picture cutters as the game calls them.
+static int __attribute__((cdecl)) radio_init_class_entry(void) { return radio_init_class(); }
+static int __attribute__((cdecl)) checkbox_init_class_entry(void) { return checkbox_init_class(); }
 
 #define PUSH_SEH(h0, h1) 0x6a, 0xff, 0x68, h0, h1, 0x66, 0x00  // push -1; push handler
 static const struct hook dlgwidget_hooks[] = {
     // push ebx; push esi; mov esi, ecx; push edi; mov eax, [esi]
     UI_HOOK(0x607210, base_button_init, 0x53, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x06),
-    // UI_HOOK(0x6077f0, base_button_on_key_click, 0x33, 0xc0, 0xc2, 0x08, 0x00),  // xor eax, eax; ret 8
-    // UI_HOOK(0x607800, base_button_on_key_down, 0x33, 0xc0, 0xc2, 0x04, 0x00),
-    // UI_HOOK(0x607810, base_button_on_key_up, 0x33, 0xc0, 0xc2, 0x04, 0x00),
+    UI_HOOK(0x6077f0, base_button_on_key_click, 0x33, 0xc0, 0xc2, 0x08, 0x00),  // xor eax, eax; ret 8
+    UI_HOOK(0x607800, base_button_on_key_down, 0x33, 0xc0, 0xc2, 0x04, 0x00),
+    UI_HOOK(0x607810, base_button_on_key_up, 0x33, 0xc0, 0xc2, 0x04, 0x00),
     // UI_HOOK(0x607a00, base_button_on_right_click, 0x8b, 0x81, 0x80, 0x0a, 0x00, 0x00),  // mov eax, [ecx+0xa80]
     UI_HOOK(0x609990, dialog_item, 0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0),
     UI_HOOK(0x60d1f0, radio_attach, 0x53, 0x8b, 0x5c, 0x24, 0x08),  // push ebx; mov ebx, [esp+8]
     UI_HOOK(0x60de10, radio_on_left_down, 0x53, 0x55, 0x56, 0x8b, 0xf1),
     UI_HOOK(0x60e020, radio_on_key_down, 0x53, 0x55, 0x56, 0x8b, 0xf1),
     UI_HOOK(0x60e320, radio_on_mouse_move, 0x53, 0x56, 0x8b, 0xf1, 0x57),
-    // UI_HOOK(0x60e4d0, radio_init_class_entry, PUSH_SEH(0x4f, 0x2f)),
+    UI_HOOK(0x60e4d0, radio_init_class_entry, PUSH_SEH(0x4f, 0x2f)),
+    UI_HOOK(0x60e5d0, radio_close_class, 0xb9, 0x28, 0x8f, 0x9b, 0x00),  // mov ecx, 0x9b8f28
     // UI_HOOK(0x60e7c0, checkbox_close, 0x56, 0x8b, 0xf1, 0x33, 0xc0, 0x8b, 0x16),
     UI_HOOK(0x60e800, checkbox_attach, 0x53, 0x8b, 0x5c, 0x24, 0x08),
     UI_HOOK(0x60e980, checkbox_item, 0x56, 0x8b, 0x74, 0x24, 0x08),
     UI_HOOK(0x60f700, checkbox_on_left_down, 0x53, 0x55, 0x56, 0x57, 0x8b, 0xf9),
     UI_HOOK(0x60f8b0, checkbox_on_key_down, 0x56, 0x8b, 0xf1, 0x57, 0x6a, 0x00),
-    // UI_HOOK(0x60fc60, checkbox_init_class_entry, PUSH_SEH(0x8f, 0x2f)),
+    UI_HOOK(0x60fc60, checkbox_init_class_entry, PUSH_SEH(0x8f, 0x2f)),
+    UI_HOOK(0x60fd60, checkbox_close_class, 0xb9, 0x60, 0x8f, 0x9b, 0x00),  // mov ecx, 0x9b8f60
     // push esi; mov esi, ecx; call sprite_box_close
     // UI_HOOK_CALL(0x610420, sprite_box_init, 0x56, 0x8b, 0xf1, 0xe8, 0x58, 0xfe, 0xff, 0xff),
     // UI_HOOK_CALL(0x6104b0, sprite_box_init_4, 0x56, 0x8b, 0xf1, 0xe8, 0xc8, 0xfd, 0xff, 0xff),

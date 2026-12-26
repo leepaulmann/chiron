@@ -27,13 +27,13 @@
 //
 // Written but left with the original, since no plant in them changed a snap: the destructor (0x613900; a plant that left
 // the hidden Windows list box undestroyed changed nothing, as the next box makes a window of its own and the rest frees
-// the members and the icons, which nothing sees), and the class set-up and close (0x614d90, 0x614e30), which keep a copy
-// of jackal.txt's FILEWIN line at 0x9b90a8 that nothing reads (the class text's word is a heap pointer, no use as state).
+// the members and the icons, which nothing sees). The class set-up and close (0x614d90, 0x614e30), which keep a copy of
+// jackal.txt's FILEWIN line at 0x9b90a8 that nothing reads, are hooked and checked by class_life.scene, whose host step
+// closes the class, sets it up again and hashes the copy's text.
 //
 // What stays with the original, and why: four bodies nothing calls (0x6142d0, which sets the folder alone; 0x614320, which
-// empties the names and the extensions; 0x614b60, a cancel; and the lone `ret 4` at 0x614350 and `ret` at 0x614b80), and
-// the static initializer of an icon Sprite (0x613790), which runs before the game's own code and constructs a Sprite
-// that is zero anyway (the other two, 0x6137d0 and 0x613810, are in statinit.c's table).
+// empties the names and the extensions; 0x614b60, a cancel; and the lone `ret 4` at 0x614350 and `ret` at 0x614b80). The
+// static initializers of the icon Sprites (0x613790, 0x6137d0 and 0x613810) are in statinit.c's table.
 //
 // Differences from the original that can't be seen: the exception frames (the constructor's and load_pics') are not
 // reproduced; the stack buffers are larger, so a path longer than the original's buffers is not written past them; the end
@@ -656,7 +656,7 @@ static void free_class_text(void) {
 
 // At start: jackal.txt's FILEWIN line kept in a copy of its own (nothing reads it). Answers 0, 6 when the label can't be
 // opened, 1 when it has no line and 4 when there is no memory.
-static __attribute__((unused)) int filewidget_class_init(void) {
+static int filewidget_class_init(void) {
     free_class_text();
     if (CDECL(int, 0x5fd550, const char *, const char *)(text(S_JACKAL), text(S_FILEWIN))) return 6;
     const char *s = CDECL(const char *, 0x5fd570, void)();
@@ -670,13 +670,16 @@ static __attribute__((unused)) int filewidget_class_init(void) {
     return 0;
 }
 
-static __attribute__((unused)) void filewidget_class_close(void) { free_class_text(); }
+static void filewidget_class_close(void) { free_class_text(); }
 
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 // Each hooked function with the plant (a wrong value) that changed snaps of tests/scenes/filewidget.scene (fw) or
 // tests/scenes/filebox.scene, and how many of the scene's 18 snaps it changed.
 static const struct hook filewidget_hooks[] = {
+    // The class set-up and close: class_life.scene (`host class_life` closes it, sets it up again and hashes the text).
+    UI_HOOK(0x614d90, filewidget_class_init, 0xa1, 0xa8, 0x90, 0x9b, 0x00, 0x85, 0xc0),  // mov eax, [0x9b90a8]; test eax, eax
+    UI_HOOK(0x614e30, filewidget_class_close, 0xa1, 0xa8, 0x90, 0x9b, 0x00, 0x85, 0xc0),
     // Five extensions counted from the start: every fw snap (18).
     UI_HOOK(0x613850, filewidget_ctor, 0x6a, 0xff, 0x68, 0x0a, 0x31, 0x66, 0x00),  // push -1; push handler
     // The list's indent 10 wider: 16 fw snaps.

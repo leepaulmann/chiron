@@ -15,17 +15,13 @@
 // by the network code, but wait_task is also the Win class's modal loop's pump (winplumb.c) and do_task the
 // Console's and the planet buster's.
 //
+// do_task (0x5fc7f0), do_all_tasks (0x5fc8f0), do_draw (0x5fcb60), do_all_tasks_2 (0x5fc9f0) and time_flush (0x5fd370),
+// which no scene's path reaches (or only where a mistake shows nothing), are hooked and checked by pump_life.scene: its
+// host step (src/engine/lifestate.c) swaps PeekMessageA, TranslateMessage and DispatchMessageA for a made-up queue and a
+// recorder and hashes every call each pump makes, with the task flag at each dispatch.
+//
 // Left with the original, with the reason:
 //   do_sound (0x5fd2b0): `xor eax, eax; ret`, three bytes, shorter than a jump.
-//   Written here but unhooked, since no scene calls them or a plant in them changed no snap or state (a trace
-//   of 18 scenes, first_turn, console_orders, menubar_popup and menuevt among them): do_task (0x5fc7f0), do_all_tasks
-//   (0x5fc8f0) and do_draw (0x5fcb60), which the trace saw no call of (do_task's callers are the planet buster's wait
-//   and a debug loop, the other two the network code's); do_all_tasks_2 (0x5fc9f0), called after a PullDown closes,
-//   where every caller has cleared the press words already (plants that cleared them always, or left the first
-//   naming the window, changed nothing); time_flush (0x5fd370), called whenever a Time is stopped, whose plants
-//   (the timer messages dispatched with the flag clear, so their callbacks run, or left in the queue) changed only
-//   the `flips` of the menu column's second slide up, as an unused environment variable does too (see
-//   graphicwin.c on init_2). Their hook entries are kept in tasks_unhooked.
 //   The functions between these that nothing calls (0x5fc9e0, 0x5fcc20..0x5fcf90, 0x5fd050, 0x5fd0a0,
 //   0x5fd1c0, 0x5fd220, 0x5fd280..0x5fd2a0, 0x5fd2c0, 0x5fd310, 0x5fd360).
 #include <stdint.h>
@@ -251,10 +247,7 @@ static const struct hook tasks_hooks[] = {
     UI_HOOK(0x5fcbb0, do_all_draws, 0x83, 0xec, 0x1c, 0xc7, 0x05, 0x9c, 0x7b, 0x9b, 0x00, 0x01, 0x00, 0x00, 0x00),
     UI_HOOK(0x5fcfe0, do_all_chars, 0x83, 0xec, 0x1c, 0xc7, 0x05, 0x9c, 0x7b, 0x9b, 0x00, 0x04, 0x00, 0x00, 0x00),
     UI_HOOK(0x5fd120, flush_input, 0x83, 0xec, 0x1c, 0x8d, 0x44, 0x24, 0x00),
-};
-
-// Written but unhooked (see the header): no scene shows a plant in them. Their hook entries are kept here.
-static const struct hook tasks_unhooked[] __attribute__((unused)) = {
+    // pump_life.scene (`host pump_life` over a made-up queue)
     UI_HOOK(0x5fc7f0, do_task, 0x83, 0xec, 0x38, 0xc7, 0x05, 0x9c, 0x7b, 0x9b, 0x00, 0x00, 0x00, 0x00, 0x00),
     UI_HOOK(0x5fc8f0, do_all_tasks, 0x83, 0xec, 0x38, 0x53, 0x8b, 0x1d, 0x5c, 0x93, 0x66, 0x00),
     UI_HOOK(0x5fc9f0, do_all_tasks_2, 0x8b, 0x4c, 0x24, 0x04, 0x33, 0xd2),

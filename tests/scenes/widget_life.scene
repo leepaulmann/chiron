@@ -1,0 +1,6 @@
+# Small toolkit entries no game path reaches, called by the host's `widget_life` step (src/engine/lifestate.c):
+# BaseButton's empty key handlers (dlgwidget.c, 0x6077f0/0x607800/0x607810) and the popups' default heap factory
+# (basepop.c, 0x604e40), whose popup is deleted again; their answers are the state region `widget_life`.
+18 host widget_life 0
+20 snap title
+23 close

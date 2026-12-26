@@ -33,8 +33,9 @@ LIBRARY = 0x644dc0  # the C runtime starts here, after the game's zlib 1.0.2 (0x
 # target of a jne at 0x5dcafe). Both functions are hooked, so their bytes count as replaced.
 # 0x594150 and 0x4e4550 are words of data tables that point into the middle of an instruction of the hooked
 # 0x593a00 and 0x4e4430, and 0x408c08 is a stray call target inside the hooked basewin_draw_psych (0x408b20), before
-# its only ret.
-NOT_STARTS = {0x45A81A, 0x45A880, 0x5DCB19, 0x594150, 0x4E4550, 0x408C08}
+# its only ret. 0x62a71b is a nop of the padding (0x62a711..0x62a71f) between a lone ret (0x62a710) and the hooked
+# flic_delta (0x62a720).
+NOT_STARTS = {0x45A81A, 0x45A880, 0x5DCB19, 0x594150, 0x4E4550, 0x408C08, 0x62A71B}
 
 
 def find_exe():
@@ -82,7 +83,7 @@ def hooked():
         src = open(path).read()
         # Tables of written-but-unhooked entries (`struct hook X_unhooked[]`) are never installed.
         src = re.sub(r'struct hook \w*(?:unhooked|unproven)\w*\[\][^=]*=\s*\{.*?\n\};', '', src, flags=re.S)
-        for m in re.finditer(r'^\s*(?:UI_|PREFS_|TF_)?HOOK(?:_CALL)?\((0x[0-9a-fA-F]+)', src, re.M):
+        for m in re.finditer(r'^\s*(?:UI_|PREFS_|TF_)?(?:HOOK|PLAIN)(?:_CALL)?\((0x[0-9a-fA-F]+)', src, re.M):
             replaced.add(int(m.group(1), 16))
         # statinit.c's table (statinit_list.h): an initializer and its atexit handler on each line.
         for m in re.finditer(r'^\s*SI_\w+\((0x[0-9a-fA-F]+),\s*(0x[0-9a-fA-F]+)', src, re.M):
