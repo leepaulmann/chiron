@@ -1296,7 +1296,7 @@ enum {
     LEAVE = 0x9b2068,          // the game is being left
     SCRIPT_FILE = 0x691afc,    // char *: the script file the lists are read from
     S_FACTIONS_COUNT = 0x686908, S_FACTIONS_A = 0x686918, S_FACTIONS_B = 0x686924, S_FACTIONS_C = 0x686930,
-    S_PCX = 0x686940, S_PCX_FALLBACK = 0x686948, S_SIZES = 0x686954,
+    S_FAC_PCX = 0x686940, S_PCX_FALLBACK = 0x686948, S_SIZES = 0x686954,
     SIZE_COUNT = 0x80a6f0, LOBBY_FLAG = 0x80a6f4, NET_STAGE = 0x93e8d0,
     WIN_TITLE = 0x811e38, LANGUAGE_WORD = 0x9bc054,
     SETUP_LEVEL_COPY = 0x90dd16, PREF_RULES = 0x94b470, PREF_RULES2 = 0x94b474, PREF_LEVEL = 0x94b350,
@@ -1324,7 +1324,7 @@ static void *UI_THIS netsetup_ctor(struct game_netsetup *w) {
 }
 
 // The bytes the original allocates for a list of n records (at least 8): 399 n + 0x194.
-static size_t list_bytes(int n) { return (size_t)(399 * (n < 8 ? 8 : n) + 0x194); }
+static size_t list_size(int n) { return (size_t)(399 * (n < 8 ? 8 : n) + 0x194); }
 
 // 0x481fd0: the faction list. With a packet (the host's list, as a client gets it) the list is a copy of the packet's from +0x10,
 // unless this machine is the host. Without one it is read: the seven factions of each of the script's two lists, then as many
@@ -1341,7 +1341,7 @@ static void UI_THIS netsetup_faction_list(struct game_netsetup *w, const uint8_t
         w->list = NULL;
     }
     if (packet) {
-        size_t size = list_bytes(packet[0x11]);
+        size_t size = list_size(packet[0x11]);
         w->list = game_mem_get(size);
         memcpy(w->list, packet + 0x10, size);
         goto done;
@@ -1359,7 +1359,7 @@ static void UI_THIS netsetup_faction_list(struct game_netsetup *w, const uint8_t
         }
     }
     int total = customs + 14;
-    size_t size = list_bytes(total);
+    size_t size = list_size(total);
     w->list = game_mem_get(size);
     w->list_copy = game_mem_get(size);
     w->list[1] = (uint8_t)total;
@@ -1396,7 +1396,7 @@ static void UI_THIS netsetup_faction_list(struct game_netsetup *w, const uint8_t
         e[0x39] = 0;
         str()[0] = 0;
         strcat(str(), name);
-        strcat(str(), text(S_PCX));
+        strcat(str(), text(S_FAC_PCX));
         if (buffer_load_pcx(&pic, str(), NULL, 10, 0xec)) buffer_load_pcx(&pic, text(S_PCX_FALLBACK), NULL, 10, 0xec);
         e[REC_COLOR] = (uint8_t)buffer_get_pixel(&pic, 4, 0x2f3);
         uint8_t fac[FAC_BYTES];
