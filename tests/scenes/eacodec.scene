@@ -1,7 +1,9 @@
 # The EA movie library's TGV and MAD codecs (src/engine/eacodec.c), which no game movie uses: each `ea_codec SEED ROUNDS` step
 # decodes made-up frames by the game's addresses (src/engine/codecstate.c: the TGV palette, doubler, LZ, bit unpacker and
 # block copier, a key frame with four inter frames and a draw; MAD's row conversion, luma and chroma copiers, three frames with
-# valid bit streams and a macroblock on its own) and hashes what each call writes into the state region `eacodec`.
+# valid bit streams and a macroblock on its own; TGV's key frame header, the XA mono and IMA sound decoders, TGQ's fills,
+# coefficient reader and row writers, and MAD's IDCT passes and packer row helper called with their registers set) and
+# hashes what each call writes into the state region `eacodec`.
 18 host ea_codec 1 4
 20 snap first
 21 host ea_codec 2 4
