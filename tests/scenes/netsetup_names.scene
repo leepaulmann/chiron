@@ -1,0 +1,35 @@
+# The network set-up window's own-names dialog (0x47bbf0, src/ui/netsetup.c): a click on this machine's seat's name opens a Popup
+# of seven boxes, which stands behind the window, so only the record it sends and the record's fields (typed into directly) show.
+# The window is opened as netsetup.scene does: the network library's send replaced by a recorder, this machine the host, two players.
+25 load
+mask 500 610 600 655      # the info panel's text, which types itself out on a clock of its own
+42 host net_sends 0
+42 state setup 0x90e778 0x180
+42 state records 0x90db98 0xbe0
+42 state answers 0x9bb5e8 0x700
+42 state lobby_result 0x811d0c 0x10
+43 poke 0x7ad34c 1
+44 poke 0x93e8c0 1
+44.5 poke 0x93d4f8 2
+45 poke 0x811d0c 0
+46 open net_lobby
+52 snap lobby
+# the dialog: a letter typed into the first box (the leader's name), then OK by Return; the answers go into the record sent
+55 click 550 152
+57 type q
+57.5 type z
+58.5 key Return
+60 host net_call 0 0 0 0
+62 snap names_ok
+# in a scenario (setup kind 2) the dialog does nothing
+65 poke 0x90e778 2
+66 click 550 152
+68 host net_call 0 0 0 0
+70 snap names_scenario
+73 poke 0x90e778 0
+# again, cancelled with Escape: nothing sent (the window may take the Escape too)
+76 click 550 152
+78 type w
+79 key Escape
+81 host net_call 0 0 0 0
+83 snap names_cancelled
