@@ -1,6 +1,7 @@
 // Unit test for jacknet_lib.c: the message queue (put, take, peek, empty, close, with the original's quirks: the tail
 // is never moved back by a take, and a failed data block leaves its node linked but uncounted), the DirectPlay
-// wrappers without DirectPlay, and the send's local and single paths. The game's functions are stand-ins reached by
+// wrappers without DirectPlay, the send's local and single paths, the group and raw sends' single paths and message
+// boxes, the DirectPlay error text and the poll. The game's functions are stand-ins reached by
 // a jmp written at their addresses in an executable image; the import slots hold stand-ins.
 #include <stdio.h>
 #include <stdlib.h>
@@ -217,6 +218,111 @@ static void test_send(void) {
     EXPECT(dp_sends, before);
 }
 
+// The message box, says, the error popup and the set-up search; the queue's take.
+static int boxes, box_text, says_text, pop7_answer = -1, dx_calls, takes;
+static int STD message_box(void *w, const char *text, const char *caption, unsigned flags) {
+    (void)w, (void)caption, (void)flags;
+    boxes++;
+    box_text = (int)(intptr_t)text;
+    return 1;
+}
+static int says(int slot, const char *text, int a, int b) {
+    (void)slot, (void)a, (void)b;
+    says_text = (int)(intptr_t)text;
+    return 0;
+}
+static int popup_7(const char *a, const char *b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    return pop7_answer;
+}
+static int dx_setup(void) { return ++dx_calls * 10; }
+static int THISCALL queue_take(void *q, void *dst, int32_t *b_out, int32_t *a_out, int32_t *size_out) {
+    (void)q, (void)dst, (void)a_out;
+    takes++;
+    *b_out = 3;
+    if (size_out) *size_out = 9;
+    return takes == 1 ? 77 : 0;
+}
+
+static void test_raw_and_group(void) {
+    static uint8_t net[0x800];
+    memset(net, 0, sizeof net);
+    *(int32_t *)(net + 0x6e4) = 0x40;
+    *(int32_t *)(net + 0x760) = 5;
+    *(int32_t *)(net + 0xe4) = 7;
+    // The raw send without DirectPlay, or without data, or with a size of 0: a message box, nothing sent.
+    *word(DPLAY) = 0;
+    boxes = 0;
+    EXPECT(jn_send_raw(net, "hi", 2, 2, 0), 0);
+    EXPECT(boxes, 1);
+    EXPECT(box_text, (int)(intptr_t)at(0x697854));
+    *word(DPLAY) = (int32_t)(intptr_t)dp_obj;
+    EXPECT(jn_send_raw(net, NULL, 2, 2, 0), 0);
+    EXPECT(jn_send_raw(net, "hi", 0, 2, 0), 0);
+    EXPECT(boxes, 3);
+    EXPECT(box_text, (int)(intptr_t)at(0x697878));
+    // Its single send: flags word 1.
+    int before = dp_sends;
+    EXPECT(jn_send_raw(net, "hey", 3, 2, 0), 7);
+    EXPECT(dp_sends, before + 1);
+    EXPECT(*(uint16_t *)dp_packet, 1);
+    EXPECT(dp_args[1], 2);
+    // A failed single send shows a message box.
+    dp_answer = (int)0x88770000;
+    EXPECT(jn_send_raw(net, "hey", 3, 2, 0), 0);
+    EXPECT(box_text, (int)(intptr_t)at(0x6978b4));
+    dp_answer = 0;
+    // The group sends' single sends: the flags word given, or 1; to the group.
+    EXPECT(jn_send_group(net, "ab", 2, 0x77, 0x22, 0), 7);
+    EXPECT(*(uint16_t *)dp_packet, 0x22);
+    EXPECT(dp_args[1], 0x77);
+    EXPECT(jn_send_group4(net, "ab", 2, 0x78, 0), 7);
+    EXPECT(*(uint16_t *)dp_packet, 1);
+    EXPECT(dp_args[1], 0x78);
+    // The flags test keeps a flags word over 0xf from the local path.
+    puts_ = 0;
+    EXPECT(jn_send_group(net, "ab", 2, 5, 0, 4), 7);
+    EXPECT(puts_, 1);
+    EXPECT(jn_send_group(net, "ab", 2, 5, 0x10, 4), 7);
+    EXPECT(puts_, 1);
+}
+
+static void test_dp_error(void) {
+    EXPECT(jn_dp_error_text((int32_t)0x8877000a), 0x697b50);
+    EXPECT(jn_dp_error_text((int32_t)0x88770406), 0x697e04);
+    EXPECT(jn_dp_error_text(0x1234), 0);
+    says_text = 0, pop7_answer = -1;
+    EXPECT(jn_dp_error(NULL, (int32_t)0x80070057), 0);
+    EXPECT(says_text, (int)(intptr_t)at(0x697c50));
+    EXPECT(dx_calls, 0);
+    says_text = 0, pop7_answer = 1;
+    EXPECT(jn_dp_error(NULL, 0x1234), 10);  // an unknown code says nothing; the set-up search answers
+    EXPECT(says_text, 0);
+}
+
+static void test_poll(void) {
+    static uint8_t net[0x800];
+    int32_t from = 0, size = 0;
+    *word(DPLAY) = 0;
+    EXPECT(jn_poll(net, &from, &size) == NULL, 1);
+    *word(DPLAY) = (int32_t)(intptr_t)dp_obj;
+    EXPECT(jn_poll(net, NULL, &size) == NULL, 1);
+    EXPECT(takes, 0);
+    EXPECT(jn_poll(net, &from, &size) == at(0x9bc4bc), 1);
+    EXPECT(from, 3);
+    EXPECT(size, 9);
+    EXPECT(jn_poll(net, &from, NULL) == NULL, 1);
+    // The packet check: a sequence not above the record's last is seen; a later one is kept.
+    memset(net, 0, sizeof net);
+    *(int32_t *)(net + 0x154 + 0x58) = 4;
+    *(uint32_t *)(net + 0x158 + 0x58) = 10;
+    EXPECT(jn_seen(net, 4, 10), 1);
+    EXPECT(jn_seen(net, 4, 11), 0);
+    EXPECT(*(uint32_t *)(net + 0x158 + 0x58), 11);
+    EXPECT(jn_seen(net, 9, 1), 0);
+    EXPECT(jn_service_open(net, NULL), 0x10);  // no service block
+}
+
 int main(void) {
     image = mmap(NULL, 0x600000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (image == MAP_FAILED) return 1;
@@ -232,9 +338,17 @@ int main(void) {
     slot(IMP_LEAVE_CS, (void *)leave_cs);
     slot(IMP_TIME_GET_TIME, (void *)clock_now);
     dp_vt[26] = (void *)dp_send;
+    slot(0x669318, (void *)message_box);
+    jmp_to(0x625ec0, (void *)says);
+    jmp_to(0x627260, (void *)popup_7);
+    jmp_to(0x628f30, (void *)dx_setup);
+    jmp_to(0x633f70, (void *)queue_take);
     test_queue();
     test_dp_wrappers();
     test_send();
+    test_raw_and_group();
+    test_dp_error();
+    test_poll();
     if (failures) printf("%d failures\n", failures);
     else printf("engine_jacknet_lib: ok\n");
     return failures != 0;
