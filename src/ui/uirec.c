@@ -104,6 +104,13 @@ __asm__(".text\n"
         "  pushl 8(%eax)\n"
         "  pushl 4(%eax)\n"
         "  pushl 0(%eax)\n"
+        // The stack below the arguments is filled alike for both runs, for the words a function leaves unset (an
+        // out argument a mocked callee does not write).
+        "  leal -0x1000(%esp), %edi\n"
+        "  movl $0x400, %ecx\n"
+        "  movl $0x5ca1ab1e, %eax\n"
+        "  cld\n"
+        "  rep stosl\n"
         "  movl 12(%ebp), %ecx\n"
         "  movl 8(%ebp), %edx\n"
         "  movl %esp, uirec_call_esp\n"
@@ -146,21 +153,22 @@ static uintptr_t ur_obj, ur_objsize;
 // the harness by a hash of the 16 bytes there.
 #define TAG_OBJ 0xf0000000u
 #define TAG_STACK 0xe0000000u
+static int ur_stack_bytes = 16;  // how many bytes a pointer into the stack is compared by (the case's choice)
 static uint32_t ur_norm(uint32_t v) {
     if (v - ur_obj < ur_objsize) return TAG_OBJ | (uint32_t)(v - ur_obj);
     if (v < uirec_harness_esp && v + 0x4000 > uirec_harness_esp) {
         uint32_t h = 2166136261u;
-        for (int i = 0; i < 16; i++) h = (h ^ ((uint8_t *)(uintptr_t)v)[i]) * 16777619u;
+        for (int i = 0; i < ur_stack_bytes; i++) h = (h ^ ((uint8_t *)(uintptr_t)v)[i]) * 16777619u;
         return TAG_STACK | (h & 0x0fffffff);
     }
     return v;
 }
 
-static void (*ur_on_call)(int n);
+static void (*ur_on_call)(int n, uint32_t who, const uint32_t *args);
 uint32_t UR_CDECL uirec_log(uint32_t id, uint32_t ecx, const uint32_t *args) {
     uirec_pop_now = id < UR_IDS ? ur_pops[id] : 0;
     if (id >= UR_IDS) return 0;
-    if (ur_on_call) ur_on_call(ur_log_n[ur_side]);
+    if (ur_on_call) ur_on_call(ur_log_n[ur_side], ur_who[id], args);
     if (ur_log_n[ur_side] < UR_LOG) {
         struct ur_rec *r = &ur_log_buf[ur_side][ur_log_n[ur_side]++];
         r->who = ur_who[id];
@@ -200,6 +208,7 @@ struct ur_ctx {
 // flags
 #define UR_VOID 1     // the original's eax is whatever it was: the answers are not compared
 #define UR_RAWECX 2   // ecx is the round's number, not the scratch object
+#define UR_STACK4 4   // pointers into the stack are compared by 4 bytes (an out word), not 16 (a rectangle)
 
 struct ur_case {
     uint32_t addr;
@@ -210,7 +219,8 @@ struct ur_case {
     struct ur_mock mocks[10];
     struct ur_vslot vs[8];
     struct ur_span globals[6];
-    void (*on_call)(int n);  // called at each recorded call (n: its place), for a callee's effect on the globals
+    // Called at each recorded call (n: its place in the log), for a callee's writes through its arguments.
+    void (*on_call)(int n, uint32_t who, const uint32_t *args);
 };
 
 static uint8_t *ur_a, *ur_b;
@@ -341,6 +351,7 @@ static void ur_check(const struct ur_case *c, void *orig, void *ours, struct hoo
         ur_fill(c, ur_b, size, &xb, round);
         ur_objsize = size;
         ur_install(c, round);
+        ur_stack_bytes = c->flags & UR_STACK4 ? 4 : 16;
         // The original's run.
         ur_obj = (uintptr_t)ur_a;
         if (c->setup) c->setup(&xa);
@@ -599,6 +610,74 @@ static void su_menu_index(struct ur_ctx *c) {
 // 0x447be0's flag clear in the even rounds.
 static void su_flag_6c(struct ur_ctx *c) { c->obj[0x6c] = (uint8_t)(c->round & 1); }
 
+// The main interface's forwarders find the sub interface in front through the mode stack; the set-up points it at the
+// scratch object, or holds the input (round 3) or leaves no sub interface (round 2).
+static void su_mi_fwd(struct ur_ctx *c) {
+    U32(game_at(0x68f21c), 0) = c->round == 3;
+    U32(game_at(0x7d392c), 0) = 2;
+    U32(game_at(0x7ae778), 8) = 5;
+    U32(game_at(0x7ae7f0), 20) = c->round == 2 ? 0 : (uint32_t)(uintptr_t)c->obj;
+    for (int i = 0; i < 4; i++) c->args[i] = 0x100 * c->round + 7 * i;
+}
+#define MI_FWD(addr, isvoid, slot, n)                                                                   \
+    {addr, (isvoid) | UR_RAWECX, 0, 0, su_mi_fwd, {{0}}, {{slot, 4 * (n), n, UR_RND}},                  \
+     {{0x68f21c, 4}, {0x7d392c, 4}, {0x7ae778, 12}, {0x7ae7f0, 24}}}
+static void su_args(struct ur_ctx *c) {
+    for (int i = 0; i < 4; i++) c->args[i] = 0x40 * c->round + 3 * i + 1;
+}
+// The bubble reads a word of the object 0x9b90f8 points at: the scratch object, whose word 0xc4c is set.
+static void su_bubble(struct ur_ctx *c) {
+    su_args(c);
+    U32(game_at(0x9b90f8), 0) = (uint32_t)(uintptr_t)c->obj;
+    U32(c->obj, 0xc4c) = 0x1234 + (uint32_t)c->round;
+}
+static void su_mi_clock(struct ur_ctx *c) {
+    c->args[0] = (uint32_t)c->round % 3;
+    U32(c->obj, 0x216f0) = c->round == 1 ? 0xffffffff : 6;
+    for (int i = 0; i < 8; i++) U32(c->obj, 0xde0 + 4 * i) = (uint32_t)(10 * i + c->round);
+}
+// The hot spot lookup writes its kind; 5 in rounds 0 and 2.
+static void oc_kind(int n, uint32_t who, const uint32_t *args) {
+    (void)n;
+    if (who == 0x5fab00) *(int32_t *)(uintptr_t)args[2] = (int32_t)(args[0] & 0x40 ? 4 : 5);
+}
+// The Datalinks' text id is read into two words of the scratch object.
+static void su_dl_parse(struct ur_ctx *c) {
+    c->args[0] = (uint32_t)(uintptr_t)(c->obj + 0x200);
+    memcpy(c->obj + 0x200, "123456", 7);
+    c->args[1] = (uint32_t)(uintptr_t)(c->obj + 0x100);
+    c->args[2] = (uint32_t)(uintptr_t)(c->obj + 0x104);
+}
+// The Datalinks' history (at 0x29e4, its count at 0x2a34, the list-filling word at 0x2a38): ids made of a category
+// and an entry, empty, one long, the last id the argument's, and full; the list's virtual base 0x200 on.
+static void su_dl_history(struct ur_ctx *c) {
+    static const uint32_t count[4] = {0, 1, 7, 20};
+    U32(c->obj, 0x2a34) = count[c->round];
+    U32(c->obj, 0x2a38) = 0;
+    for (int i = 0; i < 20; i++) U32(c->obj, 0x29e4 + 4 * i) = (uint32_t)(10000 * (i % 16) + 3 * i + c->round);
+    c->args[0] = 6, c->args[1] = 3 * 6 + c->round;
+    if (c->round == 2) c->args[0] = 0, c->args[1] = 0;  // differs from history[6] = 18 + 2
+    if (c->round == 1) U32(c->obj, 0x2a38) = 1;
+    U32(c->obj, 0x29dc) = 7;
+    U32(c->obj, 0xf628) = (uint32_t)(uintptr_t)(c->obj + 0x40);
+    U32(c->obj, 0x44) = 0x200;
+    U32(c->obj, 0xf628 + 0x200) = (uint32_t)(uintptr_t)ur_vtable;
+}
+// The debug viewer works only with the debug word set (odd rounds); its StringBox is at 0x130b4.
+static void su_dl_debug(struct ur_ctx *c) {
+    U32(game_at(0x7d3930), 0) = c->round & 1;
+    U32(c->obj, 0x130b4) = (uint32_t)(uintptr_t)ur_vtable;
+    c->args[0] = 0x111 + (uint32_t)c->round, c->args[1] = 0x222;
+}
+// The base screen's Scrolls: the facility list's id 1 and the supported units' id 2, or another id.
+static void su_bw_scroll(struct ur_ctx *c) {
+    c->args[0] = (uint32_t)c->round % 3;
+    c->args[1] = 5 + (uint32_t)c->round;
+}
+static void su_bw_iface(struct ur_ctx *c) {
+    su_args(c);
+    U32(c->obj, 0xa14) = (uint32_t)(uintptr_t)ur_vtable;
+}
 #define HELP_CASE(addr) {addr, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0x429180, 8, 2, 0, UR_RND}}}
 #define INIT_CASE(addr, ctor) {addr, UR_RAWECX, 0, 0, NULL, {{ctor, 0, 0, 0, UR_RND}, {0x645398, 0, 1, UR_CDECLK, UR_RND}}}
 static const struct ur_case ur_cases[] = {
@@ -606,6 +685,42 @@ static const struct ur_case ur_cases[] = {
     {0x404200, 0, 0, 0, NULL, {{0}}, {{0xe8, 0, 0, UR_RND}}},
     {0x404290, UR_VOID, 0, 0, NULL, {{0x5d56b0, 4, 1, 0, UR_RND}}},
     {0x448340, 0, 0, 0, su_part_3c, {{0}}, {{0x60, 0, 0, UR_RND}}},
+    // maininterface.c's forwarders: the sub interface in front is the scratch object (its globals are poked).
+    MI_FWD(0x45c5c0, 1, 0x08, 2), MI_FWD(0x45c600, 1, 0x04, 2), MI_FWD(0x45c640, 1, 0x2c, 2),
+    MI_FWD(0x45c680, 1, 0x30, 2), MI_FWD(0x45c6c0, 1, 0x18, 2), MI_FWD(0x45c830, 0, 0x38, 1),
+    MI_FWD(0x45c870, 1, 0x3c, 2), MI_FWD(0x45c8b0, 0, 0x44, 1), MI_FWD(0x45c8f0, 0, 0x48, 4),
+    MI_FWD(0x45ca00, 1, 0x28, 2), MI_FWD(0x45c700, 1, 0x0c, 2), MI_FWD(0x45c740, 1, 0x10, 2),
+    MI_FWD(0x45c780, 1, 0x14, 2), MI_FWD(0x45c7c0, 1, 0x10, 2), MI_FWD(0x45c800, 1, 0x34, 1),
+    MI_FWD(0x45c940, 1, 0x40, 3), MI_FWD(0x45c980, 1, 0x20, 2), MI_FWD(0x45c9c0, 1, 0x24, 2),
+    {0x45c180, UR_VOID, 0, 0x26000, su_mi_clock, {{0x616730, 0, 0, 0, UR_RND}, {0x5d5930, 4, 1, 0, UR_RND}}},
+    {0x45cd80, UR_VOID, 0, 0, su_args, {{0x5fa7e0, 0, 3, UR_CDECLK, UR_RND}, {0x4b8990, 8, 2, 0, UR_RND}}},
+    {0x45cf80, UR_VOID | UR_STACK4, 0xa14, 0x26000, su_bubble, {{0x5fab00, 16, 4, 0, UR_RND}, {0x5ed240, 8, 2, 0, UR_RND},
+     {0x6169a0, 4, 1, 0, UR_RND}, {0x5f83d0, 8, 2, 0, UR_RND}}, {{0}}, {{0x9b90f8, 4}}, oc_kind},
+    // datalink.c's unreached functions
+    {0x42a020, UR_RAWECX, 0, 0, su_args},
+    {0x42a0b0, UR_VOID | UR_RAWECX, 0, 0, su_dl_parse, {{0x645da7, 0, 1, UR_CDECLK, UR_RND}}},
+    {0x42bd20, UR_VOID, 0, 0x3000},
+    {0x42bd60, UR_VOID, 0, 0x1000, NULL, {{0x5f7e90, 0, 0, 0, UR_RND}, {0x45d380, 0, 0, 0, UR_RND}}},
+    {0x42bd80, UR_VOID, 0, 0x3000, su_dl_history},
+    {0x42be00, UR_VOID, 0, 0x10000, su_dl_history, {{0x42a2c0, 8, 2, 0, UR_RND}, {0x609fa0, 4, 1, 0, UR_RND},
+     {0x42bf10, 0, 0, 0, UR_RND}}, {{0xf8, 0, 0, UR_RND}}},
+    {0x42beb0, UR_VOID, 0, 0x16000, su_dl_debug, {{0x629780, 0, 0, 0, UR_RND}, {0x608980, 16, 4, 0, UR_RND},
+     {0x629490, 0, 0, 0, UR_RND}}, {{0x4, 4, 1, UR_RND}}, {{0x7d3930, 4}}},
+    // basewin.c's handlers no scene reaches (the iface ones take the sub interface, 0xa14 into the window)
+    {0x41af50, UR_RAWECX, 0, 0, su_args, {{0x5178c0, 8, 2, 0, UR_RND}}},
+    {0x41afb0, UR_VOID, 0, 0, su_args, {{0x4165d0, 16, 4, 0, UR_RND}}},
+    {0x41b1e0, UR_VOID | UR_RAWECX, 0, 0, su_args, {{0x5f8500, 0, 0, 0, UR_RND}}},
+    {0x41b4a0, UR_VOID, 0, 0x41000, su_bw_scroll, {{0x40fcc0, 4, 1, 0, UR_RND}}},
+    {0x41b4c0, UR_VOID, 0, 0, su_args, {{0}}, {{0xc0, 8, 2, UR_RND}}},
+    {0x41dc80, UR_VOID, 0xa14, 0x41000, su_bw_scroll, {{0x40c850, 4, 1, 0, UR_RND}}},
+    {0x41dcb0, UR_VOID, 0xa14, 0x2000, su_bw_iface, {{0}}, {{0x4, 8, 2, UR_RND}}},
+    {0x41e4d0, UR_VOID, 0xa14, 0x2000, su_args, {{0x4160f0, 16, 4, 0, UR_RND}}},
+    {0x41e4f0, UR_VOID, 0xa14, 0x2000, su_args, {{0x4160f0, 16, 4, 0, UR_RND}}},
+    {0x41e510, UR_VOID, 0xa14, 0x2000, su_args, {{0}}, {{0xb0, 4, 1, UR_RND}}},
+    {0x41e530, UR_VOID, 0xa14, 0x2000, su_args, {{0}}, {{0xb4, 8, 2, UR_RND}}},
+    {0x41e8b0, UR_VOID, 0, 0x1000, NULL, {{0x5f7e90, 0, 0, 0, UR_RND}, {0x45d380, 0, 0, 0, UR_RND}}},
+    {0x416540, UR_VOID | UR_STACK4, 0, 0, su_args, {{0x5ed240, 8, 2, 0, UR_RND}, {0x5f83d0, 8, 2, 0, UR_RND}}},
+    {0x416580, UR_VOID | UR_STACK4, 0, 0, su_args, {{0x5ed240, 8, 2, 0, UR_RND}, {0x5f83d0, 8, 2, 0, UR_RND}}},
     // help.c's dead glue (hooked in help's own table)
     {0x44c860, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
     {0x44c870, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
@@ -887,7 +1002,8 @@ static const struct hook uirec_hooks[] = {
 // The modules whose hooks have cases here (the functions written in the screens' files stay hooked in their own
 // modules, so that CHIRON_SKIP gives them back with the rest of their class).
 extern struct hook_module help_module;
-static struct hook_module *const ur_modules[] = {&uirec_module, &help_module};
+extern struct hook_module maininterface_module, datalink_module, basewin_module;
+static struct hook_module *const ur_modules[] = {&uirec_module, &help_module, &maininterface_module, &datalink_module, &basewin_module};
 
 static void uirec_sweep(void) {
     if (!ur_init()) return;

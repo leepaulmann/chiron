@@ -34,16 +34,14 @@
 //   0x45ce80 (the strip not told: no tile shown, no menu), left_down 0x45cf40, mouse_move 0x45d000 and mouse_leave
 //   0x45d110 (hover 3 and 4), list_pos 0x45d140 (the message window not told: no menu), button_clicked 0x45d170 (the
 //   menu and multiplayer windows the other way, promote for demote, the stack not walked).
-// Left with the original's code:
-//   the bubble (slot 0x1c, 0x45cf80): it sets the window's bubble text, but the main screen never shows a bubble, so
-//   no snap sees the text; the clock method 0x45c180: nothing calls it; slot 0x38 (0x45d160, xor eax; ret 4) and its
-//   forwarder 0x45c830, and the double click (slot 0x2c, 0x45cd80, and its forwarder 0x45c640, a double click on
-//   the strip's stack box): a plant in either changed nothing; the forwarders whose slot does nothing in the main
-//   screen's sub interface (0x45c600, 0x45c5c0, 0x45c6c0, 0x45c680, 0x45c870, 0x45c8b0, 0x45c8f0; what another mode's
-//   sub interface does with them no scene here reaches) and the list forwarder 0x45ca00 (its plant changed nothing:
-//   the message box reaches slot 0x28 another way); the destructor (0x45eb80, 0x45f1c0, 0x45f1f0) (the static
-//   initializer's thunks, 0x459560 and 0x459580, are statinit.c's), run at the exit only; the bare ret stubs (0x45c170,
-//   0x45c280, 0x45c5b0, 0x45cc80, 0x45cc90, 0x45cca0, 0x45cdb0); and set_alert and the mode stack's push and pop
+// Hooked and checked by uirec.c's sweep against recorders, since no scene shows them (each plant caught there): the
+//   bubble (slot 0x1c, 0x45cf80; the main screen never shows a bubble), the clock method 0x45c180 (nothing calls
+//   it), the double click (slot 0x2c, 0x45cd80) and the forwarders 0x45c5c0, 0x45c600, 0x45c640, 0x45c680, 0x45c6c0,
+//   0x45c830, 0x45c870, 0x45c8b0, 0x45c8f0 and 0x45ca00 (their slots do nothing in the main screen's sub interface,
+//   or are reached another way); the sweep runs the scene-checked forwarders too.
+// Left with the original's code: the destructor (0x45eb80, 0x45f1c0, 0x45f1f0) (the static
+//   initializer's thunks, 0x459560 and 0x459580, are statinit.c's), run at the exit only (the bare ret stubs 0x45c170,
+//   0x45cc80, 0x45cc90, 0x45cca0 and 0x45cdb0 are uirec.c's, hooked by their bytes); and set_alert and the mode stack's push and pop
 //   (0x45d2a0, 0x45d2e0, 0x45d310, 0x45d380), which belong to the transitions.
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the names are our own.
@@ -430,6 +428,70 @@ static void UI_THIS maininterface_on_group(struct game_maininterface *mi, int us
 }
 
 
+
+// The forwarders no scene shows (see the header): the same shape, checked by uirec.c's sweep with recorders.
+FORWARD2(maininterface_on_unk_08, 0x8)            // 0x45c5c0
+FORWARD2(maininterface_on_unk_04, 0x4)            // 0x45c600
+FORWARD2(maininterface_on_double_click, 0x2c)     // 0x45c640
+FORWARD2(maininterface_on_unk_30, 0x30)           // 0x45c680
+FORWARD2(maininterface_on_unk_18, 0x18)           // 0x45c6c0
+FORWARD2(maininterface_on_unk_3c, 0x3c)           // 0x45c870
+FORWARD2(maininterface_on_list, 0x28)             // 0x45ca00
+#define FORWARD1_INT(name, slot)                                                         \
+    static int UI_THIS name(struct game_maininterface *mi, int a) {                      \
+        (void)mi;                                                                       \
+        if (word(INPUT_HELD) == 1) return 0;                                            \
+        void *s = sub_in_front();                                                       \
+        return s ? UI_VCALL(int(UI_THIS *)(void *, int), s, slot, a) : 0;               \
+    }
+FORWARD1_INT(maininterface_on_unk_38, 0x38)       // 0x45c830
+FORWARD1_INT(maininterface_on_unk_44, 0x44)       // 0x45c8b0
+static int UI_THIS maininterface_on_unk_48(struct game_maininterface *mi, int a, int b, int c, int d) {  // 0x45c8f0
+    (void)mi;
+    if (word(INPUT_HELD) == 1) return 0;
+    void *s = sub_in_front();
+    return s ? UI_VCALL(int(UI_THIS *)(void *, int, int, int, int), s, 0x48, a, b, c, d) : 0;
+}
+
+// The clock method nothing calls (0x45c180): 0 restarts the Time at 0x25040; 1 restarts the one at 0x25068 when the
+// alert word is -1, else counts the alert on and redraws the union of the two rectangles at 0xde0 and 0xdf0.
+static void UI_THIS maininterface_clock(uint8_t *mi, int which) {
+    if (which == 0) {
+        ((void(UI_THIS *)(void *))game_at(0x616730))(mi + 0x25040);
+    } else if (which == 1) {
+        int32_t *alert = (int32_t *)(mi + 0x216f0);
+        if (*alert == -1) {
+            ((void(UI_THIS *)(void *))game_at(0x616730))(mi + 0x25068);
+            return;
+        }
+        *alert += 1;
+        int32_t u[4];
+        ((int(__attribute__((stdcall)) *)(void *, const void *, const void *)) * (void **)game_at(0x669328))(u, mi + 0xde0, mi + 0xdf0);
+        ((void(UI_THIS *)(void *, int32_t *))game_at(0x5d5930))(mi, u);
+    }
+}
+
+// The sub interface's double click (slot 0x2c, 0x45cd80): on the strip's stack box, the strip (0x8c5568) told.
+static void UI_THIS maininterface_double_click(void *iface, int x, int y) {
+    (void)iface;
+    if (((int(UI_CDECL *)(int, int, const void *))game_at(0x5fa7e0))(x, y, game_at(0x7af50c)))
+        ((void(UI_THIS *)(void *, int, int))game_at(0x4b8990))(game_at(0x8c5568), x, y);
+}
+
+// The sub interface's bubble (slot 0x1c, 0x45cf80): over a hot spot of kind 5 in the panel's list (0x24620 into the
+// sub interface), the bubble text of the point, in screen coordinates, shown by the window (0xa14 before it).
+static void UI_THIS maininterface_bubble(uint8_t *iface, int x, int y) {
+    int32_t kind;
+    if (((int(UI_THIS *)(void *, int, int, int32_t *, int))game_at(0x5fab00))(iface + 0x24620, x, y, &kind, 0) == -1 ||
+        kind != 5)
+        return;
+    uint8_t *mi = iface - 0xa14;
+    ((void(UI_THIS *)(void *, int *, int *))game_at(0x5ed240))(mi, &x, &y);
+    int32_t r[4] = {x, y, x, y};
+    void *text = ((void *(UI_THIS *)(void *, int))game_at(0x6169a0))(game_at(0x9b90d8),
+                                                                    *(int32_t *)(*(uint8_t **)game_at(0x9b90f8) + 0xc4c));
+    ((void(UI_THIS *)(void *, void *, int32_t *))game_at(0x5f83d0))(mi, text, r);
+}
 
 
 // ---- Drawing the panel (I3) -------------------------------------------------------------------------------------
@@ -1190,6 +1252,20 @@ static const struct hook maininterface_hooks[] = {
     UI_HOOK(0x45c940, maininterface_on_group, FWD_BYTES),
     UI_HOOK(0x45c980, maininterface_on_mouse_move, FWD_BYTES),
     UI_HOOK(0x45c9c0, maininterface_on_mouse_leave, FWD_BYTES),
+    // Checked by uirec.c's sweep (no scene shows them; see the header).
+    UI_HOOK(0x45c5c0, maininterface_on_unk_08, FWD_BYTES),
+    UI_HOOK(0x45c600, maininterface_on_unk_04, FWD_BYTES),
+    UI_HOOK(0x45c640, maininterface_on_double_click, FWD_BYTES),
+    UI_HOOK(0x45c680, maininterface_on_unk_30, FWD_BYTES),
+    UI_HOOK(0x45c6c0, maininterface_on_unk_18, FWD_BYTES),
+    UI_HOOK(0x45c830, maininterface_on_unk_38, FWD_BYTES),
+    UI_HOOK(0x45c870, maininterface_on_unk_3c, FWD_BYTES),
+    UI_HOOK(0x45c8b0, maininterface_on_unk_44, FWD_BYTES),
+    UI_HOOK(0x45c8f0, maininterface_on_unk_48, FWD_BYTES),
+    UI_HOOK(0x45ca00, maininterface_on_list, FWD_BYTES),
+    UI_HOOK(0x45c180, maininterface_clock, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),
+    UI_HOOK(0x45cd80, maininterface_double_click, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0x75, 0x0c),
+    UI_HOOK(0x45cf80, maininterface_bubble, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x14),
     UI_HOOK(0x45ca40, maininterface_activate, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x53, 0x56, 0x57),
     UI_HOOK(0x45ccb0, maininterface_group_clicked, 0x55, 0x8b, 0xec, 0xa1, 0x2c, 0x39, 0x7d, 0x00),
     UI_HOOK(0x45cdc0, maininterface_left_click, 0x55, 0x8b, 0xec, 0x53, 0x56, 0x8b, 0x75, 0x0c),
