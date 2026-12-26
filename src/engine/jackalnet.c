@@ -605,5 +605,5 @@ static const struct hook jackalnet_hooks[] = {
     MOCK(0x644ef2, free, 0x56, 0x8b, 0x74, 0x24, 0x08),
 };
 
-extern struct hook_module nethandler_module;
-struct hook_module jackalnet_module = {"jackalnet", jackalnet_hooks, HOOK_COUNT(jackalnet_hooks), jackalnet_sweep, &nethandler_module, -1};
+extern struct hook_module jacknet_lib_module;
+struct hook_module jackalnet_module = {"jackalnet", jackalnet_hooks, HOOK_COUNT(jackalnet_hooks), jackalnet_sweep, &jacknet_lib_module, -1};
