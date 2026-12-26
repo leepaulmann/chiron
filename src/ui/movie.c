@@ -36,7 +36,9 @@
 //   movies (a plant that stops the movie at the first call changed nothing; the play's own loop takes the keys).
 // - The MCI device (0x5ffd80 to 0x600320: constructor, close, open, play, stop, the playing test, and the window procedure
 //   the device's window is subclassed with), its destructor (0x4042c0), the MCI window's destructor (0x404310), deleting
-//   destructor (0x4043a0) and playing test (0x4041c0, a vtable slot of its modal loop). With no MCI in Chiron's winmm,
+//   destructor (0x4043a0) and playing test (0x4041c0, a vtable slot of its modal loop); uirec.c hooks the game-address
+//   forms of the four 0x404000 ones, with the constructor (0x404010) and the EA player's destructor (0x4043d0), and checks
+//   them against recorders, while amovie_project_2 here keeps calling these. With no MCI in Chiron's winmm,
 //   everything past the failed open is unreachable. The constructor, the close and the two destructors run on every movie,
 //   on objects of amovie_project_2's stack, but what they do leaves no trace a scene sees (a plant that leaves the shown
 //   window unclosed changed nothing; the close's other effect is the mixer's resume call), and only the original's
@@ -51,8 +53,8 @@
 // - The EA player's DirectDraw branch of the release (the preference DirectDraw set: the game's own display mode put back,
 //   0x5f2c40) is written but walked by no scene: the preferences have DirectDraw off.
 //
-// Left with the original: the functions nothing calls (a byte scan finds no call, jump or pointer): the MCI window's
-// constructor (0x404010, which amovie_project_2 inlines), the EA player's destructor (0x4043d0, likewise), a method twin of
+// Left with the original: the functions nothing calls (a byte scan finds no call, jump or pointer; the MCI window's
+// constructor 0x404010 and the EA player's destructor 0x4043d0, which amovie_project_2 inlines, are uirec.c's): a method twin of
 // the per-letter callback (0x4bedc0), two mouse-forwarding helpers of the MCI device (0x5ffe40, 0x5ffe80), its frame query
 // (0x6002f0) and its paint (0x600330); the MCI window's one-line vtable stubs (0x4041e0 to 0x4042b0); the EA player's
 // constructor (0x4bea30, outside the range: a Buffer's constructor and one word cleared) is called by address.

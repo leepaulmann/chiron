@@ -628,6 +628,99 @@ static void UR_THIS bw_unk3(uint8_t *bw, int id) {
         ((void(UR_THIS *)(void *, uint32_t))game_at(0x530e50))(daemon, U32(game_at(0x689370), 0));
 }
 
+// ---- The MCI window's life cycle and the EA player's destructor (movie.c's classes) -------------------------------
+
+// movie.c writes these for its own amovie_project_2 with Chiron's calls; the game-address forms here are what the hooks
+// run, so that the recorder sees each call. With no MCI in Chiron's winmm nothing past the device's failed open happens.
+// 0x404010: the MCI window built (GraphicWin's constructor 0x5d4cf0, the device's 0x5ffd80 at 0xa14) and its two
+// vtables set; nothing calls it (amovie_project_2 inlines it).
+static void *UR_THIS mciwin_ctor(uint8_t *w) {
+    ((ur_th0)game_at(0x5d4cf0))(w);
+    ((ur_th0)game_at(0x5ffd80))(w + 0xa14);
+    U32(w, 0) = game_va(0x669458), U32(w, 0x444) = game_va(0x669450);
+    return w;
+}
+// 0x4041c0 (the window's modal-loop slot): whether the device still plays (0x600320).
+static int UR_THIS mciwin_playing_g(uint8_t *w) { return ((int(UR_THIS *)(void *))game_at(0x600320))(w + 0xa14) != 0; }
+// 0x4042c0: the device closed (0x5ffdb0) and its Palette at 0x10 taken down (0x5fe2e0); what that answers is left in eax.
+static uint32_t UR_THIS mci_dtor_g(uint8_t *m) {
+    ((ur_th0)game_at(0x5ffdb0))(m);
+    return ((uint32_t(UR_THIS *)(void *))game_at(0x5fe2e0))(m + 0x10);
+}
+// 0x404310: the window's vtables set again, the device closed, the window closed (0x5d4e40), the device's destructor
+// (inlined: closed again, its Palette taken down) and GraphicWin's (0x5d4dd0).
+static uint32_t UR_THIS mciwin_dtor_g(uint8_t *w) {
+    U32(w, 0) = game_va(0x669458), U32(w, 0x444) = game_va(0x669450);
+    ((ur_th0)game_at(0x5ffdb0))(w + 0xa14);
+    ((ur_th0)game_at(0x5d4e40))(w);
+    ((ur_th0)game_at(0x5ffdb0))(w + 0xa14);
+    ((ur_th0)game_at(0x5fe2e0))(w + 0xa24);
+    return ((uint32_t(UR_THIS *)(void *))game_at(0x5d4dd0))(w);
+}
+// 0x4043a0 (the deleting destructor, reached only through the vtable): 0x404310, then freed (0x64557f) with flag 1.
+static void *UR_THIS mciwin_scalar_dtor_g(uint8_t *w, int flags) {
+    ((ur_th0)game_at(0x404310))(w);
+    if (flags & 1) ((void(UR_CDECL *)(void *))game_at(0x64557f))(w);
+    return w;
+}
+// 0x4043d0 (the EA player's destructor; amovie_project_2 inlines it): released (0x4bf400), then its Buffer at 0x8dc
+// taken down (0x5d7410), whose answer is left in eax.
+static uint32_t UR_THIS eaplayer_dtor_g(uint8_t *e) {
+    ((ur_th0)game_at(0x4bf400))(e);
+    return ((uint32_t(UR_THIS *)(void *))game_at(0x5d7410))(e + 0x8dc);
+}
+
+// ---- The interlude's close and the spare map window's opening ----------------------------------------------------
+
+// An object reached through a virtual base (the displacement in the second word of its first word's table) deleted by
+// that part's first slot with flag 1.
+static void vbase_delete(uint8_t *o) {
+    uint8_t *part = o + ((int32_t *)(uintptr_t)U32(o, 0))[1];
+    UI_VCALL(void(UR_THIS *)(void *, int), part, 0, 1);
+}
+// 0x45f640 (the interlude's close; interlude.c calls it by its game address): the window closed (0x5d4e40), then, with
+// a first node, its text list at 0xa24 emptied: for as many nodes as the count says (read again each time), the next node
+// kept at 0xc, the node's item taken off the list (its slot 4), the item deleted, the item word of the node at the head
+// cleared (the node is still the head: the original writes it after the item is gone), the node deleted and the head
+// moved on; then the head and the counts cleared, and the picture's Buffer at 0xa54 taken down (0x5d7470).
+static void UR_THIS interlude_close(uint8_t *il) {
+    ((ur_th0)game_at(0x5d4e40))(il);
+    uint8_t *list = il + 0xa24;
+    if (U32(list, 8)) {
+        for (int i = 0; i < (int)U32(list, 0x10); i++) {
+            uint8_t *node = (uint8_t *)(uintptr_t)U32(list, 8);
+            U32(list, 0xc) = U32(node, 0xc);
+            uint8_t *item = (uint8_t *)(uintptr_t)U32(node, 8);
+            UI_VCALL(void(UR_THIS *)(void *, void *), list, 4, item);
+            if (item) vbase_delete(item);
+            U32((uint8_t *)(uintptr_t)U32(list, 8), 8) = 0;
+            if (U32(list, 8)) vbase_delete((uint8_t *)(uintptr_t)U32(list, 8));
+            U32(list, 8) = U32(list, 0xc);
+        }
+        U32(list, 8) = 0, U32(list, 0x14) = 0, U32(list, 0x10) = 0;
+    }
+    U32(list, 0x14) = 0;
+    ((ur_th0)game_at(0x5d7470))(il + 0xa54);
+}
+// 0x470fa0 (nothing in the executable calls it; wintrack.scene does): the first spare map window (slots 1 to 7 of
+// 0x7d3c3c) that exists and is off (0x1dd74) has its view reset (0x462870 with its word 0x1dd78), is set up again (init_2
+// 0x470a90 with 0, 1), placed at (x, y) (0x1dd9c, 0x1dda0) and shown (its Win's slot 4 with 0, through the virtual base).
+static void UR_CDECL map_win_open(int x, int y) {
+    int i = 1;
+    for (; i < 8; i++) {
+        uint8_t *w = *(uint8_t **)game_at(0x7d3c3c + 4 * (uint32_t)i);
+        if (w && !U32(w, 0x1dd74)) break;
+    }
+    if (i == 8) return;
+    uint8_t **slot = (uint8_t **)game_at(0x7d3c3c + 4 * (uint32_t)i);
+    ((void(UR_THIS *)(void *, uint32_t))game_at(0x462870))(*slot, U32(*slot, 0x1dd78));
+    ((void(UR_THIS *)(void *, int, int))game_at(0x470a90))(*slot, 0, 1);
+    U32(*slot, 0x1dd9c) = (uint32_t)x;
+    U32(*slot, 0x1dda0) = (uint32_t)y;
+    uint8_t *w = *slot, *win = w + ((int32_t *)(uintptr_t)U32(w, 0))[1];
+    UI_VCALL(void(UR_THIS *)(void *, int), win, 4, 0);
+}
+
 // ---- Cases ------------------------------------------------------------------------------------------------------------
 
 // A callee replaced by a recorder: its address (or an import slot's, with UR_SLOT in kind), the bytes it pops, how many
@@ -1390,6 +1483,42 @@ static void su_map_rect(struct ur_ctx *c) {
     U32(game_at(0x939edc), 0) = 0x10;
     c->args[0] = (uint32_t)(U32(game_at(0x9a64d4), 0) + (uint32_t)c->round * 3) & 7;
 }
+// A part's table at 0x40 whose displacement is 0x10, where the part's vtable starts at the stand-in's slot 4 (so its
+// first slot is recorded as slot 4).
+static void vbase_part(uint8_t *obj, uint8_t *o) {
+    U32(o, 0) = (uint32_t)(uintptr_t)(obj + 0x40);
+    U32(o, 0x10) = (uint32_t)(uintptr_t)(ur_vtable + 1);
+}
+// The text list with 0 to 3 nodes (the second without an item), or a count but no first node (round 3).
+static void su_il_close(struct ur_ctx *c) {
+    static const uint32_t count[4] = {0, 1, 3, 2};
+    uint8_t *o = c->obj;
+    U32(o, 0x40) = 0, U32(o, 0x44) = 0x10;
+    U32(o, 0xa24) = (uint32_t)(uintptr_t)ur_vtable;
+    for (int k = 0; k < 3; k++) {
+        uint8_t *node = o + 0x100 + 0x20 * k, *item = o + 0x400 + 0x20 * k;
+        vbase_part(o, node), vbase_part(o, item);
+        U32(node, 8) = k == 1 ? 0 : (uint32_t)(uintptr_t)item;
+        U32(node, 0xc) = k == 2 ? 0 : (uint32_t)(uintptr_t)(node + 0x20);
+    }
+    U32(o, 0xa2c) = c->round == 3 ? 0 : (uint32_t)(uintptr_t)(o + 0x100);
+    U32(o, 0xa34) = count[c->round];
+    U32(o, 0xa38) = 5;
+}
+// The spare windows: the scratch object in some slots, off (round 0 and 2) or on, or none at all (round 3).
+static void su_map_win_open(struct ur_ctx *c) {
+    uint8_t *o = c->obj;
+    for (int i = 0; i < 8; i++) {
+        int set = c->round != 3 && (i != 1 || c->round != 0);
+        U32(game_at(0x7d3c3c), 4 * i) = set ? (uint32_t)(uintptr_t)o : 0;
+    }
+    U32(o, 0x1dd74) = c->round == 1;
+    U32(o, 0x1dd78) = 0x33;
+    U32(o, 0) = (uint32_t)(uintptr_t)(o + 0x40);
+    U32(o, 0x40) = 0, U32(o, 0x44) = 0x80;
+    U32(o, 0x80) = (uint32_t)(uintptr_t)ur_vtable;
+    c->args[0] = 20 + (uint32_t)c->round, c->args[1] = 30;
+}
 #define HELP_CASE(addr) {addr, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0x429180, 8, 2, 0, UR_RND}}}
 #define INIT_CASE(addr, ctor) {addr, UR_RAWECX, 0, 0, NULL, {{ctor, 0, 0, 0, UR_RND}, {0x645398, 0, 1, UR_CDECLK, UR_RND}}}
 static const struct ur_case ur_cases[] = {
@@ -1530,6 +1659,19 @@ static const struct ur_case ur_cases[] = {
      {{0x689370, 8}, {0x93f660, 4}, {0x93a938, 4}, {0x97d0b8, 0x134 * 3 + 4}}, oc_bw_unk3},
     {0x46fa20, UR_VOID, 0, 0, su_map_rect, {{0}}, {{0}},
      {{0x9156b0, 4}, {0x915b74, 0x18}, {0x8ea0b0, 0xc}, {0x93f660, 4}, {0x939edc, 4}, {0x939f48, 0x80}}},
+    // the MCI window's life cycle and the EA player's destructor
+    {0x404010, 0, 0, 0x2000, NULL, {{0x5d4cf0, 0, 0, 0, UR_RND}, {0x5ffd80, 0, 0, 0, UR_RND}}},
+    {0x4041c0, 0, 0, 0x2000, NULL, {{0x600320, 0, 0, 0, UR_RND}}},
+    {0x4042c0, 0, 0, 0x2000, NULL, {{0x5ffdb0, 0, 0, 0, UR_RND}, {0x5fe2e0, 0, 0, 0, UR_RND}}},
+    {0x404310, 0, 0, 0x2000, NULL, {{0x5ffdb0, 0, 0, 0, UR_RND}, {0x5d4e40, 0, 0, 0, UR_RND}, {0x5fe2e0, 0, 0, 0, UR_RND},
+     {0x5d4dd0, 0, 0, 0, UR_RND}}},
+    {0x4043a0, 0, 0, 0x2000, su_args, {{0x404310, 0, 0, 0, UR_RND}, {0x64557f, 0, 1, UR_CDECLK, UR_RND}}},
+    {0x4043d0, 0, 0, 0x2000, NULL, {{0x4bf400, 0, 0, 0, UR_RND}, {0x5d7410, 0, 0, 0, UR_RND}}},
+    // the interlude's close and the spare map window's opening
+    {0x45f640, UR_VOID, 0, 0x2000, su_il_close, {{0x5d4e40, 0, 0, 0, UR_RND}, {0x5d7470, 0, 0, 0, UR_RND}},
+     {{4, 4, 1, UR_RND}}},
+    {0x470fa0, UR_VOID | UR_RAWECX, 0, 0x1e000, su_map_win_open, {{0x462870, 4, 1, 0, UR_RND}, {0x470a90, 8, 2, 0, UR_RND}},
+     {{4, 4, 1, UR_RND}}, {{0x7d3c3c, 0x20}}},
     // help.c's dead glue (hooked in help's own table)
     {0x44c860, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
     {0x44c870, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
@@ -1827,6 +1969,14 @@ static const struct hook uirec_hooks[] = {
     UR_HOOK(0x468c20, draw_square, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x08),
     UR_HOOK(0x46fa20, map_rect, 0x55, 0x8b, 0xec, 0x53, 0x56, 0x8b, 0x75, 0x08),
     UR_HOOK(0x415e60, bw_unk3, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
+    UR_HOOK(0x404010, mciwin_ctor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xe4, 0x06, 0x65, 0x00),
+    UR_HOOK(0x4041c0, mciwin_playing_g, 0x81, 0xc1, 0x14, 0x0a, 0x00, 0x00),
+    UR_HOOK(0x4042c0, mci_dtor_g, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xfb, 0x06, 0x65, 0x00),
+    UR_HOOK(0x404310, mciwin_dtor_g, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x31, 0x07, 0x65, 0x00),
+    UR_HOOK_CALL(0x4043a0, mciwin_scalar_dtor_g, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1, 0xe8, 0x65, 0xff, 0xff, 0xff),
+    UR_HOOK(0x4043d0, eaplayer_dtor_g, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x4e, 0x07, 0x65, 0x00),
+    UR_HOOK(0x45f640, interlude_close, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08),
+    UR_HOOK(0x470fa0, map_win_open, 0x55, 0x8b, 0xec, 0x56, 0xbe, 0x01, 0x00, 0x00, 0x00),
     UR_HOOK(0x44af70, fame_clear, 0xb8, 0x40, 0x38, 0x9a, 0x00),
     UR_HOOK(0x44af90, fame_file, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),
     UR_HOOK(0x44b000, fame_load, 0x56, 0x68, 0x0c, 0x46, 0x68, 0x00),

@@ -12,8 +12,8 @@
 // CHIRON_SKIP=interlude gives them all back. The object keeps the original's layout, the toolkit is called directly, and
 // what it draws, in what order, and what it writes are the original's.
 //
-// Left with the original: the close (0x45f640: the window closed, the text dropped and the picture let go), the destructor
-// (0x45f740), the deleting destructor (0x45f710) and the Buffer's deleting destructor (0x45f910). game_interlude inlines the
+// The close (0x45f640: the window closed, the text dropped and the picture let go) is uirec.c's, checked by its sweep
+// against recorders, and called here by its game address. Left with the original: the destructor (0x45f740), the deleting destructor (0x45f710) and the Buffer's deleting destructor (0x45f910). game_interlude inlines the
 // destructor (the close, then the Buffer's and the list's destructors) on each of its ways out, where the close finds
 // nothing left to do (the show has done the same, or nothing was shown), so no scene sees a plant in it; the class's own
 // destructors are reached only through the vtable and the exception unwinding, which nothing reaches for an object on the
@@ -213,7 +213,7 @@ enum {
     S_CARETAKE = 0x68b564,        // the faction (search key) whose Planet names are the second pair
     S_INTERLUDE = 0x68b570,
     L_PLANET_A = 1127, L_PLANET_B = 1128, L_PLANET_C = 1129, L_PLANET_D = 1130,
-    CLOSE = 0x45f640,             // the player's close (left with the original)
+    CLOSE = 0x45f640,             // the player's close (uirec.c's)
     VB_DTOR = 0x4066c0,           // the string list's virtual base's destructor
     CHAPTER_ALIEN = 0x20,         // chapter numbers from here on are the alien factions'
 };
