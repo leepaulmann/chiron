@@ -58,9 +58,8 @@
 //   never plays a movie that way, and no scene can run it deterministically (its pacing waits on the sound thread).
 // - The overlay surfaces' creation (0x5cc860, 0x5cdad0) and update (0x5cbae0): Chiron's DirectDraw has no overlays,
 //   so none of them can run (stream_setup never picks mode 2 or 4).
-// Left with the original: the TGV, TGQ and MAD decoders the pump calls by address (see eavideo.c), the DirectDraw
-// error string 0x5cf120 (called by address when a flip fails) and the IMA ADPCM decoder 0x5ce6e3 (no movie of the
-// game has IMA sound).
+// Called by address: the TGV, TGQ and MAD decoders and the XA mono and IMA ADPCM decoders (eacodec.c; no movie of the
+// game uses them) and the DirectDraw error string 0x5cf120 (left with the original; called when a flip fails).
 //
 // Quirks kept: the reader's skip and SEAD paths and the header and sound handlers read a chunk's body into a stack
 // buffer of 0xc000 bytes, which a longer body overruns in the original (here a longer body is read in full into a

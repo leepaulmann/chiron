@@ -1,0 +1,34 @@
+# The network debug window (src/ui/debugwin.c), which typing "mdebug" toggles. Its parent, the Console window, is never shown, so the
+# window never reaches the screen; its Time redraws it into its own Buffer every second whether shown or not, and `host win_pixels`
+# puts that Buffer's pixels in the state. The window is shown and hidden by `open` entries as the cheat word would; between them its
+# host and local ids are poked, then two of the NetDaemon's player records filled in (in use, the counts, the reply times, the flags
+# byte and a name) and one of them changed, with a snap after each second's redraw.
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+43.5 poke 0x7ad34c 1   # the info panel's clock held and its boxes emptied (its typing drifts between runs)
+44 poke 0x7ad320 0
+44.5 open info_state_0
+45.5 poke 0x7ad320 1
+46 open info_state_0
+47 host win_pixels 0x9b22f0
+48 open debug_win_show
+50.5 snap shown
+51 poke 0x93d4f4 7         # the host's id
+51.5 poke 0x93d4f0 -3       # the local id
+54 snap ids
+55 poke 0x93cee8 12        # record 0: the guaranteed count, sending, average and last reply times, flags, name "Bob"
+55.2 poke 0x93ceec 5
+55.4 poke 0x93cef0 250
+55.6 poke 0x93cef4 -40
+55.8 poke 0x93cef8 0x6f4281   # flags 0x81, then "Bo"
+56 poke 0x93cefb 0x62       # "b"
+56.2 poke 0x93cee4 1        # in use
+56.4 poke 0x93cf94 2        # record 2 in use, with a name only
+56.6 poke 0x93cfa9 0x7a7a41 # "Azz"
+59 snap records
+60 poke 0x93ceec 99999      # a count changes: the next second's redraw shows it
+62.5 snap changed
+63 open debug_win_hide
+65.5 snap hidden
+69 close

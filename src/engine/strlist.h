@@ -57,3 +57,31 @@ void *STR_THIS strings_ctor(struct game_strings *t);
 int STR_THIS strings_init(struct game_strings *t, int size);
 int STR_THIS strings_shutdown(struct game_strings *t);
 char *STR_THIS strings_put(struct game_strings *t, const char *text);
+
+// The other list classes (0x401520–0x402ee0, see strings.c): constructors (given the list), closes and deleting destructors
+// (given the virtual base: 0x1c into the list, or 0x24 for the derived class 0x66941c), the item and node destructors (given
+// the item's base), the virtual base's own, the adds of 0x20- and 0x60-byte items, and the array constructor helper.
+void *STR_THIS list_d4_ctor(struct game_strlist *l, int most);
+void *STR_THIS list_f4_ctor(struct game_strlist *l, int most);
+void *STR_THIS list_408_ctor(struct game_strlist *l, int most);
+void *STR_THIS list_41c_ctor(struct game_strlist *l, int most);
+void STR_THIS list_d4_close(void *vb);
+void STR_THIS list_f4_close(void *vb);
+void STR_THIS list_408_close(void *vb);
+void STR_THIS list_41c_close(void *vb);
+void STR_THIS listbase_dtor(void *vb);
+void *STR_THIS listbase_scalar_dtor(void *vb, int flag);
+void listbase_delete(void *p);
+void *STR_THIS list_d4_scalar_dtor(void *vb, int flag);
+void *STR_THIS list_f4_scalar_dtor(void *vb, int flag);
+void *STR_THIS list_408_scalar_dtor(void *vb, int flag);
+void *STR_THIS list_43c_scalar_dtor(void *vb, int flag);
+void *STR_THIS list_41c_scalar_dtor(void *vb, int flag);
+void *STR_THIS node_scalar_dtor(void *vb, int flag);
+void *STR_THIS item10_scalar_dtor(void *vb, int flag);
+void *STR_THIS item18_scalar_dtor(void *vb, int flag);
+void *STR_THIS item60_dtor(void *vb);
+void *STR_THIS item60_scalar_dtor(void *vb, int flag);
+int STR_THIS list_add_20(struct game_strlist *l, int id);
+int STR_THIS list_add_60(struct game_strlist *l, int id);
+void __attribute__((stdcall)) vector_ctor(void *p, int size, int count, void(STR_THIS *ctor)(void *));

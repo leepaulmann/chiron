@@ -15,12 +15,12 @@
 // - SCDl: the stereo ADPCM decoder (0x5cdd10), called from the sound chunk's handler (0x5ca310).
 //
 // The frame pump (0x5cc940), which calls the quantizer and the frame loops, is in eacontainer.c with the container.
-// What stays the original's: the other codecs,
-// which no movie of the game uses (every movie is TQI video with SCDl sound): TGQ (the pump's type 3: 0x5cfaed and
-// 0x5d02cc with the coefficient reader 0x5cf150, the fills 0x5cd3b0 and 0x5cd560; 0x5cfaed's row transforms are
-// called without their destination register set, so a TGQ frame would fault), TGV and MAD (types 1, 2, 5 to 7:
-// 0x5cd750, 0x5d3df0, 0x5d3f50, 0x5d3980, 0x5d35b0, 0x5d4020 and the kernels they share: 0x5ce6e3, 0x5ce85c,
-// 0x5cea09, 0x5ceb12, 0x5ced1d, 0x5cee80, 0x5cef8a, 0x5cf5c7, 0x5cdb90), and 0x5cf2f0, which nothing calls. The
+// The other codecs, which no movie of the game uses (every movie is TQI video with SCDl sound), are eacodec.c's: TGV
+// and MAD (the pump's types 1, 2, 5 to 7, with the kernels they share in this range: 0x5ce85c, 0x5cea09, 0x5ceb12,
+// 0x5ced1d, 0x5cee80, 0x5cef8a), TGQ's fills, coefficient reader and writers (0x5cd3b0, 0x5cd560, 0x5cf150,
+// 0x5cf5c7, 0x5cf852) and the XA mono and IMA sound decoders (0x5cdb90, 0x5ce6e3). What stays the original's: TGQ's
+// block decoders 0x5cfaed and 0x5d02cc, whose row transforms are called without their destination register set, so
+// a coded TGQ macroblock always faults, and 0x5cf2f0 and 0x5ce640, which nothing calls. The
 // 32-bit macroblock decoder for frames without TQI's "field" bit (0x5d1a30) decodes onto its own return address and
 // converts the TGQ buffer instead; every movie of the game has the bit set, and eavideo_tqi32 calls it by address,
 // as the original does. The container, the threads and the start and stop handshake (0x5c9ec0 to 0x5cbbf5,

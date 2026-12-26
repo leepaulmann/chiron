@@ -15,7 +15,10 @@
 // remove_all (and add's copy for the SpriteBox's sprite list, 0x402550, whose items are of
 // another class) and StringList's fill_entry, kill_entry and add_special, and Strings' constructor, init,
 // shutdown, put and destructor allocate or free on the game's heap and are checked on twins (life.c);
-// StringList's load reads a file and is left to the original.
+// StringList's load reads a file and is left to the original. The other classes compiled from the same
+// ring (0x401520–0x402ee0: the network library's lists, the SpriteBox's sprite list, their item classes,
+// the 0x20- and 0x60-byte adds and the array constructor helper) are here too, checked the same way; the
+// game's calls of them run the original in shadow mode.
 //
 // Differences from OpenSMACX and Thinker: start and pulse are the same code in the original (both start a
 // repeating multimedia timer); start_2 and pulse_2 differ in whether the multimedia timer repeats and in
@@ -674,14 +677,19 @@ static void *strlist_new(struct game_strlist *l, int size, uint32_t vtable, int 
 // otherwise as the old last node's next, where it is found missing and the call answers 4 (the ring is left broken, as the original's).
 // The same for any list class: its items are `size` bytes, with the class's vtable, its virtual base at `vb_at` and the
 // part's vtable.
+static void *strlist_new_item(struct game_strlist *l, int size, uint32_t vtable, int vb_at, uint32_t part_vtable, int member_at);
+static int list_add_m(struct game_strlist *l, int id, int size, uint32_t vtable, int vb_at, uint32_t part_vtable, int member_at);
 static int list_add(struct game_strlist *l, int id, int size, uint32_t vtable, int vb_at, uint32_t part_vtable) {
+    return list_add_m(l, id, size, vtable, vb_at, part_vtable, 0);
+}
+static int list_add_m(struct game_strlist *l, int id, int size, uint32_t vtable, int vb_at, uint32_t part_vtable, int member_at) {
     struct game_strnode *n;
     if (l->count == 0) {
         n = strlist_new(l, 0x1c, SL_NODE_VT, 0x14, SL_NODE_PART_VT);
         l->head = n;
         if (!n) return 4;
         n->id = id, n->next = n, n->prev = n;
-        void *item = strlist_new(l, size, vtable, vb_at, part_vtable);
+        void *item = strlist_new_item(l, size, vtable, vb_at, part_vtable, member_at);
         l->head->item = item;
         if (!item) return 4;
         ((void(STR_THIS *)(void *, void *))l->vtable[0])(l, item);
@@ -694,7 +702,7 @@ static int list_add(struct game_strlist *l, int id, int size, uint32_t vtable, i
         n->prev = tail, n->next = l->head, l->head->prev = n;
         l->cur = n;
         n->id = id;
-        void *item = strlist_new(l, size, vtable, vb_at, part_vtable);
+        void *item = strlist_new_item(l, size, vtable, vb_at, part_vtable, member_at);
         l->cur->item = item;
         if (!item) return 4;
         ((void(STR_THIS *)(void *, void *))l->vtable[0])(l, item);
@@ -713,6 +721,187 @@ int STR_THIS strlist_add(struct game_strlist *l, int id) {
 enum { SPL_ITEM_VT = 0x669448, SPL_ITEM_PART_VT = 0x669444 };
 int STR_THIS spritelist_add(struct game_strlist *l, int id) {
     return list_add(l, id, 0x20, SPL_ITEM_VT, 0x18, SPL_ITEM_PART_VT);
+}
+
+// ---- The other list classes (0x401520–0x402ee0) ----
+//
+// The same ring as StringStruct's, compiled again for each class that derives from the node and item deleting base (the
+// virtual base at 0x6693ac): the network library's lists (0x6693d4, 0x6693f4, 0x669408, and 0x66941c, which derives from
+// 0x6693f4 and whose own vtable holds arena.c's text item entries), the SpriteBox's sprite list (0x66943c), and the item
+// classes they hold. Each class has its own constructor, close and deleting destructor, the same code as StringStruct's but
+// for the vtables; only the virtual base's place differs (0x1c, or 0x24 in the derived class, which keeps two more words,
+// the text to add and a spare, before it). The adds at 0x401760 and 0x401d80 make items of 0x20 bytes (vtable 0x6693e8,
+// the base at 0x18) and of 0x60 bytes (vtable 0x669430, the base at 0x58, a list of the derived class built in at 0x2c),
+// the latter's constructor and destructor inlined. Who uses them: the network daemon and library (0x4e2xxx, 0x538xxx,
+// 0x62dxxx–0x631xxx) and the network set-up's exec; the SpriteBox's sprite list and the item and node destructors run in
+// every game (a node's part vtable 0x6693c4 is 0x402c20, StringStruct's items' 0x6693b8 is 0x402c70).
+//
+// A list class: its vtable, the virtual base table it is made with, the base's part vtable and where the base lies.
+struct list_class {
+    uint32_t vtable, vbptr, part;
+    int vb_at;
+};
+static const struct list_class LIST_D4 = {0x6693d4, 0x6693dc, 0x6693d0, 0x1c};
+static const struct list_class LIST_F4 = {0x6693f4, 0x6693fc, 0x6693f0, 0x1c};
+static const struct list_class LIST_408 = {0x669408, 0x669410, 0x669404, 0x1c};
+static const struct list_class LIST_41C = {0x66941c, 0x669424, 0x669418, 0x24};  // derived from LIST_F4
+static const struct list_class LIST_43C = {0x66943c, 0, 0x669438, 0x1c};         // the sprite list (its constructor is dlgwidget's part)
+
+// The class's own part of a constructor: the vtables, and the ring and the arena word cleared.
+static void list_ctor_part(struct game_strlist *l, const struct list_class *k) {
+    l->vtable = (void **)(uintptr_t)game_va(k->vtable);
+    list_set_part_vtable(l, game_va(k->part));
+    l->head = NULL, l->cur = NULL, l->count = 0, l->idx = 0;
+    *(uint32_t *)((uint8_t *)l + 0x18) = 0;
+}
+// A whole object also gets its virtual base: the base table, the base's vtable and the global list head (saved, then cleared).
+static void list_ctor_base(struct game_strlist *l, const struct list_class *k) {
+    uint8_t *o = (uint8_t *)l;
+    l->vbptr = (void *)(uintptr_t)game_va(k->vbptr);
+    *(uint32_t *)(o + k->vb_at) = game_va(SL_VB_VTABLE);
+    *(uint32_t *)(o + k->vb_at + 4) = *(uint32_t *)game_at(SL_HEAD);
+    *(uint32_t *)game_at(SL_HEAD) = 0;
+}
+static void *list_ctor(struct game_strlist *l, int most_derived, const struct list_class *k) {
+    if (most_derived) list_ctor_base(l, k);
+    list_ctor_part(l, k);
+    return l;
+}
+void *STR_THIS list_d4_ctor(struct game_strlist *l, int most) { return list_ctor(l, most, &LIST_D4); }
+void *STR_THIS list_f4_ctor(struct game_strlist *l, int most) { return list_ctor(l, most, &LIST_F4); }
+void *STR_THIS list_408_ctor(struct game_strlist *l, int most) { return list_ctor(l, most, &LIST_408); }
+// 0x402d10: the derived class, made over its base's constructor (inlined): the base's vtables first, then its own.
+void *STR_THIS list_41c_ctor(struct game_strlist *l, int most) {
+    if (most) list_ctor_base(l, &LIST_41C);
+    list_ctor_part(l, &LIST_F4);
+    l->vtable = (void **)(uintptr_t)game_va(LIST_41C.vtable);
+    list_set_part_vtable(l, game_va(LIST_41C.part));
+    return l;
+}
+
+// A close, given the virtual base: the class's vtables back, the ring emptied, the index cleared.
+static void list_close_part(struct game_strlist *l, const struct list_class *k) {
+    l->vtable = (void **)(uintptr_t)game_va(k->vtable);
+    list_set_part_vtable(l, game_va(k->part));
+    if (l->head) strlist_empty(l);
+    l->idx = 0;
+}
+void STR_THIS list_d4_close(void *vb) { list_close_part((struct game_strlist *)((uint8_t *)vb - 0x1c), &LIST_D4); }
+void STR_THIS list_f4_close(void *vb) { list_close_part((struct game_strlist *)((uint8_t *)vb - 0x1c), &LIST_F4); }
+void STR_THIS list_408_close(void *vb) { list_close_part((struct game_strlist *)((uint8_t *)vb - 0x1c), &LIST_408); }
+// 0x4023a0: the derived class's close, then its base's (both inlined).
+void STR_THIS list_41c_close(void *vb) {
+    struct game_strlist *l = (struct game_strlist *)((uint8_t *)vb - 0x24);
+    list_close_part(l, &LIST_41C);
+    list_close_part(l, &LIST_F4);
+}
+
+// The virtual base's destructor (0x402310, given the base): its vtable, and the global list head put back from the arena word.
+void STR_THIS listbase_dtor(void *vb) {
+    uint32_t *b = vb;
+    b[0] = game_va(SL_VB_VTABLE);
+    *(uint32_t *)game_at(SL_HEAD) = b[1];
+}
+// What follows every deleting destructor: the object (`o`, whose base is at `vb`) freed when asked (bit 0) and it was made on
+// the heap (no arena saved), and then the global cleared. Answers the object.
+static void *list_free(void *o, uint32_t saved, int flag) {
+    if ((flag & 1) && o) {
+        if (!saved) game_free(o);
+        *(uint32_t *)game_at(SL_HEAD) = 0;
+    }
+    return o;
+}
+// 0x401520: the base's own deleting destructor.
+void *STR_THIS listbase_scalar_dtor(void *vb, int flag) {
+    uint32_t saved = ((uint32_t *)vb)[1];
+    listbase_dtor(vb);
+    return list_free(vb, saved, flag);
+}
+// 0x402320: the base's operator delete (cdecl): a block made on the heap (the global clear) is freed; the global is cleared.
+void listbase_delete(void *p) {
+    if (!p) return;
+    if (!*(uint32_t *)game_at(SL_HEAD)) game_free(p);
+    *(uint32_t *)game_at(SL_HEAD) = 0;
+}
+
+// A list's deleting destructor, given the base: as StringStruct's (0x4029f0) for each class.
+static void *list_scalar_dtor(void *vb, int flag, const struct list_class *k) {
+    struct game_strlist *l = (struct game_strlist *)((uint8_t *)vb - k->vb_at);
+    l->vtable = (void **)(uintptr_t)game_va(k->vtable);
+    list_set_part_vtable(l, game_va(k->part));
+    strlist_remove_all(l);
+    l->idx = 0;
+    uint32_t saved = ((uint32_t *)vb)[1];
+    listbase_dtor(vb);
+    return list_free(l, saved, flag);
+}
+void *STR_THIS list_d4_scalar_dtor(void *vb, int flag) { return list_scalar_dtor(vb, flag, &LIST_D4); }
+void *STR_THIS list_f4_scalar_dtor(void *vb, int flag) { return list_scalar_dtor(vb, flag, &LIST_F4); }
+void *STR_THIS list_408_scalar_dtor(void *vb, int flag) { return list_scalar_dtor(vb, flag, &LIST_408); }
+void *STR_THIS list_43c_scalar_dtor(void *vb, int flag) { return list_scalar_dtor(vb, flag, &LIST_43C); }
+// 0x402350: the derived class's, whose close is 0x4023a0.
+void *STR_THIS list_41c_scalar_dtor(void *vb, int flag) {
+    void *l = (uint8_t *)vb - 0x24;
+    list_41c_close(vb);
+    uint32_t saved = ((uint32_t *)vb)[1];
+    listbase_dtor(vb);
+    return list_free(l, saved, flag);
+}
+
+// An item's deleting destructor, given its base (`vb_at` into it): nodes 0x14 (0x402c20), StringStruct's items 0x10 (0x402c70),
+// the 0x20-byte items and the sprite list's 0x18 (0x402d80).
+static void *item_scalar_dtor(void *vb, int flag, int vb_at) {
+    uint32_t saved = ((uint32_t *)vb)[1];
+    listbase_dtor(vb);
+    return list_free((uint8_t *)vb - vb_at, saved, flag);
+}
+void *STR_THIS node_scalar_dtor(void *vb, int flag) { return item_scalar_dtor(vb, flag, 0x14); }
+void *STR_THIS item10_scalar_dtor(void *vb, int flag) { return item_scalar_dtor(vb, flag, 0x10); }
+void *STR_THIS item18_scalar_dtor(void *vb, int flag) { return item_scalar_dtor(vb, flag, 0x18); }
+
+// The 0x60-byte item: a list of the derived class at 0x2c (its base at 0x50), the item's own base at 0x58. Its destructor
+// (0x402dd0, given the item's base) closes the list as 0x4023a0 does, except that the derived part empties the ring by
+// remove_all (0x402970), whatever the head, where 0x4023a0 empties it only when it has a head; then it unmakes the list's
+// base and answers it.
+enum { ITEM60_VT = 0x669430, ITEM60_PART_VT = 0x66942c, ITEM60_LIST = 0x2c, ITEM60_VB = 0x58 };
+void *STR_THIS item60_dtor(void *vb) {
+    uint8_t *item = (uint8_t *)vb - ITEM60_VB;
+    void *list_vb = item + ITEM60_LIST + 0x24;
+    struct game_strlist *l = (struct game_strlist *)(item + ITEM60_LIST);
+    l->vtable = (void **)(uintptr_t)game_va(LIST_41C.vtable);
+    list_set_part_vtable(l, game_va(LIST_41C.part));
+    strlist_remove_all(l);
+    l->idx = 0;
+    list_close_part(l, &LIST_F4);
+    listbase_dtor(list_vb);
+    return list_vb;
+}
+// 0x402cc0: its deleting destructor.
+void *STR_THIS item60_scalar_dtor(void *vb, int flag) {
+    item60_dtor(vb);
+    uint32_t saved = ((uint32_t *)vb)[1];
+    listbase_dtor(vb);
+    return list_free((uint8_t *)vb - ITEM60_VB, saved, flag);
+}
+
+// The adds: 0x401760 (items of 0x20 bytes, vtable 0x6693e8, base at 0x18, part vtable 0x6693e4) and 0x401d80 (the 0x60-byte
+// items, whose list is made whole by 0x402d10 once the item has its vtables; the item's part vtable is set after, which here
+// is the same bytes in the end).
+int STR_THIS list_add_20(struct game_strlist *l, int id) { return list_add(l, id, 0x20, 0x6693e8, 0x18, 0x6693e4); }
+int STR_THIS list_add_60(struct game_strlist *l, int id) {
+    return list_add_m(l, id, 0x60, ITEM60_VT, ITEM60_VB, ITEM60_PART_VT, ITEM60_LIST);
+}
+static void *strlist_new_item(struct game_strlist *l, int size, uint32_t vtable, int vb_at, uint32_t part_vtable, int member_at) {
+    uint8_t *item = strlist_new(l, size, vtable, vb_at, part_vtable);
+    if (item && member_at) list_41c_ctor((struct game_strlist *)(item + member_at), 1);
+    return item;
+}
+
+// 0x402ee0: the compiler's array constructor helper (stdcall): `ctor` (thiscall, no arguments) on each of `count` objects of
+// `size` bytes from `p`.
+void __attribute__((stdcall)) vector_ctor(void *p, int size, int count, void(STR_THIS *ctor)(void *)) {
+    uint8_t *o = p;
+    for (int i = count - 1; i >= 0; i--, o += size) ctor(o);
 }
 
 // StringList: the list part is followed by the arena the text comes from (0x18, none for the game's heap),
@@ -823,6 +1012,43 @@ SHADOW_PASS_T(STRINGS, char *, strings_put, (struct game_strings * t, const char
 SHADOW_PASS_T(STRINGS, int, strlist_add, (struct game_strlist * l, int id), (l, id))
 SHADOW_PASS_T(STRINGS, int, spritelist_add, (struct game_strlist * l, int id), (l, id))
 SHADOW_PASS_T(STRINGS, void, arena_close, (struct game_strings * a), (a))
+#define LIST_PASS(name) SHADOW_PASS_T(STRINGS, void *, name, (void *vb, int flag), (vb, flag))
+#define LIST_CTOR_PASS(name) SHADOW_PASS_T(STRINGS, void *, name, (struct game_strlist * l, int most), (l, most))
+#define LIST_CLOSE_PASS(name) SHADOW_PASS_T(STRINGS, void, name, (void *vb), (vb))
+LIST_CTOR_PASS(list_d4_ctor)
+LIST_CTOR_PASS(list_f4_ctor)
+LIST_CTOR_PASS(list_408_ctor)
+LIST_CTOR_PASS(list_41c_ctor)
+LIST_CLOSE_PASS(list_d4_close)
+LIST_CLOSE_PASS(list_f4_close)
+LIST_CLOSE_PASS(list_408_close)
+LIST_CLOSE_PASS(list_41c_close)
+LIST_CLOSE_PASS(listbase_dtor)
+LIST_PASS(listbase_scalar_dtor)
+LIST_PASS(list_d4_scalar_dtor)
+LIST_PASS(list_f4_scalar_dtor)
+LIST_PASS(list_408_scalar_dtor)
+LIST_PASS(list_43c_scalar_dtor)
+LIST_PASS(list_41c_scalar_dtor)
+LIST_PASS(node_scalar_dtor)
+LIST_PASS(item10_scalar_dtor)
+LIST_PASS(item18_scalar_dtor)
+LIST_PASS(item60_scalar_dtor)
+SHADOW_PASS_T(STRINGS, void *, item60_dtor, (void *vb), (vb))
+SHADOW_PASS_T(STRINGS, int, list_add_20, (struct game_strlist * l, int id), (l, id))
+SHADOW_PASS_T(STRINGS, int, list_add_60, (struct game_strlist * l, int id), (l, id))
+SHADOW_PASS(STRINGS, void, listbase_delete, (void *p), (p))
+// (The array constructor helper is stdcall.)
+typedef void(STR_THIS *vector_ctor_fn)(void *);
+static void(__attribute__((stdcall)) *orig_vector_ctor)(void *p, int size, int count, vector_ctor_fn ctor);
+static struct hook_stats stats_vector_ctor = {"vector_ctor"};
+static void __attribute__((stdcall)) shadow_vector_ctor(void *p, int size, int count, vector_ctor_fn ctor) {
+    if (!hooks_nested && !shadow_bypass()) {
+        stats_vector_ctor.calls++;
+        shadow_tick(STRINGS);
+    }
+    orig_vector_ctor(p, size, count, ctor);
+}
 // (Strings' destructor is a jump in the original, which a hook's trampoline can't take: the original's run is the original's close.)
 static void(THISCALL *orig_strings_dtor)(struct game_strings *t);
 static struct hook_stats stats_strings_dtor = {"strings_dtor"};
@@ -848,6 +1074,7 @@ static uint32_t hash_text(const char *s) {
 static uint32_t add_result;
 static uint32_t ring_item_vt = SL_ITEM_VT;  // the item class of the add being checked
 static int ring_item_vb = 0x10;               // and where its virtual base is
+static int ring_item_list;                    // where a list built into the item lies (0: none)
 static uint32_t hmix(uint32_t h, uint32_t v) { return (h * 31u + v) * 2654435761u + 7; }
 static uint32_t ring_hash(struct game_strlist *l, int ret) {
     uint32_t h = (uint32_t)ret;
@@ -876,6 +1103,11 @@ static uint32_t ring_hash(struct game_strlist *l, int ret) {
             h = hmix(h, hash_text(text));
         }
         h = hmix(h, *(const uint32_t *)(it + ((const int32_t *)game_at(ring_item_vt))[1]));
+        // (A list built into the item: its vtable, base table, the cleared ring and arena words, its base's vtable and arena.)
+        if (ring_item_list) {
+            static const int offs[] = {0, 4, 8, 0xc, 0x10, 0x14, 0x18, 0x24, 0x28};
+            for (int i = 0; i < 9; i++) h = hmix(h, *(const uint32_t *)(it + ring_item_list + offs[i]));
+        }
     }
     h = hmix(h, *(const uint32_t *)(n + ((const int32_t *)game_at(SL_NODE_VT))[1]));
     return hmix(h, *(uint32_t *)game_at(SL_HEAD));
@@ -987,6 +1219,189 @@ static void life_sweep_stringlist(void) {
     }
 }
 
+// The other list classes: their constructors on garbage (whole, and as a part whose base table is set), their closes and
+// deleting destructors on lists of 0 to 3 nodes the original's constructor made, the base's and the items' destructors, and
+// the adds of 0x20- and 0x60-byte items on a Dialog's list as above. A deleting destructor is given flag 0, or flag 1 with an
+// arena saved in the base (so that the object, in static memory, is not freed but the global is cleared).
+struct list_check {
+    struct hook_stats *s_ctor, *s_close, *s_dtor;
+    life_fn ctor_o, ctor_n, close_o, close_n, dtor_o, dtor_n;
+    uint32_t vbptr;
+    int vb_at;
+};
+LIFE_FN(list_d4_ctor_most, orig_list_d4_ctor(o, 1), list_d4_ctor(o, 1))
+LIFE_FN(list_d4_ctor_part, orig_list_d4_ctor(o, 0), list_d4_ctor(o, 0))
+LIFE_FN(list_f4_ctor_most, orig_list_f4_ctor(o, 1), list_f4_ctor(o, 1))
+LIFE_FN(list_f4_ctor_part, orig_list_f4_ctor(o, 0), list_f4_ctor(o, 0))
+LIFE_FN(list_408_ctor_most, orig_list_408_ctor(o, 1), list_408_ctor(o, 1))
+LIFE_FN(list_408_ctor_part, orig_list_408_ctor(o, 0), list_408_ctor(o, 0))
+LIFE_FN(list_41c_ctor_most, orig_list_41c_ctor(o, 1), list_41c_ctor(o, 1))
+LIFE_FN(list_41c_ctor_part, orig_list_41c_ctor(o, 0), list_41c_ctor(o, 0))
+static int list_flag;  // the deleting destructors' flag
+LIFE_FN(list_d4_close, orig_list_d4_close((uint8_t *)o + 0x1c), list_d4_close((uint8_t *)o + 0x1c))
+LIFE_FN(list_f4_close, orig_list_f4_close((uint8_t *)o + 0x1c), list_f4_close((uint8_t *)o + 0x1c))
+LIFE_FN(list_408_close, orig_list_408_close((uint8_t *)o + 0x1c), list_408_close((uint8_t *)o + 0x1c))
+LIFE_FN(list_41c_close, orig_list_41c_close((uint8_t *)o + 0x24), list_41c_close((uint8_t *)o + 0x24))
+static uint32_t list_ret;  // what a destructor answered, as an offset from the object
+#define LRET(call) list_ret = (uint32_t)((uint8_t *)(call) - (uint8_t *)o)
+LIFE_FN(list_d4_dtor, LRET(orig_list_d4_scalar_dtor((uint8_t *)o + 0x1c, list_flag)), LRET(list_d4_scalar_dtor((uint8_t *)o + 0x1c, list_flag)))
+LIFE_FN(list_f4_dtor, LRET(orig_list_f4_scalar_dtor((uint8_t *)o + 0x1c, list_flag)), LRET(list_f4_scalar_dtor((uint8_t *)o + 0x1c, list_flag)))
+LIFE_FN(list_408_dtor, LRET(orig_list_408_scalar_dtor((uint8_t *)o + 0x1c, list_flag)), LRET(list_408_scalar_dtor((uint8_t *)o + 0x1c, list_flag)))
+LIFE_FN(list_41c_dtor, LRET(orig_list_41c_scalar_dtor((uint8_t *)o + 0x24, list_flag)), LRET(list_41c_scalar_dtor((uint8_t *)o + 0x24, list_flag)))
+LIFE_FN(list_43c_dtor, LRET(orig_list_43c_scalar_dtor((uint8_t *)o + 0x1c, list_flag)), LRET(list_43c_scalar_dtor((uint8_t *)o + 0x1c, list_flag)))
+LIFE_FN(listbase_dtor, orig_listbase_dtor(o), listbase_dtor(o))
+LIFE_FN(listbase_scalar_dtor, LRET(orig_listbase_scalar_dtor(o, list_flag)), LRET(listbase_scalar_dtor(o, list_flag)))
+LIFE_FN(listbase_delete, orig_listbase_delete(x ? o : NULL), listbase_delete(x ? o : NULL))
+LIFE_FN(node_dtor, LRET(orig_node_scalar_dtor((uint8_t *)o + 0x14, list_flag)), LRET(node_scalar_dtor((uint8_t *)o + 0x14, list_flag)))
+LIFE_FN(item10_dtor, LRET(orig_item10_scalar_dtor((uint8_t *)o + 0x10, list_flag)), LRET(item10_scalar_dtor((uint8_t *)o + 0x10, list_flag)))
+LIFE_FN(item18_dtor, LRET(orig_item18_scalar_dtor((uint8_t *)o + 0x18, list_flag)), LRET(item18_scalar_dtor((uint8_t *)o + 0x18, list_flag)))
+LIFE_FN(item60_dtor, LRET(orig_item60_dtor((uint8_t *)o + 0x58)), LRET(item60_dtor((uint8_t *)o + 0x58)))
+LIFE_FN(item60_scalar_dtor, LRET(orig_item60_scalar_dtor((uint8_t *)o + 0x58, list_flag)), LRET(item60_scalar_dtor((uint8_t *)o + 0x58, list_flag)))
+LIFE_FN(list_add_20, SL_ADD(orig_list_add_20(SL_LIST(o), (int)(intptr_t)x)), SL_ADD(list_add_20(SL_LIST(o), (int)(intptr_t)x)))
+LIFE_FN(list_add_60, SL_ADD(orig_list_add_60(SL_LIST(o), (int)(intptr_t)x)), SL_ADD(list_add_60(SL_LIST(o), (int)(intptr_t)x)))
+static uint32_t vec_count;  // the stand-in constructor's calls
+static void STR_THIS vec_ctor_standin(void *o) { *(uint32_t *)o = ++vec_count * 7 + 3; }
+LIFE_FN(vector_ctor, orig_vector_ctor((uint8_t *)o + 4, 12, (int)(intptr_t)x, vec_ctor_standin),
+        vector_ctor((uint8_t *)o + 4, 12, (int)(intptr_t)x, vec_ctor_standin))
+
+// The derived class keeps its base 0x24 in; its words 0x1c and 0x20 (the text to add, a spare) and the base's arena word are
+// the object's own.
+static const struct life_class list41c_class = {"List41c", 0x2c, strlist_slots, 2};
+// The item's list's ring pointers (head, cur) are compared as pointers into its ring.
+static const struct life_slot item60_slots[] = {{0x2c + 8, -1}, {0x2c + 0xc, -1}};
+static const struct life_class item60_class = {"Item60", 0x60, item60_slots, 2};
+static const struct life_class listbase_class = {"ListBase", 0x20, NULL, 0};
+static const struct life_class vec_class = {"VectorCtor", 0x80, NULL, 0};
+
+static void life_sweep_lists(void) {
+    static uint32_t *none[1];
+    uint32_t *head_global[1] = {(uint32_t *)game_at(SL_HEAD)};
+    uint32_t *ret_globals[2] = {(uint32_t *)game_at(SL_HEAD), &list_ret};
+    if (!game_mem_get || !game_dialog_ctor || !game_dialog_dtor) return;
+    const struct list_check checks[4] = {
+        {&stats_list_d4_ctor, &stats_list_d4_close, &stats_list_d4_scalar_dtor, life_orig_list_d4_ctor_most, life_ours_list_d4_ctor_most,
+         life_orig_list_d4_close, life_ours_list_d4_close, life_orig_list_d4_dtor, life_ours_list_d4_dtor, 0x6693dc, 0x1c},
+        {&stats_list_f4_ctor, &stats_list_f4_close, &stats_list_f4_scalar_dtor, life_orig_list_f4_ctor_most, life_ours_list_f4_ctor_most,
+         life_orig_list_f4_close, life_ours_list_f4_close, life_orig_list_f4_dtor, life_ours_list_f4_dtor, 0x6693fc, 0x1c},
+        {&stats_list_408_ctor, &stats_list_408_close, &stats_list_408_scalar_dtor, life_orig_list_408_ctor_most, life_ours_list_408_ctor_most,
+         life_orig_list_408_close, life_ours_list_408_close, life_orig_list_408_dtor, life_ours_list_408_dtor, 0x669410, 0x1c},
+        {&stats_list_41c_ctor, &stats_list_41c_close, &stats_list_41c_scalar_dtor, life_orig_list_41c_ctor_most, life_ours_list_41c_ctor_most,
+         life_orig_list_41c_close, life_ours_list_41c_close, life_orig_list_41c_dtor, life_ours_list_41c_dtor, 0x669424, 0x24},
+    };
+    const life_fn parts_o[4] = {life_orig_list_d4_ctor_part, life_orig_list_f4_ctor_part, life_orig_list_408_ctor_part, life_orig_list_41c_ctor_part};
+    const life_fn parts_n[4] = {life_ours_list_d4_ctor_part, life_ours_list_f4_ctor_part, life_ours_list_408_ctor_part, life_ours_list_41c_ctor_part};
+    for (int round = 0; round < 4; round++) {
+        uint8_t fill = (uint8_t)(round * 37 + 11);
+        list_flag = round & 1;
+        for (int c = 0; c < 4; c++) {
+            const struct list_check *k = &checks[c];
+            const struct life_class *cl = k->vb_at == 0x24 ? &list41c_class : &strlist_class;
+            life_fill(cl, life_a, life_b, fill);
+            life_run(k->s_ctor, cl, k->ctor_o, k->ctor_n, NULL, head_global, 1);
+            life_fill(cl, life_a, life_b, fill);
+            ((struct game_strlist *)life_a)->vbptr = ((struct game_strlist *)life_b)->vbptr = (void *)(uintptr_t)game_va(k->vbptr);
+            life_run(k->s_ctor, cl, parts_o[c], parts_n[c], NULL, head_global, 1);
+            for (int which = 0; which < 2; which++) {
+                life_build(cl, fill, k->ctor_o, NULL);
+                life_nodes(0, round);
+                if (which == 0) {
+                    life_run(k->s_close, cl, k->close_o, k->close_n, NULL, head_global, 1);
+                    orig_listbase_dtor(life_a + k->vb_at), orig_listbase_dtor(life_b + k->vb_at);  // (the global the constructor saved)
+                } else {
+                    if (list_flag) *(uint32_t *)(life_a + k->vb_at + 4) = *(uint32_t *)(life_b + k->vb_at + 4) = 0x5a5a;
+                    life_run(k->s_dtor, cl, k->dtor_o, k->dtor_n, NULL, ret_globals, 2);
+                }
+            }
+        }
+        // The sprite list's deleting destructor, on a StringStruct.
+        life_build(&strlist_class, fill, life_orig_strlist_ctor_most, NULL);
+        life_nodes(0, round);
+        if (list_flag) *(uint32_t *)(life_a + 0x20) = *(uint32_t *)(life_b + 0x20) = 0x5a5a;
+        life_run(&stats_list_43c_scalar_dtor, &strlist_class, life_orig_list_43c_dtor, life_ours_list_43c_dtor, NULL, ret_globals, 2);
+        // The base: its destructor, deleting destructor and delete (never with a block to free: the objects are static).
+        for (int which = 0; which < 3; which++) {
+            life_fill(&listbase_class, life_a, life_b, fill);
+            uint32_t saved = list_flag || which == 0 ? 0x6b6b + (uint32_t)round : 0;
+            *(uint32_t *)(life_a + 4) = *(uint32_t *)(life_b + 4) = saved;
+            if (which == 0) life_run(&stats_listbase_dtor, &listbase_class, life_orig_listbase_dtor, life_ours_listbase_dtor, NULL, head_global, 1);
+            if (which == 1) life_run(&stats_listbase_scalar_dtor, &listbase_class, life_orig_listbase_scalar_dtor, life_ours_listbase_scalar_dtor, NULL, ret_globals, 2);
+            if (which == 2) {
+                // (delete frees only when the global is clear: given the object, the global is set first; given nothing, either)
+                uint32_t keep = *head_global[0];
+                *head_global[0] = round < 2 ? 0x7c7c : 0;
+                life_run(&stats_listbase_delete, &listbase_class, life_orig_listbase_delete, life_ours_listbase_delete,
+                         (void *)(intptr_t)(round < 2), head_global, 1);
+                *head_global[0] = keep;
+            }
+        }
+        // The items' and nodes' deleting destructors.
+        {
+            static const int vbs[3] = {0x14, 0x10, 0x18};
+            struct hook_stats *st[3] = {&stats_node_scalar_dtor, &stats_item10_scalar_dtor, &stats_item18_scalar_dtor};
+            life_fn fo[3] = {life_orig_node_dtor, life_orig_item10_dtor, life_orig_item18_dtor};
+            life_fn fn[3] = {life_ours_node_dtor, life_ours_item10_dtor, life_ours_item18_dtor};
+            for (int i = 0; i < 3; i++) {
+                life_fill(&listbase_class, life_a, life_b, fill);
+                if (!list_flag) *(uint32_t *)(life_a + vbs[i] + 4) = *(uint32_t *)(life_b + vbs[i] + 4) = (uint32_t)round;
+                else *(uint32_t *)(life_a + vbs[i] + 4) = *(uint32_t *)(life_b + vbs[i] + 4) = 0x3c3c;
+                life_run(st[i], &listbase_class, fo[i], fn[i], NULL, ret_globals, 2);
+            }
+        }
+        // The 0x60-byte item: its list made whole by the original's constructor, given 0 to 3 nodes, then destroyed.
+        for (int which = 0; which < 2; which++) {
+            life_fill(&item60_class, life_a, life_b, fill);
+            uint8_t *objs[2] = {life_a, life_b};
+            for (int i = 0; i < 2; i++) {
+                *(uint32_t *)objs[i] = game_va(ITEM60_VT);
+                orig_list_41c_ctor((struct game_strlist *)(objs[i] + ITEM60_LIST), 1);
+                // the list's saved word is the global as the constructor found it, which the first build cleared
+                *(uint32_t *)(objs[i] + ITEM60_LIST + 0x28) = round & 2 ? 0x2b2b : 0;
+                *(uint32_t *)(objs[i] + 0x58) = game_va(ITEM60_PART_VT);
+                *(uint32_t *)(objs[i] + 0x5c) = list_flag ? 0x4d4d : 0;
+            }
+            life_nodes(ITEM60_LIST, (round + which) % 4);
+            if (which == 0) life_run(&stats_item60_dtor, &item60_class, life_orig_item60_dtor, life_ours_item60_dtor, NULL, ret_globals, 2);
+            else life_run(&stats_item60_scalar_dtor, &item60_class, life_orig_item60_scalar_dtor, life_ours_item60_scalar_dtor, NULL, ret_globals, 2);
+        }
+        // The array constructor helper, with 0 to 3 objects (and -1).
+        {
+            uint32_t *vec_globals[1] = {&vec_count};
+            life_fill(&vec_class, life_a, life_b, fill);
+            life_run(&stats_vector_ctor, &vec_class, life_orig_vector_ctor, life_ours_vector_ctor, (void *)(intptr_t)(round == 3 ? -1 : round + 1),
+                     vec_globals, 1);
+        }
+    }
+    // The adds, on a Dialog's list (with the Dialog's data as the arena, or none), of 0 to 3 nodes.
+    uint32_t *add_globals[2] = {&add_result, (uint32_t *)game_at(SL_HEAD)};
+    for (int round = 0; round < 4; round++) {
+        for (int arena = 0; arena < 2; arena++) {
+            int sixty = (round + arena) & 1;
+            life_build(&stringlist_class, (uint8_t)(round * 23 + 5), life_orig_sl_dialog_ctor, NULL);
+            if (arena) life_data(0, 2048);
+            life_nodes(0xbc, round);
+            uint8_t *objs[2] = {life_a, life_b};
+            for (int k = 0; k < 2; k++) {
+                uint8_t *o = objs[k];
+                const int32_t *vbt = (const int32_t *)(uintptr_t)*(uint32_t *)(o + 0xc0);
+                *(uint32_t *)(o + 0xbc + vbt[1] + 8) = 0;
+                *(void **)(o + 0xd4) = arena ? o + 4 : NULL;
+                *(const char **)(o + 0xd8) = sl_texts[round % 3];
+                *(int32_t *)(o + 0xdc) = 5 + round, *(int32_t *)(o + 0xe0) = 9 - round;
+            }
+            if (sixty) {
+                ring_item_vt = ITEM60_VT, ring_item_vb = ITEM60_VB, ring_item_list = ITEM60_LIST;
+                life_run(&stats_list_add_60, &stringlist_class, life_orig_list_add_60, life_ours_list_add_60, (void *)(intptr_t)(round * 7 + 1), add_globals, 2);
+            } else {
+                ring_item_vt = 0x6693e8, ring_item_vb = 0x18;
+                life_run(&stats_list_add_20, &stringlist_class, life_orig_list_add_20, life_ours_list_add_20, (void *)(intptr_t)(round * 7 + 2), add_globals, 2);
+            }
+            ring_item_vt = SL_ITEM_VT, ring_item_vb = 0x10, ring_item_list = 0;
+            game_dialog_dtor(life_a), game_dialog_dtor(life_b);
+        }
+    }
+    (void)none;
+}
+
 static void life_sweep_strings(void) {
     static uint32_t *none[1];
     uint32_t *head_global[1] = {(uint32_t *)game_at(SL_HEAD)};
@@ -1033,6 +1448,7 @@ static void life_sweep_strings(void) {
         orig_strings_shutdown((struct game_strings *)life_a), orig_strings_shutdown((struct game_strings *)life_b);
     }
     life_sweep_stringlist();
+    life_sweep_lists();
 }
 
 // ---- Hooks ---------------------------------------------------------------------------------------------------------
@@ -1076,6 +1492,36 @@ static const struct hook strings_hooks[] = {
     HOOK(0x402500, strlist_next_entry, 0x8b, 0x41, 0x08, 0x85, 0xc0),
     HOOK(0x402530, strlist_current_entry, 0x8b, 0x41, 0x08, 0x85, 0xc0),
     HOOK(0x6087a0, strlist_sort, 0x83, 0xec, 0x0c, 0x55, 0x56, 0x8b, 0xf1, 0x57),
+    // The other list classes (see "The other list classes").
+#define LCTOR_PRO 0x55, 0x8b, 0xec, 0x51, 0x8b, 0x55, 0x08          // push ebp; mov ebp, esp; push ecx; mov edx, [ebp+8]
+#define LCLOSE_PRO 0x55, 0x8b, 0xec, 0x51, 0x53, 0x56, 0x8d, 0x71, 0xe4  // ...; push ebx; push esi; lea esi, [ecx-0x1c]
+#define LDTOR_PRO 0x55, 0x8b, 0xec, 0x56, 0x8d, 0x71, 0xe4         // ...; push esi; lea esi, [ecx-0x1c]
+#define IDTOR_PRO 0x55, 0x8b, 0xec, 0x8a, 0x45, 0x08, 0x56, 0x8b, 0xf1  // ...; mov al, [ebp+8]; push esi; mov esi, ecx
+#define SEH_PRO(lo, hi) 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, lo, hi, 0x65, 0x00  // ...; push -1; push handler
+    HOOK(0x401520, listbase_scalar_dtor, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1, 0x8a, 0x4d, 0x08),
+    HOOK(0x401660, list_d4_ctor, LCTOR_PRO),
+    HOOK(0x4016c0, list_d4_close, LCLOSE_PRO),
+    HOOK(0x401760, list_add_20, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x56, 0x8b, 0xf1, 0x33, 0xdb),
+    HOOK(0x401b80, list_f4_ctor, LCTOR_PRO),
+    HOOK(0x401be0, list_f4_close, LCLOSE_PRO),
+    HOOK(0x401c80, list_408_ctor, LCTOR_PRO),
+    HOOK(0x401ce0, list_408_close, LCLOSE_PRO),
+    HOOK(0x401d80, list_add_60, SEH_PRO(0x67, 0x05)),
+    HOOK(0x402310, listbase_dtor, 0x8b, 0x41, 0x04, 0xc7, 0x01, 0xac, 0x93, 0x66, 0x00),  // mov eax, [ecx+4]; mov [ecx], 0x6693ac
+    HOOK(0x402320, listbase_delete, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x85, 0xc0),
+    HOOK(0x402350, list_41c_scalar_dtor, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8d, 0x79, 0xdc),
+    HOOK(0x4023a0, list_41c_close, SEH_PRO(0x8b, 0x05)),
+    HOOK(0x402a60, list_d4_scalar_dtor, LDTOR_PRO),
+    HOOK(0x402ad0, list_f4_scalar_dtor, LDTOR_PRO),
+    HOOK(0x402b40, list_408_scalar_dtor, LDTOR_PRO),
+    HOOK(0x402bb0, list_43c_scalar_dtor, LDTOR_PRO),
+    HOOK(0x402c20, node_scalar_dtor, IDTOR_PRO),
+    HOOK(0x402c70, item10_scalar_dtor, IDTOR_PRO),
+    HOOK(0x402cc0, item60_scalar_dtor, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8d, 0x79, 0xa8),
+    HOOK(0x402d10, list_41c_ctor, LCTOR_PRO),
+    HOOK(0x402d80, item18_scalar_dtor, IDTOR_PRO),
+    HOOK(0x402dd0, item60_dtor, SEH_PRO(0xab, 0x05)),
+    HOOK(0x402ee0, vector_ctor, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x10, 0x48),
 };
 // (The EditBox and EditGroup functions are only called while a screen has an edit box, so their sweep is chained to this
 // module's, whose functions the game calls all the time: the string table's lookup and the buttons' timers.)

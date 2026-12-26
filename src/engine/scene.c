@@ -712,6 +712,8 @@ static const struct open_entry open_table[] = {
     {"report_select_fac", 0x49d490, {3, 0}, 0x876478},
     {"report_select_base", 0x49d490, {0x400, 0}, 0x876478},
     {"report_select_last", 0x49d490, {0x5f5e0fe, 0}, 0x876478},
+    {"debug_win_show", 0x5ed9d0, {0}, 0x9b22f0, 0, 0, 1},  // the network debug window shown, as typing "mdebug" does (debugwin.c)
+    {"debug_win_hide", 0x5edcd0, {0}, 0x9b22f0, 0, 0, 1},  // and hidden
     {"win_flip_iface", 0x5d5890, {0}, 0x7ae820},  // GraphicWin_soft_update_2: the main interface's Buffer put on screen as it is
     {"report_scroll", 0x498110, {2, 0, 9, 3}, 0x876478, .discard = 1},  // ReportWin's set_scroll(pos, lo, hi, page)
     {"report_scrolled", 0x498180, {0, 1}, 0x876478, .discard = 1},      // ReportWin's on_scrolled(id, pos): the report redrawn
@@ -2151,6 +2153,16 @@ static int host_cursor_state(int a, int b, int c, int d) {
     scene_live_state("cursor", user32_cursor_info, sizeof(user32_cursor_info));
     return 0;
 }
+// `win_pixels ADDR`: the pixels of a GraphicWin's Buffer (the window object at the game's address ADDR, its Buffer at 0x444) put in a
+// region `win_pixels` written at every later snap, for a window whose drawing no snap sees (the network debug window, whose parent
+// the Console window is never shown, debugwin.scene).
+static int host_win_pixels(int a, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    const struct game_buffer *buf = (const struct game_buffer *)((uint8_t *)game_at((uint32_t)a) + 0x444);
+    int rows = buf->neg_height < 0 ? -buf->neg_height : buf->neg_height;
+    scene_live_state("win_pixels", buf->bits, buf->bits ? (size_t)buf->pitch * (size_t)rows : 0);
+    return 0;
+}
 // `menu_state`: the Console's menu bar (0x9380dc) as it is now, put in a region `menu_state` written at every later snap: for
 // each title its id, flags, text and key, and its PullDown's counts, width and selection and each line's id, flags, text, tail
 // and key (strings by a hash, so that heap addresses don't count). Run it before each snap that should compare the bar's lines.
@@ -2314,8 +2326,8 @@ static int host_mw_draw(int tick, int b, int c, int d) {
 }
 static int host_net_sends(int a, int b, int c, int d) {
     (void)a, (void)b, (void)c, (void)d;
-    uint8_t *at = game_at(0x630080);
-    if (at[0] != 0xe9) code_put_rel32(at, 0xe9, (uint32_t)(uintptr_t)net_send_rec);
+    // (Written over whatever is there: jacknet_lib's hook of the send is a jmp too.)
+    code_put_rel32(game_at(0x630080), 0xe9, (uint32_t)(uintptr_t)net_send_rec);
     scene_live_state("net_sends", &net_sends, sizeof net_sends);
     return 0;
 }
@@ -2735,7 +2747,7 @@ static int host_time_controls(int a, int b, int c, int d) {
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"snd", host_snd}, {"cursor_state", host_cursor_state}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"tmp_hash", host_tmp_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"flips_when", host_flips_when}, {"ea_frames", host_ea_frames}, {"scoot", anim_scoot}, {"boom", anim_boom}, {"boom_units", anim_boom_units}, {"cursor_at", anim_cursor_at}, {"draw_tile", host_draw_tile}, {"bw_call", host_bw_call}, {"mfile", host_mfile}, {"pal_cycle", host_pal_cycle}, {"model_life", host_model_life}, {"ri_spot", host_ri_spot}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"snd", host_snd}, {"cursor_state", host_cursor_state}, {"win_pixels", host_win_pixels}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"tmp_hash", host_tmp_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"flips_when", host_flips_when}, {"ea_frames", host_ea_frames}, {"scoot", anim_scoot}, {"boom", anim_boom}, {"boom_units", anim_boom_units}, {"cursor_at", anim_cursor_at}, {"draw_tile", host_draw_tile}, {"bw_call", host_bw_call}, {"mfile", host_mfile}, {"pal_cycle", host_pal_cycle}, {"model_life", host_model_life}, {"ri_spot", host_ri_spot}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},
