@@ -38,7 +38,7 @@
 //
 // Hooks. The game reaches the engine through a few entry points; five are hooked here as UI_HOOKs (no shadow
 // check: the same code runs in on and shadow mode): the loader (from the Model's CaviarData), the context set-up
-// (from the engine's class set-up at start, 0x6185a0, which stays the original's), the render pass, the bounds and
+// (from the engine's class set-up at start, 0x6185a0, which is model.c's), the render pass, the bounds and
 // the 16-bit fill (from model.c, which calls them directly, and at start). The pieces under them are reached only
 // from these, which call Chiron's code directly; they are hooked too where a planted wrong value showed in a scene:
 // the loader's lod pick, allocation, reads and its version, name, header, model, part, frame-header and part-frame

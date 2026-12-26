@@ -1,0 +1,10 @@
+# A Menu bar's own set-up and layout (menuevt.c: Menu_init 0x5fadd0, Menu_compute 0x5fb9c0, Menu_set_def_font 0x5faee0),
+# which the game's AlphaMenu replaces with its own: the host's `menu_life` step builds a scratch Menu over the Console's
+# map window, adds titles, lays it out and takes it down (src/engine/lifestate.c); state region `menu_life`.
+mask 496 584 726 676
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+45 host menu_life 0
+47 snap after
+50 close

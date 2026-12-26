@@ -16,9 +16,11 @@
 // The Caviar engine (model loading, the transforms, the rasterizer) is caviar.c's, called directly, but for its
 // model free (0x638430), which is called by address, as are the C runtime's _open and _close. The engine's class
 // set-up (0x6185a0, at start, which also hands the engine the colour-table callback and its memory and file
-// callbacks 0x618e10..0x618e90) and tear-down (0x618d20, at exit) stay the original's, and so do the methods no
-// code calls (0x616b20..0x616bb5, 0x616c80, 0x616d40..0x616d90, 0x617080, 0x617670..0x617800, 0x617c30, 0x617db0,
-// 0x6181d0..0x618290, 0x618320, 0x618340, 0x6183a0, 0x6183d0, 0x618520, 0x618560).
+// callbacks 0x618e10..0x618e90) and tear-down (0x618d20, at exit) are hooked too, checked by caviar_life.scene
+// (`host caviar_life 0` runs both again on the live engine); the set-up's error text (a failed CPU check) is walked
+// by no scene. The methods no code calls stay the original's (0x616b20..0x616bb5, 0x616c80, 0x616d40..0x616d90,
+// 0x617080, 0x617670..0x617800, 0x617c30, 0x617db0, 0x6181d0..0x618290, 0x618320, 0x618340, 0x6183a0, 0x6183d0,
+// 0x618520, 0x618560).
 //
 // The Model object (0x13d0 bytes; the fields this file names are listed in the enum below, many unaligned) has no
 // vtable. Its part slots are 200 entries of three heap blocks (1, 12 and 36 bytes: a colour index, an offset and a
@@ -581,6 +583,184 @@ static float check_model_get_scaling(void *m) {
 }
 SHADOW_ENTRY_T(&model_module, float, model_get_scaling, (void *m), (m))
 
+// ---- The engine's class set-up and tear-down -------------------------------------------------------------------
+
+// The engine's class set-up (0x6185a0, from WinMain at start): the engine's six memory and file callbacks handed over
+// (0x618e10..0x618e90) and, should that fail (a callback missing, or the CPU check), the error text of the "CPU" label
+// put together in the string buffer (the message box that showed it has been patched out of the 2.0 executable, so the
+// text is left there); the "no MMX" profile switch read (set, it makes the engine use its plain span drawers), or
+// written when absent; the work Buffers (the model and its shadow, 256 by 256) and the depth rows (0x20000 bytes, all
+// 0xffff) made; and the engine's context over the model Buffer, with the colour callback, the clip rectangle and the
+// row tables of the depth rows set. Answers 0, 4 when a Buffer or the depth rows can't be made, 0x17 when the context
+// can't. Its BasePop (only for the error text) is taken apart the original's three ways.
+enum {
+    POP_SIZE = 0x3230,
+    POP_LIST = 0x2180,       // a StringStruct of the popup's text lines: head +8, current +0xc, count +0x10, index +0x14
+    STRBUF = 0x9b86a0,
+    CPU_KIND = 0x9c0830,
+    DRAW_DESC = 0x9bb448,    // the target the context draws into: the Buffer's bits, the depth rows, the sizes, ...
+    S_CAVIAR = 0x697228, S_CPU = 0x697214,  // the error's script file and label
+    S_INI_SECTION = 0x697260, S_INI_KEY = 0x697248, S_INI_FILE = 0x697230,
+    S_INI_W_SECTION = 0x6972a0, S_INI_W_KEY = 0x697288, S_INI_W_VALUE = 0x697284, S_INI_W_FILE = 0x69726c,
+    IMP_PROFILE_INT = 0x669148, IMP_PUT_PROFILE = 0x669104,
+    S_SPACE = 0x682820,
+};
+typedef void(__attribute__((thiscall)) * pop_method)(void *);
+static void pm(uint32_t addr, uint8_t *o) { ((pop_method)game_at(addr))(o); }
+static char *crt_cat(char *d, const char *s) { return ((char *(*)(char *, const char *))game_at(0x645470))(d, s); }
+static int crt_abs(int v) { return ((int (*)(int))game_at(0x644f3a))(v); }
+static char *text(uint32_t a) { return (char *)game_at(a); }
+static uint8_t *link(uint8_t *node, int off) { return *(uint8_t **)(node + off); }
+
+// The popup's destructor as inlined after a failed Buffer (`lists` 1: the lists by their own destructors) or failed
+// depth rows (0: the combined widget's).
+static void setup_pop_end(uint8_t *pop, int lists) {
+    *(uint32_t *)pop = game_va(0x6698d4);
+    *(uint32_t *)(pop + 0x444) = game_va(0x6698cc);
+    pm(0x600f00, pop);
+    pm(0x5fa870, pop + 0x3098);
+    if (lists) {
+        pm(0x406910, pop + 0x2358);
+        pm(0x608e10, pop + 0x2d70);
+        pm(0x5d4dd0, pop + 0x2358);
+    } else {
+        pm(0x406af0, pop + 0x21d0);
+    }
+    pm(0x406820, pop + 0x2180);
+    pm(0x406820, pop + 0x2150);
+    pm(0x5e3820, pop + 0x2118);
+    pm(0x406880, pop + 0x15a8);
+    pm(0x406880, pop + 0xa5c);
+    pm(0x5d45b0, pop + 0xa28);
+    pm(0x5d4dd0, pop);
+}
+
+static int model_class_setup(void) {
+    static uint8_t pop[POP_SIZE] __attribute__((aligned(16)));
+    ((void *(__attribute__((thiscall)) *)(void *))game_at(0x600860))(pop);
+    uint32_t cbs[6] = {game_va(0x618e10), game_va(0x618e20), game_va(0x618e30),
+                       game_va(0x618e50), game_va(0x618e70), game_va(0x618e90)};
+    char failed = (char)((int (*)(const uint32_t *, int))game_at(0x6392e0))(cbs, 1);
+    uint8_t cpu = *(uint8_t *)game_at(CPU_KIND);
+    if (failed && (cpu == 0 || cpu > 5)) {
+        ((int(__attribute__((thiscall)) *)(void *, char *, char *, int, char *, int, void *))game_at(0x601bf0))(
+            pop, text(S_CAVIAR), text(S_CPU), -1, NULL, 0, NULL);
+        uint8_t *list = pop + POP_LIST;
+        char *buf = text(STRBUF);
+        int32_t *l = (int32_t *)list;  // [2] head, [3] current, [4] count, [5] index
+        int count = l[4];
+        buf[0] = 0;
+        uint8_t *cur;
+        // The list put on the line before its first (the inlined "go to -1"): from the head, one step back.
+        if (count - 1 >= -1) {
+            l[3] = l[2];
+            if (crt_abs(-1) <= l[4]) {
+                int n = crt_abs(-1);
+                cur = (uint8_t *)(uintptr_t)l[3];
+                for (; n > 0; n--) {
+                    cur = link(cur, 0x10);
+                    l[3] = (int32_t)(uintptr_t)cur;
+                }
+                count = l[4];
+                l[5] = count - 1;
+            } else {
+                cur = (uint8_t *)(uintptr_t)l[3];
+                count = l[4];
+            }
+        } else {
+            cur = (uint8_t *)(uintptr_t)l[3];
+        }
+        for (int i = 0; i < count; i++) {
+            if (i) cur = (uint8_t *)(uintptr_t)l[3];
+            if (l[2]) {
+                int idx = l[5] + 1;
+                cur = link(cur, 0xc);
+                l[3] = (int32_t)(uintptr_t)cur;
+                l[5] = idx == count ? 0 : idx;
+            }
+            const char *line = NULL;
+            if (cur) line = *(const char **)(((uint8_t *(__attribute__((thiscall)) *)(void *))game_at(0x402530))(list) + 4);
+            crt_cat(buf, line);
+            crt_cat(buf, text(S_SPACE));
+            count = l[4];
+        }
+    }
+    typedef int(__attribute__((stdcall)) * profile_int_fn)(const char *, const char *, int, const char *);
+    typedef int(__attribute__((stdcall)) * put_profile_fn)(const char *, const char *, const char *, const char *);
+    if ((*(profile_int_fn *)game_at(IMP_PROFILE_INT))(text(S_INI_SECTION), text(S_INI_KEY), 0, text(S_INI_FILE)))
+        *(uint8_t *)game_at(CPU_KIND) = 1;
+    else
+        (*(put_profile_fn *)game_at(IMP_PUT_PROFILE))(text(S_INI_W_SECTION), text(S_INI_W_KEY), text(S_INI_W_VALUE),
+                                                      text(S_INI_W_FILE));
+    if (buffer_init(gbuf(MODEL_BUF), 0x100, 0x100, 0, NULL) || buffer_init(gbuf(SHADOW_BUF), 0x100, 0x100, 0, NULL)) {
+        setup_pop_end(pop, 1);
+        return 4;
+    }
+    void *depth = ((void *(*)(size_t))game_at(0x5d4510))(0x20000);
+    *(void **)game_at(DEPTH_BUF) = depth;
+    if (!depth) {
+        setup_pop_end(pop, 0);
+        return 4;
+    }
+    buffer_fill_all(gbuf(MODEL_BUF), 9);
+    buffer_fill_all(gbuf(SHADOW_BUF), 0);
+    caviar_fill16(depth, 0xffff, 0x10000);
+    int32_t *d = g32(DRAW_DESC);
+    d[1] = (int32_t)(uintptr_t)depth;
+    d[0] = *g32(MODEL_BUF + 0x54);
+    d[5] = *g32(SHADOW_BUF - 0x100);  // 0x9b95b0
+    d[3] = 0x100, d[4] = 0x100;
+    *(uint8_t *)(d + 8) = 1;
+    d[2] = *g32(SHADOW_BUF + 0x54);
+    d[7] = *g32(0x9b9b58);
+    d[6] = 0x100;
+    void *ctx = ((void *(*)(uint32_t, const void *, const void *, void *, int))game_at(0x6393c0))(
+        0, game_at(FLAT_TABLE), game_at(FLAT_TABLE), d, 0x80);
+    *(void **)game_at(CAVIAR) = ctx;
+    if (!ctx) {
+        pm(0x4064d0, pop);
+        return 0x17;
+    }
+    *i32(caviar(), 0x58) = (int32_t)game_va(0x618da0);
+    *i32(caviar(), 0x38) = 0;
+    *i32(caviar(), 0x3c) = 0;
+    *i32(caviar(), 0x40) = 0xff;
+    *i32(caviar(), 0x44) = 0xff;
+    *i32(caviar(), 0x48) = 0x100;
+    *i32(caviar(), 0x4c) = 0x100;
+    int32_t row = *g32(DEPTH_BUF), off = 0;
+    for (int i = 0; i < 0x100; i++) {
+        (*(int32_t **)(caviar() + 0x60))[i] = row;
+        row += 0x100;
+        (*(int32_t **)(caviar() + 0x64))[i] = off;
+        off += 0x100;
+    }
+    g32(DIRTY)[0] = 0, g32(DIRTY)[2] = 0, g32(DIRTY)[3] = 0, g32(DIRTY)[1] = 0;
+    g32(SHADOW_DIRTY)[0] = 0, g32(SHADOW_DIRTY)[2] = 0, g32(SHADOW_DIRTY)[3] = 0, g32(SHADOW_DIRTY)[1] = 0;
+    pm(0x4064d0, pop);
+    return 0;
+}
+
+// The tear-down (0x618d20, at exit): the work Buffers closed, the depth rows freed, the context's three callback words
+// cleared and the context freed; then the engine's class close.
+static void model_class_close(void) {
+    if (caviar()) {
+        buffer_close(gbuf(MODEL_BUF));
+        buffer_close(gbuf(SHADOW_BUF));
+        void *depth = *(void **)game_at(DEPTH_BUF);
+        if (depth) {
+            ((void (*)(void *))game_at(0x644ef2))(depth);
+            *(void **)game_at(DEPTH_BUF) = NULL;
+        }
+        (*(int32_t **)(caviar() + 4))[0] = 0;
+        (*(int32_t **)(caviar() + 4))[1] = 0;
+        (*(int32_t **)(caviar() + 4))[2] = 0;
+        ((void (*)(void *))game_at(0x639630))(caviar());
+        *(void **)game_at(CAVIAR) = NULL;
+    }
+    ((void (*)(void))game_at(0x639380))();
+}
+
 // The sweep: the adders over the map's Model with the model data blocks the art loader fills (the CaviarData objects
 // its constructor 0x44cbd0 builds, at these addresses), a few slot counts and frames, offsets and a table; the camera
 // setters with made-up values. The Model is put back after.
@@ -673,6 +853,8 @@ static const struct hook model_hooks[] = {
     UI_HOOK(0x618430, model_set_mode, 0xa1, 0x78, 0xb4, 0x9b, 0x00),                      // mov eax, [0x9bb478]
     UI_HOOK(0x618470, model_flush, 0x8b, 0x15, 0x00, 0x91, 0x9b, 0x00),                   // mov edx, [0x9b9100]
     UI_HOOK(0x618da0, model_part_colours, 0x8b, 0x0d, 0x70, 0xb4, 0x9b, 0x00),            // mov ecx, [0x9bb470]
+    UI_HOOK(0x6185a0, model_class_setup, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),             // mov eax, fs:[0]
+    UI_HOOK(0x618d20, model_class_close, 0xa1, 0x78, 0xb4, 0x9b, 0x00),                   // mov eax, [0x9bb478]
 };
 
 struct hook_module model_module = {"model", model_hooks, HOOK_COUNT(model_hooks), model_sweep, NULL, -1};

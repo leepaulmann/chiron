@@ -17,17 +17,17 @@
 // a function nothing in the executable calls, and drags its caption, edges and corners.
 //
 // Left with the original, with the reason:
-//   Win_close_class (0x5f04e0, with its EnumThreadWindows walk 0x5f0510 and callback 0x5f0540), the screen metrics
-//   (0x5efd00) and Win_set_display_mode (0x5f2c40): run once at exit (or start, before any scene step).
+//   Win_close_class (0x5f04e0, with its EnumThreadWindows walk 0x5f0510 and callback 0x5f0540) and Win_set_display_mode
+//   (0x5f2c40): run once at exit (or start, before any scene step).
 //   The default WM_SETCURSOR answer (0x5f2670) and the Win vtable's on_set_cursor (slot 0x154, 0x5f6a30, `mov eax, 1`):
 //   Chiron's host sends no WM_SETCURSOR, so only GraphicWin's on_set_cursor and the child window procedure, which
 //   nothing reaches, call them. The WM_SYSCOMMAND handler after it (0x5f2680) has no reference at all.
 //   The Win's small helpers its rebuilt callers have in line: the rectangle offset (0x5f8670, from win_hide), let_go
 //   (0x5f86a0, from the window procedure) and the rectangle set (0x5f86c0); the list clear after it (0x5f86f0) is
 //   reached only from an unwind funclet (0x662c71).
-//   get_mouse_window_recurse (0x5f6ab0) and the two coordinate recursions (0x5ed360, 0x5ed490):
-//   rebuilt in win.c (hit_window, win_client_to_screen_2 and friends), whose hooked callers were
-//   their only callers, so the game no longer reaches them.
+//   The two coordinate recursions (0x5ed360, 0x5ed490): rebuilt in win.c (win_client_to_screen_2 and friends),
+//   whose hooked callers were their only callers, so the game no longer reaches them. get_mouse_window_recurse
+//   (0x5f6ab0) is win.c's hit_window, hooked and checked by win.c's mouse sweep.
 //   The default WM_ACTIVATE, WM_WINDOWPOSCHANGING and WM_WINDOWPOSCHANGED handlers (0x5f5c00, 0x5f53a0,
 //   0x5f5480): written below but not hooked. The window procedure answers those messages itself (win.c)
 //   and Chiron's host sends no window-position messages, so a wrong value planted in each changed no snap.
@@ -760,8 +760,54 @@ static void win_screen_metrics(void) {
     *(int32_t *)game_at(0x9b7b20) = metrics(1);
 }
 
+// ---- The Jackal start (0x62d3a0) ----------------------------------------------------------------------------------
+//
+// WinMain's toolkit start-up: the flags word kept (0x9bc4b0), the class palette made (0x5febb0, with bit 2: the 256-colour
+// mode), the game's Palette (`pal`) made current and set, the window class and window made (Win_init_class, with `cls`),
+// the Palette set again; with bit 4 the display mode switched, the window shown and the screen's metrics read again; then
+// the classes' set-ups in turn (Buffers, CheckBox pictures, the network queue's stub, RadioButton pictures, the Fonts with
+// `font`, BasePop, the file widget, zlib's stub, the default Font copied, the Caviar engine's pair, the art cache's arena of
+// 0x8000 and its count), stopping at the first that answers non-zero; finally bit 0 set. Answers 3 without a Palette or
+// a Font, 1 when the arena refuses, else the first failure's answer or 0. Every call is by its game address.
+// Checked by class_life.scene (the flags word it leaves; a plant that set bit 1 too changed the state).
+#define WP_CDECL(ret, addr, ...) ((ret(*)(__VA_ARGS__))game_at(addr))
+#define WP_THIS(ret, addr, ...) ((ret(__attribute__((thiscall)) *)(__VA_ARGS__))game_at(addr))
+static int jackal_start(void *pal, void *font, void *cls, uint32_t flags, int w, int h, int bpp) {
+    if (!font || !pal) return 3;
+    *(uint32_t *)game_at(0x9bc4b0) = flags;
+    WP_CDECL(int, 0x5febb0, int)((int)(flags & 2));
+    *(void **)game_at(0x9b8174) = pal;
+    WP_THIS(int, 0x5fe330, void *)(pal);
+    WP_THIS(int, 0x5fe460, void *)(pal);
+    int r = WP_CDECL(int, 0x5f01f0, void *)(cls);
+    if (r) return r;
+    WP_THIS(int, 0x5fe460, void *)(pal);
+    if (flags & 4) {
+        WP_CDECL(int, 0x5f2c40, int, int, int, int)(w, h, bpp, 1);
+        ((int(STD *)(void *, int))(uintptr_t)*(uint32_t *)game_at(0x669320))(*(void **)game_at(0x9b7b28), 5);
+        WP_CDECL(int, 0x5efd20, int)(0);
+    }
+    if ((r = WP_CDECL(int, 0x5df570, void)())) return r;
+    if ((r = WP_CDECL(int, 0x60fc60, void)())) return r;
+    if ((r = WP_CDECL(int, 0x6339a0, void)())) return r;
+    if ((r = WP_CDECL(int, 0x60e4d0, void)())) return r;
+    WP_CDECL(int, 0x6074b0, void *, int, int)(font, 0, 0);
+    if ((r = WP_CDECL(int, 0x6195b0, void *)(font))) return r;
+    if ((r = WP_CDECL(int, 0x604590, void)())) return r;
+    if ((r = WP_CDECL(int, 0x614d90, void)())) return r;
+    if ((r = WP_CDECL(int, 0x63ce20, void)())) return r;
+    *(uint32_t *)game_at(0x9b7af4) = *(uint32_t *)game_at(0x9bb484);
+    WP_CDECL(int, 0x63b940, void)();
+    if ((r = WP_CDECL(int, 0x63b910, void)())) return r;
+    if (WP_THIS(int, 0x6168f0, void *, int)(game_at(0x9b90d8), 0x8000)) return 1;
+    if ((r = WP_CDECL(int, 0x616880, void)())) return r;
+    *(uint32_t *)game_at(0x9bc4b0) |= 1;
+    return 0;
+}
+
 static const struct hook winplumb_hooks[] = {
     UI_HOOK(0x5efd00, win_screen_metrics, 0x56, 0x8b, 0x35, 0x34, 0x93, 0x66, 0x00),  // push esi; mov esi, [0x669334]
+    UI_HOOK(0x62d3a0, jackal_start, 0x53, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x14),  // push ebx, esi, edi; mov edi, [esp+0x14]
     UI_HOOK(0x5ed9d0, win_show, 0x83, 0xec, 0x14, 0x56, 0x8b, 0xf1),  // sub esp, 20; push esi; mov esi, ecx
     UI_HOOK(0x5edcd0, win_hide, 0x53, 0x8b, 0xd9, 0x56, 0x57),        // push ebx; mov ebx, ecx; push esi; push edi
     // mov eax, [0x9b7ae4]; push ebx; xor ebx, ebx

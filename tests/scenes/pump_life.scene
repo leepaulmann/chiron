@@ -1,0 +1,5 @@
+# The task loop's pumps (tasks.c) over a made-up message queue: the host's `pump_life` step swaps PeekMessageA,
+# TranslateMessage and DispatchMessageA for a recorder and runs each pump (src/engine/lifestate.c); state region `pump`.
+18 host pump_life 0
+20 snap title
+23 close

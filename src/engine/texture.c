@@ -1982,6 +1982,33 @@ static void quad_edge_step(struct edge *e) {
     }
 }
 
+// Two span fillers on the same words that nothing calls either (0x6265a0, 0x626d90): the row 9bc03c from x0 up to x1
+// (x1 not included), cut to the clip's left and right; nothing when the span starts at or right of the clip's right
+// edge, ends at or left of its left edge, or is empty. The first fills with the colour byte at 9bc008, the second
+// passes each pixel through the table at 9bc030. Their row address is row * pitch (a 32-bit product) + x0 + pixels.
+static uint8_t *quad_span(int x0, int x1, int *n) {
+    if (x1 <= Q(0x9bc01c) || x0 >= Q(0x9bc044) || x1 - x0 <= 0) return NULL;
+    if (x1 >= Q(0x9bc044)) x1 = Q(0x9bc044);
+    if (x0 < Q(0x9bc01c)) x0 = Q(0x9bc01c);
+    *n = x1 - x0;
+    if (*n <= 0) return NULL;
+    return (uint8_t *)PTR((uint32_t)(Q(0x9bc03c) * Q(0x9bc040) + x0 + Q(0x9bc00c)));
+}
+void texture_quad_span_fill(int x0, int x1) {
+    int n;
+    uint8_t *p = quad_span(x0, x1, &n);
+    if (!p) return;
+    uint8_t c = *(uint8_t *)(game_quad_vars + (0x9bc008 - 0x9bc00c));
+    while (n--) *p++ = c;
+}
+void texture_quad_span_map(int x0, int x1) {
+    int n;
+    uint8_t *p = quad_span(x0, x1, &n);
+    if (!p) return;
+    const uint8_t *table = (const uint8_t *)PTR(Q(0x9bc030));
+    for (; n--; p++) *p = table[*p];
+}
+
 int texture_quad(buf_t *b, const int32_t *pts, const int32_t *z) {
     if (!pts || !z) return 0x10;
     if (NEEDS_ORIG(b)) return orig_texture_quad(b, pts, z);
@@ -2111,6 +2138,13 @@ static void writes_quad(struct hook_writes *w, buf_t *b, const int32_t *pts) {
     hooks_writes_add(w, (void *)b, sizeof *b);
     writes_pixels(w, b, pts, 4);
 }
+// The span fillers write within the row they are given (the sweep's buffer).
+static buf_t *span_fill_buf;
+static void writes_quad_span(struct hook_writes *w) {
+    if (span_fill_buf) hooks_writes_add(w, span_fill_buf->bits, (size_t)span_fill_buf->pitch * (size_t)-span_fill_buf->neg_height);
+}
+SHADOW_WRITER(TEXTURE, void, texture_quad_span_fill, (int x0, int x1), (x0, x1), writes_quad_span(&w_), "%d, %d", x0, x1)
+SHADOW_WRITER(TEXTURE, void, texture_quad_span_map, (int x0, int x1), (x0, x1), writes_quad_span(&w_), "%d, %d", x0, x1)
 SHADOW_WRITER_BODY(int, texture_quad, (buf_t * b, const int32_t *pts, const int32_t *z), (b, pts, z), writes_quad(&w_, b, pts),
                    FMT_N, DETAIL_N(pts, 4))
 SHADOW_WRITER_ENTRY(TEXTURE, int, texture_quad, (buf_t * b, const int32_t *pts, const int32_t *z), (b, pts, z))
@@ -2449,6 +2483,18 @@ static void sweep_uncalled(buf_t *b, tex_t *tex, tex_t *over, int32_t *pts, int3
             check_texture_quad(b, q, qz);
         }
         if (round % 4 == 1) check_texture_quad(b, NULL, qz), check_texture_quad(b, q, NULL);
+        // The two span fillers, on rows of the buffer with clips that cut them or miss them.
+        span_fill_buf = b;
+        for (int j = 0; j < 8; j++) {
+            Q(0x9bc00c) = (int32_t)P32(b->bits), Q(0x9bc040) = b->pitch, Q(0x9bc03c) = rnd_to(SH);
+            Q(0x9bc01c) = rnd_to(SW / 2), Q(0x9bc044) = Q(0x9bc01c) + rnd_to(SW - Q(0x9bc01c) + 1);
+            *(uint8_t *)(game_quad_vars + (0x9bc008 - 0x9bc00c)) = (uint8_t)rnd();
+            Q(0x9bc030) = (int32_t)P32(sweep_dtable);
+            int x0 = rnd_to(SW + 20) - 10, x1 = rnd_to(4) ? x0 + rnd_to(SW) - 4 : x0;
+            check_texture_quad_span_fill(x0, x1);
+            check_texture_quad_span_map(x0, x1);
+        }
+        span_fill_buf = NULL;
         // Its edge set-up, from every corner both ways, with the lowest corner made up.
         Q(0x9bc018) = (int32_t)P32(q), Q(0x9bc02c) = (int32_t)P32(qz), Q(0x9bc010) = rnd_to(4);
         for (int idx = 0; idx < 4; idx++)
@@ -2794,6 +2840,8 @@ static const struct hook texture_hooks[] = {
     // mov eax, [0x9bc010]; push ebx; mov ebx, [esp+0xc]; push ebp
     HOOK(0x626900, texture_quad_edge, 0xa1, 0x10, 0xc0, 0x9b, 0x00, 0x53, 0x8b, 0x5c, 0x24, 0x0c, 0x55),
     // push ebp; mov ebp, esp; sub esp, 0x80; push ebx
+    HOOK(0x6265a0, texture_quad_span_fill, 0x55, 0x8b, 0xec, 0x53, 0x57, 0x57, 0x8b, 0x5d, 0x0c),  // push ebp; ...; push edi twice
+    HOOK(0x626d90, texture_quad_span_map, 0x55, 0x8b, 0xec, 0x53, 0x57, 0x57, 0x8b, 0x5d, 0x0c),
     HOOK(0x626a00, texture_quad, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x80, 0x00, 0x00, 0x00, 0x53),
     // mov eax, [esp+4]; mov ecx, [eax+4]
     HOOK(0x61f790, texture_edge_next, 0x8b, 0x44, 0x24, 0x04, 0x8b, 0x48, 0x04),

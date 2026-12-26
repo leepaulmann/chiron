@@ -39,7 +39,9 @@ LIBRARY = 0x644dc0  # the C runtime starts here, after the game's zlib 1.0.2 (0x
 # its only ret.
 # 0x5d1fc5 is a stray call target (bytes elsewhere that decode as a call) inside TQI's 32-bit row writer 0x5d1b88,
 # straight-line code from 0x5d1b88 to its only ret at 0x5d2036 that no instruction jumps or calls into.
-NOT_STARTS = {0x45A81A, 0x45A880, 0x5DCB19, 0x594150, 0x4E4550, 0x408C08, 0x5D1FC5}
+# 0x62a71b is a nop of the padding (0x62a711..0x62a71f) between a lone ret (0x62a710) and the hooked
+# flic_delta (0x62a720).
+NOT_STARTS = {0x45A81A, 0x45A880, 0x5DCB19, 0x594150, 0x4E4550, 0x408C08, 0x5D1FC5, 0x62A71B}
 
 
 def find_exe():
@@ -87,7 +89,7 @@ def hooked():
         src = open(path).read()
         # Tables of written-but-unhooked entries (`struct hook X_unhooked[]`) are never installed.
         src = re.sub(r'struct hook \w*(?:unhooked|unproven)\w*\[\][^=]*=\s*\{.*?\n\};', '', src, flags=re.S)
-        for m in re.finditer(r'^\s*(?:UI_|PREFS_|TF_)?HOOK(?:_CALL|_JCC8)?\((0x[0-9a-fA-F]+)', src, re.M):
+        for m in re.finditer(r'^\s*(?:UI_|PREFS_|TF_)?(?:HOOK|PLAIN)(?:_CALL|_JCC8)?\((0x[0-9a-fA-F]+)', src, re.M):
             replaced.add(int(m.group(1), 16))
         # statinit.c's table (statinit_list.h): an initializer and its atexit handler on each line.
         for m in re.finditer(r'^\s*SI_\w+\((0x[0-9a-fA-F]+),\s*(0x[0-9a-fA-F]+)', src, re.M):

@@ -34,17 +34,19 @@
 // popup, xpop, basewin_rest, pickwin, filebox, councwin_call, first_turn); the plant that proved each hooked function is
 // noted in the hook table.
 //
+// The class's set-up and close (init_class 0x604590, run once at start, and close_class 0x604680, run as the game exits),
+// set_language (0x627100), the uncalled setter of pops_18's place (0x627110) and the popups' default heap factory (0x604e40)
+// are hooked and checked by the host steps of class_life.scene and widget_life.scene (src/engine/lifestate.c), which close
+// the class and set it up again and hash the texts, fonts and popups in between.
+//
 // Written but not hooked, since no planted wrong value changed a snap or a state region of any of those scenes:
-// write_check (0x601bb0: the check boxes' word it sets is set again when exec_3 attaches the boxes), init_class (0x604590:
-// run once at start; the default button texts and fonts it sets are set again by the game before a popup shows),
-// set_language (0x627100), EditGroup_set_default (0x6120d0: the default it keeps is not what the box shows), the sprite
+// write_check (0x601bb0: the check boxes' word it sets is set again when exec_3 attaches the boxes), EditGroup_set_default (0x6120d0: the default it keeps is not what the box shows), the sprite
 // box's right-button and double-click slots 0x5c, 0x58, 0x60, 0x74 and its left-button-up slot 0x54 (they do nothing a
 // snap sees), the list's slots 0xc4 and 0x3c (the wheel: the script's wheel step reaches the game with a different notch
 // count in each run, so no scene can use it), the focus slots 0xcc and 0x100, the scroll bar's slot 0x1c and the attach
 // from the Dialog base (0x612fe0, which no scene reaches), and the widget's set-up with an arena (0x6136b0: only a
 // BasePop_init given a size reaches it, and the game's only such calls are the network game's, 0x62c910 and the Jackal
-// lobby). close_class (0x604680, run only as the game exits) and
-// pops_close (0x6272f0, called only by the network game's file sender) are reached by no scene. Left to the original: the
+// lobby). pops_close (0x6272f0, called only by the network game's file sender) is reached by no scene. Left to the original: the
 // deleting destructor and the thunks around the combined widget's constructor (0x612700 to 0x612820).
 //
 // Differences from the original that can't be seen: the exception frames (exec_3's for the buttons it allocates) are not
@@ -678,7 +680,7 @@ static void UI_THIS bp_on_button_clicked(uint8_t *p, int id) {
 
 // init_class (0x604590): the default fonts, the default button texts and the two popups the questions use (made by the
 // factory the Popup class sets). Answers 4 if a popup could not be made.
-static __attribute__((unused)) int bp_init_class(void) {
+static int bp_init_class(void) {
     GW(G_STRING_FONT) = GW(G_BUTTON_FONT) = GW(G_FONT_DEF);
     strdup_into((char **)game_at(G_DEF_CANCEL), (const char *)game_at(S_CLASS_CANCEL));
     strdup_into((char **)game_at(G_DEF_OK), (const char *)game_at(S_CLASS_OK));
@@ -691,7 +693,7 @@ static __attribute__((unused)) int bp_init_class(void) {
     return b ? 0 : 4;
 }
 
-// close_class (0x604680): gives back the default texts and the two popups (not hooked: see the header).
+// close_class (0x604680): gives back the default texts and the two popups.
 void bp_close_class(void) {
     GW(G_STRING_FONT) = GW(G_BUTTON_FONT) = 0;
     for (uint32_t g = G_DEF_OK; g <= G_DEF_CANCEL; g += 4)
@@ -701,7 +703,10 @@ void bp_close_class(void) {
 }
 
 // set_language (0x627100).
-static __attribute__((unused)) void bp_set_language(int lang) { GW(G_LANGUAGE) = lang; }
+static void bp_set_language(int lang) { GW(G_LANGUAGE) = lang; }
+
+// 0x627110, which nothing calls: the place pops_18 puts its next popup at (it puts the words back to -1 after use).
+static void bp_set_pops_pos(int x, int y) { GW(0x6973dc) = x, GW(0x6973e0) = y; }
 
 // pops_close (0x6272f0): closes both questions' popups (not hooked: see the header).
 void bp_pops_close(void) {
@@ -1003,7 +1008,20 @@ static __attribute__((unused)) int UI_THIS wg_slot1c(uint8_t *v, int a) {
 
 // Each hook with the planted wrong value that proved it (run with --retries 0 against the original's run; the snap that
 // first showed it). basepop.scene unless named.
+// The popups' default heap factory (0x604e40), the factory word 0x696ecc's value until WinMain puts the game's own
+// (0x404fb0) there: a new BasePop, constructed (by its game address), or NULL. Checked by widget_life.scene.
+static void *bp_factory(void) {
+    uint8_t *p = op_new(0x3230);
+    return p ? THIS_FN(void *, 0x600860, void *)(p) : NULL;
+}
+
 static const struct hook basepop_hooks[] = {
+    UI_HOOK(0x604e40, bp_factory, 0x6a, 0xff, 0x68, 0x22, 0x2e, 0x66, 0x00),  // push -1; push handler
+    // The class's set-up and close, set_language and the pops position (class_life.scene)
+    UI_HOOK(0x604590, bp_init_class, 0xa1, 0x84, 0xb4, 0x9b, 0x00),       // mov eax, [0x9bb484]
+    UI_HOOK(0x604680, bp_close_class, 0xa1, 0x80, 0x8d, 0x9b, 0x00),      // mov eax, [0x9b8d80]
+    UI_HOOK(0x627100, bp_set_language, 0x8b, 0x44, 0x24, 0x04, 0xa3, 0x54, 0xc0, 0x9b, 0x00),
+    UI_HOOK(0x627110, bp_set_pops_pos, 0x8b, 0x44, 0x24, 0x04, 0x8b, 0x4c, 0x24, 0x08),
     // init: the Cancel flag set (check: the button row)
     UI_HOOK(0x6015b0, bp_init, 0x53, 0x55, 0x56, 0x57, 0x8b, 0xf1),                       // push ebx, ebp, esi, edi; mov esi, ecx
     // string: no line added (check)

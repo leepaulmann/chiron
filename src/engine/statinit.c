@@ -4,7 +4,7 @@
 // Fame's and the trade window's objects, and the wall of CaviarData, Sprite and Texture globals that the Datalinks'
 // and the art's model blocks use), the two at 0x5d7170 and 0x5d71d0 (ten Sprite-like objects at 0x9b37e0 and a
 // Sprite at 0x9b3a50, whose handlers keep a guard byte), and every other initializer of the CRT's table in these four
-// shapes outside 0x420000-0x42ffff, 0x480000-0x48ffff and 0x5f0000-0x5fffff (the screens' global objects, the sound
+// shapes outside 0x420000-0x42ffff, 0x480000-0x48ffff and 0x5f0000-0x5fffff, plus the text indexes' array 0x5fd4e0 (the screens' global objects, the sound
 // objects, the toolkit's Sprite and Buffer globals, the palettes and the rest). Left to the original: the
 // initializers of other shapes (0x462080, 0x47a770 and 0x47a7a0 pass the constructor arguments; 0x50e9b0 builds
 // several objects; 0x52db40 fills a table inline; 0x590500 is a lone jump; 0x59a1b0 only registers a handler;

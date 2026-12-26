@@ -1,0 +1,15 @@
+# The Caviar engine's class tear-down and set-up (model.c: 0x618d20, 0x6185a0), which run only at exit and start: the
+# host's `caviar_life` step runs the tear-down and then the set-up again on the live engine, hashing what each leaves
+# (state region `caviar_life`, src/engine/lifestate.c), and the Datalinks' chassis pages then draw their unit previews
+# with the new context and work Buffers.
+25 load
+40 host caviar_life 0
+42 key F1
+47 snap open
+50 click 120 677            # chassis
+54 snap chassis-0
+57 key Down
+58 snap chassis-1
+60.5 key Down
+61.5 snap chassis-2
+64 close

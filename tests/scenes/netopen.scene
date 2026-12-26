@@ -1,0 +1,24 @@
+# The Jackal session open (src/engine/netopen.c, 0x62d9e0), which the game reaches only once, at start, with no command line
+# and no lobby: the host's `net_open V` step runs variant V on a scratch network object made by the game's constructor, with
+# DirectPlayLobbyCreateA answered by a made-up lobby that records its calls and the session join 0x62e540 by a recorder
+# (src/engine/lifestate.c); each variant is a slot of the state region `net_open`.
+18 host net_open 0
+19.2 host net_open 1
+20.4 host net_open 2
+21.6 host net_open 3
+22.8 host net_open 4
+24 host net_open 5
+25.2 host net_open 6
+26.4 host net_open 7
+27.6 host net_open 8
+28.8 host net_open 9
+30 host net_open 10
+31.2 host net_open 11
+32.4 host net_open 12
+33.6 host net_open 13
+34.8 host net_open 14
+36 host net_open 15
+37.2 host net_open 16
+38.4 host net_open 17
+40.6 snap title
+42.6 close

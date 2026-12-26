@@ -701,6 +701,21 @@ static const struct open_entry open_table[] = {
     {"iface_redraw_complete", 0x45c3a0, {0}, 0x7ae820, 0, 0, 1},  // the end-turn button
     {"iface_set_date", 0x45be80, {0}, 0x7ae820, 0, 0, 1},         // the date box
     {"iface_restore_back", 0x45c290, {1}, 0x7ae820, 0, 0, 1},     // the panel's background
+    // The bar's own key and mouse-move handlers (Menu_on_key_click 0x5fbf00, Menu_on_mouse_move 0x5fc680), which the
+    // AlphaMenu inherits but the game never calls (keys go to the PullDown that is down): menu_keys.scene. The moves are
+    // in the bar's own coordinates (title i at y 6 + 18i).
+    {"menu_key_g", 0x5fbf00, {'g', 'G'}, 0x9380dc},
+    {"menu_key_m", 0x5fbf00, {'M', 'M' | 0x40000}, 0x9380dc},
+    {"menu_key_q", 0x5fbf00, {'q', 'Q'}, 0x9380dc},
+    {"menu_key_right", 0x5fbf00, {0, 39}, 0x9380dc},
+    {"menu_key_left", 0x5fbf00, {0, 37}, 0x9380dc},
+    {"menu_key_pad4", 0x5fbf00, {0, 100}, 0x9380dc},
+    {"menu_key_pad6", 0x5fbf00, {0, 102}, 0x9380dc},
+    {"menu_key_esc", 0x5fbf00, {27, 27}, 0x9380dc},
+    {"menu_key_alt", 0x5fbf00, {0, 0x12 | 0x40000}, 0x9380dc},
+    {"menu_key_return", 0x5fbf00, {13, 13}, 0x9380dc},
+    {"menu_move_2", 0x5fc680, {40, 47}, 0x9380dc, 0, 0, 1},
+    {"menu_move_5", 0x5fc680, {40, 101}, 0x9380dc, 0, 0, 1},
     {"iface_btn_1003", 0x45d170, {1003}, 0x7af234, 0, 0, 1},      // the panel's button handler: the menu bar's popup
     {"iface_btn_1004", 0x45d170, {1004}, 0x7af234, 0, 0, 1},      // the multiplayer window
     {"iface_btn_1008", 0x45d170, {1008}, 0x7af234, 0, 0, 1},      // the status strip's unit down its stack
@@ -2037,6 +2052,15 @@ static void eav_slot(uint32_t h) {
     if (eav_n < EAV_SLOTS) eav_n++;
 }
 int scene_ea_codec(int seed, int rounds, int c, int d);  // codecstate.c
+int scene_mci_life(int a, int b, int c, int d);         // lifestate.c
+int scene_text_life(int a, int b, int c, int d);        // lifestate.c
+int scene_widget_life(int a, int b, int c, int d);      // lifestate.c
+int scene_class_life(int a, int b, int c, int d);       // lifestate.c
+int scene_menu_life(int a, int b, int c, int d);        // lifestate.c
+int scene_pump_life(int a, int b, int c, int d);        // lifestate.c
+int scene_dd_life(int a, int b, int c, int d);          // lifestate.c
+int scene_caviar_life(int a, int b, int c, int d);      // lifestate.c
+int scene_net_open(int a, int b, int c, int d);         // lifestate.c
 static int eav_cmp(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
 // A hash of the context without the words that hold heap addresses: the parameter block, the rings and their write
 // positions, the queues' pointers, the sound thread, the frame's data pointer and the frame buffers.
@@ -3150,7 +3174,7 @@ static int host_time_controls(int a, int b, int c, int d) {
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"snd", host_snd}, {"cursor_state", host_cursor_state}, {"win_pixels", host_win_pixels}, {"gw_call", host_gw_call}, {"life_cw", host_life_cw}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"tmp_hash", host_tmp_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"flips_when", host_flips_when}, {"ea_frames", host_ea_frames}, {"scoot", anim_scoot}, {"boom", anim_boom}, {"boom_units", anim_boom_units}, {"cursor_at", anim_cursor_at}, {"draw_tile", host_draw_tile}, {"bw_call", host_bw_call}, {"mfile", host_mfile}, {"pal_cycle", host_pal_cycle}, {"model_life", host_model_life}, {"ri_spot", host_ri_spot}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"snd", host_snd}, {"cursor_state", host_cursor_state}, {"win_pixels", host_win_pixels}, {"gw_call", host_gw_call}, {"life_cw", host_life_cw}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"tmp_hash", host_tmp_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"flips_when", host_flips_when}, {"ea_frames", host_ea_frames}, {"scoot", anim_scoot}, {"boom", anim_boom}, {"boom_units", anim_boom_units}, {"cursor_at", anim_cursor_at}, {"draw_tile", host_draw_tile}, {"bw_call", host_bw_call}, {"mfile", host_mfile}, {"pal_cycle", host_pal_cycle}, {"model_life", host_model_life}, {"ri_spot", host_ri_spot}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw}, {"mci_life", scene_mci_life}, {"text_life", scene_text_life}, {"widget_life", scene_widget_life}, {"class_life", scene_class_life}, {"menu_life", scene_menu_life}, {"pump_life", scene_pump_life}, {"dd_life", scene_dd_life}, {"caviar_life", scene_caviar_life}, {"net_open", scene_net_open},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},

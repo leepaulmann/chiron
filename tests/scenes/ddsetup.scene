@@ -1,0 +1,64 @@
+# The Jackal library's own DirectDraw set-up (src/ui/ddsetup.c, 0x62c860..0x62d2c0), which the game never calls: the
+# host's `dd_life V` step runs variant V by the game's addresses with DirectDrawCreate and DirectDrawEnumerateA answered
+# by made-up objects that record their calls (src/engine/lifestate.c); each variant is a slot of the state region `dd`.
+# The driver chooser lists three made-up drivers (lines at y 318, 343, 368; OK (414, 400), CANCEL (577, 400)) and is
+# answered by clicks: variant 0 picks the last driver, 1 and 2 cancel, the open's variants 3..15 pick each driver in turn.
+18 host dd_life 0
+21 snap chooser
+22.5 click 400 368
+24 snap line
+25.5 click 414 400
+27 snap picked
+28.5 host dd_life 1
+30.5 click 577 400
+32 host dd_life 2
+34 click 577 400
+35.5 host dd_life 3
+37.5 click 400 318
+38.5 click 414 400
+40 host dd_life 4
+42 click 400 343
+43 click 414 400
+44.5 host dd_life 5
+46.5 click 400 368
+47.5 click 414 400
+49 host dd_life 6
+51 click 400 318
+52 click 414 400
+53.5 host dd_life 7
+55.5 click 400 343
+56.5 click 414 400
+58 host dd_life 8
+60 click 400 368
+61 click 414 400
+62.5 host dd_life 9
+64.5 click 400 318
+65.5 click 414 400
+67 host dd_life 10
+69 click 400 343
+70 click 414 400
+71.5 host dd_life 11
+73.5 click 400 368
+74.5 click 414 400
+76 host dd_life 12
+78 click 400 318
+79 click 414 400
+80.5 host dd_life 13
+82.5 click 400 343
+83.5 click 414 400
+85 host dd_life 14
+87 click 400 368
+88 click 414 400
+89.5 host dd_life 15
+91.5 click 400 318
+92.5 click 414 400
+94 host dd_life 16
+95.5 host dd_life 17
+97 host dd_life 18
+98.5 host dd_life 19
+100 host dd_life 20
+101.5 host dd_life 21
+103 host dd_life 22
+104.5 host dd_life 23
+107 snap done
+109 close

@@ -1,0 +1,6 @@
+# The Text closes (src/engine/textfile.c: text_close 0x5fd530, Text's shutdown 0x5fd970 and close 0x5fd9d0), whose
+# effect the reader's next open hides in a game: the host's `text_life` step runs them on a scratch Text and on the global
+# Text (src/engine/lifestate.c), each step's answer and fields a slot of the state region `text_life`.
+18 host text_life 0
+20 snap title
+23 close

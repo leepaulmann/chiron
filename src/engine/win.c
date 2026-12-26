@@ -955,7 +955,8 @@ static struct game_win *modal_prev(void) { return (struct game_win *)(uintptr_t)
 // first was (game_win_mouse_pos) and the point put back when nothing is found. A hit on a frame
 // sets game_win_hit_nc. Children come first, then the window's own frame (its nonclient
 // buffers decide where a window that draws them is solid), then its client area.
-static struct game_win *hit_window(struct game_win *w, int32_t *px, int32_t *py) {
+struct game_win *hit_window(struct game_win *w, int32_t *px, int32_t *py);
+struct game_win *hit_window(struct game_win *w, int32_t *px, int32_t *py) {
     if (!(w->flags2 & WIN_F2_VISIBLE)) return NULL;
     if (w->parent && !win_is_visible(w->parent)) return NULL;
     int32_t sx = 0, sy = 0;
@@ -2565,6 +2566,11 @@ SHADOW_WRITER(WIN, winp, win_get_mouse_window, (int32_t * px, int32_t *py), (px,
               (writes_ints(&w_, px, 4), writes_ints(&w_, py, 4), WRITES(game_win_mouse_pos, 8), WRITES(game_win_hit_nc, 4),
                WRITES(game_win_capture, 4), WRITES(game_win_hover, 4), WRITES(game_win_press1, 4), WRITES(game_win_press2, 4)),
               "%d, %d", px ? *px : 0, py ? *py : 0)
+// The hit test under it (get_mouse_window_recurse, 0x5f6ab0): the game reaches it only from the mouse's window, which
+// is Chiron's, so only the sweep calls it.
+SHADOW_WRITER(WIN, winp, hit_window, (struct game_win * w, int32_t *px, int32_t *py), (w, px, py),
+              (writes_ints(&w_, px, 4), writes_ints(&w_, py, 4), WRITES(game_win_hit_nc, 4)), "%d, %d, %d", P(w),
+              px ? *px : 0, py ? *py : 0)
 
 // The rows of the back buffer from `t` to `bt`, whole (cut to the buffer): what a draw into an area can write.
 static void writes_back_rows(struct hook_writes *w, int t, int bt) {
@@ -3708,6 +3714,10 @@ static void sweep_mouse(void) {
         for (int i = 0; i < *game_win_parent_n; i++) game_win_parents[i] = PW(rnd_to(POOL));
         int32_t x = rnd_to(340) - 30, y = rnd_to(300) - 30;
         check_win_get_mouse_window(&x, &y);
+        // The hit test alone, from a window of the pool, where the mouse first was somewhere near the point.
+        game_win_mouse_pos[0] = rnd_to(340) - 30, game_win_mouse_pos[1] = rnd_to(300) - 30;
+        x = rnd_to(340) - 30, y = rnd_to(300) - 30;
+        check_hit_window(PW(rnd_to(POOL)), &x, &y);
     }
 }
 
@@ -5884,6 +5894,8 @@ static const struct hook win_hooks[] = {
     HOOK(0x5f4c30, win_redraw_nc_buffer, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x0c, 0x8b, 0xf1, 0x57, 0x6a, 0x00, 0x8b, 0x06),
     HOOK(0x5f4ca0, win_update_nc_buffer, 0x8b, 0x54, 0x24, 0x04, 0x8b, 0x01, 0x52, 0x6a, 0x00),
     // push ebx; push ebp; push esi; mov esi, [esp+0x10]; mov ebp, [0x9b7ad0]; mov edx, [0x9b7ac0]
+    // push ecx; push ebx; push ebp; push esi; mov esi, [esp+0x14]
+    HOOK(0x5f6ab0, hit_window, 0x51, 0x53, 0x55, 0x56, 0x8b, 0x74, 0x24, 0x14),
     HOOK(0x5f6f10, win_get_mouse_window, 0x53, 0x55, 0x56, 0x8b, 0x74, 0x24, 0x10, 0x8b, 0x2d, 0xd0, 0x7a, 0x9b, 0x00, 0x8b, 0x15,
          0xc0, 0x7a, 0x9b, 0x00),
     // mov eax, [0x9b7b30]; sub esp, 0x10; test eax, eax; push ebx; push ebp; push esi; push edi
