@@ -346,6 +346,7 @@ static void test_lists(void) {
     list_f4_ctor((struct game_strlist *)obj, 1);
     EXPECT(OW(obj, 0), game_va(0x6693f4)), EXPECT(OW(obj, 4), game_va(0x6693fc)), EXPECT(OW(obj, 0x1c), game_va(0x6693f0)), EXPECT(OW(obj, 0x20), 0x31);
     // The deleting destructor: nothing to free with an arena saved; the heap's object freed; the global cleared either way.
+    life_vbtable(0x6693dc, 0x18, 0);
     for (int saved = 0; saved < 2; saved++) {
         uint8_t *heap = calloc(1, 0x40);
         *head = saved ? 0x66 : 0;
