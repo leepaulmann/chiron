@@ -800,6 +800,14 @@ static void screen_sweep(void) {
         check_palette_timer_callback(id, rnd_to(20) ? &cyc.p : NULL);
     }
     *game_palette_handle = saved_handle;
+    // palette_set on the made-up palette gave the main Buffer's DIB its random colours through
+    // SetDIBColorTable, in the original's run for real. A check puts back the Buffer's object (its colour
+    // table and the serial noted with it) and its DC's state, but not the colours of the bitmap selected
+    // into the DC, so the window went on showing every frame in the made-up colours until the game's
+    // palette changed. They are given back from the Buffer's own table, which the checks put back.
+    if (game_win_back->bits && *at(game_win_back, MEM_DC))
+        game_set_dib_color_table((void *)(intptr_t)*at(game_win_back, MEM_DC), 0, 0x100,
+                                 (uint8_t *)game_win_back + PALETTE);
     *game_dc_count = saved_count, *game_dc = saved_dc, *game_copy_own_palette = saved_own;
     *game_palette_serial = saved_serial, *game_palette_hold = saved_hold;
     hooks_sweeping = sweeping;
