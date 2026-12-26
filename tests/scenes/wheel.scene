@@ -1,0 +1,19 @@
+# The mouse wheel over a list box (winplumb.c's wheel handlers, 0x5f85b0 and 0x5f85e0, which the ListBox's wheel handler
+# calls once a notch): the Datalinks (F1) open on Tech Advances, whose list has a scroll bar; the mouse over the list, two
+# notches down, three more, one up, each followed by a snap, then the window closed. The wheel comes before any key in the
+# list, since after keys a wheel step has left the two modes at different rows (listui.scene's note).
+mask 275 588 595 651     # the info panel's typing
+25 load
+41 poke 0x7ad34c 1       # the info panel's clock held still
+42 key F1
+47 snap open
+49 move 200 300          # over the list
+51 wheel -2
+55 snap wheel-down
+57 wheel -3
+61 snap wheel-down2
+63 wheel 1
+67 snap wheel-up
+69 key Escape
+73 snap closed
+75 close

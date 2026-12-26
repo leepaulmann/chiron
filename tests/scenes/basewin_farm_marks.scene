@@ -1,0 +1,32 @@
+# The base screen's map of the base's squares (draw_farm, BaseWin, src/ui/basewin.c) with the marks a new base doesn't have,
+# its map not masked: the colony pod founds the first base and its screen opens; then farm_compute's reasons (0x90e99c + 4 * j,
+# one word for each of the 21 squares) are set by hand for three squares next to the base and the PSYCH tab and back draw the
+# panel again: another faction's territory (0x20, the square shaded), a square a nearby base works (0x10, shaded and
+# textured) and a hostile unit (8, the unit on the square drawn: a native scout made there); then the squares put back.
+# The terrain near (400,220) can come out in two looks by timing alone (see CLAUDE.md): compare with --modes on,on_b before
+# taking a difference there for a real one.
+mask 130 625 310 715     # the leader's portrait (and the first citizen's face)
+mask 702 624 760 680
+25 load
+48 click 362 734         # the note's Close
+50 host veh_init 2 0 1 1          # a native scout south-east of the colony pod
+55 key b                 # found a base where the colony pod stands
+64 key Return            # its base screen
+66 state bw_fields 0x6e811c 0x398
+66 state base0 0x97d040 0x134
+66 state farm_flags 0x90e99c 0x64
+70 snap open
+72 poke 0x90e9a8 8 or            # square 3 (south-east): a hostile unit
+73 poke 0x90e9b0 0x10 or         # square 5 (south-west): worked by a nearby base
+74 poke 0x90e9b8 0x20 or         # square 7 (north-west): another faction's territory
+75 click 640 308         # the PSYCH tab, then back to the RESOURCE tab: the panel drawn again
+76.5 click 380 308
+77 move 1000 300
+80 snap marks
+82 click 512 308         # the SUPPORT tab
+83 move 1000 300
+86 snap marks-support
+88 poke 0x7ad34c 1       # the info panel's clock held still
+89 key Escape
+95 snap closed
+97 close

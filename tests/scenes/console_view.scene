@@ -1,0 +1,29 @@
+# The Console's view mode and centring, reached from other screens' code (console.c: set_view 0x511480, center 0x515400).
+# The base screen is opened by a click on the base; while it is up the Console is put in unit mode with the Scout Patrol (unit 0) as its
+# unit and the main map is centred far away (map_center), so that the base screen's exit, finding the unit outside the view,
+# centres the map on the Console's cursor (center). Then the scenario editor's protection switched on while a unit is active lets the
+# unit go (scened's editor_protect: set_view(1), view mode), and off again. The Console's unit words and cursor ring and
+# the main map's cursor are state.
+mask 266 625 310 678     # the base screen's citizens' faces
+mask 275 588 595 651     # the info panel's typing
+mask 318 98 708 295      # the base screen's map, whose terrain can come out in two looks
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+43.5 poke 0x7ad34c 1     # the info panel's clock held
+44 state con_sel 0x939278 0x1c
+44 state con_ring 0x9392b8 0x108
+44 state map_cursor 0x9345fc 8
+45 host map_center 0 0   # the main map centred on the base's square
+47 click 523 291         # the base: its screen
+52 snap base
+54 poke 0x939288 1       # unit mode, the scout (unit 0) the Console's unit
+55 host map_center 40 0  # the main map moved away under the base screen
+58 click 650 523         # OK: the screen closed, the unit outside the view: the map centred again (center)
+64 snap centred
+72 poke 0x9a64c0 0x40 or # the scenario editor on
+74 host menu 0xa54       # protection on: the unit let go (set_view)
+75.5 snap protected
+80 host menu 0xa54       # protection off
+81.5 snap unprotected
+86 close

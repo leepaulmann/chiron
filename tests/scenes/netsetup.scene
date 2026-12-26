@@ -1,0 +1,110 @@
+# The network game's set-up window, MULTIPLAYER SETUP (src/ui/netsetup.c), opened by its exec as net_start does, with the
+# network library's send replaced by a recorder (`host net_sends 0`, whose state region hashes every packet), this machine the host
+# and two players counted so that the window's idle check keeps it open.
+25 load
+mask 500 610 600 655      # the info panel's text, which types itself out on a clock of its own
+42 host net_sends 0
+42 state setup 0x90e778 0x180
+42 state records 0x90db98 0xbe0
+42 state lobby_result 0x811d0c 0x10
+43 poke 0x7ad34c 1
+44 poke 0x93e8c0 1
+44.5 poke 0x93d4f8 2
+45 poke 0x811d0c 0
+46 open net_lobby
+52 snap lobby
+# options: Do or Die, Simultaneous Moves, Blind Research (flipped and sent, with no redraw), then drawn again
+55 click 128 627
+56 click 128 507
+57 click 522 527
+58 host net_call 0 0 0 0
+60 snap options
+# the settings' menus (each opens at the mouse, its lines 19 pixels apart; a pick is written and sent, with no redraw); the players
+# menu has no line in the window (no spot has its id), so the host step calls it
+63 click 220 237
+65 snap menu_ocean
+68 click 260 267
+70 click 200 152
+72 snap menu_level
+75 click 240 220
+77 click 200 169
+79 snap menu_time
+82 click 270 420
+84 click 200 220
+86 snap menu_size
+89 click 240 269
+91 click 200 254
+93 click 240 322
+95 click 200 271
+97 click 240 292
+99 click 200 288
+101 click 240 356
+103 move 250 300
+104 host net_call 9 0 0 0
+106 snap menu_players
+109 click 290 349
+110 host net_call 0 0 0 0
+112 snap settings
+# a seat's faction and difficulty menus (the picks go out in the seat's record)
+115 click 700 152
+117 snap menu_faction
+120 click 740 201
+122 click 845 152
+124 snap menu_seat_level
+127 click 885 220
+# the lock of this machine's seat: no faction chosen, so its password (poked) is cleared; then with a faction the password is asked
+# for, in a box that stands behind the window
+136 poke 0x90de8c 5
+137 click 453 152
+139 poke 0x90dd14 0x020100ff
+140 host net_call 0 0 0 0
+142 snap faction_set
+145 click 453 152
+147 snap password
+150 type a
+150.5 type b
+151.5 key Return
+153 type a
+153.5 type b
+154.5 key Return
+157 host net_call 0 0 0 0
+159 snap password_done
+# chat: a line typed and sent, and a line from seat 2
+167 type h
+167.5 type i
+168 key Return
+170 host net_call 1 2 0 0
+172 snap chat
+# a record filled from a faction, and the packets
+175 host net_call 2 3 4 0
+176 host net_call 0 0 0 0
+178 snap record
+181 host net_call 3 -1 0 0
+182 host net_call 4 -1 0 0
+183 host net_call 4 2 0 0
+184 host net_call 5 2 0 0
+185 host net_call 6 -1 0 0
+186 host net_call 6 0 0 0
+187 host net_call 6 3 0 0
+188 host net_call 7 -1 0 0
+189 host net_call 7 0 0 0
+190 host net_call 7 2 0 0
+192 snap sends
+# CANCEL ends the window; then a client's window (READY sends its record) closed by Escape
+195 click 785 306
+197 snap cancelled
+200 poke 0x93e8c0 0
+201 poke 0x811d0c 0
+202 open net_lobby
+208 snap client
+211 click 546 306
+213 snap client_ready
+216 key Escape
+218 snap client_closed
+# the host's LAUNCH GAME with a player not ready: the question stands behind the window (the scene ends there; going on would
+# launch the game, which faults without a session, in the original's code as in Chiron's)
+221 poke 0x93e8c0 1
+222 poke 0x811d0c 0
+223 open net_lobby
+229 click 546 306
+231 snap launch

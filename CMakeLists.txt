@@ -202,6 +202,11 @@ add_executable(chiron
   src/engine/jackalnet.c
   src/engine/eacontainer.c
   src/engine/arena.c
+  src/engine/netgame.c
+  src/ui/netsetup.c
+  src/engine/nethandler.c
+  src/engine/netconsole.c
+  src/engine/jacknet_lib.c
   src/engine/statinit.c
   src/engine/eacodec.c
   src/engine/codecstate.c)

@@ -17,11 +17,15 @@
 //
 // Left with the original, with the reason:
 //   do_sound (0x5fd2b0): `xor eax, eax; ret`, three bytes, shorter than a jump.
-//   Written here but unhooked, since a plant in them changed no snap or state of any scene: do_task
-//   (0x5fc7f0) and do_draw (0x5fcb60), whose dropped messages a later pump makes up for; do_all_tasks
-//   (0x5fc8f0), called by the network code only; do_all_tasks_2 (0x5fc9f0), whose press words every
-//   caller has cleared already; time_flush (0x5fd370), whose timer messages come again. Their hook
-//   entries are kept in tasks_unhooked.
+//   Written here but unhooked, since no scene calls them or a plant in them changed no snap or state (a trace
+//   of 18 scenes, first_turn, console_orders, menubar_popup and menuevt among them): do_task (0x5fc7f0), do_all_tasks
+//   (0x5fc8f0) and do_draw (0x5fcb60), which the trace saw no call of (do_task's callers are the planet buster's wait
+//   and a debug loop, the other two the network code's); do_all_tasks_2 (0x5fc9f0), called after a PullDown closes,
+//   where every caller has cleared the press words already (plants that cleared them always, or left the first
+//   naming the window, changed nothing); time_flush (0x5fd370), called whenever a Time is stopped, whose plants
+//   (the timer messages dispatched with the flag clear, so their callbacks run, or left in the queue) changed only
+//   the `flips` of the menu column's second slide up, as an unused environment variable does too (see
+//   graphicwin.c on init_2). Their hook entries are kept in tasks_unhooked.
 //   The functions between these that nothing calls (0x5fc9e0, 0x5fcc20..0x5fcf90, 0x5fd050, 0x5fd0a0,
 //   0x5fd1c0, 0x5fd220, 0x5fd280..0x5fd2a0, 0x5fd2c0, 0x5fd310, 0x5fd360).
 #include <stdint.h>

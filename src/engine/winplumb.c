@@ -17,9 +17,6 @@
 //   get_mouse_window_recurse (0x5f6ab0) and the two coordinate recursions (0x5ed360, 0x5ed490):
 //   rebuilt in win.c (hit_window, win_client_to_screen_2 and friends), whose hooked callers were
 //   their only callers, so the game no longer reaches them.
-//   The two wheel handlers (0x5f85b0, 0x5f85e0): written below but not hooked. Only the ListBox's wheel
-//   handler calls them, and no scene turns the wheel over a ListBox (the production picker's list has a
-//   wheel handler of its own), so a plant that dropped the scroll changed nothing.
 //   The default WM_ACTIVATE, WM_WINDOWPOSCHANGING and WM_WINDOWPOSCHANGED handlers (0x5f5c00, 0x5f53a0,
 //   0x5f5480): written below but not hooked. The window procedure answers those messages itself (win.c)
 //   and Chiron's host sends no window-position messages, so a wrong value planted in each changed no snap.
@@ -547,12 +544,13 @@ static const struct hook winplumb_hooks[] = {
     UI_HOOK(0x5f5d10, win_on_key, 0x83, 0xec, 0x1c, 0x53, 0x8b, 0x1d, 0x2c, 0x93, 0x66, 0x00),
     // push ecx; mov eax, [0x696d5c]
     UI_HOOK(0x5f5fb0, win_on_char, 0x51, 0xa1, 0x5c, 0x6d, 0x69, 0x00),
-};
-
-// Written but not hooked (see the header): the wheel, activate and window-position handlers.
-#if 0
+    // The wheel, which the ListBox's wheel handler passes on once a notch (wheel.scene: the Datalinks' list).
     UI_HOOK(0x5f85b0, win_wheel_down, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x7c, 0x24, 0x0c),  // push esi; mov esi, ecx; push edi; mov edi, [esp+12]
     UI_HOOK(0x5f85e0, win_wheel_up, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x7c, 0x24, 0x0c),
+};
+
+// Written but not hooked (see the header): the activate and window-position handlers.
+#if 0
     // push esi; mov esi, [esp+16]; push edi; mov edi, [esp+12]
     UI_HOOK(0x5f5c00, win_on_activate, 0x56, 0x8b, 0x74, 0x24, 0x10, 0x57, 0x8b, 0x7c, 0x24, 0x0c),
     // push ecx; push esi; mov esi, [esp+12]; push edi; mov edi, ecx
