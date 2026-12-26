@@ -21,8 +21,16 @@
 // The game's own calls of these functions run ours in shadow mode as in normal mode (no shadow entries: what they do is
 // a jump on, a constant, or a call the recorders see, and the sweep is the check).
 //
-// Left out, with the reason:
-// (filled in at the end of the work)
+// Some functions of other modules have cases here as well (their hooks stay in their own modules: ur_modules lists
+// them). For those, the callees the recorder must see are called by their game addresses (a direct call into Chiron's
+// code bypasses the recorder). A case's setup runs before each of the two runs, after the named globals are put back, so
+// it may poke globals it lists; it must give both runs the same values (a static counter in a setup makes the runs
+// differ: use the turn word 0x9a64d4 to vary a case between sweeps).
+//
+// Left out, with the reason: WinMain (0x45f950). winmain.c has it rebuilt, but winmain_module stays out of hooks.c: it
+// runs once, at start-up, so neither a sweep nor a scene can drive it again, and no plant in it showed in a scene (the
+// preferences have DirectDraw off, so its display-mode choice changes nothing visible). Everything else of
+// 0x400000-0x47ffff is hooked (here or in a screen's module) or listed in tools/coverage.py's NOT_STARTS.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
