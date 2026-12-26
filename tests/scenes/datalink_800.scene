@@ -1,0 +1,14 @@
+# The Datalinks on an 800x600 screen (init's narrow layout and fonts, src/ui/datalink.c): F1 opens the window at the top of
+# the screen with the smaller fonts; a few lines down the list, then Escape. The rectangles and the page's words are state.
+screen 800 600
+26 state dl_rects 0x7141d4 0x1e0
+26 state dl_page 0x70687c 0x60
+25 load
+42 key F1
+47 snap open
+50 key Down
+54 snap down
+57 key Down
+61 snap down2
+64 key Escape
+70 close

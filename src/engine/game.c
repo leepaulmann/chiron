@@ -184,6 +184,7 @@ struct game_sprite *game_buffer_sprite;
 uint8_t *game_default_key;
 double *game_sprite_max_ratio;
 uint8_t *game_tex_scratch;
+uint8_t *game_quad_vars;
 int32_t *game_tex_tbl;
 uint8_t *game_poly_scratch;
 struct game_win **game_win_modal, **game_win_modals, **game_win_modal_focus, **game_win_focus, **game_win_def_focus, **game_win_key;
@@ -1912,6 +1913,7 @@ void game_bind(struct pe_image *exe) {
     game_sprite_max_ratio = (double *)code_at(exe, 0x66fdc8);
     game_sprite_min_size = (int32_t *)code_at(exe, 0x9b661c);
     game_tex_scratch = code_at(exe, 0x9bb490);
+    game_quad_vars = code_at(exe, 0x9bc00c);
     game_tex_tbl = (int32_t *)code_at(exe, 0x6972c4);
     game_poly_scratch = code_at(exe, 0x9bc000);
     game_win_modal = (struct game_win **)code_at(exe, 0x9b7ae0);

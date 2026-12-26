@@ -7,9 +7,12 @@
 // Rebuilt from the original (see "Rebuilding a screen" in CLAUDE.md), the part of the class that is listed in the hook table at
 // the end. Each hooked function was switched on after a planted wrong value in it changed a snap of tests/scenes/datalink_*.scene.
 //
+// The constructor (0x428fc0, a static initializer) and init (0x429300, from system_init and the interface rebuild: the layout for
+// the screen's width, the fonts, the Model's camera, the window and its frames, the list, the eighteen buttons and the three
+// StringBoxes) are rebuilt too; they run after hooks_apply, and tests/scenes/datalink_init.scene and datalink_800.scene check them
+// (the window as it opens, and init's rectangles as state).
 // Not rebuilt (they stay with the original, and what is hooked calls them by address):
-//  - the constructor, the destructors and init (0x429300, which builds the window and its eighteen buttons at start-up, where no
-//    scene can plant a value), because they could not be proved;
+//  - the destructors, which run at exit only;
 //  - the empty handlers (on_left_click, on_mouse_move, on_group_clicked, the SubInterface's stubs and the bare `ret` entries):
 //    a function that does nothing can have no plant that changes a snap.
 // Every page is rebuilt: the concepts, the advanced concepts, the effects, the abilities, the facilities, the projects, the
@@ -36,15 +39,22 @@
 #include "../engine/buffer.h"
 #include "../engine/bufobj.h"
 #include "../engine/button.h"
+#include "../engine/dialog.h"
+#include "../engine/dlgwidget.h"
+#include "../engine/flic.h"
+#include "../engine/font.h"
 #include "../engine/game.h"
+#include "../engine/model.h"
 #include "../engine/scroll.h"
 #include "../engine/sprite.h"
 #include "../engine/strlist.h"
 #include "../engine/tech.h"
 #include "../engine/text.h"
 #include "../engine/texture.h"
+#include "../engine/vecmath.h"
 #include "../engine/veh.h"
 #include "../engine/win.h"
+#include "listui.h"
 
 // ---- Pure parts ------------------------------------------------------------------------------------------
 
@@ -1644,6 +1654,232 @@ static void UI_THIS datalink_exec(struct game_datalink *d, int kind, int id) {
     game_release_iface_mode(&d->sub_vtable);
 }
 
+
+// ---- Construction and set-up ---------------------------------------------------------------------------------------
+
+// Places in the object only the set-up uses: rectangles (the button rectangles are 16 bytes apart from DL_BUTTON_RECTS)
+// and the embedded parts the constructor builds.
+enum {
+    DL_FLIC = 0xa28, DL_MODEL_BYTE = 0x15b0, DL_MODEL_LIGHT_A = 0x156c, DL_MODEL_LIGHT_B = 0x1578,
+    DL_STRINGBOX_C = 0x15c54, DL_VIEWER_A_BUF = 0x10958, DL_VIEWER_D_BUF = 0x134f8, DL_STRINGBOX_C_BUF = 0x16098,
+    DL_R_TEXT = 0x10334, DL_R_PICTURE = 0x10354, DL_R_HEAD = 0x10364, DL_R_VIEWER_D = 0x10374, DL_R_UPPER = 0x10384,
+    DL_R_UNION = 0x103a4, DL_R_FRAME = 0x103b4, DL_R_WINDOW = 0x103c4, DL_R_LIST = 0x103e4, DL_BUTTON_RECTS = 0x103f4,
+    DL_FONT_FACE = 0x691b2c, DL_CURRENT_IFACE = 0x7ae810, DL_CONSOLE = 0x9156b0, DL_CAMERA_SCALE = 0x66aa40,
+    DL_PANEL_TOP = 0x7af59c, DL_PANEL_VIEWER = 0x7af5e0, DL_PANEL_LEFT = 0x7af5a0, DL_PANEL_RIGHT = 0x7af5b0,
+    DL_SCREEN_HEIGHT = 0x9b7b20,
+    DL_FRAME_WINDOW = 0x78d690, DL_FRAME_BOX = 0x78d5a0, DL_FRAME_BUTTON = 0x78d960,
+    DL_VT_WIN = 0x66af84, DL_VT_BUF = 0x66af7c, DL_VT_IFACE = 0x66af30, DL_VT_IFACE_BASE = 0x66a6e4,
+};
+
+static struct ui_rect *rect_of(struct game_datalink *d, int off) { return (struct ui_rect *)((uint8_t *)d + off); }
+static void inflate(struct ui_rect *r, int k) { r->left -= k, r->top -= k, r->right += k, r->bottom += k; }
+
+// The constructor (a static initializer): the GraphicWin, the FLIC player, the Model, the 18 buttons, the button group,
+// the list, the 11 fonts and the four StringBoxes built, the page and history cleared, the class's vtables put in and the
+// category set to All (2).
+static void *UI_THIS datalink_ctor(struct game_datalink *d) {
+    graphic_win_ctor(&d->win);
+    d->sub_vtable = (void **)(uintptr_t)game_va(DL_VT_IFACE_BASE);
+    flic_ctor((struct game_flic *)((uint8_t *)d + DL_FLIC));
+    model_ctor((uint8_t *)d + DL_MODEL);
+    for (int i = 0; i < NBUTTONS; i++) flat_button_ctor(&d->button[i]);
+    button_group_ctor(&d->group);
+    listbox_ctor(d->list, 1);
+    for (int i = 0; i < NFONTS; i++) font_ctor(&d->font[i]);
+    stringbox_ctor((uint8_t *)d + DL_VIEWER_A);
+    stringbox_ctor((uint8_t *)d + DL_VIEWER_D);
+    stringbox_ctor((uint8_t *)d + DL_STRINGBOX_C);
+    stringbox_ctor((uint8_t *)d + DL_STRINGBOX);
+    d->entry = 0;
+    d->history_count = 0;
+    d->list_updating = 0;
+    d->win.vtable = (void **)(uintptr_t)game_va(DL_VT_WIN);
+    d->buf.vtable = (void **)(uintptr_t)game_va(DL_VT_BUF);
+    d->sub_vtable = (void **)(uintptr_t)game_va(DL_VT_IFACE);
+    d->category = CAT_ALL;
+    return d;
+}
+
+// A button rectangle column: eight (or nine) rows 0x18 apart over a panel of the main screen, inset by 4, each 0x16
+// high, from the bottom row up. `first` is the button the bottom row is for, `step` +1 or -1 the way the ids run upwards.
+static void button_column(struct game_datalink *d, const int32_t *panel, int first, int step, int rows) {
+    int left = panel[0] + 4, right = panel[2] - 4, bottom = panel[3] - 4;
+    int top = bottom - 0x15;
+    bottom += 1;
+    for (int k = 0, i = first; k < rows; k++, i += step) {
+        struct ui_rect *r = rect_of(d, DL_BUTTON_RECTS + 16 * i);
+        r->left = left, r->top = top, r->right = right, r->bottom = bottom;
+        top -= 0x18;
+        bottom -= 0x18;
+    }
+}
+
+// The look of a StringBox of the page: its fonts and its three text colours.
+static void viewer_look(struct game_datalink *d, int buf_off, struct font *f0, struct font *f3) {
+    struct game_buffer *b = (struct game_buffer *)((uint8_t *)d + buf_off);
+    buffer_set_font(b, f0, NULL, NULL, f3);
+    buffer_set_text_color(b, 0x98, -1, 1, 1);
+    buffer_set_text_color2(b, 0x96, -1, 1, 1);
+    buffer_set_text_color_hyper(b, 0x96, -1, 1, 1);
+}
+
+static void viewer_make(struct game_datalink *d, int off, const struct ui_rect *r, int inset, void *parent) {
+    int x = r->left + inset, y = r->top + inset;
+    stringbox_init((uint8_t *)d + off, x, y, r->right - inset - x, r->bottom - inset - y, parent, NULL, (uint32_t)-1);
+}
+
+static void button_look(struct game_datalink *d, struct game_flat_button *b) {
+    buffer_set_font(&b->base.buf, &d->font[3], NULL, NULL, NULL);
+    UI_VCALL(void(UI_THIS *)(void *), b, VT_REDRAW);
+    UI_VCALL(void(UI_THIS *)(void *), b, VT_HIDE);
+}
+
+// init (system_init and the interface rebuild): the layout worked out for the screen's width (800 wide puts the window
+// at the top, wider screens centre it 0x8a rows lower), the fonts made, the Model's camera, the window made over the
+// Console and its frames drawn, the list attached, the 16 category buttons (on the main screen, in the group) and the two
+// buttons of the window made, and the three StringBoxes of the page set up.
+static void UI_THIS datalink_init(struct game_datalink *d) {
+    struct game_buffer tmp;
+    buffer_ctor(&tmp);
+    d->entry = 0;
+    d->history_count = 0;
+    d->list_updating = 0;
+    d->sub_f18 = 8;
+    *(void **)at(DL_CURRENT_IFACE) = &d->sub_vtable;
+    int width = word(SCREEN_WIDTH);
+    int wide = width != 0x320;
+    int dy = wide ? 0x8a : 0;
+    int height = (wide ? 0x2e2 : 0x258) - word(DL_PANEL_TOP);
+    int x0 = (width - 0x320) / 2;
+    int y0 = word(DL_SCREEN_HEIGHT) - word(DL_PANEL_TOP) - height;
+
+    *rect_of(d, DL_R_VIEWER_D) = *(const struct ui_rect *)at(DL_PANEL_VIEWER);
+    d->title_rect = (struct ui_rect){0x1e, 7, 0xe6, 0x1b};
+    *rect_of(d, DL_R_LIST) = (struct ui_rect){0x1e, 0x1d, 0xe6, dy + 0x143};
+    *rect_of(d, DL_R_PICTURE) = (struct ui_rect){0xf8, 0x2c, 0x177, 0xab};
+    *rect_of(d, DL_R_HEAD) = (struct ui_rect){0xdb, 7, 0x302, 0x22};
+    int half = dy / 2;
+    struct ui_rect *upper = rect_of(d, DL_R_UPPER), *lower = &d->stringbox_rect;
+    *upper = (struct ui_rect){0xdb, 0x24, 0x302, half + 0xb4};
+    *lower = (struct ui_rect){0xdb, half + 0xb6, 0x302, half + 0xb6 + half + 0x8d};
+    int left = rect_of(d, DL_R_LIST)->right + 9;
+    rect_of(d, DL_R_HEAD)->left = left;
+    upper->left = left;
+    lower->left = left;
+    game_union_rect(&rect_of(d, DL_R_TEXT)->left, &upper->left, &lower->left);
+    struct ui_rect *u = rect_of(d, DL_R_UNION);
+    game_union_rect(&u->left, &upper->left, &lower->left);
+    game_union_rect(&u->left, &u->left, &rect_of(d, DL_R_HEAD)->left);
+    *rect_of(d, DL_R_FRAME) = *u;
+    inflate(rect_of(d, DL_R_FRAME), 3);
+    *u = *rect_of(d, DL_R_TEXT);
+    *rect_of(d, DL_R_WINDOW) = (struct ui_rect){x0, y0, x0 + 0x340, y0 + height};
+    button_column(d, at(DL_PANEL_LEFT), 7, -1, 8);
+    button_column(d, at(DL_PANEL_RIGHT), 8, 1, 9);
+    *rect_of(d, DL_BUTTON_RECTS + 16 * 16) = (struct ui_rect){0x98, dy + 0x14e, 0x18e, dy + 0x162};
+    *rect_of(d, DL_BUTTON_RECTS + 16 * 17) = (struct ui_rect){0x192, dy + 0x14e, 0x288, dy + 0x162};
+
+    // The fonts: the 800-wide screen has smaller ones for the page's heading, the list and the small text.
+    const char *face = *(const char **)at(DL_FONT_FACE);
+    struct font *f = d->font;
+    font_init(&f[9], face, wide ? 14 : 12, 4);
+    font_init(&f[10], face, wide ? 14 : 12, 0);
+    font_init(&f[0], face, 18, 1);
+    font_init(&f[2], face, 14, 1);
+    font_init(&f[3], face, 14, 1);
+    font_init(&f[4], face, 14, 1);
+    font_init(&f[5], face, 14, 1);
+    font_init(&f[6], face, 14, 0);
+    font_init(&f[8], face, 14, 5);
+    font_init(&f[7], face, wide ? 12 : 10, 0);
+    if (!wide) f[7].first = 4;
+    font_init(&f[1], face, wide ? 14 : 12, 0);
+
+    // The Model's camera: turned by a fixed angle about one axis, the eye backed off along the view, the light straight on.
+    uint8_t *model = (uint8_t *)d + DL_MODEL;
+    model_reset(model);
+    model[DL_MODEL_BYTE - DL_MODEL] = 0;
+    float angles[3] = {0, 0, 0}, m[9], eye[3], light[3] = {0, 0, 1}, unused[3];
+    uint32_t bits = 0x3f48f5c3;
+    memcpy(&angles[2], &bits, 4);
+    mat_from_angles(angles, m);
+    m[6] = -m[6], m[7] = -m[7], m[8] = -m[8];
+    float scale;
+    memcpy(&scale, at(DL_CAMERA_SCALE), 4);
+    eye[0] = m[6] * scale, eye[1] = m[7] * scale, eye[2] = m[8] * scale;
+    model_view(model, eye, m);
+    bits = 0x3f05f92d;
+    float angle;
+    memcpy(&angle, &bits, 4);
+    model_light(model, angle, 0, 0);
+    mat_apply(m, light, unused);
+    memcpy(model + DL_MODEL_LIGHT_B - DL_MODEL, light, 12);
+    memcpy(model + DL_MODEL_LIGHT_A - DL_MODEL, light, 12);
+
+    // The window over the Console, and its frames.
+    void *console = at(DL_CONSOLE);
+    struct game_win *console_win = (struct game_win *)((uint8_t *)console + ((int32_t *)*(void **)console)[1]);
+    const struct ui_rect *w = rect_of(d, DL_R_WINDOW);
+    graphic_win_init(&d->win, w->left, w->top, w->right - w->left, w->bottom - w->top, NULL, 0x1000000, console_win, NULL, NULL);
+    graphic_win_fill(&d->win, 9);
+    struct ui_rect r = {0x17, 0, 0x309, height};
+    buffer_box_sprite(&d->buf, &r.left, at(DL_FRAME_WINDOW));
+    buffer_box_sprite(&d->buf, &rect_of(d, DL_R_FRAME)->left, at(DL_FRAME_BOX));
+    game_union_rect(&r.left, &rect_of(d, DL_BUTTON_RECTS + 16 * 17)->left, &rect_of(d, DL_BUTTON_RECTS + 16 * 16)->left);
+    inflate(&r, 3);
+    buffer_box_sprite(&d->buf, &r.left, at(DL_FRAME_BOX));
+    buffer_box_sprite(&d->buf, &d->title_rect.left, at(FRAME_TITLE));
+    game_union_rect(&r.left, &d->title_rect.left, &rect_of(d, DL_R_LIST)->left);
+    inflate(&r, 3);
+    buffer_box_sprite(&d->buf, &r.left, at(DL_FRAME_BOX));
+    r = *rect_of(d, DL_R_LIST);
+    buffer_box_sprite(&d->buf, &r.left, at(FRAME_TITLE));
+    inflate(&r, -3);
+
+    // The list, over the list frame's inside.
+    listbox_close(d->list);
+    uint8_t *dlg = list_part(d, 2);
+    dialog_init_6((struct game_dialog *)dlg, &r.left, NULL);
+    *(int32_t *)(d->list + 8) = 1;
+    *(int32_t *)(d->list + 0x2c) = 0;
+    *(int32_t *)(list_part(d, 2) + 0x44) = 0;
+    *(int32_t *)(list_part(d, 2) + 0xb4) = 0;
+    dialog_set_font((struct game_dialog *)list_part(d, 2), &d->font[1], 0, 0);
+    UI_VCALL(void(UI_THIS *)(void *, void *, int, int, int), list_part(d, 2), 4, d, r.left, r.top, 0x1000020);
+    button_group_init(&d->group, 0, 0);
+
+    // The 16 category buttons, on the main screen, each named by its category's title.
+    for (int i = 0; i < 16; i++) {
+        struct game_flat_button *b = &d->button[i];
+        const struct ui_rect *br = rect_of(d, DL_BUTTON_RECTS + 16 * i);
+        const char *name = game_label((TITLE_CONCEPT + 4 * i) / 4);
+        base_button_init(&b->base, name, i, br->left, br->top, br->right - br->left, br->bottom - br->top, at(MAIN_IFACE), 0);
+        for (int k = 0; k < 3; k++) b->frame[k] = at(DL_FRAME_BUTTON + 0x28 * k);
+        button_look(d, b);
+        button_group_add(&d->group, &b->base);
+    }
+    // The window's two buttons (ids 17 and 16), named by labels in capitals.
+    static const struct { int button, label; } extra[2] = {{17, 0x27}, {16, 0x298}};
+    for (int k = 0; k < 2; k++) {
+        struct game_flat_button *b = &d->button[extra[k].button];
+        const struct ui_rect *br = rect_of(d, DL_BUTTON_RECTS + 16 * extra[k].button);
+        line_buf()[0] = 0;
+        strcat(line_buf(), game_label(extra[k].label));
+        (*game_char_upper)(line_buf());
+        base_button_init(&b->base, line_buf(), extra[k].button, br->left, br->top, br->right - br->left, br->bottom - br->top, &d->win, 0);
+        button_look(d, b);
+    }
+
+    // The StringBoxes: the one under the main screen's viewer panel, the page's text and its lower part.
+    viewer_make(d, DL_VIEWER_D, rect_of(d, DL_R_VIEWER_D), 3, at(MAIN_IFACE));
+    viewer_look(d, DL_VIEWER_D_BUF, &f[7], NULL);
+    viewer_make(d, DL_VIEWER_A, rect_of(d, DL_R_TEXT), 3, d);
+    viewer_look(d, DL_VIEWER_A_BUF, &f[5], &f[8]);
+    viewer_make(d, DL_STRINGBOX_C, lower, 6, d);
+    viewer_look(d, DL_STRINGBOX_C_BUF, &f[5], &f[8]);
+    buffer_dtor(&tmp);
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------------
 
 static const struct hook datalink_hooks[] = {
@@ -1680,6 +1916,8 @@ static const struct hook datalink_hooks[] = {
     UI_HOOK(0x432210, datalink_on_iface_group_clicked, 0x55, 0x8b, 0xec, 0x53, 0x56),  // push; mov; push; push
     UI_HOOK(0x42bf10, draw_entry_hook, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x64),  // push; mov; sub
     UI_HOOK(0x429180, datalink_exec, 0x55, 0x8b, 0xec, 0xa1, 0x1c, 0x7b, 0x9b, 0x00),  // push; mov; mov
+    UI_HOOK(0x428fc0, datalink_ctor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x6f, 0x35, 0x65, 0x00),  // push; mov; push -1; push handler
+    UI_HOOK(0x429300, datalink_init, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x84, 0x35, 0x65, 0x00),
     UI_HOOK(0x431fc0, datalink_on_key_click, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),  // push; mov; mov
     // The pages: only the original's draw_entry calls them (and nothing the Tech page's own copy), so these run only if
     // something else reaches them.

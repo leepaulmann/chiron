@@ -13,10 +13,12 @@
 // are cancelled blind, so its paths after a file is read (the faction list made from a scenario's or saved game's factions, the
 // players' count check and the 0x2f0e notice) are walked by no scene; nor are the names dialog's second button and Random faction.
 //
-// Left to the original: the exec 0x482490, the faction list's build 0x481fd0, the launch 0x482d90 (it faults without a session, in
-// the original's code too), the constructor 0x481c50 and the destructors, the 3-byte stubs at 0x47f940/0x47f950 and the constant
-// 0x47b750, and the dead 0x483190 and 0x47fe80. The key handler, the chat line and its colour callback are written but not hooked
-// (see the table at the end).
+// The exec 0x482490 (the faction list made, the host's records sent, the layout, the chat parts and the two buttons, the modal loop,
+// the parts taken down), the faction list's build 0x481fd0 (read from the script and the faction files, or copied from the host's
+// packet) and the constructor 0x481c50 (a static initializer, after hooks_apply) are rebuilt too and checked by netsetup.scene.
+// Left to the original: the launch 0x482d90 (it faults without a session, in the original's code too), the destructors, the
+// 3-byte stubs at 0x47f940/0x47f950 and the constant 0x47b750, and the dead 0x483190 and 0x47fe80. The key handler, the chat line
+// and its colour callback are written but not hooked (see the table at the end).
 //
 // Things a scene cannot see that may differ: the original builds a string list on the stack in the settings' draw that it never
 // uses (not built here), and a Popup in the password check that it never shows (built here too); packets' bytes that the
@@ -30,7 +32,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../engine/bufimg.h"
+#include "../engine/buffer.h"
 #include "../engine/bufobj.h"
+#include "../engine/dlgwidget.h"
 #include "../engine/button.h"
 #include "../engine/game.h"
 #include "../engine/hooks.h"
@@ -1284,6 +1289,293 @@ void UI_THIS netsetup_fill_record(struct game_netsetup *w, uint8_t *rec, int f) 
     rec[0x175] = e[0x192];
 }
 
+
+// ---- Construction, the faction list and the exec ------------------------------------------------------------
+
+enum {
+    LEAVE = 0x9b2068,          // the game is being left
+    SCRIPT_FILE = 0x691afc,    // char *: the script file the lists are read from
+    S_FACTIONS_COUNT = 0x686908, S_FACTIONS_A = 0x686918, S_FACTIONS_B = 0x686924, S_FACTIONS_C = 0x686930,
+    S_FAC_PCX = 0x686940, S_PCX_FALLBACK = 0x686948, S_SIZES = 0x686954,
+    SIZE_COUNT = 0x80a6f0, LOBBY_FLAG = 0x80a6f4, NET_STAGE = 0x93e8d0,
+    WIN_TITLE = 0x811e38, LANGUAGE_WORD = 0x9bc054,
+    SETUP_LEVEL_COPY = 0x90dd16, PREF_RULES = 0x94b470, PREF_RULES2 = 0x94b474, PREF_LEVEL = 0x94b350,
+    VT_NETSETUP_WIN = 0x66ccec, VT_NETSETUP_BUF = 0x66cce4,
+    LABEL_LAUNCH = 0x416, LABEL_CANCEL = 0x66,
+};
+// A faction's rules as read_faction (0x586090) fills them on the stack: only these offsets are copied.
+enum { FAC_BYTES = 0x59c, FAC_FILE = 4, FAC_KEY = 0x1c };
+
+// The constructor (a static initializer): the GraphicWin, the spots, the chat StringBox, the EditBox, the CheckBox and the two
+// buttons built, the vtables put in and the lists cleared.
+static void *UI_THIS netsetup_ctor(struct game_netsetup *w) {
+    graphic_win_ctor(&w->win);
+    spot_ctor(&w->spot);
+    stringbox_ctor(w->chat_box);
+    edit_ctor((struct game_editbox *)w->edit);
+    checkbox_ctor(w->check, 1);
+    flat_button_ctor(&w->launch);
+    flat_button_ctor(&w->cancel);
+    w->win.vtable = (void **)(uintptr_t)game_va(VT_NETSETUP_WIN);
+    w->buf.vtable = (void **)(uintptr_t)game_va(VT_NETSETUP_BUF);
+    w->list = NULL;
+    w->list_copy = NULL;
+    return w;
+}
+
+// The bytes the original allocates for a list of n records (at least 8): 399 n + 0x194.
+static size_t list_size(int n) { return (size_t)(399 * (n < 8 ? 8 : n) + 0x194); }
+
+// 0x481fd0: the faction list. With a packet (the host's list, as a client gets it) the list is a copy of the packet's from +0x10,
+// unless this machine is the host. Without one it is read: the seven factions of each of the script's two lists, then as many
+// custom ones as the count section names (at most 10), each faction's file read for its names and its colour taken from its
+// picture, and the list copied. The second list's names go to records 7..13 but its "on" bytes to records 0..6 again, and the
+// customs' bytes to 0.., as the original does. A section or a faction file that is missing leaves the rest unread (and no copy).
+static void UI_THIS netsetup_faction_list(struct game_netsetup *w, const uint8_t *packet) {
+    struct game_buffer pic;
+    buffer_ctor(&pic);
+    char *script = *(char **)at(SCRIPT_FILE);
+    if (packet && word(MY_ID) == word(HOST_ID)) goto done;
+    if (w->list) {
+        game_free(w->list);
+        w->list = NULL;
+    }
+    if (packet) {
+        size_t size = list_size(packet[0x11]);
+        w->list = game_mem_get(size);
+        memcpy(w->list, packet + 0x10, size);
+        goto done;
+    }
+    int customs = 0;
+    if (!game_text_open(script, text(S_FACTIONS_COUNT))) {
+        game_text_get();
+        if (*game_text_item()) {
+            do {
+                customs++;
+                game_text_get();
+            } while (*game_text_item());
+            if (customs < 0) customs = 0;
+            else if (customs > 10) customs = 10;
+        }
+    }
+    int total = customs + 14;
+    size_t size = list_size(total);
+    w->list = game_mem_get(size);
+    w->list_copy = game_mem_get(size);
+    w->list[1] = (uint8_t)total;
+    w->list[0] = 7;
+    if (game_text_open(script, text(S_FACTIONS_A))) goto done;
+    for (int i = 0; i < 7; i++) {
+        w->list[REC * i + REC_ON] = 1;
+        game_text_get();
+        strcpy((char *)w->list + REC * i + REC_NAME, game_text_item());
+    }
+    if (game_text_open(script, text(S_FACTIONS_B))) goto done;
+    for (int i = 0; i < 7; i++) {
+        w->list[REC * i + REC_ON] = 1;
+        game_text_get();
+        strcpy((char *)w->list + REC * (i + 7) + REC_NAME, game_text_item());
+    }
+    if (game_text_open(script, text(S_FACTIONS_C))) goto done;
+    for (int i = 0; i < customs; i++) {
+        w->list[REC * i + REC_ON] = 1;
+        game_text_get();
+        strcpy((char *)w->list + REC * (i + 14) + REC_NAME, game_text_item());
+    }
+    for (int i = 0; i < total; i++) {
+        uint8_t *e = w->list + REC * i;
+        char *name = (char *)e + REC_NAME;
+        int r = game_text_open(name, name);
+        if (r) goto done;
+        e[REC_ON] = 1;
+        *(int32_t *)(e + REC_ID) = r;
+        game_text_get();
+        game_text_item();
+        game_text_item();
+        strncpy((char *)e + 0x22, game_text_item(), 0x18);
+        e[0x39] = 0;
+        str()[0] = 0;
+        strcat(str(), name);
+        strcat(str(), text(S_FAC_PCX));
+        if (buffer_load_pcx(&pic, str(), NULL, 10, 0xec)) buffer_load_pcx(&pic, text(S_PCX_FALLBACK), NULL, 10, 0xec);
+        e[REC_COLOR] = (uint8_t)buffer_get_pixel(&pic, 4, 0x2f3);
+        uint8_t fac[FAC_BYTES];
+        memset(fac, 0, sizeof fac);
+        strcpy((char *)fac + FAC_FILE, name);
+        strcpy((char *)fac + FAC_KEY, name);
+        ((void (*)(void *, int))(uintptr_t)game_va(0x586090))(fac, 0);
+        strcpy((char *)e + 0x22, (char *)fac + 0x34);
+        strcpy((char *)e + 0x3a, (char *)fac + 0x384);
+        strcpy((char *)e + 0x62, (char *)fac + 0x2e4);
+        strcpy((char *)e + 0x7a, (char *)fac + 0x304);
+        strcpy((char *)e + 0xfa, (char *)fac + 0x4c);
+        strcpy((char *)e + 0x112, (char *)fac + 0x64);
+        e[0x192] = fac[0];
+    }
+    game_text_close();
+    memcpy(w->list_copy, w->list, size);
+done:
+    buffer_dtor(&pic);
+}
+
+static void set_rect(struct ui_rect *r, int l, int t, int rt, int b) { r->left = l, r->top = t, r->right = rt, r->bottom = b; }
+static void grow(struct ui_rect *r) { r->left -= 3, r->top -= 3, r->right += 3, r->bottom += 3; }
+
+// 0x482490: the window's exec (net_start's, in a network game). Unless the game is being left: the faction list made (a client
+// waits for the host's), the host sending the seats' records, the planet sizes' names read, the window made with its layout, the
+// chat StringBox and EditBox, LAUNCH GAME (a client's READY) and CANCEL; the host taking the options from the preferences and
+// sending them; then the window run modally with the idle check, hidden, and on a launch drawn and the game prepared (0x482d90).
+// Its parts are taken down afterwards. Answers the result (1 launched, -1 cancelled), or 0 if the game is being left.
+static int UI_THIS netsetup_exec(struct game_netsetup *w) {
+    if (word(LEAVE)) return 0;
+    netsetup_faction_list(w, NULL);
+    ((void(UI_THIS *)(void *))(uintptr_t)game_va(0x632070))(at(DAEMON));
+    // The seats' records: built (as the record's constructor makes them) and, by the host, overwritten with the setup's and sent.
+    uint8_t packet[0x10 + RECORD_SIZE * 7];
+    for (int i = 0; i < 7; i++) {
+        uint8_t *r = packet + 0x10 + RECORD_SIZE * i;
+        *(int32_t *)(r + 0x178) = 0;
+        r[0] = 0xff, r[1] = 0, r[2] = 0, r[3] = 0xff, r[4] = 2;
+    }
+    if (host()) {
+        memset(packet, 0, 0x10);
+        *(uint16_t *)packet = 0x4f04;
+        *(int32_t *)(packet + 4) = -1;
+        *(int32_t *)(packet + 8) = 0;
+        memcpy(packet + 0x10, at(RECORDS + RECORD_SIZE), RECORD_SIZE * 7);
+        send_raw(packet, sizeof packet, 0, 1);
+    }
+    while (!w->list) game_do_task();
+    put_word(NET_STAGE, 1);
+    put_word(LOBBY_FLAG, 0);
+    spot_init(&w->spot, 0x55);
+    w->result = 0;
+    if (!game_text_open(*(char **)at(SCRIPT_FILE), text(S_SIZES))) {
+        game_text_get();
+        int n = game_text_item_number();
+        put_word(SIZE_COUNT, n);
+        if (n > MAP_SIZE_NAMES) put_word(SIZE_COUNT, n = MAP_SIZE_NAMES);
+        for (int i = 0; i < n; i++) {
+            game_text_get();
+            w->size_name[i][0] = 0;
+            strcat(w->size_name[i], game_text_item());
+            char *bar = strchr(w->size_name[i], '|');
+            if (bar) *bar = ' ';
+        }
+        game_text_close();
+    }
+    graphic_win_init(&w->win, 0, 0, 0x320, 0x258, text(WIN_TITLE), 0x5000000, NULL, NULL, NULL);
+    win_center(&w->win);
+    *(int32_t *)((uint8_t *)w + 0x16c) = 0x1a;
+
+    // The layout.
+    const struct ui_rect *client = (const struct ui_rect *)((uint8_t *)w + 0x474);
+    set_rect(&w->title, client->left + 3, client->top + 3, client->right - 3, client->top + 3 + 0x1a);
+    set_rect(&w->settings, 7, 0x3a, 0x134, 0x180);
+    set_rect(&w->settings_head, 7, 0x24, 0x134, 0x38);
+    game_union_rect(&w->settings_frame.left, &w->settings.left, &w->settings_head.left);
+    grow(&w->settings_frame);
+    set_rect(&w->players_head, 0x13d, 0x24, 0x319, 0x38);
+    set_rect(&w->players_frame, 0x13a, 0x21, 0x31c, 0xeb);
+    for (int i = 0; i < PLAYERS; i++) {
+        int y = 0x3a + 0x16 * i, y2 = 0x4e + 0x16 * i;
+        set_rect(&w->ready[i], 0x13d, y, 0x14d, y2);
+        set_rect(&w->lock[i], 0x14f, y, 0x15f, y2);
+    }
+    for (int i = 0; i < PLAYERS; i++) set_rect(&w->name[i], 0x161, 0x3a + 0x16 * i, 0x213, 0x4e + 0x16 * i);
+    for (int i = 0; i < PLAYERS; i++) set_rect(&w->faction[i], 0x215, 0x3a + 0x16 * i, 0x2a1, 0x4e + 0x16 * i);
+    for (int i = 0; i < PLAYERS; i++) set_rect(&w->level[i], 0x2a3, 0x3a + 0x16 * i, 0x319, 0x4e + 0x16 * i);
+    set_rect(&w->launch_rect, 0x13d, 0xd4, 0x229, 0xe8);
+    set_rect(&w->cancel_rect, 0x22c, 0xd4, 0x318, 0xe8);
+    struct ui_rect t;
+    set_rect(&t, 0x22c, 0xd4, 0x318, 0xe8);
+    set_rect(&w->chat_list, 0x13d, 0xf1, 0x319, 0x162);
+    set_rect(&w->chat_edit, 0x13d, 0x164, 0x319, 0x180);
+    game_union_rect(&w->chat_frame.left, &w->chat_list.left, &w->chat_edit.left);
+    grow(&w->chat_frame);
+    set_rect(&w->options_head, 7, 0x189, 0x319, 0x19d);
+    set_rect(&w->options_left, 0x1b, 0x19f, 0x18f, 0x251);
+    set_rect(&w->options_right, 0x1a5, 0x19f, 0x319, 0x251);
+    game_union_rect(&t.left, &w->options_head.left, &w->options_left.left);
+    game_union_rect(&w->options_frame.left, &t.left, &w->options_right.left);
+    grow(&w->options_frame);
+
+    // The chat lines and the line typed.
+    const struct ui_rect *c = &w->chat_list;
+    stringbox_init(w->chat_box, c->left + 3, c->top + 3, c->right - c->left - 6, c->bottom - c->top - 6, &w->win, NULL, (uint32_t)-1);
+    *(uint32_t *)(w->chat_box + 0x450) = game_va(0x4832d0);
+    buffer_set_text_color((struct game_buffer *)(w->chat_box + 0x444), 0xff, -1, 1, 1);
+    *(int32_t *)(w->chat_box + 0xa18) = 0x64;
+    UI_VCALL(void(UI_THIS *)(void *, int), w->chat_box, 4, 0);
+    const struct ui_rect *e = &w->chat_edit;
+    edit_init((struct game_editbox *)w->edit, e->left, e->top, e->right - e->left, e->bottom - e->top, &w->win, 0);
+    *(uint32_t *)(w->edit + 0x98) |= 0x1000100;
+    *(int32_t *)(w->edit + 0xb1c) = 9;
+    *(int32_t *)(w->edit + 0xb30) = 0;
+    buffer_set_text_color((struct game_buffer *)(w->edit + 0x444), 0xe1, -1, 1, 1);
+    *(int32_t *)(w->edit + 0xb20) = 0x41;
+    *(int32_t *)(w->edit + 0xb24) = 0xe1;
+    *(int32_t *)(w->edit + 0xb14) = 0x80;
+    UI_VCALL(void(UI_THIS *)(void *, int), w->edit, 4, 0);
+
+    // LAUNCH GAME (READY for a client) and CANCEL.
+    const struct ui_rect *l = &w->launch_rect;
+    base_button_init(&w->launch.base, game_label(host() ? LABEL_LAUNCH : LABEL_READY), 0xa, l->left, l->top, l->right - l->left,
+                     l->bottom - l->top, &w->win, 0);
+    set_font(&w->launch.base.buf, 0xe);
+    UI_VCALL(void(UI_THIS *)(void *), &w->launch, 0xf8);
+    button_set_text_color(&w->launch.base, 0x41, -1, 1, 1);
+    str()[0] = 0;
+    strcat(str(), game_label(LABEL_CANCEL));
+    if (word(LANGUAGE_WORD) != 2) (*game_char_upper)(str());
+    l = &w->cancel_rect;
+    base_button_init(&w->cancel.base, str(), -2, l->left, l->top, l->right - l->left, l->bottom - l->top, &w->win, 0);
+    set_font(&w->cancel.base.buf, 0xe);
+    UI_VCALL(void(UI_THIS *)(void *), &w->cancel, 0xf8);
+    button_set_text_color(&w->cancel.base, 0x41, -1, 1, 1);
+
+    // The host's options, from the preferences, sent to the host's own id.
+    if (host()) {
+        put_word(SETUP_RULES, word(PREF_RULES));
+        *(uint8_t *)at(SETUP_LEVEL) = byte(PREF_LEVEL);
+        *(uint8_t *)at(SETUP_LEVEL_COPY) = byte(PREF_LEVEL);
+        put_word(SETUP_FLAGS, word(SETUP_FLAGS) | 0x10);
+        put_word(SETUP_RULES2, word(PREF_RULES2));
+        seat_of(word(MY_ID));
+        uint8_t opt[0x28];
+        memset(opt, 0, 0x10);
+        memcpy(opt + 0x10, at(SETUP_OPTIONS), 0x18);
+        *(uint16_t *)opt = 0x2f02;
+        send_raw(opt, sizeof opt, word(HOST_ID), 1);
+    }
+    ((void(UI_THIS *)(void *, int))(uintptr_t)game_va(0x632300))(at(DAEMON), 1);
+    UI_VCALL(void(UI_THIS *)(void *, int, void *, int), w, 0xe4, 0, (void *)(uintptr_t)game_va(0x483240), 0);
+    UI_VCALL(void(UI_THIS *)(void *), w, 0x8);
+    ((void(UI_THIS *)(void *))(uintptr_t)game_va(0x631b30))(at(DAEMON));
+    if (w->result > 0) {
+        UI_VCALL(void(UI_THIS *)(void *), w, 0x30);
+        UI_VCALL(void(UI_THIS *)(void *), w, 0xfc);
+        ((void(UI_THIS *)(void *))(uintptr_t)game_va(0x482d90))(w);
+    }
+    put_word(NET_STAGE, 2);
+    if (w->list) {
+        game_free(w->list);
+        w->list = NULL;
+    }
+    if (w->list_copy) {
+        game_free(w->list_copy);
+        w->list_copy = NULL;
+    }
+    w->f761c = w->f7620 = -1;
+    spot_shutdown(&w->spot);
+    stringbox_close(w->chat_box);
+    edit_close((struct game_editbox *)w->edit);
+    game_checkbox_close(w->check);
+    UI_VCALL(void(UI_THIS *)(void *), &w->launch, 0x168);
+    if (word(LEAVE)) return 0;
+    return w->result;
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 static const struct hook netsetup_hooks[] = {
@@ -1311,6 +1603,9 @@ static const struct hook netsetup_hooks[] = {
     UI_HOOK(0x47b450, netsetup_on_button, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x9c, 0x0d, 0x00, 0x00),
     UI_HOOK(0x483240, netsetup_idle, 0xb9, 0x90, 0xcd, 0x93, 0x00),
     UI_HOOK(0x481da0, netsetup_fill_record, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c, 0x56),
+    UI_HOOK(0x481c50, netsetup_ctor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xdf, 0x74, 0x65, 0x00),  // push; mov; push -1; push handler
+    UI_HOOK(0x481fd0, netsetup_faction_list, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xf4, 0x74, 0x65, 0x00),
+    UI_HOOK(0x482490, netsetup_exec, 0x55, 0x8b, 0xec, 0x81, 0xec, 0xc0, 0x0a, 0x00, 0x00),  // push; mov; sub
     UI_HOOK(0x47b020, netsetup_send_list, 0x55, 0x8b, 0xec, 0xa1, 0xf0, 0xd4, 0x93, 0x00),
     UI_HOOK(0x47b0f0, netsetup_send_records, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x74, 0x0a, 0x00, 0x00),
     UI_HOOK(0x47b1d0, netsetup_send_seat, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x8c, 0x01, 0x00, 0x00),
