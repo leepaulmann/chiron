@@ -22,7 +22,8 @@
 // Here: the Popup and its parts (lists, combined widget, picture Sprite), the Popup with a window member (0x421400, built on
 // the stack by 0x409200), MapWin, the credits, the Datalinks, DiploWin (and its constructor), NumDlg, MainInterface, the
 // interlude player, MultiWin (and its constructor), NetMsg, the interface's sprite set (0x455f10/0x456010), the dialogs'
-// list's constructor, and the deleting destructors and virtual-table thunks of each. BaseWin's, FileBox's, DiploPop's and
+// list's constructor, MapWin's constructor, the BasePop's deleting destructor and two of its slots that hand on to its
+// combined widget, the RadioButton's own destructor part, and the deleting destructors and virtual-table thunks of each. BaseWin's, FileBox's, DiploPop's and
 // MessageWin's destructors are written in their own files and hooked here.
 //
 // The game's calls run the original in shadow mode (the destructors free blocks of the game's heap, which a check cannot
@@ -370,6 +371,66 @@ void *UL_THIS mapwin_scalar_dtor(uint8_t *vb, int flag) {
 }
 THUNK_DISP(mapwin_thunk, mapwin_scalar_dtor, -4, 0)  // 0x421820
 
+// 0x4626e0: MapWin's constructor. As the outermost class (flag set) it sets its virtual base table pointer and builds its
+// GraphicWin; then the members in order (the two arrays of Textures, a Texture, three Buffers, three Fonts, the four
+// texture sets), the GraphicWin's vtables and displacement word as the destructor sets them, and its first words.
+void *UL_THIS mapwin_ctor(uint8_t *o, int most) {
+    if (most) {
+        U32(o, 0) = game_va(0x66c870);
+        m0(0x5d4cf0, o + 0x21a6c);
+    }
+    vec_ctor(o + 0xc, 0x260, 4, 0x6252a0, 0x6252b0);
+    vec_ctor(o + 0x98c, 0x260, 0xc4, 0x6252a0, 0x6252b0);
+    m0(0x6252a0, o + 0x1db0c);
+    m0(0x5d7210, o + 0x1de28);
+    m0(0x5d7210, o + 0x1e3b0);
+    m0(0x5d7210, o + 0x1e938);
+    m0(0x618ea0, o + 0x1eec8);
+    m0(0x618ea0, o + 0x1eef4);
+    m0(0x618ea0, o + 0x1ef20);
+    vec_ctor(o + 0x1ef54, 0xabc, 4, 0x6252e0, 0x625310);
+    int32_t d = vbt(o, 1);
+    U32(o, d) = game_va(0x66a57c);
+    U32(o, d + 0x444) = game_va(0x66a574);
+    I32(o, d - 4) = d - 0x21a6c;
+    U32(o, 0x1dd74) = 0, U32(o, 4) = 0, U32(o, 0x1dd80) = 0, U32(o, 0x1dd8c) = 0, U32(o, 0x21a44) = 0, U32(o, 0x1ef4c) = 0;
+    I32(o, 0x1eec0) = -9999;
+    I32(o, 0x1eec4) = -1;
+    return o;
+}
+
+// ---- The BasePop's small entries ---------------------------------------------------------------------------------
+
+// 0x406b40: the BasePop's deleting destructor (its destructor is 0x4064d0).
+void *UL_THIS basepop_scalar_dtor(uint8_t *o, int flag) {
+    m0(0x4064d0, o);
+    if (flag & 1) op_delete(o);
+    return o;
+}
+
+// 0x406b70 and 0x406ba0: two of the BasePop's slots handed on to its combined widget (0x21d0) through the widget's
+// GraphicWin part, slots 0xc0 and 0xc4, with both arguments.
+typedef void(UL_THIS *m2_fn)(void *, uint32_t, uint32_t);
+static void widget_forward(uint8_t *o, int slot, uint32_t a, uint32_t b) {
+    uint8_t *part = o + 0x21d0 + vbt(o + 0x21d0, 1);
+    ((m2_fn)(*(void ***)part)[slot / 4])(part, a, b);
+}
+void UL_THIS basepop_forward_c0(uint8_t *o, uint32_t a, uint32_t b) { widget_forward(o, 0xc0, a, b); }
+void UL_THIS basepop_forward_c4(uint8_t *o, uint32_t a, uint32_t b) { widget_forward(o, 0xc4, a, b); }
+
+// 0x406a90: the RadioButton's own part of its destructor, given its Win part (0x18 in): its vtables back to its own with
+// the displacement words, then its close (0x60d1b0).
+void UL_THIS radio_parts_dtor(uint8_t *p) {
+    uint8_t *rb = p - 0x18;
+    int32_t rwin = vbt(rb, 1);
+    U32(rb, rwin) = game_va(0x669a6c);
+    U32(rb, vbt(rb, 1) + 0x444) = game_va(0x669a64);
+    U32(rb, vbt(rb, 2)) = game_va(0x669a58);
+    I32(rb, vbt(rb, 1) - 4) = vbt(rb, 1) - 0x18;
+    I32(rb, vbt(rb, 2) - 4) = vbt(rb, 2) - 0xa30;
+    m0(0x60d1b0, rb);
+}
+
 // ---- The Popup with a window member (built on the stack by 0x409200) ----------------------------------------------------
 
 // 0x421400: the member at 0x537c (a window of the 0x66ff40 class, its destructor 0x5f88a0; the original passes null
@@ -700,6 +761,11 @@ SHADOW_PASS_T(UILIFE, void *, diplowin_ctor, (uint8_t * o), (o))
 SHADOW_PASS_T(UILIFE, void *, spriteset_ctor, (uint8_t * o), (o))
 SHADOW_PASS_T(UILIFE, void *, multiwin_ctor, (uint8_t * o), (o))
 SHADOW_PASS_T(UILIFE, void *, dlglist_ctor, (uint8_t * l, int most), (l, most))
+SHADOW_PASS_T(UILIFE, void *, mapwin_ctor, (uint8_t * o, int most), (o, most))
+SHADOW_PASS_T(UILIFE, void *, basepop_scalar_dtor, (uint8_t * o, int flag), (o, flag))
+SHADOW_PASS_T(UILIFE, void, basepop_forward_c0, (uint8_t * o, uint32_t a, uint32_t b), (o, a, b))
+SHADOW_PASS_T(UILIFE, void, basepop_forward_c4, (uint8_t * o, uint32_t a, uint32_t b), (o, a, b))
+SHADOW_PASS_T(UILIFE, void, radio_parts_dtor, (uint8_t * o), (o))
 
 // ---- The sweep: twins -----------------------------------------------------------------------------------------------
 
@@ -934,12 +1000,44 @@ TWIN_RET(multiwin_scalar_dtor, orig_multiwin_scalar_dtor(o, 0), multiwin_scalar_
 TWIN_RET(multiwin_ctor, orig_multiwin_ctor(o), multiwin_ctor(o))
 TWIN_FN(netmsg_dtor, orig_netmsg_dtor(o), netmsg_dtor(o))
 TWIN_RET(netmsg_scalar_dtor, orig_netmsg_scalar_dtor(o, 0), netmsg_scalar_dtor(o, 0))
+// The forwards: the widget's GraphicWin part given a stand-in vtable whose two slots record what they were given.
+static uint32_t fwd_log[4];
+static void UL_THIS fwd_c0(void *p, uint32_t a, uint32_t b) { fwd_log[0] = (uint32_t)(uintptr_t)p, fwd_log[1] = 0xc0, fwd_log[2] = a, fwd_log[3] = b; }
+static void UL_THIS fwd_c4(void *p, uint32_t a, uint32_t b) { fwd_log[0] = (uint32_t)(uintptr_t)p, fwd_log[1] = 0xc4, fwd_log[2] = a, fwd_log[3] = b; }
+static void *fwd_vtable[0x100 / 4];
+static uint32_t fwd_run(void *o, int which, int ours) {
+    uint8_t *part = (uint8_t *)o + 0x21d0 + vbt((uint8_t *)o + 0x21d0, 1);
+    void *saved = *(void **)part;
+    fwd_vtable[0xc0 / 4] = (void *)fwd_c0, fwd_vtable[0xc4 / 4] = (void *)fwd_c4;
+    *(void **)part = fwd_vtable;
+    memset(fwd_log, 0, sizeof fwd_log);
+    uint32_t a = 0x1234 + which, b = 0x5678;
+    if (which) (ours ? basepop_forward_c4 : orig_basepop_forward_c4)(o, a, b);
+    else (ours ? basepop_forward_c0 : orig_basepop_forward_c0)(o, a, b);
+    *(void **)part = saved;
+    // (the part's address as an offset into its object, so that the two twins' answers compare)
+    return (fwd_log[0] - (uint32_t)(uintptr_t)o) * 31 + fwd_log[1] * 7 + fwd_log[2] * 3 + fwd_log[3];
+}
+TWIN_RET(basepop_forward_c0, fwd_run(o, 0, 0), fwd_run(o, 0, 1))
+TWIN_RET(basepop_forward_c4, fwd_run(o, 1, 0), fwd_run(o, 1, 1))
+TWIN_RET(basepop_scalar_dtor, orig_basepop_scalar_dtor(o, 0), basepop_scalar_dtor(o, 0))
+TWIN_FN(radio_parts_dtor, orig_radio_parts_dtor(AT(0x21d0 + 0x44 + 0x18)), radio_parts_dtor(AT(0x21d0 + 0x44 + 0x18)))
+TWIN_RET(mapwin_ctor, orig_mapwin_ctor(o, 1), mapwin_ctor(o, 1))
+// (as a part: the GraphicWin built and the table pointer set first, as the outer class's constructor does)
+static uint8_t *mapwin_as_part(uint8_t *o) {
+    U32(o, 0) = game_va(0x66c870);
+    m0(0x5d4cf0, o + 0x21a6c);
+    return o;
+}
+TWIN_RET(mapwin_ctor_part, orig_mapwin_ctor(mapwin_as_part(o), 0), mapwin_ctor(mapwin_as_part(o), 0))
 #undef AT
+static void after_mapwin(void *o) { orig_mapwin_whole_dtor(o); }
 static void after_diplowin(void *o) { orig_diplowin_dtor(o); }
 static void after_spriteset(void *o) { orig_spriteset_dtor(o); }
 static void after_multiwin(void *o) { orig_multiwin_dtor(o); }
 
 static const struct twin_class mapwin_class = {"MapWin", 0x22480, 0x4626e0, 1, NULL, NULL};
+static const struct twin_class mapwin_raw = {"MapWin ctor", 0x22480, 0, 0, NULL, NULL};
 static const struct twin_class popupwin_class = {"PopupWin", 0x631c, 0x4048a0, 0, popup_slots, popup_lists, 0, {0}, 0x5f8800, 0x537c};
 static const struct twin_class credits_class = {"Credits", 0x2d6c, 0x428780, 0, NULL, NULL};
 // (a flic player's Palette keeps a GDI palette's handle 0x9bc into the player; NumDlg's Palette has it 0x400 in)
@@ -1022,7 +1120,10 @@ static void uilife_sweep(void) {
             CASE(popup_class, widget_dtor), CASE(popup_class, widget_scalar_dtor), CASE(popup_class, widget_thunk_win),
             CASE(popup_class, widget_thunk_buf), CASE(popup_class, widget_thunk_dlg),
             CASE(mapwin_class, mapwin_dtor), CASE(mapwin_class, mapwin_whole_dtor), CASE(mapwin_class, mapwin_scalar_dtor),
-            CASE(mapwin_class, mapwin_thunk),
+            CASE(mapwin_class, mapwin_thunk), CASE_CTOR(mapwin_raw, mapwin_ctor, after_mapwin),
+            {&stats_mapwin_ctor, &mapwin_raw, twin_orig_mapwin_ctor_part, twin_ours_mapwin_ctor_part, after_mapwin},
+            CASE(popup_class, basepop_forward_c0), CASE(popup_class, basepop_forward_c4),
+            CASE(popup_class, basepop_scalar_dtor), CASE(popup_class, radio_parts_dtor),
             CASE(popupwin_class, popupwin_dtor), CASE(popupwin_class, popupwin_scalar_dtor),
             CASE(popupwin_class, popupwin_thunk_buf), CASE(popupwin_class, popupwin_thunk_win),
             CASE(popupwin_class, popupwin_thunk_winbuf),
@@ -1113,6 +1214,11 @@ static const struct hook uilife_hooks[] = {
     HOOK(0x47a6c0, multiwin_scalar_dtor, SCALAR_ENTRY),
     HOOK(0x47a590, multiwin_ctor, SEH_ENTRY(0xd4, 0x63)),
     HOOK(0x47ada0, netmsg_dtor, SEH_ENTRY(0x45, 0x65)),
+    HOOK(0x4626e0, mapwin_ctor, SEH_ENTRY(0x16, 0x59)),
+    HOOK(0x406b40, basepop_scalar_dtor, SCALAR_ENTRY),
+    HOOK(0x406b70, basepop_forward_c0, 0x55, 0x8b, 0xec, 0x8b, 0x81, 0xd0, 0x21, 0x00, 0x00),  // push ebp; mov ebp, esp; mov eax, [ecx+0x21d0]
+    HOOK(0x406ba0, basepop_forward_c4, 0x55, 0x8b, 0xec, 0x8b, 0x81, 0xd0, 0x21, 0x00, 0x00),
+    HOOK(0x406a90, radio_parts_dtor, 0x8b, 0xc1, 0x56, 0x8b, 0x50, 0xe8),  // mov eax, ecx; push esi; mov edx, [eax-0x18]
     HOOK(0x47ad70, netmsg_scalar_dtor, SCALAR_ENTRY),
 };
 struct hook_module uilife_module = {"uilife", uilife_hooks, HOOK_COUNT(uilife_hooks), uilife_sweep, NULL, -1};
