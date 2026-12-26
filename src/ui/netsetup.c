@@ -8,10 +8,15 @@
 // send puts up a message box), this machine made the host and two players counted; `host net_call` reaches what only the network
 // handler calls. Nothing here reads the network flag 0x93f660.
 //
+// The player's own names dialog 0x47bbf0 is checked by netsetup_names.scene (its Popup stands behind the window, so the record it
+// sends is what shows) and the game-type menu 0x47d300 by netsetup_type.scene. The menu's file boxes open behind the window too and
+// are cancelled blind, so its paths after a file is read (the faction list made from a scenario's or saved game's factions, the
+// players' count check and the 0x2f0e notice) are walked by no scene; nor are the names dialog's second button and Random faction.
+//
 // Left to the original: the exec 0x482490, the faction list's build 0x481fd0, the launch 0x482d90 (it faults without a session, in
-// the original's code too), the player's own name dialog 0x47bbf0 and the game-type menu 0x47d300, the constructor 0x481c50 and the
-// destructors, the 3-byte stubs at 0x47f940/0x47f950 and the constant 0x47b750, and the dead 0x483190 and 0x47fe80. The key
-// handler, the chat line and its colour callback are written but not hooked (see the table at the end).
+// the original's code too), the constructor 0x481c50 and the destructors, the 3-byte stubs at 0x47f940/0x47f950 and the constant
+// 0x47b750, and the dead 0x483190 and 0x47fe80. The key handler, the chat line and its colour callback are written but not hooked
+// (see the table at the end).
 //
 // Things a scene cannot see that may differ: the original builds a string list on the stack in the settings' draw that it never
 // uses (not built here), and a Popup in the password check that it never shows (built here too); packets' bytes that the
@@ -857,6 +862,207 @@ done:
     return result;
 }
 
+// 0x47bbf0: this machine's seat's own names (a new game only; in a scenario or saved game nothing). A Popup of seven boxes: the
+// record's leader name, title, faction's full name and noun, two more of its texts (0xdd, 0xf5), and the leader's sex as a word
+// (its first letter matched without case against the female word). OK takes the six answers (0x9bb5e8, 0x100 apart) and the sex
+// into a copy of the record; the Popup's second button takes instead the chosen faction's own texts and its sex (with Random
+// chosen, the word Random six times and 10); the copy goes to the host. The boxes are given the record's own fields, so they
+// change as they are typed.
+enum { POPUP_SIZE = 0x537c, POP_EDITS = 0x22c8, POP_BUTTON2 = 0x3100 };  // the Popup: its edit group, its second button's answer
+static void pop_edit(uint8_t *p, char *caption, char *value, int len) {
+    ((void(UI_THIS *)(void *, char *, char *, int))(uintptr_t)game_va(0x611f80))(p + POP_EDITS, caption, value, len);
+}
+enum { OWN_ANSWERS = 0x9bb5e8, FACTION_META = 0x946a50, FACTION_META_SIZE = 0x59c, LABEL_MALE = 0x2e2, LABEL_FEMALE = 0x2e3 };
+void UI_THIS netsetup_own_names(struct game_netsetup *w) {
+    (void)w;
+    uint8_t popup[POPUP_SIZE] __attribute__((aligned(4)));
+    game_popup_ctor(popup);
+    if (kind() == 3 || kind() == 2) {
+        game_popup_dtor(popup);
+        return;
+    }
+    int seat = seat_of(word(MY_ID));
+    uint8_t *rec = record(seat);
+    char sex[0x100];
+    strcpy(sex, game_label(rec[0x175] ? LABEL_FEMALE : LABEL_MALE));
+    game_popup_start(popup, game_pop_file, text(0x686808), -1, 0, 0x200044, 0);
+    static const struct {
+        int label, off, len;
+    } boxes[6] = {{0xae, 5, 0x17}, {0xaf, 0x1d, 0x27}, {0xb0, 0x45, 0x17}, {0xb1, 0x5d, 0x17}, {0x1e3, 0xdd, 0x17}, {0x1e4, 0xf5, 0x17}};
+    for (int i = 0; i < 6; i++) pop_edit(popup, game_label(boxes[i].label), (char *)rec + boxes[i].off, boxes[i].len);
+    pop_edit(popup, game_label(0x1e5), sex, 0x17);
+    ((int(UI_THIS *)(void *, int, int))(uintptr_t)game_va(0x601b80))(popup, 0x1000, 0x1000);  // the Popup's place: the default
+    if (game_base_pop_exec_3(popup, 0, (int)game_va(IDLE)) < 0) {
+        game_popup_dtor(popup);
+        return;
+    }
+    uint8_t copy[RECORD_SIZE];
+    memcpy(copy, rec, RECORD_SIZE);
+    if (*(int32_t *)(popup + POP_BUTTON2) == 1) {
+        int f = (int8_t)copy[3];
+        if (f != -1) {
+            uint8_t *meta = at(FACTION_META + FACTION_META_SIZE * (uint32_t)f);
+            static const int from[6] = {0x34, 0x384, 0x2e4, 0x304, 0x4c, 0x64};
+            for (int i = 0; i < 6; i++) strcpy((char *)copy + boxes[i].off, (char *)meta + from[i]);
+            copy[0x175] = meta[0];
+        } else {
+            for (int i = 0; i < 6; i++) strcpy((char *)copy + boxes[i].off, game_label(LABEL_RANDOM));
+            copy[0x175] = 10;
+        }
+    } else {
+        for (int i = 0; i < 6; i++) strcpy((char *)copy + boxes[i].off, text(OWN_ANSWERS + 0x100 * (uint32_t)i));
+        copy[0x175] = ((int (*)(const char *, const char *, int))(uintptr_t)game_va(0x64fdf0))(sex, game_label(LABEL_FEMALE), 1) == 0;
+    }
+    if (seat >= 1) send_record(seat, copy);
+    game_popup_dtor(popup);
+}
+
+// 0x47d300: the game type's menu (the host's first setting): a new game on a random map, on a map file, a saved game or a
+// scenario. A random map puts the faction list back from its copy, the difficulty and options from the defaults (0x94b350,
+// 0x94b470), and sends the options; the others open the file box (0x5ab600 for a map, load_game 0x5aaab0 for the two kinds of
+// game: with the box cancelled the menu ends there, leaving the loading word 0x945d78 at 1) and, once a file is read, take the
+// faction ids, the size and the file's name, the difficulty and options from what was read and send the options. A saved game
+// with fewer humans in it (0x50ba30 over its human bits) than players in the session is refused with a popup (its number in
+// slot 0). A saved game or scenario then makes the list its eight factions (those in play, with their texts, their leaders'
+// sex and their colour, the pixel at (4, 0x2f3) of `<file>.pcx`, or of the default picture) and gives each seat's record its
+// faction's names; a random map or map file after one of those puts the list back from its copy, and then every seat is made
+// Random. The list (when it was changed) and, from the host, every record go to everyone, and the set-up and, after a file was
+// loaded, a 0x2f0e notice to the host. The packet of records is the original's local whose seats' first bytes it sets and then
+// overwrites wholly with the records (those writes change nothing).
+enum {
+    LOADING = 0x945d78,            // set while a file is being chosen
+    DEFAULT_LEVEL = 0x94b350, DEFAULT_RULES = 0x94b470,
+    GAME_LEVEL = 0x9a64c4, GAME_HUMANS = 0x9a64e9, GAME_RULES = 0x9a649c, GAME_FLAGS2 = 0x9a681c,
+    MAP_WIDTH = 0x949870, MAP_HEIGHT = 0x949874,
+    FACTION_IDS = 0x96ea68, FACTION_STRIDE = 0x20cc,  // per faction (0..7), the word at the start of its table
+    S_PCX = 0x686890, S_PCX_DEFAULT = 0x686898, S_TOO_FEW = 0x68687c,
+    LABEL_MENU_MAP = 0x3f6,  // then 0x3f7 (a saved game), 0x3f8 (a scenario)
+    REC_FACTION = 0x192,
+};
+static int32_t *win_kind(struct game_netsetup *w) { return (int32_t *)((uint8_t *)w + 0x7728); }
+static char *win_file(struct game_netsetup *w) { return (char *)w + 0x7624; }
+static int list_bytes(const uint8_t *list) { return 399 * list[1] + 0x194; }
+static int humans(void) { return ((int (*)(int))(uintptr_t)game_va(0x50ba30))(byte(GAME_HUMANS) & 0xfffe); }
+static int pcx_load(struct game_buffer *b, char *name) {
+    return ((int(UI_THIS *)(void *, char *, int, int, int))(uintptr_t)game_va(0x5d7de0))(b, name, 0, 10, 0xec);
+}
+void UI_THIS netsetup_menu_type(struct game_netsetup *w) {
+    uint8_t menu[POPMENU_SIZE] __attribute__((aligned(4)));
+    popmenu_open(menu);
+    struct game_buffer pcx;
+    ((void *(UI_THIS *)(void *))(uintptr_t)game_va(0x5d7210))(&pcx);
+    int old_kind = *win_kind(w), loaded = 0;
+    popmenu_item(menu, game_label(LABEL_RANDOM_MAP), 0);
+    for (int i = 0; i < 3; i++) popmenu_item(menu, game_label(LABEL_MENU_MAP + i), i + 1);
+    int pick = popmenu_run(w, menu);
+    if (pick < 0) goto tail;
+    if (pick == 0) {
+        memcpy(w->list, w->list_copy, (size_t)list_bytes(w->list_copy));
+        *win_kind(w) = 0;
+        *(uint8_t *)at(SETUP_LEVEL) = byte(DEFAULT_LEVEL);
+        *text(SETUP_NAME) = 0;
+        *(uint8_t *)at(SETUP_OPTIONS) = 0xff;
+        put_word(SETUP_RULES, word(DEFAULT_RULES));
+    } else {
+        put_word(LOADING, 1);
+        if (pick == 1) {
+            if (((int (*)(void))(uintptr_t)game_va(0x5ab600))()) goto close;
+        } else {
+            if (((int (*)(int, int))(uintptr_t)game_va(0x5aaab0))(pick == 2, 0)) goto close;
+            if (pick == 2) {
+                int n = humans();
+                if (n < word(PLAYER_COUNT)) {
+                    ((void (*)(int, int))(uintptr_t)game_va(0x625e30))(0, n);
+                    x_pop(S_TOO_FEW);
+                    goto close;
+                }
+            }
+            loaded = 1;
+        }
+        put_word(LOADING, 0);
+        if (*win_kind(w)) {
+            for (int f = 0; f < 8; f++) *(int32_t *)(w->list + REC * f + REC_ID) = word(FACTION_IDS + FACTION_STRIDE * (uint32_t)f);
+            *(uint8_t *)at(SETUP_WIDTH) = (uint8_t)(word(MAP_WIDTH) / 2);
+            *(uint8_t *)at(SETUP_HEIGHT) = byte(MAP_HEIGHT);
+            *text(SETUP_NAME) = 0;
+            char *slash = strrchr(win_file(w), '\\');
+            strcat(text(SETUP_NAME), slash ? slash + 1 : win_file(w));
+        }
+        if (byte(GAME_FLAGS2) & 0x10) put_word(SETUP_FLAGS, word(SETUP_FLAGS) | 0x10);
+        else put_word(SETUP_FLAGS, word(SETUP_FLAGS) & ~0x10);
+        *(uint8_t *)at(SETUP_LEVEL) = byte(GAME_LEVEL);
+        *(uint8_t *)at(SETUP_OPTIONS) = byte(GAME_HUMANS);
+        put_word(SETUP_RULES, word(GAME_RULES));
+    }
+    send_options();
+    if (*win_kind(w) != 0 && *win_kind(w) != 1) {
+        // a saved game or scenario: the list is its factions
+        w->list[1] = 8;
+        w->list[0] = (uint8_t)humans();
+        w->list[REC_ON] = 0;
+        uint8_t *rp = record(1) + 3;
+        for (int i = 1; i < 8; i++) {
+            uint8_t *e = w->list + REC * i;
+            if (!(byte(SETUP_OPTIONS) & (1 << i))) {
+                e[REC_ON] = 0;
+                continue;
+            }
+            uint8_t *meta = at(FACTION_META + FACTION_META_SIZE * (uint32_t)i);
+            e[REC_ON] = 1;
+            *(int32_t *)(e + REC_ID) = word(FACTION_IDS + FACTION_STRIDE * (uint32_t)i);
+            strcpy((char *)e + REC_NAME, (char *)meta + 4);
+            strcpy((char *)e + 0x22, (char *)meta + 0x34);
+            strcpy((char *)e + 0x22, (char *)meta + 0x34);
+            strcpy((char *)e + 0x3a, (char *)meta + 0x384);
+            strcpy((char *)e + REC_LEADER, (char *)meta + 0x2e4);
+            strcpy((char *)e + 0x7a, (char *)meta + 0x304);
+            strcpy((char *)e + 0xfa, (char *)meta + 0x4c);
+            strcpy((char *)e + 0x112, (char *)meta + 0x64);
+            e[REC_FACTION] = meta[0];
+            *str() = 0;
+            strcat(str(), (char *)e + REC_NAME);
+            strcat(str(), text(S_PCX));
+            if (pcx_load(&pcx, str())) pcx_load(&pcx, text(S_PCX_DEFAULT));
+            e[REC_COLOR] = (uint8_t)((int(UI_THIS *)(void *, int, int))(uintptr_t)game_va(0x5e2210))(&pcx, 4, 0x2f3);
+            *(int32_t *)(rp + 0x175) = 0;
+            rp[0] = 0xff;
+            strcpy((char *)rp + 2, (char *)meta + 0x34);
+            strcpy((char *)rp + 0x1a, (char *)meta + 0x384);
+            strcpy((char *)rp + 0x42, game_label(LABEL_RANDOM));
+            strcpy((char *)rp + 0x5a, (char *)meta + 0x304);
+            strcpy((char *)rp + 0xda, (char *)meta + 0x4c);
+            strcpy((char *)rp + 0xf2, (char *)meta + 0x64);
+            rp[0x172] = meta[0];
+            rp += RECORD_SIZE;
+        }
+        netsetup_send_list(-1);
+    } else {
+        if (old_kind != 0 && old_kind != 1) {
+            memcpy(w->list, w->list_copy, (size_t)list_bytes(w->list_copy));
+            netsetup_send_list(-1);
+        }
+        for (int s = 1; s <= PLAYERS; s++) {
+            uint8_t *r = record(s);
+            r[3] = 0xff;
+            strcpy((char *)r + 5, game_label(LABEL_RANDOM));
+            strcpy((char *)r + 0x45, game_label(LABEL_RANDOM));
+        }
+    }
+    netsetup_send_records(-1);
+tail:
+    put_word(SETUP_KIND, *win_kind(w));
+    seat_of(word(MY_ID));
+    send_block(3, SETUP_KIND, 0x168, 0);
+    if (loaded) {
+        uint8_t notice[0x20] = {0};
+        *(uint16_t *)notice = 0x2f0e;
+        send_raw(notice, sizeof notice, word(HOST_ID), 1);
+    }
+close:
+    ((void(UI_THIS *)(void *))(uintptr_t)game_va(0x5d7410))(&pcx);
+    popmenu_close(menu);
+}
+
 // 0x47c530: a seat's faction menu: Random and every faction of the list that can be played (in a scenario or saved game, only
 // those no seat has taken). The pick passes this machine's password check (0x47c970) with the seat's faction set to it for the
 // call, and is then sent to the host in the seat's record; the record itself changes only when the host's answer comes.
@@ -930,7 +1136,7 @@ int UI_THIS netsetup_on_click(struct game_netsetup *w, int x, int y) {
         break;
     }
     case SPOT_PLAYER:
-        if (seat_id(id) == word(MY_ID)) ((menu_fn)(uintptr_t)game_va(0x47bbf0))(w);
+        if (seat_id(id) == word(MY_ID)) netsetup_own_names(w);
         break;
     case SPOT_FACTION:
     case SPOT_LEVEL:
@@ -1096,6 +1302,8 @@ static const struct hook netsetup_hooks[] = {
     UI_HOOK(0x47ef90, netsetup_menu_erosion, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
     UI_HOOK(0x47f2c0, netsetup_menu_natives, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
     UI_HOOK(0x47f5f0, netsetup_menu_clouds, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
+    UI_HOOK(0x47d300, netsetup_menu_type, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
+    UI_HOOK(0x47bbf0, netsetup_own_names, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
     UI_HOOK(0x47c970, netsetup_password, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
     UI_HOOK(0x47c530, netsetup_menu_faction, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
     UI_HOOK(0x47cf40, netsetup_menu_level_seat, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
