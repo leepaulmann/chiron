@@ -587,6 +587,47 @@ static void UR_THIS draw_square(uint8_t *o, int x, int y, int c, int flag) {
     ((void(UR_THIS *)(void *, int, int))game_at(0x4688e0))(o, x, y);
 }
 
+// ---- MapWin's rectangles and the base screen's dead UNK3 ------------------------------------------------------------
+
+// 0x46fa20 (MapWin's, but it never reads the window): spare map window n's rectangle (16 bytes at 0x939f48) worked out
+// from the screen's size (0x8ea0b0, less the main interface's panel height 0x915b78 and the bar 0x8ea0b8) and the panel's
+// width (0x915b74; both through the interface's virtual base, its displacement at [0x9156b0] + 4): window 0 the panel's
+// whole width (three quarters of it in a network game), the others a quarter of it beside that, half the height; its bit
+// set in 0x939edc. mapwin.c calls it by its game address.
+static void UR_THIS map_rect(void *mw, int n) {
+    (void)mw;
+    int32_t disp = ((int32_t *)(uintptr_t)U32(game_at(0x9156b0), 0))[1];
+    int32_t panel_w = (int32_t)U32(game_at(0x915b74 + (uint32_t)disp), 0);
+    int32_t panel_h = (int32_t)U32(game_at(0x915b78 + (uint32_t)disp), 0);
+    int32_t h = (int32_t)U32(game_at(0x8ea0b0), 0) - panel_h - (int32_t)U32(game_at(0x8ea0b8), 0);
+    int32_t *r = (int32_t *)game_at(0x939f48 + 16 * (uint32_t)n);
+    if (n) {
+        int32_t left = panel_w * 3 / 4;
+        r[1] = 0, r[0] = left, r[2] = panel_w / 4 + left, r[3] = h / 2;
+    } else {
+        int32_t right = U32(game_at(0x93f660), 0) ? panel_w * 3 / 4 : panel_w;
+        r[0] = 0, r[1] = 0, r[2] = right, r[3] = h;
+    }
+    U32(game_at(0x939edc), 0) |= 1u << (n & 31);
+}
+// 0x415e60 (the base screen's UNK3, nothing calls it): base `id` made the screen's, the worked-out base 0x689374 forgotten,
+// the base set (0x4e39d0) and worked out (0x4ec3b0); in a network game outside the upkeep, when that changed the squares it
+// works (0x78 in the base), the current base 0x689370 locked and let go at once (0x530d50, 0x530e50 on the NetDaemon).
+static void UR_THIS bw_unk3(uint8_t *bw, int id) {
+    U32(bw, 0x40b0c) = (uint32_t)id;
+    U32(game_at(0x689374), 0) = 0xffffffff;
+    int b = (int)U32(bw, 0x40b0c);
+    uint32_t worked = U32(game_at(0x97d0b8 + 0x134 * (uint32_t)b), 0);
+    ((void(UR_CDECL *)(int))game_at(0x4e39d0))(b);
+    ((void(UR_CDECL *)(int))game_at(0x4ec3b0))(0);
+    if (!U32(game_at(0x93f660), 0) || U32(game_at(0x93a938), 0)) return;
+    b = (int)U32(bw, 0x40b0c);
+    if (worked == U32(game_at(0x97d0b8 + 0x134 * (uint32_t)b), 0)) return;
+    void *daemon = game_at(0x93cd90);
+    if (!((int(UR_THIS *)(void *, uint32_t, int, int, int))game_at(0x530d50))(daemon, U32(game_at(0x689370), 0), 0, -1, -1))
+        ((void(UR_THIS *)(void *, uint32_t))game_at(0x530e50))(daemon, U32(game_at(0x689370), 0));
+}
+
 // ---- Cases ------------------------------------------------------------------------------------------------------------
 
 // A callee replaced by a recorder: its address (or an import slot's, with UR_SLOT in kind), the bytes it pops, how many
@@ -1283,6 +1324,72 @@ static void su_draw_square(struct ur_ctx *c) {
     U32(c->obj, 0x44) = 0x100;
     c->args[0] = c->round == 2 ? (uint32_t)-1 : 2, c->args[1] = 3, c->args[2] = 7, c->args[3] = c->round != 3;
 }
+// Styles bare (1000), 0, 5 and 2; the scroll bar's vtable the stand-in; the scroll look's words with a step.
+static void su_pop_scroll(struct ur_ctx *c) {
+    static const uint32_t style[4] = {1000, 0, 5, 2};
+    U32(c->obj, 0x30ac) = style[c->round] * 10000 + 3;
+    U32(c->obj, 0x3230) = (uint32_t)(uintptr_t)ur_vtable;
+    for (int i = 0; i < 4; i++) U32(c->obj, 0x474 + 4 * i) = (uint32_t)(10 + 90 * i + c->round);
+    U32(c->obj, 0x4c4) = 300 + (uint32_t)c->round;
+    U32(game_at(0x7cff30), 0) = 7, U32(game_at(0x7cff5c), 0) = 3 + (uint32_t)c->round, U32(game_at(0x7cff88), 0) = 11;
+    c->args[0] = (uint32_t)(uintptr_t)(c->obj + 0x3230);
+}
+// No link, then a link of the scratch object's.
+static void su_pop_link(struct ur_ctx *c) {
+    memcpy(c->obj + 0x200, "Topic", 6);
+    c->args[0] = 9, c->args[1] = c->round == 0 ? 0 : (uint32_t)(uintptr_t)(c->obj + 0x200);
+}
+// A base of the scratch object (0x100) made current, with 1 to 9 lines queued and the mark at 0 to 7.
+static void su_del_queue(struct ur_ctx *c) {
+    static const uint32_t k[4] = {2, 9, 0, 5}, size[4] = {3, 4, 9, 1}, mark[4] = {5, 1, 7, 0};
+    U32(game_at(0x90ea30), 0) = (uint32_t)(uintptr_t)(c->obj + 0x100);
+    for (int i = 0; i < 10; i++) U32(c->obj, 0x150 + 4 * i) = 0x40 + (uint32_t)i;
+    U32(c->obj, 0x14c) = size[c->round];
+    U32(c->obj, 0x40b2c) = mark[c->round];
+    c->args[0] = k[c->round];
+}
+static uint32_t ur_lu_first;
+// A drag (hover 1 or 2) or none (0, -1); the mouse held by the window, hovered by it, both or neither.
+static void su_bw_left_up(struct ur_ctx *c) {
+    static const uint32_t hover[4] = {1, 0, 2, 0xffffffff};
+    U32(c->obj, 0) = (uint32_t)(uintptr_t)ur_vtable, U32(c->obj, 0xa14) = (uint32_t)(uintptr_t)ur_vtable;
+    U32(c->obj, 0x40b54) = hover[c->round];
+    ur_lu_first = c->round == 2;
+    for (int i = 0; i < 4; i++) U32(c->obj, 0x474 + 4 * i) = (uint32_t)(5 + 100 * i);
+    U32(game_at(0x9b7abc), 0) = c->round & 1 ? 0 : (uint32_t)(uintptr_t)c->obj;
+    U32(game_at(0x9b7abc), 4) = c->round >= 2 ? (uint32_t)(uintptr_t)c->obj : 0;
+    c->args[0] = 40 + (uint32_t)c->round, c->args[1] = 60;
+}
+// The first box test answers by the round (setting it here, since the second changes the recorder's answer for the run
+// after), the second (after the point is converted) by the turn, so a drop on the window is walked too.
+static void oc_bw_left_up(int n, uint32_t who, const uint32_t *args) {
+    (void)args;
+    if (who == 0x5fa7e0) ur_answer[0] = n == 0 ? ur_lu_first : U32(game_at(0x9a64d4), 0) & 1;
+}
+static int ur_unk3_base;
+// Bases 0 to 2, in and out of a network game and its upkeep.
+static void su_bw_unk3(struct ur_ctx *c) {
+    c->args[0] = (uint32_t)c->round % 3;
+    ur_unk3_base = c->round % 3;
+    U32(game_at(0x93f660), 0) = c->round != 1;
+    U32(game_at(0x93a938), 0) = c->round == 3;
+    U32(game_at(0x689370), 0) = 7, U32(game_at(0x689374), 0) = 2;
+}
+// On odd turns the worked-out base's squares change, as a real base_compute may change them.
+static void oc_bw_unk3(int n, uint32_t who, const uint32_t *args) {
+    (void)n, (void)args;
+    if (who == 0x4ec3b0 && (U32(game_at(0x9a64d4), 0) & 1)) U32(game_at(0x97d0b8), 0x134 * (uint32_t)ur_unk3_base) ^= 0x10;
+}
+// Spare windows 0 to 7 with the interface's displacement 0 or 8, in and out of a network game.
+static void su_map_rect(struct ur_ctx *c) {
+    U32(c->obj, 0x40) = 0, U32(c->obj, 0x44) = c->round & 1 ? 8 : 0;
+    U32(game_at(0x9156b0), 0) = (uint32_t)(uintptr_t)(c->obj + 0x40);
+    for (int i = 0; i < 6; i++) U32(game_at(0x915b74), 4 * i) = (uint32_t)(301 + 17 * i + c->round);
+    U32(game_at(0x8ea0b0), 0) = 768, U32(game_at(0x8ea0b8), 0) = 23 + (uint32_t)c->round;
+    U32(game_at(0x93f660), 0) = c->round >= 2;
+    U32(game_at(0x939edc), 0) = 0x10;
+    c->args[0] = (uint32_t)(U32(game_at(0x9a64d4), 0) + (uint32_t)c->round * 3) & 7;
+}
 #define HELP_CASE(addr) {addr, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0x429180, 8, 2, 0, UR_RND}}}
 #define INIT_CASE(addr, ctor) {addr, UR_RAWECX, 0, 0, NULL, {{ctor, 0, 0, 0, UR_RND}, {0x645398, 0, 1, UR_CDECLK, UR_RND}}}
 static const struct ur_case ur_cases[] = {
@@ -1405,6 +1512,24 @@ static const struct ur_case ur_cases[] = {
      {0x46a550, 4, 1, 0, UR_RND}}, {{0}}, {{0x945ae0, 4}, {0x7d3c3c, 0x20}}},
     {0x468c20, UR_VOID | UR_STACK4, 0, 0x1e000, su_draw_square, {{0x462f00, 16, 4, 0, UR_RND},
      {0x4632d0, 0, 10, UR_CDECLK, UR_RND}, {0x466ca0, 20, 5, 0, UR_RND}, {0x4688e0, 8, 2, 0, UR_RND}}},
+    // the Popup's unreached slots
+    {0x406260, 0, 0, 0x6000, su_pop_scroll, {{0x588340, 0, 0, UR_CDECLK, UR_RND}, {0x6054d0, 28, 7, 0, UR_RND},
+     {0x5f7e90, 0, 0, 0, UR_RND}, {0x45dea0, 0, 2, UR_CDECLK, UR_RND}}, {{0x8, 0, 0, UR_RND}},
+     {{0x7cff30, 4}, {0x7cff5c, 4}, {0x7cff88, 4}}},
+    {0x406330, 0, 0, 0x6000, su_pop_scroll, {{0x5f7e90, 0, 0, 0, UR_RND}, {0x45e540, 0, 2, UR_CDECLK, UR_RND}}},
+    {0x4050a0, 0, 0, 0, su_pop_link, {{0x64fd20, 0, 2, UR_CDECLK, UR_RND}, {0x604a90, 0, 0, UR_CDECLK, UR_RND},
+     {0x669320, 8, 2, UR_SLOTK | UR_CDECLK, UR_RND}, {0x669268, 24, 6, UR_SLOTK | UR_CDECLK, UR_RND},
+     {0x645470, 0, 2, UR_CDECLK, UR_RND}}, {{0}}, {{0x9b2068, 4}, {0x7591c8, 0x104}}},
+    // the base screen's
+    {0x416fb0, UR_VOID, 0, 0x41000, su_del_queue, {{0x415080, 4, 1, 0, UR_RND}}, {{0}}, {{0x90ea30, 4}}},
+    {0x41dd10, UR_VOID | UR_STACK4, 0xa14, 0x41000, su_bw_left_up, {{0x5fa7e0, 0, 3, UR_CDECLK, UR_RND}, {0x5ed240, 8, 2, 0, UR_RND},
+     {0x5ed2d0, 8, 2, 0, UR_RND}, {0x5ec7c0, 4, 1, 0, UR_RND}}, {{0xc, 8, 2, UR_RND}, {0x4c, 8, 2, UR_RND},
+     {0x10, 0, 0, UR_RND}}, {{0x9b7abc, 8}}, oc_bw_left_up},
+    {0x415e60, UR_VOID, 0, 0x41000, su_bw_unk3, {{0x4e39d0, 0, 1, UR_CDECLK, UR_RND}, {0x4ec3b0, 0, 1, UR_CDECLK, UR_RND},
+     {0x530d50, 16, 4, 0, UR_RND}, {0x530e50, 4, 1, 0, UR_RND}}, {{0}},
+     {{0x689370, 8}, {0x93f660, 4}, {0x93a938, 4}, {0x97d0b8, 0x134 * 3 + 4}}, oc_bw_unk3},
+    {0x46fa20, UR_VOID, 0, 0, su_map_rect, {{0}}, {{0}},
+     {{0x9156b0, 4}, {0x915b74, 0x18}, {0x8ea0b0, 0xc}, {0x93f660, 4}, {0x939edc, 4}, {0x939f48, 0x80}}},
     // help.c's dead glue (hooked in help's own table)
     {0x44c860, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
     {0x44c870, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
@@ -1700,6 +1825,8 @@ static const struct hook uirec_hooks[] = {
     UR_HOOK(0x4712d0, terrain_poly_wrap, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
     UR_HOOK(0x46c020, editor_unk4, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0x55, 0x08),
     UR_HOOK(0x468c20, draw_square, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x08),
+    UR_HOOK(0x46fa20, map_rect, 0x55, 0x8b, 0xec, 0x53, 0x56, 0x8b, 0x75, 0x08),
+    UR_HOOK(0x415e60, bw_unk3, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
     UR_HOOK(0x44af70, fame_clear, 0xb8, 0x40, 0x38, 0x9a, 0x00),
     UR_HOOK(0x44af90, fame_file, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),
     UR_HOOK(0x44b000, fame_load, 0x56, 0x68, 0x0c, 0x46, 0x68, 0x00),
@@ -1732,8 +1859,8 @@ static const struct hook uirec_hooks[] = {
 // modules, so that CHIRON_SKIP gives them back with the rest of their class).
 extern struct hook_module help_module;
 extern struct hook_module maininterface_module, datalink_module, basewin_module, artload_module, filebox_module, diplopop_module,
-    battlewin_module, diplowin_module;
-static struct hook_module *const ur_modules[] = {&uirec_module, &help_module, &maininterface_module, &datalink_module, &basewin_module, &artload_module, &filebox_module, &diplopop_module, &battlewin_module, &diplowin_module};
+    battlewin_module, diplowin_module, popup_module;
+static struct hook_module *const ur_modules[] = {&uirec_module, &help_module, &maininterface_module, &datalink_module, &basewin_module, &artload_module, &filebox_module, &diplopop_module, &battlewin_module, &diplowin_module, &popup_module};
 
 static void uirec_sweep(void) {
     if (!ur_init()) return;

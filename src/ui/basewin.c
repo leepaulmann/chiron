@@ -62,8 +62,8 @@
 // trading partners and the progenitor factions' branches: Hardening H2, below).
 // Later, in tests/scenes/basewin_psych.scene (the PSYCH tab): draw_psych (its labels a pixel lower) and psych_row (the faces
 // moved right, out of the mask over their random looks); in tests/scenes/prodpicker_slot_ok.scene: add_queue (prototype 1 queued
-// in the place of the item chosen by a double click). delete_queue is written but stays the original's: nothing in the game
-// calls it directly (no call of 0x416fb0 in the executable), so no scene reaches it.
+// in the place of the item chosen by a double click). delete_queue: nothing in the game calls it (no call of 0x416fb0 in the
+// executable), so no scene reaches it; it is hooked and checked by uirec.c's sweep against a recorder.
 // Round 4: draw_energy_alloc (0x411980 .. 0x412aa0; its heading 4 pixels lower, and a row's energy one more, in
 // tests/scenes/basewin.scene) and draw_expenses (0x412aa0 .. 0x414b40; the numbers a pixel to the right, the empty boxes in
 // another colour, the line below 4 pixels to the right, in tests/scenes/basewin_expenses.scene, which sets the base's numbers to
@@ -113,8 +113,9 @@
 // uirec.c's sweep, with on_key_click, on_left_double_click, on_mouse_leave, on_scrolled, on_scrolling, the sub interface's
 // scrolled, scrolling, double clicks, button_clicked and button_toggled, and hide), on_iface_mouse_leave
 // (then: with the queue empty there was no mark to take away; hooked in round 6 J, below), on_iface_left_up (a citizen dragged
-// onto the resource map and let go: the plant, the drop not passed to the window, changed nothing a snap shows). Not written: UNK3
-// (0x415e60, no caller in the executable) and the base editor.
+// onto the resource map and let go: the plant, the drop not passed to the window, changed nothing a snap shows; hooked since and
+// checked by uirec.c's sweep against a recorder). UNK3 (0x415e60, no caller in
+// the executable) is written in uirec.c and checked there; the base editor is scened.c's.
 // Round 6 J, the panels' click handlers (tests/scenes/basewin_clicks_fac.scene, _fac_all, _farm, _pop, _queue, _garrison and
 // _leave; iface_click and click still call them through game_at, which reaches these once hooked). Hooked, each with the plant
 // that changed a snap: facilities_click (0x40c070; the recycling value five times the cost made six: the question's number, the
@@ -2263,6 +2264,7 @@ static void UI_THIS basewin_add_queue(struct game_basewin *bw, int item, int ins
 
 // Takes line `k` out of the queue (the lines below moving up) and keeps the mark within it; for a line past the queue's end only
 // the mark moves up one (to 1 at least) and nothing is drawn.
+// The queue is drawn by its game address, so that uirec.c's recorder sees the call (nothing in the game calls this).
 static void UI_THIS basewin_delete_queue(struct game_basewin *bw, int k) {
     struct base *b = *game_current_base;
     if (k > b->queue_size) {
@@ -2272,7 +2274,7 @@ static void UI_THIS basewin_delete_queue(struct game_basewin *bw, int k) {
     queue_pull(b, k);
     b->queue_size--;
     if (bw->words_40b18[5] > b->queue_size) bw->words_40b18[5] = at_least_one(b->queue_size);
-    basewin_draw_queue(bw, 1);
+    ((void(UI_THIS *)(void *, int))game_at(0x415080))(bw, 1);
 }
 
 // ---- Hurry --------------------------------------------------------------------
@@ -3726,20 +3728,31 @@ static void UI_THIS basewin_on_left_up(struct game_basewin *bw, int x, int y) {
 
 // The same for a press on the main screen's panel. The first test is against the window's client rectangle, with the point in
 // the panel's coordinates, as the original does.
+// Nothing in the game reaches it (a drop on the panel is passed to the window's own handler), so its callees are called by their
+// game addresses for uirec.c's recorder; as the original, the second half converts the point into the global base screen's
+// coordinates and tests that window's client rectangle, whichever window the panel belongs to.
 static void UI_THIS basewin_iface_left_up(void *iface, int x, int y) {
+    typedef int(UI_CDECL * in_box_fn)(int, int, const int32_t *);
+    typedef void(UI_THIS * convert_fn)(void *, int32_t *, int32_t *);
     struct game_basewin *bw = from_iface(iface);
     int32_t r[4];
     memcpy(r, client_rect(bw), sizeof r);
     if (bw->hover > 0) {
-        if (in_box_2(x, y, r)) {
+        if (((in_box_fn)game_at(0x5fa7e0))(x, y, r)) {
             UI_VCALL(void(UI_THIS *)(void *, int, int), iface, 0xc, x, y);
         } else {
             int32_t px = x, py = y;
-            win_client_to_screen_2(main_win(), &px, &py);
-            win_screen_to_client_2(&bw->win, &px, &py);
-            memcpy(r, client_rect(bw), sizeof r);
-            if (in_box_2(px, py, r)) UI_VCALL(void(UI_THIS *)(void *, int, int), bw, 0x4c, px, py);
-            else drag_cancel(bw);
+            ((convert_fn)game_at(0x5ed240))(main_win(), &px, &py);
+            ((convert_fn)game_at(0x5ed2d0))(game_at(BASEWIN_BASE), &px, &py);
+            memcpy(r, client_rect(game_at(BASEWIN_BASE)), sizeof r);
+            if (((in_box_fn)game_at(0x5fa7e0))(px, py, r)) {
+                UI_VCALL(void(UI_THIS *)(void *, int, int), bw, 0x4c, px, py);
+            } else {
+                ((void(UI_THIS *)(void *, int))game_at(0x5ec7c0))(bw, IDC_ARROW);
+                ((void(UI_THIS *)(void *, int))game_at(0x5ec7c0))(main_win(), IDC_ARROW);
+                int32_t *d = drag(bw);
+                bw->hover = d[W_PRESS_KIND] = d[W_PRESS_ID] = -1;
+            }
         }
     }
     release_capture(bw);
@@ -5281,7 +5294,7 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x41afd0, basewin_on_left_up, PROLOGUE, 0x83, 0xec, 0x10),
     UI_HOOK(0x41b1f0, basewin_on_mouse_move, PROLOGUE, 0x83, 0xec, 0x08),
     UI_HOOK(0x41de60, basewin_iface_left_down, PROLOGUE, 0x83, 0xec, 0x08),
-    // UI_HOOK(0x41dd10, basewin_iface_left_up, PROLOGUE, 0x83, 0xec, 0x10),
+    UI_HOOK(0x41dd10, basewin_iface_left_up, PROLOGUE, 0x83, 0xec, 0x10),
     UI_HOOK(0x41df50, basewin_iface_mouse_move, PROLOGUE, 0x83, 0xec, 0x10),
     UI_HOOK_CALL(0x41e3e0, basewin_iface_mouse_leave, 0x56, 0x8b, 0xf1, 0xe8, 0x18, 0xa1, 0x1d, 0x00),  // push esi; mov esi, ecx; call Win_clear_bubble_text
     UI_HOOK(0x41d500, basewin_on_button_clicked, PROLOGUE, 0x53, 0x56, 0x8b, 0xf1),  // ...; push ebx; push esi; mov esi, ecx
@@ -5308,7 +5321,7 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x416de0, basewin_add_queue, PROLOGUE, 0x53, 0x56, 0x8b, 0xf1),  // ...; push ebx; push esi; mov esi, ecx
     UI_HOOK(0x418df0, basewin_hurry, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // push ebp; mov ebp, esp; mov eax, fs:[0]
     UI_HOOK(0x417040, basewin_production, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // the same prologue as hurry's
-    // UI_HOOK(0x416fb0, basewin_delete_queue, PROLOGUE, 0x8b, 0x15, 0x30, 0xea, 0x90, 0x00),  // no caller reaches it (see STATUS)
+    UI_HOOK(0x416fb0, basewin_delete_queue, PROLOGUE, 0x8b, 0x15, 0x30, 0xea, 0x90, 0x00),  // checked by uirec.c (see STATUS)
     UI_HOOK(0x40f0f0, basewin_draw_farm, PROLOGUE, 0x83, 0xec, 0x6c),  // ...; sub esp, 0x6c
     UI_HOOK(0x408eb0, basewin_draw_view, PROLOGUE, 0x83, 0xec, 0x3c),  // ...; sub esp, 0x3c
     UI_HOOK(0x408720, basewin_psych_row, SEH_PROLOGUE, 0x6f, 0x15, 0x65, 0x00),

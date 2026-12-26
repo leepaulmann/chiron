@@ -138,7 +138,8 @@
 // set, which the load itself overwrites.
 // uirec.c writes and checks against recorders the methods nothing references: 0x4712d0 (the cdecl gen_terrain_poly
 // wrapper: only the original's gen_radius calls it, and gen_radius is hooked here), the editor's UNK4 0x46c020, 0x468c20,
-// and the cache clearers 0x46fc30, 0x46fc80, 0x46fce0 and 0x46fd20.
+// the cache clearers 0x46fc30, 0x46fc80, 0x46fce0 and 0x46fd20, and the spare windows' rectangles 0x46fa20 (MAPWIN_UNK5,
+// which init_2 calls by its game address).
 // Not hooked: 0x470fa0 (a spare window opened again: nothing in the executable references it), the `ret 8` slots at
 // 0x471160..0x471190 (empty virtual-table entries) and the static initializer thunks (CRT; skipped as planwin.c did).
 // In shadow mode quiet.c keeps its hooks on the cdecl wrappers, set_center and focus: hooks_apply puts them in front of the
