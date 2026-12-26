@@ -16,9 +16,9 @@
 //
 // What stays with the original, and why: the destructor (0x47ada0), its scalar form (0x47ad70) and the thunk that reaches it from the
 // Buffer part (0x47afe0) run only at exit, after the last snap, so no scene can see a planted mistake in them. The static
-// initializers (0x47a770, 0x47a7a0) are lone calls of the constructor with constants. The button handler (0x47a860, vtable slot
-// 0xb0, which takes the notice down like netmsg_close) is reached only from a button in the Popup, and the notice shown in the NetMsg
-// has none: a click on it is not passed there (a plant that left the notice up changed no snap).
+// initializers (0x47a770, 0x47a7a0; lone calls of the constructor with constants) and the button handler (0x47a860, vtable slot
+// 0xb0, which takes the notice down like netmsg_close; reached only from a button in the Popup, and the notice shown in the NetMsg
+// has none) are written in uirec.c and checked by its sweep against recorders.
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the names netmsg_pop and netmsg_close are Thinker's (NetMsg_pop,
 // NetMsg_close), the others our own.

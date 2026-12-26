@@ -481,6 +481,112 @@ static int UR_THIS key_forward(uint8_t *w, int key) {
     return UI_VCALL(int(UR_THIS *)(void *, int), w + 0xda7c, 0x68, key);
 }
 
+typedef int(UR_CDECL *ur_atexit_fn)(uint32_t);
+
+// ---- CRT initializers of other shapes ------------------------------------------------------------------------------
+
+// 0x462080: the object 0x7d4060 built with the argument 1 (0x4626e0), and 0x4620a0 registered for the exit.
+static int UR_CDECL init_462080(void) {
+    ((void(UR_THIS *)(void *, int))game_at(0x4626e0))(game_at(0x7d4060), 1);
+    return ((ur_atexit_fn)game_at(0x645398))(game_va(0x4620a0));
+}
+// 0x4620a0: at the exit, the Buffer-owning object 0x7f5acc taken apart (0x420f90, then GraphicWin's close 0x5d4dd0).
+static void UR_CDECL exit_4620a0(void) {
+    ((ur_th0)game_at(0x420f90))(game_at(0x7f5acc));
+    ((ur_th0)game_at(0x5d4dd0))(game_at(0x7f5acc));
+}
+// 0x47a770 and 0x47a7a0: the two NetMsg notices (0x805338, 0x7fff80) built (0x47acf0) with their constants, and their
+// destructor thunks (0x47a790, 0x47a7c0) registered for the exit.
+static int UR_CDECL init_47a770(void) {
+    ((void(UR_THIS *)(void *, int, int, int))game_at(0x47acf0))(game_at(0x805338), 0x1000, 8, 0);
+    return ((ur_atexit_fn)game_at(0x645398))(game_va(0x47a790));
+}
+static int UR_CDECL init_47a7a0(void) {
+    ((void(UR_THIS *)(void *, int, int, int))game_at(0x47acf0))(game_at(0x7fff80), -5, 0x28, 1);
+    return ((ur_atexit_fn)game_at(0x645398))(game_va(0x47a7c0));
+}
+// 0x47a860 (NetMsg's button handler): with the waiting word 0x5384 set, it cleared, the Time at 0x538c stopped
+// (0x616780) and the notice closed (0x404a80).
+static void UR_THIS netmsg_button(uint8_t *n, int id) {
+    (void)id;
+    if (!U32(n, 0x5384)) return;
+    U32(n, 0x5384) = 0;
+    ((ur_th0)game_at(0x616780))(n + 0x538c);
+    ((ur_th0)game_at(0x404a80))(n);
+}
+// 0x46a530: 0x46a2a0 on the same object with 1 put third.
+static void UR_THIS fwd_46a530(void *o, int a, int b, int c) {
+    ((void(UR_THIS *)(void *, int, int, int, int))game_at(0x46a2a0))(o, a, b, 1, c);
+}
+// 0x46fc30: with a table at word 4, each of its 0x949884 records of 12 bytes given 0xff in its bytes 4 to 8.
+static void UR_THIS marks_clear(uint8_t *o) {
+    if (!U32(o, 4)) return;
+    for (int k = 0; k < (int)U32(game_at(0x949884), 0); k++)
+        for (int j = 0; j < 5; j++) ((uint8_t *)(uintptr_t)U32(o, 4))[12 * k + j + 4] = 0xff;
+}
+
+// ---- MapWin methods nothing references (mapwin.c's class) ---------------------------------------------------------
+
+// The radius tables: how many squares lie within radius k (0x66f8c8), and their offsets (dx 0x66efbc, dy 0x66f440).
+static int32_t rad_count(int k) { return ((int32_t *)game_at(0x66f8c8))[k]; }
+// The cache cell of the i-th square around the window's origin: 12 bytes a square, half-columns across.
+static int32_t *rad_cell(uint8_t *o, int i) {
+    int half = (int)U32(game_at(0x949870), 0) >> 1;
+    int idx = ((int32_t *)game_at(0x66f440))[i] * half + (((int32_t *)game_at(0x66efbc))[i] >> 1);
+    return (int32_t *)((uint8_t *)(uintptr_t)U32(o, 4) + 12 * idx);
+}
+// 0x46fc80: with a cache (word 4), the first word of each cell within radius k set to -1.
+static void UR_THIS cache_clear_radius(uint8_t *o, int a, int b, int k) {
+    (void)a, (void)b;
+    if (!U32(o, 4)) return;
+    for (int i = 0; i < rad_count(k); i++) *rad_cell(o, i) = -1;
+}
+// 0x46fce0: with a cache, the first four bytes of each of 0x949884 cells set to 0xff.
+static void UR_THIS cache_clear_all(uint8_t *o) {
+    if (!U32(o, 4)) return;
+    for (int k = 0; k < (int)U32(game_at(0x949884), 0); k++)
+        for (int j = 0; j < 4; j++) ((uint8_t *)(uintptr_t)U32(o, 4))[12 * k + j] = 0xff;
+}
+// 0x46fd20: 0x46fc80's clearing, then clear_alt (0x46fb90) with the same arguments.
+static void UR_THIS cache_clear_alt(uint8_t *o, int a, int b, int k) {
+    if (U32(o, 4))
+        for (int i = 0; i < rad_count(k); i++) *rad_cell(o, i) = -1;
+    ((void(UR_THIS *)(void *, int, int, int))game_at(0x46fb90))(o, a, b, k);
+}
+// 0x4712d0: gen_terrain_poly (0x4632d0) with the window's Buffer (its Win, a virtual base, 0x444 on; none for no window)
+// put in front of the window and the other eight arguments.
+static void UR_CDECL terrain_poly_wrap(uint8_t *w, int a, int b, int c, int d, int e, int f, int g, int h) {
+    void *buf = w ? w + ((int32_t *)*(void **)w)[1] + 0x444 : NULL;
+    ((void(UR_CDECL *)(void *, void *, int, int, int, int, int, int, int, int))game_at(0x4632d0))(buf, w, a, b, c, d, e, f,
+                                                                                                g, h);
+}
+// 0x46c020 (the editor's UNK4): 0x46b510 with the redraw word's bit 2 (0x1dd8c, then cleared); in paint modes 0, 2 and
+// 0x12 (0x945ae0) 0x5c5a30 first; then the Console and each spare map window that is on (0x1dd74) redrawn (0x46a550).
+static void UR_THIS editor_unk4(uint8_t *o, int a, int b) {
+    ((void(UR_THIS *)(void *, int, int, int))game_at(0x46b510))(o, a, b, U32(o, 0x1dd8c) & 2);
+    U32(o, 0x1dd8c) = 0;
+    uint32_t mode = U32(game_at(0x945ae0), 0);
+    if (mode == 0 || mode == 2 || mode == 0x12) ((void(UR_CDECL *)(void))game_at(0x5c5a30))();
+    for (uint32_t p = 0x7d3c3c; p < 0x7d3c5c; p += 4) {
+        uint8_t *w = *(uint8_t **)game_at(p);
+        if (w && (p == 0x7d3c3c || U32(w, 0x1dd74))) ((void(UR_THIS *)(void *, int))game_at(0x46a550))(w, 1);
+    }
+}
+// 0x468c20: a square's terrain drawn (0x462f00 gives its place on the window, then gen_terrain_poly with the window's
+// Buffer, its zoom word 0x1dd98, colour c, -1 and the word 0x1dd70), and on the map with the flag its contents
+// (0x466ca0, the height less 0x1ddc0) and its labels (0x4688e0).
+static void UR_THIS draw_square(uint8_t *o, int x, int y, int c, int flag) {
+    int sx = x, sy = y;
+    ((void(UR_THIS *)(void *, int, int, int *, int *))game_at(0x462f00))(o, x, y, &sx, &sy);
+    uint32_t w70 = U32(o, 0x1dd70);
+    void *buf = o ? o + ((int32_t *)*(void **)o)[1] + 0x444 : NULL;
+    ((void(UR_CDECL *)(void *, void *, uint32_t, int, int, uint32_t, int, int, int, int))game_at(0x4632d0))(
+        buf, o, U32(o, 0x1dd98), c, -1, w70, x, y, sx, sy);
+    if (y < 0 || y >= (int)U32(game_at(0x949874), 0) || x < 0 || x >= (int)U32(game_at(0x949870), 0) || !flag) return;
+    ((void(UR_THIS *)(void *, int, int, int, int, int))game_at(0x466ca0))(o, x, y, sx, sy - (int)U32(o, 0x1ddc0), c);
+    ((void(UR_THIS *)(void *, int, int))game_at(0x4688e0))(o, x, y);
+}
+
 // ---- Cases ------------------------------------------------------------------------------------------------------------
 
 // A callee replaced by a recorder: its address (or an import slot's, with UR_SLOT in kind), the bytes it pops, how many
@@ -1140,6 +1246,43 @@ static void su_item_back(struct ur_ctx *c) {
     for (int i = 0; i < 4; i++) U32(c->obj, 0x900 + 4 * i) = (uint32_t)(20 * i + c->round);
     if (c->round == 3) c->args[U32(game_at(0x9a64d4), 0) & 1 ? 0 : 3] = 0;
 }
+static void su_netmsg_button(struct ur_ctx *c) { U32(c->obj, 0x5384) = c->round & 1 ? 0 : 3; }
+// A table of 0 to 9 records in the scratch object, or none (round 3).
+static void su_marks_clear(struct ur_ctx *c) {
+    static const uint32_t n[4] = {3, 0, 9, 2};
+    U32(game_at(0x949884), 0) = n[c->round];
+    U32(c->obj, 4) = c->round == 3 ? 0 : (uint32_t)(uintptr_t)(c->obj + 0x200);
+}
+// A cache at 0x400 in the scratch object, the map 8 columns wide, radius 0 to 2 (or no cache in round 3), and
+// 0x949884 cells.
+static void su_cache(struct ur_ctx *c) {
+    U32(c->obj, 4) = c->round == 3 ? 0 : (uint32_t)(uintptr_t)(c->obj + 0x400);
+    U32(game_at(0x949870), 0) = 8;
+    U32(game_at(0x949884), 0) = 5 + (uint32_t)c->round;
+    c->args[0] = 3, c->args[1] = 4, c->args[2] = (uint32_t)c->round % 3;
+}
+// The window is the scratch object (its virtual base table at 0x40, the Win 0x100 on), or none in round 3.
+static void su_poly_wrap(struct ur_ctx *c) {
+    su_args(c);
+    U32(c->obj, 0) = (uint32_t)(uintptr_t)(c->obj + 0x40);
+    U32(c->obj, 0x44) = 0x100;
+    c->args[0] = c->round == 3 ? 0 : (uint32_t)(uintptr_t)c->obj;
+}
+// Paint modes 0, 5, 0x12 and 2; the scratch object is the Console, its spare windows off or on.
+static void su_editor_unk4(struct ur_ctx *c) {
+    static const uint32_t mode[4] = {0, 5, 0x12, 2};
+    su_args(c);
+    U32(game_at(0x945ae0), 0) = mode[c->round];
+    U32(c->obj, 0x1dd8c) = 3 + (uint32_t)c->round;
+    for (int i = 0; i < 8; i++) U32(game_at(0x7d3c3c), 4 * i) = i == 0 || (i & 1) ? (uint32_t)(uintptr_t)c->obj : 0;
+    U32(c->obj, 0x1dd74) = c->round & 1;
+}
+// A square on the map, off it (round 2), or with the flag clear (round 3).
+static void su_draw_square(struct ur_ctx *c) {
+    U32(c->obj, 0) = (uint32_t)(uintptr_t)(c->obj + 0x40);
+    U32(c->obj, 0x44) = 0x100;
+    c->args[0] = c->round == 2 ? (uint32_t)-1 : 2, c->args[1] = 3, c->args[2] = 7, c->args[3] = c->round != 3;
+}
 #define HELP_CASE(addr) {addr, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0x429180, 8, 2, 0, UR_RND}}}
 #define INIT_CASE(addr, ctor) {addr, UR_RAWECX, 0, 0, NULL, {{ctor, 0, 0, 0, UR_RND}, {0x645398, 0, 1, UR_CDECLK, UR_RND}}}
 static const struct ur_case ur_cases[] = {
@@ -1246,6 +1389,22 @@ static const struct ur_case ur_cases[] = {
     {0x442560, 0, 0, 0xe000, su_key_fwd, {{0}}, {{0x68, 4, 1, UR_RND}}},
     {0x443e50, 0, 0xa00, 0x1000, su_item_back, {{0x5d8000, 4, 1, 0, UR_RND}, {0x5dacb0, 16, 4, 0, UR_RND},
      {0x5d5350, 8, 2, 0, UR_RND}, {0x5e2dd3, 8, 2, 0, UR_RND}}},
+    {0x462080, UR_RAWECX, 0, 0, NULL, {{0x4626e0, 4, 1, 0, UR_RND}, {0x645398, 0, 1, UR_CDECLK, UR_RND}}},
+    {0x4620a0, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0x420f90, 0, 0, 0, UR_RND}, {0x5d4dd0, 0, 0, 0, UR_RND}}},
+    {0x47a770, UR_RAWECX, 0, 0, NULL, {{0x47acf0, 12, 3, 0, UR_RND}, {0x645398, 0, 1, UR_CDECLK, UR_RND}}},
+    {0x47a7a0, UR_RAWECX, 0, 0, NULL, {{0x47acf0, 12, 3, 0, UR_RND}, {0x645398, 0, 1, UR_CDECLK, UR_RND}}},
+    {0x47a860, UR_VOID, 0, 0x6000, su_netmsg_button, {{0x616780, 0, 0, 0, UR_RND}, {0x404a80, 0, 0, 0, UR_RND}}},
+    {0x46a530, UR_VOID, 0, 0, su_args, {{0x46a2a0, 16, 4, 0, UR_RND}}},
+    {0x46fc30, UR_VOID, 0, 0x1000, su_marks_clear, {{0}}, {{0}}, {{0x949884, 4}}},
+    // MapWin's unreferenced methods (the map's width poked small, a cache in the scratch object)
+    {0x46fc80, UR_VOID, 0, 0x1000, su_cache, {{0}}, {{0}}, {{0x949870, 4}, {0x949884, 4}}},
+    {0x46fce0, UR_VOID, 0, 0x1000, su_cache, {{0}}, {{0}}, {{0x949870, 4}, {0x949884, 4}}},
+    {0x46fd20, UR_VOID, 0, 0x1000, su_cache, {{0x46fb90, 12, 3, 0, UR_RND}}, {{0}}, {{0x949870, 4}, {0x949884, 4}}},
+    {0x4712d0, UR_VOID | UR_RAWECX, 0, 0x1000, su_poly_wrap, {{0x4632d0, 0, 10, UR_CDECLK, UR_RND}}},
+    {0x46c020, UR_VOID, 0, 0x1e000, su_editor_unk4, {{0x46b510, 12, 3, 0, UR_RND}, {0x5c5a30, 0, 0, UR_CDECLK, UR_RND},
+     {0x46a550, 4, 1, 0, UR_RND}}, {{0}}, {{0x945ae0, 4}, {0x7d3c3c, 0x20}}},
+    {0x468c20, UR_VOID | UR_STACK4, 0, 0x1e000, su_draw_square, {{0x462f00, 16, 4, 0, UR_RND},
+     {0x4632d0, 0, 10, UR_CDECLK, UR_RND}, {0x466ca0, 20, 5, 0, UR_RND}, {0x4688e0, 8, 2, 0, UR_RND}}},
     // help.c's dead glue (hooked in help's own table)
     {0x44c860, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
     {0x44c870, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
@@ -1528,6 +1687,19 @@ static const struct hook uirec_hooks[] = {
     UR_HOOK(0x441040, chat_to_pair, 0x55, 0x8b, 0xec, 0x51, 0x8b, 0x45, 0x0c),
     UR_HOOK(0x4411f0, pair_clear, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x0c),
     UR_HOOK(0x442560, key_forward, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
+    UR_HOOK(0x462080, init_462080, 0x6a, 0x01, 0xb9, 0x60, 0x40, 0x7d, 0x00),
+    UR_HOOK_CALL(0x4620a0, exit_4620a0, 0xb9, 0xcc, 0x5a, 0x7f, 0x00, 0xe8, 0xe6, 0xee, 0xfb, 0xff),
+    UR_HOOK(0x47a770, init_47a770, 0x6a, 0x00, 0x6a, 0x08, 0x68, 0x00, 0x10, 0x00, 0x00),
+    UR_HOOK(0x47a7a0, init_47a7a0, 0x6a, 0x01, 0x6a, 0x28, 0x6a, 0xfb),
+    UR_HOOK(0x47a860, netmsg_button, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x84, 0x53, 0x00, 0x00),
+    UR_HOOK(0x46a530, fwd_46a530, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x10),
+    UR_HOOK(0x46fc30, marks_clear, 0x55, 0x8b, 0xec, 0x51, 0x8b, 0x41, 0x04),
+    UR_HOOK(0x46fc80, cache_clear_radius, 0x55, 0x8b, 0xec, 0x8b, 0x41, 0x04),
+    UR_HOOK(0x46fce0, cache_clear_all, 0x8b, 0x41, 0x04, 0x56, 0x85, 0xc0),
+    UR_HOOK(0x46fd20, cache_clear_alt, 0x55, 0x8b, 0xec, 0x8b, 0x41, 0x04),
+    UR_HOOK(0x4712d0, terrain_poly_wrap, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
+    UR_HOOK(0x46c020, editor_unk4, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0x55, 0x08),
+    UR_HOOK(0x468c20, draw_square, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x08),
     UR_HOOK(0x44af70, fame_clear, 0xb8, 0x40, 0x38, 0x9a, 0x00),
     UR_HOOK(0x44af90, fame_file, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),
     UR_HOOK(0x44b000, fame_load, 0x56, 0x68, 0x0c, 0x46, 0x68, 0x00),
