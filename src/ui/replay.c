@@ -5,7 +5,7 @@
 // step, skipping turns with nothing in them), keeps a table of the bases standing (up to 512 markers: the square and the
 // faction), and draws them by writing them into the game's own base table and letting a MapWin draw the planet. Since that
 // overwrites the game, show_replay first saves it (as "Alpha Centauri Autosave 1" in the game's folder) and loads it back after.
-// The replay stops at the current turn and waits for a key or a click (its input handlers, 0x5ad3b0..0x5ad430, end the window).
+// The replay stops at the current turn and waits for a key or a click (its input handlers, 0x5ad3b0..0x5ad440, end the window).
 //
 // The window is a GraphicWin (its Buffer at 0x444) with: a word at 0xa14 the run clears, the turn shown at 0xa18, the place in the
 // records at 0xa1c, the markers at 0xa20, the caption ("Replay: 2150") at 0x2220, a MapWin at 0x2320 (its Win a virtual base), a
@@ -22,8 +22,10 @@
 // - the destructor (0x5adf10) and the scalar destructor (0x5ae0b0) with its thunk: show_replay inlines the destructor's body, so
 //   these are reached only when an exception unwinds its frame or through the vtable's slot 0 (nothing deletes the window on
 //   the stack). show_replay calls the game's out-of-line destructor (0x5adf10), which does the inlined body's steps.
-// - the input handlers (0x5ad3b0..0x5ad440): each is a few bytes (`ret 8`, or a virtual call of slot 0xe8), too short for a
-//   hook's jump, and outside the survey's range.
+// - the input slots that are a lone `ret 8` (0x5ad3d0..0x5ad420): too short to hook, and nothing to plant.
+// - the left click (0x5ad3b0, slot 0x4c), right click (0x5ad3c0, 0x58) and key (0x5ad440, 0x64) handlers, each the stop
+//   (slot 0xe8): a scene's click, right click and Space over the replay end it without reaching them (a plant that left
+//   them doing nothing changed no snap), so they stay the original's.
 //
 // Differences from the original that can't be seen: the exception frames are not reproduced. The window is made on this
 // function's stack, as the original makes it on its own.
@@ -300,12 +302,22 @@ static void UI_CDECL replay_base(int kind, int x, int y, int faction) {
     *word(REPLAY_SIZE) += 8;
 }
 
+// ---- The input handlers -----------------------------------------------------------------------------------
+
+// The Close button under the map (0x5ad430, on_button_clicked, slot 0xb0) ends the window by its stop (slot 0xe8).
+static void UI_THIS replay_on_button(struct game_replaywin *w, int id) {
+    (void)id;
+    UI_VCALL(void(UI_THIS *)(void *), w, VT_STOP);
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 #define PROLOGUE 0x55, 0x8b, 0xec
 
 // Each hooked function with the plant (a wrong value) that changed snaps of tests/scenes/replay.scene.
 static const struct hook replay_hooks[] = {
+    // The window not stopped (closed: the replay still up, the game not loaded back).
+    UI_HOOK(0x5ad430, replay_on_button, 0x8b, 0x01, 0xff, 0x90, 0xe8, 0x00, 0x00, 0x00),  // mov eax, [ecx]; call [eax+0xe8]
     // Not hooked (see the header): nothing calls it.
     // UI_HOOK(0x5ad4c0, replay_marker_faction, PROLOGUE, 0x56, 0x8b, 0x75, 0x0c),
     // The markers written with the next faction (replay and on: the map's colours, the base table).

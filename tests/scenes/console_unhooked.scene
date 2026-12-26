@@ -1,0 +1,53 @@
+# The Console's methods that no code in the game calls, reached by the open entries con_*: cursor_on (0x510400) puts a
+# pick's map cursor on the map windows and cursor_off (0x510520) takes it back to the arrow, cursor_to (0x510c90) moves the
+# map cursor to a square and move_cursor (0x5148b0) by a step, clear_group (0x50f650) clears the units' group bit, the six
+# preference pages (0x514ef0..0x514f40) open the Preferences at a page. The state regions are the Console's pick words and
+# group count, the Console map's cursor fields and the system cursor. (The Console's Time objects differ from run to run, so
+# stop_timers, 0x50f440, has no state to show here and stays unhooked.)
+25 load
+30 poke 0x7ad34c 1
+30.5 poke 0x7ad320 0
+31 open info_state_0
+32 poke 0x7ad320 1
+32.5 open info_state_0
+33 state con_pick 0x9393c0 0x10
+33 state con_cursor 0x939278 0x1c
+33 state mw_cursor 0x9345fc 0x8
+34 host cursor_state 0
+36 move 600 200
+38 snap start
+40 open con_cursor_on
+45 snap cursor-on
+48 open con_cursor_off
+53 snap cursor-off
+56 open con_cursor_to
+60 snap cursor-to
+63 open con_move_cursor
+67 snap move-east
+70 open con_move_cursor_5
+74 snap move-back
+77 poke 0x95282c 0x08000000 or
+78 poke 0x952860 0x08000000 or
+80 snap group-set
+82 open con_clear_group
+85 snap group-cleared
+88 open con_prefs_0
+93 snap prefs-0
+95 click 301 520
+99 open con_prefs_1
+104 snap prefs-1
+106 click 301 520
+110 open con_prefs_2
+115 snap prefs-2
+117 click 301 520
+121 open con_prefs_3
+126 snap prefs-3
+128 click 301 520
+132 open con_prefs_4
+137 snap prefs-4
+139 click 301 520
+143 open con_prefs_5
+148 snap prefs-5
+150 click 301 520
+154 snap prefs-closed
+158 close

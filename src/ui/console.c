@@ -150,9 +150,6 @@
 //   toggle_patrol, base_names, prev_cursor): Chiron's menu_proc, veh_key and on_key_click call them (console_keys1
 //   and 2, console_keyclick), but the game's own code has no caller of their addresses (its menu_proc, veh_key and
 //   on_key_click inline them), so a hook would change nothing.
-// - cursor_on (0x510400; no caller in the game's code), cursor_off (0x510520; a second p does not reach it, the pick stays),
-//   move_cursor (0x5148b0; reached only through a table, not by the arrow keys outside unit mode), cursor_to (0x510c90;
-//   no caller in the game's code).
 // - stop_timers (0x50f440; stopping none changed nothing in reportwin_open.scene: each callback returns at once over the
 //   base screen and the other screens), the clock (0x50ee30; its one effect, the end-turn button's movie frame, animates,
 //   and a snap skips animated pixels, its frame count depends on wall time), the blink (0x50ee80; the route lines drawn
@@ -162,9 +159,16 @@
 //   inlines its own copies at 0x4d7058), so nothing can reach them; console_sort_by_key and console_sort_by_name are
 //   their tested pure parts, which Chiron's go_to calls.
 // - on_sys_close (slot 0x38): a scene's `close` ends the process in DefWindowProc, so nothing can see it.
-// - set_*preferences (on_key_click's and menu_proc's 0x53..0x58), survey2, menu_detail/simple (menu_proc's 0x51
-//   and 0x52, which inline them in the game's code), base_me, menu_update, 0x51d760, 0x515430, clear_group: not reached by any
-//   scene yet (several have no static caller).
+// - survey2, menu_detail/simple (menu_proc's 0x51 and 0x52, which inline them in the game's code), base_me, menu_update,
+//   0x51d760, 0x515430: not reached by any scene yet (several have no static caller).
+// Hooked although the game's code never calls them, and checked by console_unhooked.scene through its open entries con_*,
+// each plant run against the original's frames: cursor_on (0x510400; the next kind's cursor: cursor-on's map cursor field),
+// cursor_off (0x510520; the arrow not put back: cursor-off), cursor_to (0x510c90; two columns east: move-east, where the
+// step starts from it), move_cursor (0x5148b0; the direction's neighbour: move-east), clear_group (0x50f650; unit 0 left in
+// the group: the units' state at group-cleared) and the six preference pages (0x514ef0..0x514f40; each the wrong page:
+// prefs-0 to prefs-5). The Win part's thunks for the key (0x51ded0; the key one more: first_turn's lab and quit-dialog)
+// and the mouse move (0x51de70; y 40 lower: mapwin_mouse.scene's hover and goto-drag) are hooked too (see "The virtual-table
+// thunks").
 // Not written yet: chat (0x515770), time_controls (0x515900) and use_time_bonus (0x517060) act only in a network game
 // (in a single game they return at once, so no scene can see them); governor_directives (0x516da0) has no caller and
 // needs the network turn's words; quit_game (0x514990, no caller: on_key_click's quit question is inlined) and new_game;
@@ -6230,9 +6234,44 @@ static void UI_THIS console_give_hints(struct game_console *c) {
     console_hints(&io);
 }
 
+// ---- The virtual-table thunks of the Console's Win part (0x51de30..0x51df20) ----------------------------------
+//
+// The Console's Win part (0x939444) has its own vtable (0x66ec18), whose slots for the Win's handlers are thunks: each
+// takes the Console back from the Win part by the displacement word before it, and, for a MapWin method, on to the
+// MapWin part by 0x2328 less, then jumps to the method. Ours call the method at its game address, so its hook applies.
+// The frame handlers' thunks (0x51def0, 0x51df00, 0x51df10, 0x51df30, 0x51df40) are left with the handlers they reach
+// (see the header), the deleting destructors' (0x51dde0, 0x51df50, 0x51df70) with the destructor, and on_sys_close's
+// (0x51de60, slot 0x38) with on_sys_close: a scene's `close` ends the process in DefWindowProc, so nothing sees it.
+typedef int(UI_THIS *th2_fn)(void *, int, int);
+static uint8_t *th_console(void *p) { return (uint8_t *)p - *(int32_t *)((uint8_t *)p - 4); }
+#define TH2(name, target, adj) \
+    static int UI_THIS name(void *p, int a, int b) { return ((th2_fn)game_at(target))(th_console(p) - (adj), a, b); }
+TH2(con_th_mouse_move, 0x46f000, 0x2328)     // 0x51de70, slot 0x44
+TH2(con_th_key_click, 0x5178c0, 0)           // 0x51ded0, slot 0x64: on_key_click (ch, key)
+#define CON_TH() 0x2b, 0x49, 0xfc, 0x81, 0xe9, 0x28, 0x23, 0x00, 0x00  // sub ecx, [ecx-4]; sub ecx, 0x2328
+#define CON_TH0(rel0) 0x2b, 0x49, 0xfc, 0xe9, rel0                         // sub ecx, [ecx-4]; jmp (rel32's first byte)
+// Left to the original: the thunks whose plants no scene could show, or that no scene reaches: slot 0x10 (0x51de30, to
+// MapWin's forward to go_reset), on_redraw (0x51de40), on_resize (0x51de50), left click (0x51de80), left up (0x51dea0, to a
+// lone `ret 8`), right click (0x51deb0), right down (0x51dec0), left down (0x51de90: its y moved by 40 changed no snap of
+// mapwin_mouse.scene), left double click (0x51dee0, to a lone `ret 8`) and
+// on_button_clicked (0x51df20: the Console reaches its map's buttons only through its frame handlers, which nothing sends).
+
 // ---- Hooks ----------------------------------------------------------------------------------------------------
 
 static const struct hook console_hooks[] = {
+    UI_HOOK(0x510400, console_cursor_on, 0x55, 0x8b, 0xec, 0x51, 0x53),                        // push ebp; mov ebp, esp; push ecx; push ebx
+    UI_HOOK(0x510520, console_cursor_off, 0x56, 0x57, 0xc7, 0x81, 0x10, 0x3d, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00),
+    UI_HOOK(0x510c90, console_cursor_to, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1),                  // ...; push esi; mov esi, ecx
+    UI_HOOK(0x5148b0, console_move_cursor, 0x55, 0x8b, 0xec, 0x8b, 0x15, 0xb8, 0x92, 0x93, 0x00),
+    UI_HOOK(0x50f650, console_clear_group, 0xc7, 0x81, 0x1c, 0x3d, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00),
+    UI_HOOK(0x514ef0, console_set_preferences, 0x6a, 0x00, 0xb9, 0xd8, 0x78, 0x85, 0x00),      // push 0; mov ecx, PrefWin
+    UI_HOOK(0x514f00, console_set_adv_preferences, 0x6a, 0x01, 0xb9, 0xd8, 0x78, 0x85, 0x00),
+    UI_HOOK(0x514f10, console_set_auto_preferences, 0x6a, 0x03, 0xb9, 0xd8, 0x78, 0x85, 0x00),
+    UI_HOOK(0x514f20, console_set_base_preferences, 0x6a, 0x02, 0xb9, 0xd8, 0x78, 0x85, 0x00),
+    UI_HOOK(0x514f30, console_set_av_preferences, 0x6a, 0x04, 0xb9, 0xd8, 0x78, 0x85, 0x00),
+    UI_HOOK(0x514f40, console_set_map_preferences, 0x6a, 0x05, 0xb9, 0xd8, 0x78, 0x85, 0x00),
+    UI_HOOK(0x51de70, con_th_mouse_move, CON_TH()),
+    UI_HOOK(0x51ded0, con_th_key_click, CON_TH0(0xe8), 0x99, 0xff, 0xff),
     UI_HOOK(0x50f460, console_ctor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xe5, 0xd2, 0x65, 0x00),  // push ebp; mov ebp, esp; push -1; push handler
     UI_HOOK(0x51d7d0, console_close, 0x56, 0x57, 0x8b, 0xf1, 0x33, 0xff),                         // push esi; push edi; mov esi, ecx; xor edi, edi
     UI_HOOK_CALL(0x51d890, console_init, 0x53, 0x56, 0x8b, 0xf1, 0xe8, 0x37, 0xff, 0xff, 0xff),    // push ebx; push esi; mov esi, ecx; call close
