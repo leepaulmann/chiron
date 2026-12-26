@@ -140,3 +140,4 @@ void *netwrap_mock_block(int n);
 // The e-mail game's tamper table's registry load (0x51e000) and save (0x51e090): nothing calls them.
 void tamper_load(void);
 void tamper_save(void);
+void __attribute__((stdcall)) net_split(int a, int *parts, int *rem, int b);

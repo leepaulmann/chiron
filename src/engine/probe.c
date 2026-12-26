@@ -1744,4 +1744,5 @@ static void probe_sweep(void) {
 static const struct hook probe_hooks[] = {
     HOOK(0x59f120, probe, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // push ebp; mov ebp, esp; mov eax, fs:[0]
 };
-struct hook_module probe_module = {"probe", probe_hooks, HOOK_COUNT(probe_hooks), probe_sweep, NULL, -1};
+extern struct hook_module helpers_module;
+struct hook_module probe_module = {"probe", probe_hooks, HOOK_COUNT(probe_hooks), probe_sweep, &helpers_module, -1};

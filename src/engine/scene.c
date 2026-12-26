@@ -501,6 +501,20 @@ static const struct open_entry open_table[] = {
     // Console_go_to(veh, mode, now) for the modes no key reaches from a scene: a base's go-to (mode -1, base 0, from the
     // base screen in play) and the map's (mode -2, no unit).
     {"console_goto_base", 0x4d61a0, {0, -1, 0}, 0x9156b0, 0, 0, 1},
+    // The Console's methods that no game code calls (console_unhooked.scene): the map cursor of a pick on and off, the
+    // cursor moved to a square or a step, the group cleared, the preference pages opened.
+    {"con_cursor_on", 0x510400, {4}, 0x9156b0},
+    {"con_cursor_off", 0x510520, {0}, 0x9156b0},
+    {"con_cursor_to", 0x510c90, {10, 10}, 0x9156b0},
+    {"con_move_cursor", 0x5148b0, {2}, 0x9156b0},
+    {"con_move_cursor_5", 0x5148b0, {5}, 0x9156b0},
+    {"con_clear_group", 0x50f650, {0}, 0x9156b0},
+    {"con_prefs_0", 0x514ef0, {0}, 0, 0, 0, 1},
+    {"con_prefs_1", 0x514f00, {0}, 0, 0, 0, 1},
+    {"con_prefs_3", 0x514f10, {0}, 0, 0, 0, 1},
+    {"con_prefs_2", 0x514f20, {0}, 0, 0, 0, 1},
+    {"con_prefs_4", 0x514f30, {0}, 0, 0, 0, 1},
+    {"con_prefs_5", 0x514f40, {0}, 0, 0, 0, 1},
     {"console_goto_map", 0x4d61a0, {-1, -2, 0}, 0x9156b0, 0, 0, 1},
     // Console_disband_2(x, y): the same, at a square the scene names (out of unit mode the D key reaches it, but a
     // scene that has just answered another popup with a key finds the turn rolled and the key lost).
