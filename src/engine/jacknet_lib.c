@@ -1816,10 +1816,9 @@ static void compare(struct hook_stats *s, const char *what, run_fn run, int comp
             for (int g = 0; g < N_GLOBALS; g++) memcpy(g_after[g], game_at(globals[g].addr), globals[g].size);
         }
     }
-    for (int g = 0; g < N_GLOBALS; g++) {
-        memcpy(g_ours[g], game_at(globals[g].addr), globals[g].size);
-        memcpy(game_at(globals[g].addr), g_start[g], globals[g].size);
-    }
+    // Read every region before putting any back, since regions overlap (the enumeration context covers 0x9be600).
+    for (int g = 0; g < N_GLOBALS; g++) memcpy(g_ours[g], game_at(globals[g].addr), globals[g].size);
+    for (int g = 0; g < N_GLOBALS; g++) memcpy(game_at(globals[g].addr), g_start[g], globals[g].size);
     char diff[200] = "";
     if (compare_answer && answers[0] != answers[1])
         snprintf(diff, sizeof diff, "answer %#x, original %#x", answers[1], answers[0]);
