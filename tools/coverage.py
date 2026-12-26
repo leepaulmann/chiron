@@ -68,7 +68,7 @@ def sections(path):
 def hooked():
     """Addresses of the replaced functions, and of those only hooked for shadow mode."""
     replaced, shadow_only = set(), set()
-    for path in glob.glob(os.path.join(ROOT, 'src', '*', '*.c')):
+    for path in glob.glob(os.path.join(ROOT, 'src', '*', '*.c')) + [os.path.join(ROOT, 'src', 'engine', 'statinit_list.h')]:
         if os.path.basename(path) == 'winmain.c':  # its module is left out of hooks.c's list
             continue
         src = open(path).read()
@@ -76,6 +76,9 @@ def hooked():
         src = re.sub(r'struct hook \w*(?:unhooked|unproven)\w*\[\][^=]*=\s*\{.*?\n\};', '', src, flags=re.S)
         for m in re.finditer(r'^\s*(?:UI_|PREFS_|TF_)?HOOK(?:_CALL)?\((0x[0-9a-fA-F]+)', src, re.M):
             replaced.add(int(m.group(1), 16))
+        # statinit.c's table (statinit_list.h): an initializer and its atexit handler on each line.
+        for m in re.finditer(r'^\s*SI_\w+\((0x[0-9a-fA-F]+),\s*(0x[0-9a-fA-F]+)', src, re.M):
+            replaced.update((int(m.group(1), 16), int(m.group(2), 16)))
         for m in re.finditer(r'^\s*(?:QUIET_HOOK\(|REC_HOOK\(\s*\d+,\s*)(0x[0-9a-fA-F]+)', src, re.M):
             shadow_only.add(int(m.group(1), 16))
         # Hook table entries written out in full:

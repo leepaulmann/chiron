@@ -2006,6 +2006,7 @@ static void eav_slot(uint32_t h) {
     eav_state[eav_n < EAV_SLOTS ? eav_n : EAV_SLOTS - 1] ^= h;
     if (eav_n < EAV_SLOTS) eav_n++;
 }
+int scene_ea_codec(int seed, int rounds, int c, int d);  // codecstate.c
 static int eav_cmp(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
 // A hash of the context without the words that hold heap addresses: the parameter block, the rings and their write
 // positions, the queues' pointers, the sound thread, the frame's data pointer and the frame buffers.
@@ -2634,7 +2635,7 @@ static const struct {
     // the FLIC player
     {"flic_play", flic_play},
     // the EA movie decoders
-    {"eav_play", eav_play},
+    {"eav_play", eav_play}, {"ea_codec", scene_ea_codec},
     // NetMsg
     {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close},
     // the credits
