@@ -31,7 +31,7 @@
 //
 // compress (0x634280) and uncompress (0x634330) are zlib 1.0.2's, over the zlib built into the game (deflateInit_
 // 0x63cf00, deflate 0x63d1a0, deflateEnd 0x63d4d0, inflateInit_ 0x63e0f0, inflate 0x63e110, inflateEnd 0x63df90),
-// called at their addresses.
+// called at their addresses (zlib.c rebuilds that zlib).
 //
 // Checks. These functions run only in a network game. In shadow mode the game's calls run the original (counted);
 // the sweep (chained from jackalnet's) runs the original and ours from the same made-up queue, object and globals,
@@ -1342,7 +1342,8 @@ static void queue_sweep(void) {
     }
 }
 
-// ---- zlib's checks: the destination, its length and the answer compared (zlib's own allocations are real) ----
+// ---- compress and uncompress's checks: the destination, its length and the answer compared (zlib's own allocations
+// are real; the original's run keeps the original's zlib, which zlib.c hooks, and ours runs Chiron's) ----
 
 static uint8_t z_src[0x400], z_packed[0x500], z_out[2][0x500];
 static uint32_t z_src_len, z_packed_len, z_room;
@@ -1358,8 +1359,8 @@ static void zlib_sweep(void) {
         for (int side = 0; side < 2; side++) {
             memset(z_out[side], 0xcc, sizeof z_out[side]);
             len[side] = z_room;
-            r[side] = side ? jn_compress(z_out[side], &len[side], z_src, z_src_len)
-                           : orig_jn_compress(z_out[side], &len[side], z_src, z_src_len);
+            if (side) r[side] = jn_compress(z_out[side], &len[side], z_src, z_src_len);
+            else hooks_nested++, r[side] = orig_jn_compress(z_out[side], &len[side], z_src, z_src_len), hooks_nested--;
         }
         if (r[0] != r[1] || len[0] != len[1] || memcmp(z_out[0], z_out[1], sizeof z_out[0]))
             hooks_mismatch(&stats_jn_compress, "(sweep: compress %u bytes into %u) answer %d, length %u; original %d, %u",
@@ -1372,8 +1373,8 @@ static void zlib_sweep(void) {
         for (int side = 0; side < 2; side++) {
             memset(z_out[side], 0xcc, sizeof z_out[side]);
             len[side] = z_room;
-            r[side] = side ? jn_uncompress(z_out[side], &len[side], z_packed, z_packed_len)
-                           : orig_jn_uncompress(z_out[side], &len[side], z_packed, z_packed_len);
+            if (side) r[side] = jn_uncompress(z_out[side], &len[side], z_packed, z_packed_len);
+            else hooks_nested++, r[side] = orig_jn_uncompress(z_out[side], &len[side], z_packed, z_packed_len), hooks_nested--;
         }
         if (r[0] != r[1] || len[0] != len[1] || memcmp(z_out[0], z_out[1], sizeof z_out[0]))
             hooks_mismatch(&stats_jn_uncompress, "(sweep: uncompress %u bytes into %u) answer %d, length %u; original %d, %u",
@@ -1814,10 +1815,11 @@ static const struct hook jacknet_lib_hooks[] = {
     MOCK(0x644ef2, free, 0x56, 0x8b, 0x74, 0x24, 0x08),
 };
 
-// Chained from jackalnet's sweep, and chaining nethandler's in turn (jackalnet's own `also` before this module).
-extern struct hook_module nethandler_module;
+// Chained from jackalnet's sweep, and chaining zlib's in turn, which chains nethandler's (jackalnet's own `also`
+// before this module).
+extern struct hook_module zlib_module;
 struct hook_module jacknet_lib_module = {"jacknet_lib", jacknet_lib_hooks, HOOK_COUNT(jacknet_lib_hooks), jacknet_lib_sweep,
-                                         &nethandler_module, -1};
+                                         &zlib_module, -1};
 
 // The mocks on functions jackalnet hooks, which must chain in front of its entries (listed after jackalnet).
 static const struct hook jacknet_lib_late_hooks[] = {
