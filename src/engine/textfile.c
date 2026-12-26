@@ -38,7 +38,8 @@
 // own and compares them. pcx_dimensions is checked unprotected on each game call (it opens a file mapping), its two
 // outputs and answer compared.
 //
-// Left to the original: the static initializers (0x5fd4c0 and 0x5fd4d0 copy the global Text's buffer pointers to
+// Left to the original: the static initializers (0x5fd400 clears the global Text and gets its two 0x200-byte buffers
+// from mem_get, with its atexit handler 0x5fd460; 0x5fd4c0 and 0x5fd4d0 copy the global Text's buffer pointers to
 // the reader's, 0x5fd4e0 builds the four text indexes, 0x625f20 makes the log's name and empties the log, 0x625700
 // clears the seed), which run once inside the entry point with nothing a check or a scene could compare; the
 // colour tables' builders (compare_palettes 0x422f20, colortables_init_faction 0x423000, colortables_init 0x423570),

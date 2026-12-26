@@ -523,6 +523,9 @@ static const struct open_entry open_table[] = {
     // The main screen's interface rebuilt as after a change of screen size (0x58f450 with 1: its windows closed, MapWin's
     // system shut down, the screen set up again and the desktop laid out anew, MapWin's system set up with its reset).
     {"interface_rebuild", 0x58f450, {1, 0}},
+    // 0x470fa0(x, y): the first spare map window that is off opened on the square, framed, 400 pixels square (nothing in
+    // the executable calls it; wintrack.scene drags its frame, the only framed window a scene can show)
+    {"map_win_open", 0x470fa0, {20, 20}, 0, 0, 0, 1},
     // The plan window (src/ui/planwin.c): methods of the object at 0x834d70 (its GraphicWin base, which the redraw and show take, is at 0x856dc0)
     {"plan_init", 0x48bc60, {0}, 0x834d70, 0, 0, 1},
     {"plan_show", 0x5ed9d0, {0}, 0x856dc0, 0, 0, 1},
