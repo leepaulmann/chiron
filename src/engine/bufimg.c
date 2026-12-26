@@ -26,6 +26,9 @@
 // pixel pointer, which only works for a shared sprite whose pointer stays; and the copy
 // (Buffer_copy_3, and a sibling of it, copy_4, which takes rectangles by their corners) takes the Buffer it
 // copies from as `this`.
+//
+// Left to the original: 0x5df570 (`xor eax, eax; ret`, 3 bytes) and 0x5df580 (a lone `ret`), stubs before the PCX
+// writer that only the network library's start and close call (0x62d43a, 0x62d519); both are too short to hook.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1043,7 +1046,46 @@ static void bufimg_sweep(void) {
     hooks_sweeping = sweeping;
 }
 
+// Three Buffer methods that only the uncalled GraphicWin forwarders 0x5d5470..0x5d54d0 reach, about a picture held in
+// memory (a record with the data at 0xc and its size at 0x10) or named by a file. They have no shadow checks (one opens a
+// file, one loads into the Buffer); scene.c's `host gw_call 10` calls them on the debug window's Buffer
+// (graphicwin_frame.scene).
+//
+// 0x5d7a10: 3 with no record, 0 when it holds data, else 7.
+static int THISCALL buffer_pic_ready(buffer_t *b, const uint32_t *pic, int a, int c, int d) {
+    (void)b, (void)a, (void)c, (void)d;
+    if (!pic) return 3;
+    return pic[3] ? 0 : 7;
+}
+// 0x5d7a30: 3 with no name, 6 when the file won't open, else 8; nothing is loaded (the file is opened and closed again).
+static int THISCALL buffer_pic_open(buffer_t *b, const char *name, int a, int c, int d) {
+    (void)b, (void)a, (void)c, (void)d;
+    struct game_mfile f;
+    game_mfile_ctor(&f);
+    if (!name) {
+        game_mfile_close(&f);
+        return 3;
+    }
+    int opened = game_mfile_open(&f, name, 0) != NULL;
+    game_mfile_close(&f);
+    return opened ? 8 : 6;
+}
+// 0x5d7ae0: the record's PCX loaded into the Buffer (buffer_load_pcx_2, by its game address as the original calls it); 3
+// with no record, 7 when it holds no data.
+static int THISCALL buffer_pic_load(buffer_t *b, const uint32_t *pic, struct palette *pal, int first, int count) {
+    if (!pic) return 3;
+    if (!pic[3]) return 7;
+    return ((int(THISCALL *)(buffer_t *, const uint8_t *, int, struct palette *, int, int))game_at(0x5e2690))(
+        b, (const uint8_t *)(uintptr_t)pic[3], (int)pic[4], pal, first, count);
+}
 static const struct hook bufimg_hooks[] = {
+    // No shadow checks: the entries are the functions themselves.
+    {0x5d7a10, (const uint8_t[]){0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0}, 6, (void *)buffer_pic_ready, (void *)buffer_pic_ready,
+     &(void *){0}, &(struct hook_stats){"buffer_pic_ready"}},
+    {0x5d7a30, (const uint8_t[]){0x6a, 0xff, 0x68, 0x88, 0x2b, 0x66, 0x00}, 7, (void *)buffer_pic_open, (void *)buffer_pic_open,
+     &(void *){0}, &(struct hook_stats){"buffer_pic_open"}},
+    {0x5d7ae0, (const uint8_t[]){0x8b, 0x54, 0x24, 0x04, 0x85, 0xd2}, 6, (void *)buffer_pic_load, (void *)buffer_pic_load,
+     &(void *){0}, &(struct hook_stats){"buffer_pic_load"}},
     HOOK(0x5d7b20, buffer_load_tga, 0x8b, 0x44, 0x24, 0x04, 0x68, 0x00, 0x01, 0x00, 0x00),  // mov eax, [esp+4]; push 0x100
     HOOK(0x5d7b40, buffer_load_tga_2, 0x6a, 0xff, 0x68, 0x9d, 0x2b, 0x66, 0x00),             // push -1; push handler
     HOOK(0x5d7c80, buffer_load_bmp, 0x8b, 0x44, 0x24, 0x04, 0x68, 0x00, 0x01, 0x00, 0x00),

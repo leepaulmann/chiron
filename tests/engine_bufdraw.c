@@ -1,6 +1,7 @@
 // Unit test for a Buffer drawn onto another Buffer (bufdraw.c), on small made-up DIB buffers.
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #include "../src/engine/bufdraw.h"
 #include "../src/engine/game.h"
@@ -48,6 +49,12 @@ static void reset(void) {
 }
 
 int main(void) {
+    // The stubs call the two Sprite methods by their game addresses: an image with their bytes there
+    // (xor eax, eax; ret 0x14 and ret 0x1c).
+    uint8_t *image = mmap(NULL, 0x1f0000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    memcpy(image + 0x1e4aea, (const uint8_t[]){0x33, 0xc0, 0xc2, 0x14, 0x00}, 5);
+    memcpy(image + 0x1e4ada, (const uint8_t[]){0x33, 0xc0, 0xc2, 0x1c, 0x00}, 5);
+    game_test_image = image;
     game_sprite_scratch = &scratch;
     game_sprite_scale = scale;
     game_sprite_ratio = &ratio;

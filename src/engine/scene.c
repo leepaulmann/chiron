@@ -2004,7 +2004,8 @@ static int flic_play(int name, int mode, int key, int offset) {
 // queued video chunk decoded by the frame pump (0x5cc940) and the buffers swapped (0x5cbbc0), and the next chunks read ahead
 // (0x5ca970) until the end; then the file closed (0x5cae00) and the set-up let go (0x5cc710). MODE bit 0 makes the target 32-bit,
 // bit 1 YUY2 (the overlay's path), bit 2 clears every frame's field bit (the 16-bit fast writer; ignored with bit 0, since the
-// original's 32-bit decoder for it writes over its own frame), bit 3 the 5:5:5 format. Slot 0 of the region `eav` hashes the
+// original's 32-bit decoder for it writes over its own frame), bit 3 the 5:5:5 format, bit 4 plays the movie
+// whole with 0x5cb220 instead (one slot after the tables: the words that do not hang on the timing). Slot 0 of the region `eav` hashes the
 // tables, then one slot per video frame (the buffer it went to, its pixels, the context without its pointers and the frame's
 // size) and per sound chunk (its samples, bytes, video sequence and chunk number), folded into the last slot past the end; the
 // slots also go to eav.txt in the user folder.
@@ -2080,6 +2081,19 @@ static int eav_play(int index, int mode, int c, int d) {
     eav_slot(vd_fnv(2166136261u, game_at(0x9c5000), 0x9c9ac8 - 0x9c5000));
     int frames = 0, sounds = 0;
     volatile int32_t *w = (volatile int32_t *)eav_ctx;
+    if (mode & 16) {
+        // The whole-movie play (0x5cb220) on this thread, paced on the sound thread's made-up clock: only what does not
+        // hang on the timing is hashed (the state word, whether the sound buffer is still held, the end-of-file word).
+        ((ctx_fn)game_at(0x5cb220))(eav_player);
+        int32_t words[3] = {*(int32_t *)(eav_player + 0x98), *(void **)(eav_player + 0x5c) != NULL, w[0x398 / 4]};
+        eav_slot(vd_fnv(2166136261u, words, sizeof words));
+        ((ctx_fn)game_at(0x5cae00))(eav_ctx);
+        ((ctx_fn)game_at(0x5ce450))(eav_ctx);
+        ((ctx_fn)game_at(0x5cc710))(eav_ctx);
+        fprintf(stderr, "chiron: script: eav_play %s whole: state %d, eof %d\n", file, words[0], words[2]);
+        scene_live_state("eav", eav_state, sizeof eav_state);
+        return 0;
+    }
     for (int pass = 0; pass < 200000; pass++) {
         int busy = 0;
         int32_t *srec;
@@ -2162,6 +2176,378 @@ static int host_win_pixels(int a, int b, int c, int d) {
     int rows = buf->neg_height < 0 ? -buf->neg_height : buf->neg_height;
     scene_live_state("win_pixels", buf->bits, buf->bits ? (size_t)buf->pitch * (size_t)rows : 0);
     return 0;
+}
+// `gw_call WHICH a b c`: methods that no game path reaches, called by the game's addresses on the network debug window
+// (0x9b22f0, whose Buffer `win_pixels` hashes). GraphicWin's (graphicwin.c): 0 the window given a sprite frame (flag
+// 0x20000000) and the frame defaults handed to every framed window (0x5d6f50), then redrawn (0x5d5a70, which lays the frame
+// over with 0x5d6ac0); 1 the frame laid over again clipped to the screen rectangle (a, b)-(a+100, b+100); 2 the frame flag
+// taken off again; 3 WM_SIZE (0x5d6210) with type a and size (b, c) (`win_pixels` must be run again after it, since the
+// Buffer is made again); 4 WM_SETCURSOR (0x5d6330) with (a, b, c); 5 the rectangles set again (0x5d63e0), first with a frame
+// given for the call (four scratch Buffers for its strips, whose sizes and pixels are hashed), then after the inner and outer
+// ones are spoilt; 6 a PCX loaded into the Buffer (0x5d5500: ac_logo_sm.pcx, colours from a for b). The Buffer's, each
+// on a Buffer first filled with one colour: 7 the vertical text writer (0x5db450, text.c) at x a in a rectangle b high (c 1
+// one letter, 2 no rectangle); 8 the shaded polygon (0x5deb20, bufshape.c) of shape a, shades plus b, flag c; 9 the pie
+// (0x5defe0, bufshape.c), part a of b, shadow c deep; 10 the picture methods (0x5d7a10, 0x5d7a30, 0x5d7ae0, bufimg.c),
+// colours from a for b. Each call adds a hash of the answer, the window's rectangles, flags and frame fields (as set or not)
+// and its Buffer's pixels and size to slot WHICH of a state region `gw`.
+static uint32_t gw_state[11];
+static int host_gw_call(int which, int a, int b, int c) {
+    uint8_t *w = game_at(0x9b22f0);
+    struct game_win *win = (struct game_win *)w;
+    typedef int(__attribute__((thiscall)) * c0)(void *);
+    typedef int(__attribute__((thiscall)) * c1)(void *, const int32_t *);
+    typedef int(__attribute__((thiscall)) * c3)(void *, int, int, int);
+    typedef int(__attribute__((thiscall)) * c4)(void *, const char *, void *, int, int);
+    int answer = 0;
+    // The drawing calls start from a Buffer filled with one colour, since the window's Time redraws it every second at a
+    // phase that differs between runs.
+    if (which >= 7) ((int(__attribute__((thiscall)) *)(void *, int))game_at(0x5dfb50))(w + 0x444, 0xf0);
+    switch (which) {
+    case 0:
+        win->flags |= 0x20000000;
+        ((c0)game_at(0x5d6f50))(NULL);
+        ((c0)game_at(0x5d5a70))(w);
+        break;
+    case 1: {
+        int32_t r[4] = {a, b, a + 100, b + 100};
+        ((c1)game_at(0x5d6ac0))(w, r);
+        break;
+    }
+    case 2:
+        win->flags &= ~0x20000000u;
+        break;
+    case 3:
+        ((c3)game_at(0x5d6210))(w, a, b, c);
+        break;
+    case 4:
+        answer = ((c3)game_at(0x5d6330))(w, a, b, c);
+        break;
+    case 5: {
+        // set_rects does something only for a window with a frame: for the call the window is given one (flag 2 of its
+        // second word) with four scratch Buffers for the frame's strips, whose sizes and pixels make the answer; then
+        // the inner and outer rectangles are spoilt and the rectangles set again without the frame.
+        static uint8_t strips[4][sizeof(struct game_buffer)] __attribute__((aligned(16)));
+        void **slots[4] = {&win->nc_buf_b4, &win->nc_buf_b8, &win->nc_buf_bc, &win->nc_buf_c0};
+        void *saved[4];
+        uint32_t flags2 = win->flags2;
+        for (int k = 0; k < 4; k++) {
+            memset(strips[k], 0, sizeof strips[k]);
+            ((c0)game_at(0x5d7210))(strips[k]);
+            saved[k] = *slots[k], *slots[k] = strips[k];
+        }
+        win->flags2 |= 2;
+        ((c0)game_at(0x5d63e0))(w);
+        win->flags2 = flags2;
+        for (int k = 0; k < 4; k++) {
+            const struct game_buffer *sb = (const struct game_buffer *)strips[k];
+            int rows = sb->neg_height < 0 ? -sb->neg_height : sb->neg_height;
+            answer = answer * 31 + sb->width * 1000 + rows;
+            for (size_t i = 0; sb->bits && i < (size_t)sb->pitch * (size_t)rows; i++) answer = answer * 31 + ((const uint8_t *)sb->bits)[i];
+            *slots[k] = saved[k];
+            ((c0)game_at(0x5d7470))(strips[k]);
+        }
+        for (int i = 0; i < 4; i++) win->inner[i] = 77 + i, win->outer[i] = 99 - i;
+        ((c0)game_at(0x5d63e0))(w);
+        break;
+    }
+    case 6:
+        answer = ((c4)game_at(0x5d5500))(w, "ac_logo_sm.pcx", NULL, a, b);
+        break;
+    case 7: {
+        // The Buffer's vertical writer (0x5db450, text.c) on the debug window's Buffer: "Chiron" (or "W" when c is 1) down a
+        // rectangle of height b at (a, 10).
+        int32_t r[4] = {a, 10, a + 30, 10 + b};
+        typedef int(__attribute__((thiscall)) * vert_fn)(void *, const char *, const int32_t *);
+        answer = ((vert_fn)game_at(0x5db450))(w + 0x444, c == 1 ? "W" : "Chiron", c == 2 ? NULL : r);
+        break;
+    }
+    case 8: {
+        // The shaded polygon (0x5deb20, bufshape.c): shape a (with the shades plus b, the flag c), then the polygon's globals
+        // (pointers from the pixels' base) and the x87 control word it leaves, which is put back afterwards.
+        static const int32_t shapes[5][12] = {{20, 10, 120, 40, 40, 140},
+                                              {10, 20, 130, 20, 110, 120, 30, 100},
+                                              {-20, -10, 100, 5, 160, 80, 60, 170, 5, 90},
+                                              {10, 50, 60, 50, 90, 50},
+                                              {70, 30, 76, 31, 74, 200}};
+        static const int counts[5] = {3, 4, 5, 3, 3};
+        static const int32_t base_shades[5][6] = {{0, 200, 100}, {10, 250, 30, 128}, {0, 90, 255, 40, 180}, {5, 6, 7}, {0, 2000, 30000}};
+        static int32_t shades[6];
+        int k = a < 0 || a > 4 ? 0 : a;
+        for (int i = 0; i < 6; i++) shades[i] = base_shades[k][i] + b;
+        uint16_t cw0, cw1;
+        __asm__ volatile("fnstcw %0" : "=m"(cw0));
+        typedef int(__attribute__((thiscall)) * poly_fn)(void *, const int32_t *, const int32_t *, int, int, int);
+        answer = ((poly_fn)game_at(0x5deb20))(w + 0x444, shapes[k], shades, counts[k], 0x77, c);
+        __asm__ volatile("fnstcw %0" : "=m"(cw1));
+        __asm__ volatile("fldcw %0" : : "m"(cw0));
+        int32_t base = *(int32_t *)game_at(0x9b3a00);
+        answer ^= cw1 << 8;
+        for (uint32_t g = 0x9b37d0; g < 0x9b37d8; g += 4) answer = answer * 31 + *(int32_t *)game_at(g);
+        for (uint32_t g = 0x9b39c0; g < 0x9b3a4c; g += 4) {
+            int32_t v = *(int32_t *)game_at(g);
+            if (g == 0x9b3a00 || g == 0x9b3a10) continue;  // the base, and another fill's word (0x9b3a10) in the block
+            if (g == 0x9b3a24 || g == 0x9b39f4 || g == 0x9b3a48) {
+                // Row pointers, from the pixels' base; one left from an earlier Buffer (a flat polygon draws no rows, and
+                // its unlock clears the base) only as far.
+                v -= base;
+                if ((uint32_t)v >= 0x100000) v = -1;
+            }
+            answer = answer * 31 + v;
+        }
+        break;
+    }
+    case 9: {
+        // The pie (0x5defe0, bufshape.c): part a of b in the rectangle (10, 20)-(130, 100), the shadow c deep, colours 0x30
+        // and 0x60; the rectangle must come back as it was, and the control word is put back afterwards.
+        int32_t r[4] = {10, 20, 130, 100};
+        uint16_t cw0;
+        __asm__ volatile("fnstcw %0" : "=m"(cw0));
+        typedef int(__attribute__((thiscall)) * pie_fn)(void *, int32_t *, int, int, int, int, int, int);
+        answer = ((pie_fn)game_at(0x5defe0))(w + 0x444, r, 0x30, 0x60, a, b, c, 0);
+        __asm__ volatile("fldcw %0" : : "m"(cw0));
+        answer = answer * 31 + r[0] + r[1] * 7 + r[2] * 13 + r[3] * 17;
+        break;
+    }
+    case 10: {
+        // The Buffer's picture methods (0x5d7a10, 0x5d7a30, 0x5d7ae0, bufimg.c): a record holding a PCX
+        // (ac_logo_sm.pcx, mapped by an mfile), one holding nothing and none, then the name, a missing one and none; the answers in turn.
+        struct game_mfile f;
+        game_mfile_ctor(&f);
+        const char *name = "ac_logo_sm.pcx";
+        uint32_t full[5] = {0, 0, 0, (uint32_t)(uintptr_t)game_mfile_open(&f, name, 0), f.size}, empty[5] = {0};
+        typedef int(__attribute__((thiscall)) * pic_fn)(void *, const void *, int, int, int);
+        void *buf = w + 0x444;
+        answer = ((pic_fn)game_at(0x5d7a10))(buf, full, 0, 0, 0);
+        answer = answer * 7 + ((pic_fn)game_at(0x5d7a10))(buf, empty, 0, 0, 0);
+        answer = answer * 7 + ((pic_fn)game_at(0x5d7a10))(buf, NULL, 0, 0, 0);
+        answer = answer * 7 + ((pic_fn)game_at(0x5d7ae0))(buf, full, 0, a, b);
+        answer = answer * 7 + ((pic_fn)game_at(0x5d7ae0))(buf, empty, 0, a, b);
+        answer = answer * 7 + ((pic_fn)game_at(0x5d7ae0))(buf, NULL, 0, a, b);
+        answer = answer * 11 + ((pic_fn)game_at(0x5d7a30))(buf, name, 0, 0, 0);
+        answer = answer * 11 + ((pic_fn)game_at(0x5d7a30))(buf, "nosuchfile.pcx", 0, 0, 0);
+        answer = answer * 11 + ((pic_fn)game_at(0x5d7a30))(buf, NULL, 0, 0, 0);
+        game_mfile_close(&f);
+        break;
+    }
+    default:
+        return 0;
+    }
+    uint32_t h = 2166136261u;
+#define GW_MIX(v) (h = (h ^ (uint32_t)(v)) * 16777619u)
+    GW_MIX(answer), GW_MIX(win->flags);
+    for (int i = 0; i < 4; i++) GW_MIX(win->inner[i]), GW_MIX(win->outer[i]);
+    for (int k = 0; k < 15; k++) GW_MIX(*(uint32_t *)(w + 0x9cc + 4 * k) != 0);
+    const struct game_buffer *buf = (const struct game_buffer *)(w + 0x444);
+    int rows = buf->neg_height < 0 ? -buf->neg_height : buf->neg_height;
+    GW_MIX(buf->width), GW_MIX(buf->neg_height);
+    for (size_t i = 0; buf->bits && i < (size_t)buf->pitch * (size_t)rows; i++) GW_MIX(((const uint8_t *)buf->bits)[i]);
+#undef GW_MIX
+    if (which >= 0 && which < 11) gw_state[which] = gw_state[which] * 31 + h;  // a running hash, so every call counts
+    {
+        const char *udir = getenv("CHIRON_USER_DIR");
+        char out[512];
+        FILE *f = udir && snprintf(out, sizeof out, "%s/gw.txt", udir) < (int)sizeof out ? fopen(out, "a") : NULL;
+        if (f) fprintf(f, "%d %d %d %d answer %d hash %08x\n", which, a, b, c, answer, h), fclose(f);
+    }
+    scene_live_state("gw", gw_state, sizeof gw_state);
+    return answer;
+}
+// `life_cw 0`: functions the game reaches only at exit, as a dialog ends or not at all, run by the game's addresses on
+// scratch objects built by their classes' constructors: the network debug window's close (0x5c98e0), destructor (0x5c9e00),
+// deleting destructor (0x5c9e80) and Buffer-part thunk (0x5c9eb0) (debugwin.c); the number dialog's constructor (0x5c8da0),
+// query slot (0x5c9410) and close (0x5c9330) (numdlg.c); GraphicWin's Buffer-part deleter (0x5d7160) and the Win method
+// 0x5ec680 (graphicwin.c); the screen metrics (0x5efd00, winplumb.c; the words are put back after); the DirectDraw error
+// text (0x5cf120) the sound helpers 0x5ce450, 0x5ce620 and 0x5ce2f0 (on a scratch context with made-up
+// DirectSound objects) and the overlay functions 0x5cc860, 0x5cdad0 and 0x5cbae0 (on a made-up DirectDraw) (eacontainer.c); and the deleting destructor 0x5e3610 of the Buffer class's vtable
+// 0x66fdbc (bufobj.c, on a Buffer from 0x5d7210). After each step a fingerprint of the object goes into a state region
+// `life_cw` (and life_cw.txt in the user folder): every word that is small, negative or inside the image exactly, any other
+// (a heap pointer) by whether it is set.
+static uint32_t life_cw_state[64];
+// A made-up COM object for life_cw: slot 2 (Release) counts its calls, in turn order (each call shifts the count).
+static uint32_t life_com_releases;
+static long __attribute__((stdcall)) life_com_release(void *self) {
+    life_com_releases = life_com_releases * 3 + 1 + (uint32_t)((uintptr_t)self & 0xc) / 4;
+    return 0;
+}
+static void *life_com_slots[3] = {NULL, NULL, (void *)life_com_release};
+#define life_com_vtable life_com_slots
+
+// A made-up DirectDraw for life_cw's overlay steps: three objects (the DirectDraw, a surface and its second interface)
+// share one vtable whose slots used by the overlay code hash their arguments (blocks by content, objects by which one)
+// into ddm_hash and answer ddm_res[slot / 4].
+static uint32_t ddm_hash;
+static long ddm_res[0x40];
+static void **ddm_objs[3];
+static void ddm_add(uint32_t v) { ddm_hash = (ddm_hash ^ v) * 16777619u; }
+static void ddm_add_block(const void *p, size_t n) {
+    for (size_t k = 0; k < n; k++) ddm_add(((const uint8_t *)p)[k]);
+}
+static uint32_t ddm_which(void *o) {
+    for (uint32_t k = 0; k < 3; k++)
+        if (o == &ddm_objs[k]) return k + 1;
+    return 0x100;
+}
+#define DDM_STD __attribute__((stdcall))
+static long DDM_STD ddm_qi(void *self, const void *iid, void **out) {
+    ddm_add(0x10 + ddm_which(self)), ddm_add_block(iid, 16);
+    if (ddm_res[0] == 0) *out = &ddm_objs[2];
+    return ddm_res[0];
+}
+static long DDM_STD ddm_release(void *self) { return ddm_add(0x20 + ddm_which(self)), 0; }
+static long DDM_STD ddm_create(void *self, const uint32_t *desc, void **out, void *outer) {
+    ddm_add(0x30 + ddm_which(self)), ddm_add_block(desc, 0x6c), ddm_add((uint32_t)(uintptr_t)outer);
+    if (ddm_res[6] == 0) *out = &ddm_objs[1];
+    return ddm_res[6];
+}
+static long DDM_STD ddm_restore(void *self) { return ddm_add(0x40 + ddm_which(self)), ddm_res[0x6c / 4]; }
+static long DDM_STD ddm_set_key(void *self, uint32_t flags, const uint32_t *key) {
+    ddm_add(0x50 + ddm_which(self)), ddm_add(flags), ddm_add_block(key, 8);
+    return ddm_res[0x74 / 4];
+}
+static long DDM_STD ddm_update(void *self, const int32_t *src, void *dest, const int32_t *dst, uint32_t flags,
+                               const uint32_t *fx) {
+    ddm_add(0x60 + ddm_which(self)), ddm_add_block(src, 16), ddm_add(ddm_which(dest)), ddm_add_block(dst, 16);
+    ddm_add(flags), ddm_add_block(fx, 0x38);
+    return ddm_res[0x84 / 4];
+}
+static void *ddm_vtable[0x40];
+
+static uint32_t life_fingerprint(const void *obj, size_t size) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i + 4 <= size; i += 4) {
+        uint32_t v;
+        memcpy(&v, (const uint8_t *)obj + i, 4);
+        if (!(v < 0x10000 || v >= 0xffff0000u || (v >= 0x400000 && v < 0xa00000))) v = 1;
+        h = (h ^ v) * 16777619u;
+    }
+    return h;
+}
+static int host_life_cw(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    static uint8_t dw[0xa68] __attribute__((aligned(16)));
+    static uint8_t nd[0x51b0] __attribute__((aligned(16)));
+    typedef void *(__attribute__((thiscall)) * call0)(void *);
+    typedef void *(__attribute__((thiscall)) * call1)(void *, int);
+    typedef int(__attribute__((thiscall)) * call2)(void *, int, int);
+    int n = 0;
+    memset(life_cw_state, 0, sizeof life_cw_state);
+    memset(dw, 0x55, sizeof dw);
+    ((call0)game_at(0x5c97f0))(dw);
+    *(uint32_t *)(dw + 0xa3c) = 0x93cd90;
+    life_cw_state[n++] = life_fingerprint(dw, sizeof dw);
+    ((call0)game_at(0x5c98e0))(dw);
+    life_cw_state[n++] = life_fingerprint(dw, sizeof dw);
+    *(uint32_t *)(dw + 0xa3c) = 0x93cd90;
+    life_cw_state[n++] = ((call1)game_at(0x5c9eb0))(dw + 0x444, 0) == dw;
+    life_cw_state[n++] = life_fingerprint(dw, sizeof dw);
+    memset(dw, 0x55, sizeof dw);
+    ((call0)game_at(0x5c97f0))(dw);
+    *(uint32_t *)(dw + 0xa3c) = 0x93cd90;
+    life_cw_state[n++] = ((call1)game_at(0x5c9e80))(dw, 0) == dw;
+    life_cw_state[n++] = life_fingerprint(dw, sizeof dw);
+    memset(dw, 0x55, sizeof dw);
+    ((call0)game_at(0x5c97f0))(dw);
+    *(uint32_t *)(dw + 0xa3c) = 0x93cd90;
+    ((call0)game_at(0x5c9e00))(dw);
+    life_cw_state[n++] = life_fingerprint(dw, sizeof dw);
+    memset(nd, 0x55, sizeof nd);
+    life_cw_state[n++] = ((call0)game_at(0x5c8da0))(nd) == nd;
+    life_cw_state[n++] = life_fingerprint(nd, sizeof nd);
+    life_cw_state[n++] = (uint32_t)((call2)game_at(0x5c9410))(nd, 3, 4);
+    *(uint32_t *)(nd + 0xa64) = 0x9b3390;
+    ((call0)game_at(0x5c9330))(nd);
+    life_cw_state[n++] = life_fingerprint(nd, sizeof nd);
+    memset(dw, 0x55, sizeof dw);
+    ((call0)game_at(0x5d4cf0))(dw);
+    life_cw_state[n++] = ((call1)game_at(0x5d7160))(dw + 0x444, 0) == dw;
+    life_cw_state[n++] = life_fingerprint(dw, sizeof dw);
+    typedef int(__attribute__((thiscall)) * call9)(void *, int, int, int, int, int, int, int, int, int);
+    life_cw_state[n++] = (uint32_t)((call9)game_at(0x5ec680))(dw, 1, 2, 3, 4, 5, 6, 7, 8, 9) + 0x100;
+    int32_t *screen = game_at(0x9b7b1c), saved_w = screen[0], saved_h = screen[1];
+    screen[0] = screen[1] = 7;
+    ((void (*)(void))game_at(0x5efd00))();
+    life_cw_state[n++] = (uint32_t)screen[0] ^ (uint32_t)screen[1] << 16;
+    screen[0] = saved_w, screen[1] = saved_h;
+    typedef const char *(__attribute__((fastcall)) * err_fn)(int32_t);
+    const int32_t *errs = game_at(0x694e28);
+    int32_t codes[4] = {errs[0], errs[2 * 7], errs[2 * 40], 0x12345};
+    for (int k = 0; k < 4; k++) {
+        const char *t = ((err_fn)game_at(0x5cf120))(codes[k]);
+        uint32_t th = 2166136261u;
+        for (; t && *t; t++) th = (th ^ (uint8_t)*t) * 16777619u;
+        life_cw_state[n++] = th;
+    }
+    // The EA player's sound helpers (eacontainer.c) on a scratch context whose parameter block (at 0) holds made-up
+    // DirectSound objects that count their Release calls: the sound objects' release (0x5ce450) owning both, one or
+    // none, the buffer's release (0x5ce620) and the thread's stop with no thread (0x5ce2f0).
+    {
+        typedef int(__attribute__((fastcall)) * ctx_fn)(void *);
+        static uint8_t ctx[0x400], params[0x100];
+        static void *objs[3];
+        for (int round = 0; round < 3; round++) {
+            memset(ctx, 0, sizeof ctx), memset(params, 0, sizeof params);
+            *(void **)ctx = params;
+            *(uint32_t *)(params + 4) = round == 2 ? 0 : 0x800000;
+            for (int k = 0; k < 3; k++) objs[k] = &life_com_vtable, *(void **)(params + 0x54 + 4 * k) = &objs[k];
+            *(int32_t *)(ctx + 0x3c8) = round == 0, *(int32_t *)(ctx + 0x3cc) = 1;
+            life_com_releases = 0;
+            int r = ((ctx_fn)game_at(0x5ce450))(ctx);
+            r = r * 3 + ((ctx_fn)game_at(0x5ce620))(ctx);
+            r = r * 3 + ((ctx_fn)game_at(0x5ce2f0))(ctx);
+            life_cw_state[n++] = (uint32_t)r ^ life_com_releases << 8 ^ (uint32_t)(*(void **)(params + 0x54) != NULL) << 20 ^
+                                 (uint32_t)(*(void **)(params + 0x58) != NULL) << 21 ^
+                                 (uint32_t)(*(void **)(params + 0x5c) != NULL) << 22;
+        }
+    }
+    // The overlay functions (eacontainer.c) on the made-up DirectDraw: the overlay surface's creation (0x5cc860) and the
+    // offscreen one's (0x5cdad0) with every step answering yes, then each step failing in turn, and the overlay's update
+    // (0x5cbae0) shown and hidden, with yes, an invalid argument, a lost surface and another failure.
+    {
+        ddm_vtable[0] = (void *)ddm_qi, ddm_vtable[2] = (void *)ddm_release, ddm_vtable[6] = (void *)ddm_create;
+        ddm_vtable[0x6c / 4] = (void *)ddm_restore, ddm_vtable[0x74 / 4] = (void *)ddm_set_key;
+        ddm_vtable[0x84 / 4] = (void *)ddm_update;
+        for (int k = 0; k < 3; k++) ddm_objs[k] = ddm_vtable;
+        typedef int(__attribute__((fastcall)) * make_fn)(void *, void **, int32_t, int32_t, uint32_t);
+        typedef int(__attribute__((fastcall)) * show_fn)(void *, int);
+        static const int fail_slot[4] = {-1, 6, 0, 0x74 / 4};
+        for (int which = 0; which < 2; which++)
+            for (int round = 0; round < 4; round++) {
+                memset(ddm_res, 0, sizeof ddm_res), ddm_hash = 2166136261u;
+                if (fail_slot[round] >= 0) ddm_res[fail_slot[round]] = (long)0x88760000 + round;
+                void *out = (void *)1;
+                int r = ((make_fn)game_at(which ? 0x5cdad0 : 0x5cc860))(&ddm_objs[0], &out, 320 + round, 200 - round,
+                                                                       0x32595559);
+                life_cw_state[n++] = ddm_hash ^ (uint32_t)r << 24 ^ ddm_which(out) << 28;
+            }
+        static uint8_t ctx[0x100], params[0x100];
+        static const long answers[4] = {0, (long)0x80070057, (long)0x887601c2, (long)0x88760005};
+        for (int round = 0; round < 8; round++) {
+            memset(ctx, 0, sizeof ctx), memset(params, 0, sizeof params);
+            *(void **)ctx = params;
+            int32_t *ci = (int32_t *)ctx, *pi = (int32_t *)params;
+            ci[0xc / 4] = 640, ci[0x10 / 4] = 480 - round, ci[0x14 / 4] = 10 + round, ci[0x18 / 4] = 20, ci[0x4c / 4] = 4;
+            pi[0x60 / 4] = 240, pi[0x64 / 4] = 320;
+            *(void **)(params + 0x1c) = &ddm_objs[1], *(void **)(params + 0x14) = &ddm_objs[0];
+            memset(ddm_res, 0, sizeof ddm_res), ddm_hash = 2166136261u;
+            ddm_res[0x84 / 4] = answers[round / 2];
+            int r = ((show_fn)game_at(0x5cbae0))(ctx, round & 1);
+            life_cw_state[n++] = ddm_hash ^ (uint32_t)r << 24 ^ (uint32_t)ci[0x4c / 4] << 28;
+        }
+    }
+    static uint8_t bf[sizeof(struct game_buffer)] __attribute__((aligned(16)));
+    memset(bf, 0x55, sizeof bf);
+    ((call0)game_at(0x5d7210))(bf);
+    life_cw_state[n++] = ((call1)game_at(0x5e3610))(bf, 0) == bf;
+    life_cw_state[n++] = life_fingerprint(bf, sizeof bf);
+    const char *udir = getenv("CHIRON_USER_DIR");
+    char out[512];
+    FILE *f = udir && snprintf(out, sizeof out, "%s/life_cw.txt", udir) < (int)sizeof out ? fopen(out, "a") : NULL;
+    if (f) {
+        for (int i = 0; i < n; i++) fprintf(f, "%d %08x\n", i, life_cw_state[i]);
+        fclose(f);
+    }
+    scene_live_state("life_cw", life_cw_state, sizeof life_cw_state);
+    return n;
 }
 // `menu_state`: the Console's menu bar (0x9380dc) as it is now, put in a region `menu_state` written at every later snap: for
 // each title its id, flags, text and key, and its PullDown's counts, width and selection and each line's id, flags, text, tail
@@ -2747,7 +3133,7 @@ static int host_time_controls(int a, int b, int c, int d) {
 static const struct {
     const char *name;
     int (*fn)(int, int, int, int);
-} host_table[] = {{"snd", host_snd}, {"cursor_state", host_cursor_state}, {"win_pixels", host_win_pixels}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"tmp_hash", host_tmp_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"flips_when", host_flips_when}, {"ea_frames", host_ea_frames}, {"scoot", anim_scoot}, {"boom", anim_boom}, {"boom_units", anim_boom_units}, {"cursor_at", anim_cursor_at}, {"draw_tile", host_draw_tile}, {"bw_call", host_bw_call}, {"mfile", host_mfile}, {"pal_cycle", host_pal_cycle}, {"model_life", host_model_life}, {"ri_spot", host_ri_spot}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
+} host_table[] = {{"snd", host_snd}, {"cursor_state", host_cursor_state}, {"win_pixels", host_win_pixels}, {"gw_call", host_gw_call}, {"life_cw", host_life_cw}, {"snd_time", host_snd_time}, {"art_hash", host_art_hash}, {"tmp_hash", host_tmp_hash}, {"menu", host_menu}, {"menu_state", host_menu_state}, {"menu_update", host_menu_update}, {"map_center", map_center}, {"alt_set", alt_change}, {"flips", host_flips}, {"flips_mask", host_flips_mask}, {"flips_when", host_flips_when}, {"ea_frames", host_ea_frames}, {"scoot", anim_scoot}, {"boom", anim_boom}, {"boom_units", anim_boom_units}, {"cursor_at", anim_cursor_at}, {"draw_tile", host_draw_tile}, {"bw_call", host_bw_call}, {"mfile", host_mfile}, {"pal_cycle", host_pal_cycle}, {"model_life", host_model_life}, {"ri_spot", host_ri_spot}, {"iface_unregister", host_iface_unregister}, {"status_look", status_look}, {"status_tile", status_tile}, {"status_stack", status_stack}, {"status_base", status_base}, {"status_draw", status_draw},
     {"make_veh", make_veh}, {"veh_init", host_veh_init}, {"veh_goto", veh_goto},
     {"make_proto", make_proto}, {"veh_byte", veh_byte}, {"ai_upgrade", ai_upgrade}, {"worldwin", host_worldwin},
     {"bw_status", bw_status}, {"bw_button", bw_button}, {"bw_group", bw_group}, {"bw_down", bw_down}, {"bw_noop", bw_noop}, {"bw_plain", bw_plain}, {"bw_report", bw_report}, {"bw_report_flags", bw_report_flags},

@@ -249,4 +249,9 @@ static inline int shadow_bypass(void) { return hooks_sweeping || hooks_checking(
     {addr, (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}), (void *)name, \
      (void *)shadow_##name, (void **)&orig_##name, &stats_##name, 0, 1}
 
+// A hook whose prologue ends in a short conditional jump (made a near one in the trampoline).
+#define HOOK_JCC8(addr, name, ...)                                                              \
+    {addr, (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}), (void *)name, \
+     (void *)shadow_##name, (void **)&orig_##name, &stats_##name, 0, HOOK_ENDS_IN_JCC8}
+
 #define HOOK_COUNT(hooks) ((int)(sizeof(hooks) / sizeof((hooks)[0])))

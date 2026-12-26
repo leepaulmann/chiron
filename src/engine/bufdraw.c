@@ -59,13 +59,22 @@ static uint8_t key_of(int key) { return key == -1 ? *game_default_key : (uint8_t
 
 static void let_go(void) { game_buffer_sprite->data = NULL; }
 
-static int stub_5(sprite_t *s, buffer_t *d, int key, int x, int y, const uint8_t *table) {
+// The two Sprite methods the stubs hand the drawing to (0x5e4aea and 0x5e4ada), which answer 0 and do nothing. The
+// stubs call them by their game addresses, as the original does; each is hooked and checked on its own by the sweep.
+int THISCALL sprite_stub_5(sprite_t *s, buffer_t *d, int key, int x, int y, const uint8_t *table) {
     (void)s, (void)d, (void)key, (void)x, (void)y, (void)table;
     return 0;
 }
-static int stub_7(sprite_t *s, buffer_t *d, int key, int x, int y, int num, int den, const uint8_t *table) {
+int THISCALL sprite_stub_7(sprite_t *s, buffer_t *d, int key, int x, int y, int num, int den, const uint8_t *table) {
     (void)s, (void)d, (void)key, (void)x, (void)y, (void)num, (void)den, (void)table;
     return 0;
+}
+static int stub_5(sprite_t *s, buffer_t *d, int key, int x, int y, const uint8_t *table) {
+    return ((int(THISCALL *)(sprite_t *, buffer_t *, int, int, int, const uint8_t *))game_at(0x5e4aea))(s, d, key, x, y, table);
+}
+static int stub_7(sprite_t *s, buffer_t *d, int key, int x, int y, int num, int den, const uint8_t *table) {
+    return ((int(THISCALL *)(sprite_t *, buffer_t *, int, int, int, int, int, const uint8_t *))game_at(0x5e4ada))(s, d, key, x, y, num,
+                                                                                                         den, table);
 }
 
 #define DECLARE(name, params) SHADOW_DECLARE_T(int, name, params)
@@ -338,6 +347,11 @@ static void THISCALL shadow_buffer_setup_buff_sprite(buffer_t *b, int key) {
 
 enum { SW = 53, SH = 37, SPITCH = 56, BW = 13, BH = 11, BPITCH = 16 };
 
+SHADOW_THIS_FN(BUFDRAW, int, sprite_stub_5, (sprite_t * s, buffer_t *d, int key, int x, int y, const uint8_t *table),
+               (s, d, key, x, y, table), "%d, %d, %d", key, x, y)
+SHADOW_THIS_FN(BUFDRAW, int, sprite_stub_7, (sprite_t * s, buffer_t *d, int key, int x, int y, int num, int den, const uint8_t *table),
+               (s, d, key, x, y, num, den, table), "%d, %d, %d, %d/%d", key, x, y, num, den)
+
 static uint32_t rng_state = 1;
 static uint32_t rnd(void) {
     rng_state ^= rng_state << 13, rng_state ^= rng_state >> 17, rng_state ^= rng_state << 5;
@@ -359,6 +373,8 @@ static void sweep_draws(buffer_t *src, buffer_t *dst, const uint8_t *table, int 
     check_buffer_draw_2(src, dst, key, x, y, num, den);
     check_buffer_draw_stub(src, dst, key, x, y, table);
     check_buffer_draw_stub_2(src, dst, key, x, y, num, den, table);
+    check_sprite_stub_5(game_buffer_sprite, dst, key, x, y, table);
+    check_sprite_stub_7(game_buffer_sprite, dst, key, x, y, num, den, table);
     check_buffer_draw_mono(src, dst, key, x, y, colour);
     check_buffer_draw_mono_2(src, dst, key, x, y, colour, num, den);
     check_buffer_draw_dest(src, dst, key, x, y, table);
@@ -449,6 +465,8 @@ static const struct hook bufdraw_hooks[] = {
     // push ebx; mov ebx, [esp+0xc]; push esi; mov esi, ecx
     HOOK(0x5d8650, buffer_draw_stub, 0x53, 0x8b, 0x5c, 0x24, 0x0c, 0x56, 0x8b, 0xf1),
     HOOK(0x5d8740, buffer_draw_stub_2, 0x53, 0x8b, 0x5c, 0x24, 0x0c, 0x56, 0x8b, 0xf1),
+    HOOK(0x5e4aea, sprite_stub_5, 0x33, 0xc0, 0xc2, 0x14, 0x00),  // xor eax, eax; ret 0x14
+    HOOK(0x5e4ada, sprite_stub_7, 0x33, 0xc0, 0xc2, 0x1c, 0x00),  // xor eax, eax; ret 0x1c
     HOOK(0x5d8840, buffer_draw_mono, 0x53, 0x8b, 0x5c, 0x24, 0x0c, 0x56, 0x8b, 0xf1),
     HOOK(0x5d8930, buffer_draw_mono_2, 0x53, 0x8b, 0x5c, 0x24, 0x0c, 0x56, 0x8b, 0xf1),
     HOOK(0x5d8a30, buffer_draw_dest, 0x53, 0x8b, 0x5c, 0x24, 0x0c, 0x56, 0x8b, 0xf1),

@@ -4,7 +4,8 @@
 # chunk into the state region `eav` (also eav.txt in the user folder). N is the movie's place among the movies folder's .wve
 # files sorted by name (22 logo, 5 citizensDefense with qualities down to 73, 35 openingx at 592x288, 58 voiceOfPlanet, 13
 # dreamTwister); MODE bit 0 is a 32-bit target, 1 YUY2, 2 frames without the field bit (the fast 16-bit writer), 3 the 5:5:5
-# format. A step blocks the game thread while it decodes, so the steps are spaced by a few seconds and each is snapped.
+# format, 4 the movie played whole by 0x5cb220 (eacontainer.c) on its made-up sound clock. A step blocks the game thread while
+# it decodes, so the steps are spaced by a few seconds and each is snapped.
 mask 255 575 770 680     # the info panel (its text cycles on a clock)
 25 load
 42 open tut_off
@@ -29,4 +30,6 @@ mask 255 575 770 680     # the info panel (its text cycles on a clock)
 103 snap dream_yuy2
 104 host eav_play 0 9
 108 snap angels32
-110 close
+111 host eav_play 22 16   # the logo played whole (0x5cb220)
+124 snap logo_whole
+126 close

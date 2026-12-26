@@ -361,6 +361,12 @@ void WIN_THIS win_screen_to_client_2(struct game_win *w, int32_t *x, int32_t *y)
     parent_to_client(w, x, y);
 }
 
+// 0x5ed360 and 0x5ed490: the same two as plain functions with the window last, which call themselves for the parent.
+// The originals of the two methods above were their only callers, so the game no longer reaches them; the sweep checks
+// them.
+void win_client_to_screen_3(int32_t *x, int32_t *y, struct game_win *w) { win_client_to_screen_2(w, x, y); }
+void win_screen_to_client_3(int32_t *x, int32_t *y, struct game_win *w) { win_screen_to_client_2(w, x, y); }
+
 // The same from the window's nonclient area (the frame is counted: the inner origin comes off).
 void WIN_THIS win_nonclient_to_screen_2(struct game_win *w, int32_t *x, int32_t *y) {
     *x += w->outer[0] + w->inner[0];
@@ -2418,6 +2424,10 @@ SHADOW_WRITER_T(WIN, void, win_client_to_screen_2, (struct game_win * w, int32_t
                 "%d", P(w))
 SHADOW_WRITER_T(WIN, void, win_screen_to_client_2, (struct game_win * w, int32_t *x, int32_t *y), (w, x, y), POINT_WRITES,
                 "%d", P(w))
+SHADOW_WRITER(WIN, void, win_client_to_screen_3, (int32_t * x, int32_t *y, struct game_win *w), (x, y, w), POINT_WRITES, "%d",
+              P(w))
+SHADOW_WRITER(WIN, void, win_screen_to_client_3, (int32_t * x, int32_t *y, struct game_win *w), (x, y, w), POINT_WRITES, "%d",
+              P(w))
 SHADOW_WRITER_T(WIN, void, win_nonclient_to_screen_2, (struct game_win * w, int32_t *x, int32_t *y), (w, x, y), POINT_WRITES,
                 "%d", P(w))
 SHADOW_WRITER_T(WIN, void, win_screen_to_nonclient, (struct game_win * w, int32_t *x, int32_t *y), (w, x, y), POINT_WRITES,
@@ -3086,6 +3096,8 @@ static void sweep_window(struct game_win *w, struct game_win *o) {
         p = rnd_to(500) - 150, q = rnd_to(500) - 150;
         check_win_client_to_screen_2(w, &p, &q);
         check_win_screen_to_client_2(w, &p, &q);
+        check_win_client_to_screen_3(&p, &q, w);
+        check_win_screen_to_client_3(&p, &q, w);
         check_win_nonclient_to_screen_2(w, &p, &q);
         check_win_screen_to_nonclient(w, &p, &q);
         check_win_client_to_nonclient(w, &p, &q);
@@ -5829,6 +5841,8 @@ static const struct hook win_hooks[] = {
     HOOK(0x5ed240, win_client_to_screen_2, 0x53, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x7c, 0x24, 0x10),
     HOOK(0x5ed2d0, win_screen_to_client_2, 0x53, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x7c, 0x24, 0x10),
     HOOK(0x5ed3f0, win_nonclient_to_screen_2, 0x53, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x7c, 0x24, 0x10),
+    HOOK(0x5ed360, win_client_to_screen_3, 0x53, 0x56, 0x8b, 0x74, 0x24, 0x14),  // push ebx; push esi; mov esi, [esp+0x14]
+    HOOK(0x5ed490, win_screen_to_client_3, 0x53, 0x56, 0x8b, 0x74, 0x24, 0x14),
     HOOK(0x5ed520, win_screen_to_nonclient, 0x53, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x7c, 0x24, 0x10),
     HOOK(0x5eee70, win_client_to_nonclient, 0x8b, 0x44, 0x24, 0x04, 0x56, 0x85, 0xc0),
     HOOK(0x5eef60, win_nonclient_to_client, 0x8b, 0x44, 0x24, 0x04, 0x56, 0x85, 0xc0),

@@ -1,0 +1,55 @@
+# GraphicWin's methods that no window of the other scenes reaches (src/engine/graphicwin.c), called by `host gw_call` on the
+# network debug window (as debugwin.scene shows it), whose Buffer `win_pixels` hashes and whose Time redraws it every second:
+# the window given a sprite frame with the frame defaults handed out (load_all_nc_sprites_from_defs) and redrawn, which lays the
+# frame over (overlay_nonclient); the frame laid over clipped to a screen rectangle; WM_SETCURSOR; the rectangles set again; a
+# PCX loaded into the Buffer; the Buffer's vertical text writer (text.c), shaded polygon and pie (bufshape.c) and picture
+# methods (bufimg.c); the frame flag taken off; WM_SIZE (the Buffer made again, so `win_pixels` is run again). Each call also
+# adds a hash of what it left to slot WHICH of the state region `gw`. Host steps are a second apart, since a second step before
+# the game thread's pump takes the first replaces it.
+25 load
+42 click 362 734         # the note's Close
+43 open tut_off
+43.5 poke 0x7ad34c 1   # the info panel's clock held and its boxes emptied (its typing drifts between runs)
+44 poke 0x7ad320 0
+44.5 open info_state_0
+45.5 poke 0x7ad320 1
+46 open info_state_0
+47 host win_pixels 0x9b22f0
+48 open debug_win_show
+50.5 snap shown
+51 host gw_call 0
+53.5 snap framed
+54 host gw_call 1 10 20
+55 host gw_call 4 1 2 3
+56 host gw_call 5
+57 host gw_call 6 10 236
+58 host gw_call 7 20 120
+59 host gw_call 7 60 40
+60 host gw_call 7 100 20 1
+61 host gw_call 7 100 20 2
+62 host gw_call 8 0 0 0
+63 host gw_call 8 1 5 1
+64 host gw_call 8 2 0 0
+65 host gw_call 8 3 0 0
+66 host gw_call 8 4 0 0
+67 host gw_call 9 1 4 6
+68 host gw_call 9 1 3 6
+69 host gw_call 9 2 4 6
+70 host gw_call 9 3 4 6
+71 host gw_call 9 0 4 6
+72 host gw_call 9 5 5 3
+73 host gw_call 9 1 8 4
+74 host gw_call 10 10 236
+75 host win_pixels 0x9b22f0
+76.5 snap calls
+77 host gw_call 2
+78 host gw_call 3 0 200 120
+79 host win_pixels 0x9b22f0
+81.5 snap resized
+82 host gw_call 3 1 0 0
+83 host gw_call 3 0 0 0
+84 host win_pixels 0x9b22f0
+86.5 snap sized_again
+87 open debug_win_hide
+90.5 snap hidden
+93 close

@@ -40,7 +40,9 @@
 // check: the same code runs in on and shadow mode): the loader (from the Model's CaviarData), the context set-up
 // (from the engine's class set-up at start, 0x6185a0, which stays the original's), the render pass, the bounds and
 // the 16-bit fill (from model.c, which calls them directly, and at start). The rest is reached only from these, so
-// it is not hooked. Written but left unhooked, since no scene can show a wrong value in them without a crash or an
+// it is not hooked, but for the block rectangle (0x6401b0) and the neighbour steps (0x6404f0), which the splats
+// call by their game addresses so that their hooks run: datalink_parts' unit pictures show a plant in either.
+// Written but left unhooked, since no scene can show a wrong value in them without a crash or an
 // error dialog: the class set-up (0x6392e0, at start: it stores the six callbacks, whose only use is the loader's
 // calls, and checks the CPU, whose two answers choose byte-identical span set-ups; its failure path is an error
 // dialog), the model free (0x638430; the models are freed only when replaced or at exit, and model.c calls the
@@ -1148,6 +1150,27 @@ static void object_place(const char *obj, const float *pos, const float *mat, fl
     vec_add(pos, t, v);
 }
 
+// 0x6401b0's and 0x6404f0's hook entries: cdecl, answering what the originals leave in eax (the rectangle, and 0
+// from the steps' loop count).
+__attribute__((used)) static int32_t *caviar_block_rect_entry(const int16_t *origin, const int16_t *dims, int32_t *r) {
+    caviar_block_rect(origin, dims, r);
+    return r;
+}
+__attribute__((used)) static int caviar_steps_entry(void) {
+    caviar_steps();
+    return 0;
+}
+// The splats reach the two by the game's addresses, as the original does, so that their hooks (or, skipped, the
+// originals) are what runs; without a game (the unit tests) they call them directly.
+static void block_rect(const int16_t *origin, const int16_t *dims, int32_t *r) {
+    if (game_test_image) caviar_block_rect(origin, dims, r);
+    else ((int32_t * (*)(const int16_t *, const int16_t *, int32_t *)) game_at(0x6401b0))(origin, dims, r);
+}
+static void steps(void) {
+    if (game_test_image) caviar_steps();
+    else ((int (*)(void))game_at(0x6404f0))();
+}
+
 // 0x63e950: an object's voxels drawn by the span drawers, each block (or the whole object) at its place in 8.8
 // fixed point, unclipped when its rectangle is inside the clip rectangle, clipped when it overlaps, skipped when
 // it is off. The flags passed: 1 the caller's flag, 0x10 the block has normals (the view direction is worked out
@@ -1160,7 +1183,7 @@ void caviar_splat(void *cp, const void *op, const float *pos, const float *mat, 
     caviar_fixed_matrix(mat);
     caviar_shade(mat, light, scale, view_mat);
     clip_rect(ctx, G_CLIP, c);
-    caviar_steps();
+    steps();
     sg32(G_NORMAL_SET, 0);
     int32_t flags = flag != 0;
     if (*obj & 2) {
@@ -1170,7 +1193,7 @@ void caviar_splat(void *cp, const void *op, const float *pos, const float *mat, 
             float v[3];
             int16_t d[3];
             block_place(blk, pos, mat, v, d);
-            caviar_block_rect(d, (const int16_t *)(blk + 0xc), r);
+            block_rect(d, (const int16_t *)(blk + 0xc), r);
             int32_t x = rnd256(v[0]), y = rnd256(v[1]), z = rnd256(v[2]);
             int32_t tx = ftol(v[0]), ty = ftol(v[1]);
             offset_rect(r, tx, ty);
@@ -1192,7 +1215,7 @@ void caviar_splat(void *cp, const void *op, const float *pos, const float *mat, 
     object_place(obj, pos, mat, v);
     int32_t x = rnd256(v[0]), y = rnd256(v[1]), z = rnd256(v[2]);
     int32_t tx = ftol(pos[0]), ty = ftol(pos[1]);
-    caviar_block_rect((const int16_t *)(obj + 0x1a), (const int16_t *)(obj + 0x14), r);
+    block_rect((const int16_t *)(obj + 0x1a), (const int16_t *)(obj + 0x14), r);
     offset_rect(r, tx, ty);
     if (*obj & 4) {
         caviar_normal(ctx);
@@ -1216,7 +1239,7 @@ void caviar_splat_shadow(void *cp, const void *op, const float *pos, const float
     caviar_fixed_matrix(mat);
     clip_rect(ctx, G_SCLIP, c);
     sg32(G_SHADOW_TABLE, get32(ctx, 0x54));
-    caviar_steps();
+    steps();
     sg32(G_NORMAL_SET, 0);
     int32_t flags = flag != 0;
     if (*obj & 2) {
@@ -1226,7 +1249,7 @@ void caviar_splat_shadow(void *cp, const void *op, const float *pos, const float
             float v[3];
             int16_t d[3];
             block_place(blk, pos, mat, v, d);
-            caviar_block_rect(d, (const int16_t *)(blk + 0xc), r);
+            block_rect(d, (const int16_t *)(blk + 0xc), r);
             int32_t x = rnd256(v[0]), y = rnd256(v[1]);
             int32_t tx = ftol(v[0]), ty = ftol(v[1]);
             offset_rect(r, tx, ty);
@@ -1248,7 +1271,7 @@ void caviar_splat_shadow(void *cp, const void *op, const float *pos, const float
     object_place(obj, pos, mat, v);
     int32_t x = rnd256(v[0]), y = rnd256(v[1]);
     int32_t tx = ftol(pos[0]), ty = ftol(pos[1]);
-    caviar_block_rect((const int16_t *)(obj + 0x1a), (const int16_t *)(obj + 0x14), r);
+    block_rect((const int16_t *)(obj + 0x1a), (const int16_t *)(obj + 0x14), r);
     offset_rect(r, tx, ty);
     if (*obj & 4) {
         caviar_normal_shadow(mat);
@@ -1287,7 +1310,7 @@ void caviar_splat_rect(void *cp, const void *op, const float *pos, const float *
             float v[3];
             int16_t d[3];
             block_place(blk, pos, mat, v, d);
-            caviar_block_rect(d, (const int16_t *)(blk + 0xc), r);
+            block_rect(d, (const int16_t *)(blk + 0xc), r);
             int32_t tx = ftol(v[0]), ty = ftol(v[1]);
             offset_rect(r, tx, ty);
             if (rect_off(r, c)) continue;
@@ -1308,7 +1331,7 @@ void caviar_splat_rect(void *cp, const void *op, const float *pos, const float *
         }
     } else {
         int32_t tx = ftol(pos[0]), ty = ftol(pos[1]);
-        caviar_block_rect((const int16_t *)(obj + 0x1a), (const int16_t *)(obj + 0x14), out);
+        block_rect((const int16_t *)(obj + 0x1a), (const int16_t *)(obj + 0x14), out);
         offset_rect(out, tx, ty);
         if (rect_off(out, c)) {
             out[2] = out[3] = -0x7fff;
@@ -1586,6 +1609,8 @@ static const struct hook caviar_hooks[] = {
     UI_HOOK(0x639e60, caviar_render, 0xa0, 0xc4, 0xe6, 0x9b, 0x00),                // mov al, [0x9be6c4]
     UI_HOOK(0x63a6f0, caviar_bounds, 0x83, 0xec, 0x7c, 0x53, 0x57),                // sub esp, 0x7c; push ebx; push edi
     UI_HOOK(0x63af60, caviar_fill16, 0x53, 0x66, 0x8b, 0x44, 0x24, 0x0c),          // push ebx; mov ax, [esp+12]
+    UI_HOOK(0x6401b0, caviar_block_rect_entry, 0x83, 0xec, 0x18, 0x8b, 0x44, 0x24, 0x1c),  // sub esp, 0x18; mov eax, [esp+0x1c]
+    UI_HOOK(0x6404f0, caviar_steps_entry, 0x83, 0xec, 0x34, 0x0f, 0xbf, 0x15, 0x42, 0x0a, 0x9c, 0x00),  // sub esp, 0x34; movsx edx, ...
 };
 
 struct hook_module caviar_module = {"caviar", caviar_hooks, UI_HOOK_COUNT(caviar_hooks), NULL, NULL, -1};

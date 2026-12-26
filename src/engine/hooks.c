@@ -100,6 +100,7 @@ extern struct hook_module jackalnet_module;
 extern struct hook_module netgame_module, netgame_mocks_module;
 extern struct hook_module jacknet_lib_module, jacknet_lib_late_module, jacknet_lib_mocks_module;
 extern struct hook_module zlib_module;
+extern struct hook_module bufshape_module;
 extern struct hook_module nethandler_module, nethandler_mocks_module, netconsole_module, nethandler_late_module;
 extern struct hook_module netturn_module, netturn_mocks_module, netturn_late_module;
 // winmain_module (src/ui/winmain.c) is built but not listed: no scene can check it yet.
@@ -112,7 +113,7 @@ extern struct hook_module statinit_module, statinit_mocks_module, eacodec_module
 extern struct hook_module tech_module, map_module, mapgen_module, base_module, production_module, upkeep_module, social_module,
     faction_module, strategy_module, build_module, veh_module, spot_module, council_module, path_module, score_module, move_module, combat_module, events_module, ai_module, setup_module, newgame_module, probe_module, save_module, rules_module, diplomacy_module, palette_module, buffer_module, text_module, unittext_module, startup_module, relations_module, sound_module, quiet_module;
 static struct hook_module *const modules[] = {&tech_module, &map_module, &mapgen_module, &base_module, &production_module,
-                                              &upkeep_module, &social_module, &faction_module, &strategy_module, &build_module, &veh_module, &vehdraw_module, &spot_module, &council_module, &path_module, &score_module, &move_module, &combat_module, &events_module, &ai_module, &setup_module, &probe_module, &save_module, &rules_module, &diplomacy_module, &palette_module, &buffer_module, &text_module, &sprite_module, &texture_module, &bufobj_module, &bufimg_module, &bufdraw_module, &font_module, &win_module, &screen_module, &button_module, &scroll_module, &menu_module, &alphamenu_module, &pickwin_module, &filebox_module, &picktech_module, &selpart_module, &prodpicker_module, &infowin_module, &famewin_module, &dialog_module, &strings_module, &edit_module, &monuwin_module, &tutwin_module, &prefwin_module, &statuswin_module, &councwin_module, &diplopop_module, &socialwin_module, &ratingwin_module, &newtechwin_module, &designwin_module, &reportwin_module, &reportif_module, &battlewin_module, &setupwin_module, &messagewin_module, &planwin_module, &datalink_module, &help_module, &basewin_module, &mapwin_module, &console_module, &worldwin_module, &transitions_module, &phrase_module, &monuments_module, &turn_module, &diplowin_module, &maininterface_module, &setupdlg_module, &netmsg_module, &numdlg_module, &multiwin_module, &artload_module, &unittext_module, &startup_module, &relations_module, &credits_module, &interlude_module, &popup_module, &savedlg_module, &replay_module, &prefs_module, &scened_module, &frontend_module, &commlink_module, &vehanim_module, &turnflow_module, &vecmath_module, &model_module, &flic_module, &palette_life_module, &filewidget_module, &fileutil_module, &textfile_module, &basepop_module, &dlgwidget_module, &colortables_module, &caviar_module, &winplumb_module, &listui_module, &soundeng_module, &checksum_module, &eavideo_module, &dialog_logs_module, &tasks_module, &arena_module, &jacknet_lib_module, &netgame_module, &nethandler_module, &netwrap_module, &menuevt_module, &graphicwin_module, &movie_module, &jackalnet_module, &jacknet_lib_late_module, &eacontainer_module, &netsetup_module, &netturn_module, &statinit_module, &eacodec_module, &debugwin_module, &zlib_module, &popups_module, &sound_module, &newgame_module, &statinit_mocks_module, &netgame_mocks_module, &nethandler_mocks_module, &netturn_mocks_module, &jacknet_lib_mocks_module, &netconsole_module, &quiet_module, &nethandler_late_module, &netturn_late_module};
+                                              &upkeep_module, &social_module, &faction_module, &strategy_module, &build_module, &veh_module, &vehdraw_module, &spot_module, &council_module, &path_module, &score_module, &move_module, &combat_module, &events_module, &ai_module, &setup_module, &probe_module, &save_module, &rules_module, &diplomacy_module, &palette_module, &buffer_module, &text_module, &sprite_module, &texture_module, &bufobj_module, &bufimg_module, &bufdraw_module, &font_module, &win_module, &screen_module, &button_module, &scroll_module, &menu_module, &alphamenu_module, &pickwin_module, &filebox_module, &picktech_module, &selpart_module, &prodpicker_module, &infowin_module, &famewin_module, &dialog_module, &strings_module, &edit_module, &monuwin_module, &tutwin_module, &prefwin_module, &statuswin_module, &councwin_module, &diplopop_module, &socialwin_module, &ratingwin_module, &newtechwin_module, &designwin_module, &reportwin_module, &reportif_module, &battlewin_module, &setupwin_module, &messagewin_module, &planwin_module, &datalink_module, &help_module, &basewin_module, &mapwin_module, &console_module, &worldwin_module, &transitions_module, &phrase_module, &monuments_module, &turn_module, &diplowin_module, &maininterface_module, &setupdlg_module, &netmsg_module, &numdlg_module, &multiwin_module, &artload_module, &unittext_module, &startup_module, &relations_module, &credits_module, &interlude_module, &popup_module, &savedlg_module, &replay_module, &prefs_module, &scened_module, &frontend_module, &commlink_module, &vehanim_module, &turnflow_module, &vecmath_module, &model_module, &flic_module, &palette_life_module, &filewidget_module, &fileutil_module, &textfile_module, &basepop_module, &dlgwidget_module, &colortables_module, &caviar_module, &winplumb_module, &listui_module, &soundeng_module, &checksum_module, &eavideo_module, &dialog_logs_module, &tasks_module, &arena_module, &jacknet_lib_module, &netgame_module, &nethandler_module, &netwrap_module, &menuevt_module, &graphicwin_module, &movie_module, &jackalnet_module, &jacknet_lib_late_module, &eacontainer_module, &netsetup_module, &netturn_module, &statinit_module, &eacodec_module, &debugwin_module, &zlib_module, &bufshape_module, &popups_module, &sound_module, &newgame_module, &statinit_mocks_module, &netgame_mocks_module, &nethandler_mocks_module, &netturn_mocks_module, &jacknet_lib_mocks_module, &netconsole_module, &quiet_module, &nethandler_late_module, &netturn_late_module};
 
 #define N_MODULES (sizeof(modules) / sizeof(modules[0]))
 
@@ -161,17 +162,25 @@ static int install(struct pe_image *exe, const struct hook *h, enum hook_mode mo
         return 0;
     }
     if (h->prologue_len < 5 || !code_matches(exe, h->addr, h->prologue, h->prologue_len)) return -1;
-    uint8_t *t = code_stub_alloc(h->prologue_len + 5);
+    uint8_t *t = code_stub_alloc(h->prologue_len + 5 + 4);
     if (!t) return -1;
     memcpy(t, h->prologue, h->prologue_len);
-    if (h->ends_in_call) {
+    if (h->ends_in_call == HOOK_ENDS_IN_JCC8) {
+        // A short conditional jump at the end, made a near one aimed at the same target in the original.
+        int n = h->prologue_len - 2;
+        uint32_t target = h->addr + h->prologue_len + (uint32_t)(int32_t)(int8_t)h->prologue[n + 1];
+        t[n] = 0x0f;
+        code_put_rel32(t + n + 1, (uint8_t)(0x80 | (h->prologue[n] & 0x0f)), (uint32_t)(uintptr_t)code_at(exe, target));
+        code_put_rel32(t + n + 6, 0xe9, (uint32_t)(uintptr_t)code_at(exe, h->addr + h->prologue_len));
+    } else if (h->ends_in_call) {
         const uint8_t *call = h->prologue + h->prologue_len - 5;
         int32_t rel;
         memcpy(&rel, call + 1, 4);
         uint32_t target = h->addr + h->prologue_len + (uint32_t)rel;
         code_put_rel32(t + h->prologue_len - 5, 0xe8, (uint32_t)(uintptr_t)code_at(exe, target));
     }
-    code_put_rel32(t + h->prologue_len, 0xe9, (uint32_t)(uintptr_t)code_at(exe, h->addr + h->prologue_len));
+    if (h->ends_in_call != HOOK_ENDS_IN_JCC8)
+        code_put_rel32(t + h->prologue_len, 0xe9, (uint32_t)(uintptr_t)code_at(exe, h->addr + h->prologue_len));
     *h->original = t;
     if (skip) return 1;
     void *target = mode == HOOKS_SHADOW ? h->shadow : h->ours;

@@ -13,13 +13,13 @@
 // The palette arithmetic is the original's, step by step in the x87's double precision: pow is the game's own C runtime's, the
 // results are clamped to 0 and 1 in the original's order and truncated as its ftol does.
 //
-// What stays with the original, and why: the constructor (0x5c8da0) builds the members and sets the number to 1.0, which run()
-// overwrites before anything is drawn, so a planted wrong number changed no snap. The class's close (0x5c9330, called by run() as
-// the dialog ends) puts the members and the window away after the window is hidden, and the destructor (0x456110, emitted in block
-// 45 where it is used) puts them away again; a plant that left the window open changed no snap. The answer to the window's query
-// (0x5c9410, `return 1`) changed nothing either when planted to answer 0. The flag-1 path of run() is the original's arithmetic too,
-// and runs at every start (load_gamma): a plant applying 1.5 times the number changed the first snap of numdlg.scene (the whole
-// screen, until the dialog's own palette work replaces it).
+// The constructor (0x5c8da0) builds the members and sets the number to 1.0, which run() overwrites before anything is drawn; the
+// class's close (0x5c9330, called by run() as the dialog ends) puts the members and the window away after the window is hidden; the
+// answer to the window's query (0x5c9410) is `return 1`. No snap showed a plant in them, so scene.c's `host life_cw` checks them on
+// a scratch dialog (built, asked, closed; its fields recorded after each step). The destructor (0x456110, emitted in block 45 where
+// it is used) stays the original's. The flag-1 path of run() is the original's arithmetic too, and runs at every start
+// (load_gamma): a plant applying 1.5 times the number changed the first snap of numdlg.scene (the whole screen, until the dialog's
+// own palette work replaces it).
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the names are our own.
 #include "numdlg.h"
@@ -90,7 +90,11 @@ enum {
     SCALE = 0x66fa68,      // double 235.99: back to a shade
     CRT_POW = 0x646a99,
     CRT_SPRINTF = 0x646a25,
-    CLOSE = 0x5c9330,  // the class's close (the original's): the members put away, then the window
+    CLOSE = 0x5c9330,  // the class's close: the members put away, then the window (called by its game address)
+    // The members' constructors and closes, called by their game addresses as the original calls them.
+    GW_CTOR = 0x5d4cf0, PAL_CTOR = 0x5fe2a0, FONT_CTOR = 0x618ea0, SCROLL_CTOR = 0x6051d0, EDIT_CTOR = 0x614e50,
+    BUTTON_CTOR = 0x62bf20, PAL_CLOSE = 0x5fe500, SCROLL_CLOSE = 0x605370, EDIT_CLOSE = 0x614f30, GW_CLOSE = 0x5d4e40,
+    VTABLE = 0x66c3d8, VTABLE_BUF = 0x66c3d0, VT_BUTTON_CLOSE = 0x168,
 };
 enum { SHADES = 0xec, FIRST_SHADE = 10, BACK = 0xf8 };
 
@@ -287,6 +291,43 @@ static float UI_THIS numdlg_run(struct game_numdlg *d, struct palette *target, f
     return (float)d->value;
 }
 
+// 0x5c8da0: the constructor: the GraphicWin, the Palette, the Font, the Scroll, the EditBox and the two buttons built in that order,
+// the number's low word cleared and its high word set to 1.0's (so the number is 1.0), the vtables set and no target palette.
+static struct game_numdlg *UI_THIS numdlg_ctor(struct game_numdlg *d) {
+    ((method_fn)game_at(GW_CTOR))(&d->win);
+    ((method_fn)game_at(PAL_CTOR))(&d->palette);
+    ((method_fn)game_at(FONT_CTOR))(&d->font);
+    ((method_fn)game_at(SCROLL_CTOR))(d->scroll);
+    ((method_fn)game_at(EDIT_CTOR))(d->edit);
+    ((method_fn)game_at(BUTTON_CTOR))(d->ok);
+    ((method_fn)game_at(BUTTON_CTOR))(d->cancel);
+    uint32_t *value = (uint32_t *)&d->value;
+    value[0] = 0;
+    *(uint32_t *)d = VTABLE;
+    *(uint32_t *)&d->buf = VTABLE_BUF;
+    value[1] = 0x3ff00000;
+    d->target = NULL;
+    return d;
+}
+
+// 0x5c9330: the class's close, at the dialog's end: no target palette, then the Palette, the Scroll and the EditBox closed, each
+// button closed through its vtable (slot 0x168), and the GraphicWin closed.
+static void UI_THIS numdlg_close(struct game_numdlg *d) {
+    d->target = NULL;
+    ((method_fn)game_at(PAL_CLOSE))(&d->palette);
+    ((method_fn)game_at(SCROLL_CLOSE))(d->scroll);
+    ((method_fn)game_at(EDIT_CLOSE))(d->edit);
+    UI_VCALL(void(UI_THIS *)(void *), d->ok, VT_BUTTON_CLOSE);
+    UI_VCALL(void(UI_THIS *)(void *), d->cancel, VT_BUTTON_CLOSE);
+    ((method_fn)game_at(GW_CLOSE))(&d->win);
+}
+
+// 0x5c9410: the window's vtable slot that answers 1 whatever its two arguments.
+static int UI_THIS numdlg_answer_1(struct game_numdlg *d, int a, int b) {
+    (void)d, (void)a, (void)b;
+    return 1;
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 static const struct hook numdlg_hooks[] = {
@@ -297,6 +338,9 @@ static const struct hook numdlg_hooks[] = {
     UI_HOOK(0x5c9420, numdlg_on_redraw, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x68),                       // ...; sub esp, 0x68
     UI_HOOK(0x5c9520, numdlg_build_ramp, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x8b, 0xd9),               // ...; push ecx; push ebx; mov ebx, ecx
     UI_HOOK(0x5c95e0, numdlg_gamma_palette, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x2c),                   // ...; sub esp, 0x2c
+    UI_HOOK(0x5c8da0, numdlg_ctor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xbe, 0x2a, 0x66, 0x00),   // ...; push -1; push 0x662abe
+    UI_HOOK(0x5c9330, numdlg_close, 0x56, 0x8b, 0xf1, 0x8d, 0x8e, 0x68, 0x0a, 0x00, 0x00),       // push esi; mov esi, ecx; lea ecx, [esi+0xa68]
+    UI_HOOK(0x5c9410, numdlg_answer_1, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc2, 0x08, 0x00),           // mov eax, 1; ret 8
 };
 
 struct hook_module numdlg_module = {"numdlg", numdlg_hooks, UI_HOOK_COUNT(numdlg_hooks), NULL, NULL, -1};
