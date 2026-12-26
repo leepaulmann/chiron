@@ -43,3 +43,44 @@ int TEX_THIS texture_extract(struct game_texture *t, struct game_buffer *b, cons
 void *TEX_THIS texture_ctor(struct game_texture *t);
 void TEX_THIS texture_dtor(struct game_texture *t);
 void TEX_THIS texture_close(struct game_texture *t);
+
+// The fills no game code calls (see texture.c): wrapping fills with shading, a key or the coast
+// tables of a second texture (`over`), the coast fill of integer spans (rows_coast), and the
+// `color == -1` wrappers.
+void TEX_THIS texture_wrap_shade_key(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int32_t *z, int big);
+void TEX_THIS texture_wrap_shade(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int32_t *z, int big);
+void TEX_THIS texture_wrap_coast(struct game_texture *t, struct game_buffer *b, const int32_t *pts, const struct game_texture *over, const uint8_t *table, int n, const int32_t *uv);
+void TEX_THIS texture_wrap_coast_own(struct game_texture *t, struct game_buffer *b, const int32_t *pts, const struct game_texture *over, const uint8_t *table, int big);
+void TEX_THIS texture_wrap_coast_2(struct game_texture *t, struct game_buffer *b, const int32_t *pts, const struct game_texture *over, const uint8_t *table, int n, const int32_t *uv, int color);
+void TEX_THIS texture_wrap_coast_shade(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int32_t *z, const struct game_texture *over, const uint8_t *table, int big);
+void TEX_THIS texture_wrap_coast_dark(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int32_t *z, const struct game_texture *over, const uint8_t *table, int n, const int32_t *uv, int thr, const uint8_t *table2);
+void TEX_THIS texture_wrap_coast_dark_2(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int32_t *z, const struct game_texture *over, const uint8_t *table, int n, const int32_t *uv, int thr, const uint8_t *table2, int color);
+void TEX_THIS texture_rows_coast(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int32_t *z, const struct game_texture *over, const uint8_t *table, const uint8_t *words, int big);
+
+// The integer spans on their own (cdecl; two edges as setup_edge leaves them), and the edge
+// helpers: the shaded set-up without the half-pixel bias, and one row down an edge (0 when no
+// edge follows).
+void texture_span_copy(const int32_t *a, const int32_t *b);
+void texture_span_key(const int32_t *a, const int32_t *b);
+void texture_span_shade(const int32_t *a, const int32_t *b);
+void texture_span_coast(const int32_t *a, const int32_t *b);
+void texture_span_words(const int32_t *a, const int32_t *b);
+int texture_setup_edge_gouraud_2(int32_t *e, int idx);
+int texture_edge_next(int32_t *e);
+int texture_edge_next_gouraud(int32_t *e);
+int texture_edge_next_gouraud_2(int32_t *e);
+
+// The fills with an edge cache (uncalled; see texture.c) and their `color == -1` wrappers, and the
+// cached edge set-ups.
+void TEX_THIS texture_cwrap_key(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int n, const int32_t *uv, uint8_t *cache);
+void TEX_THIS texture_cwrap_shade_key(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int32_t *z, int n, const int32_t *uv, uint8_t *cache);
+void TEX_THIS texture_cwrap_shade_key_2(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int32_t *z, int n, const int32_t *uv, uint8_t *cache);
+void TEX_THIS texture_cwrap_coast(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int32_t *z, const struct game_texture *over, const uint8_t *table, int n, const int32_t *uv, uint8_t *cache);
+void TEX_THIS texture_cwrap_thr(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int32_t *z, int n, const int32_t *uv, int thr, uint8_t *cache);
+void TEX_THIS texture_cwrap_key_2(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int n, const int32_t *uv, uint8_t *cache, int color);
+void TEX_THIS texture_cwrap_shade_key_3(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int32_t *z, int n, const int32_t *uv, uint8_t *cache, int color);
+void TEX_THIS texture_cwrap_shade_key_4(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int32_t *z, int n, const int32_t *uv, uint8_t *cache, int color);
+void TEX_THIS texture_cwrap_coast_2(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int32_t *z, const struct game_texture *over, const uint8_t *table, int n, const int32_t *uv, uint8_t *cache, int color);
+void TEX_THIS texture_cwrap_thr_2(struct game_texture *t, struct game_buffer *b, const int32_t *pts, int32_t *z, int n, const int32_t *uv, int thr, uint8_t *cache, int color);
+int texture_setup_edge_cached(int32_t *e, int idx, uint8_t *cache);
+int texture_setup_edge_gouraud_cached(int32_t *e, int idx, uint8_t *cache);
