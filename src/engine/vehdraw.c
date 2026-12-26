@@ -4,8 +4,9 @@
 // slope tables (0x4c1b10, and the thunk the art loader calls it through, 0x4c1d10), the camera of a unit's move
 // animation (vehdraw_view, 0x4bfe00), the turn a unit makes before it moves (vehdraw_turn, 0x4bf8d0) and the three draws
 // game_veh_draw makes (0x4c0f50 for a unit in mid-move, 0x4c12a0 for one standing, 0x4bfc70 for a frame of the turn).
-// Reimplemented from terranx.exe 2.0's disassembly (0x4bf740..0x4c3896). The dead build-everything helper (0x4c2360) and
-// the dead third draw into a Buffer of its own (0x4c1740, no callers) stay the original's.
+// Reimplemented from terranx.exe 2.0's disassembly (0x4bf740..0x4c3896). The build-everything helper (0x4c2360), which
+// nothing calls, is rebuilt and swept like the builders it calls. The dead third standing draw (0x4c1740, no callers) is
+// a UI_HOOK checked by vehdraw_map.scene's `vd_own` steps.
 //
 // Also here, the map's drawing of a unit and a base (0x5592d0..0x55b738): veh_draw (0x5594f0), the picture of a unit (a 3D
 // model through the draws above, or a flat sprite for native life and the like), its flag, health bar and order letter, or
@@ -81,6 +82,8 @@
 
 #include "../ui/ui.h"
 #include "base.h"
+#include "bufimg.h"
+#include "bufobj.h"
 #include "buffer.h"
 #include "font.h"
 #include "game.h"
@@ -211,6 +214,18 @@ void model_build_reactor(int owner, int chassis, int weapon, int reactor, int ab
     }
     add(m, 0x76e554 + 12 * reactor, 0);
     if (abilities & 0x8000) add(m, 0x779560, 0);
+}
+
+// Every part of a design (0x4c2360, cdecl; nothing in the game calls it): construct_vehicle's default case with the parts
+// given, the probe team's speeder with weak armor drawn as infantry.
+void model_build_all(int faction, int chassis, int weapon, int armor, int reactor, uint32_t abilities, void *m) {
+    *part_count(m) = 0;
+    if (weapon == WEAPON_PROBE_TEAM && chassis == 1 && game_armor[armor].defense <= 1) chassis = 0;
+    model_build_chassis(faction, chassis, weapon, armor, reactor, m);
+    model_build_weapon(faction, chassis, weapon, m);
+    model_build_abil(abilities, m, faction);
+    model_build_armor(faction, chassis, weapon, armor, 0, m);
+    model_build_reactor(faction, chassis, weapon, reactor, abilities, m);
 }
 
 // The abilities' shapes for every ability bit set.
@@ -671,6 +686,8 @@ enum {
     LIGHT_TURN = 0x8e9f40,      // float: taken off the light's angle
     SHEATH_LATCH = 0x8cdbf4,
     SHEATH_DATA = 0x6eef7c,
+    OWN_BUFFER = 0x8cc298,      // the dead draw's Buffer (bits at 0x50, 0x8cc2e8)
+    OWN_PALETTE = 0x94c590,
     MOVING_X = 0x68e564, MOVING_Y = 0x68e568, MOVING_VEH = 0x68e56c,  // a unit drawn away from its square (x -1: none)
 };
 
@@ -897,6 +914,49 @@ void vehdraw_draw_tilt(void *buf, int veh, int x, int y, int flags, int zoom, in
     int ox = draw_offset(zoom) + x, oy = draw_offset(zoom) + y;
     game_model_draw(m, buf, ox, oy, ((flags & 0x2000) | 0x1000) >> 12);
     draw_sheath(veh, buf, ox, oy, (flags >> 12) & 2);
+}
+
+// 0x4c1740 (nothing calls it): a third standing draw, in its own terms: the unit at (x, y) of `buf` with no offset,
+// scaled num / den, leaning with its square's ground when `tilt` is set and the square is land (whatever the unit),
+// at its own square (no move in progress is looked at). The light is turned into the model's frame from the light
+// words themselves (0x687ad8), not the fixed direction the other draws use. The Buffer at 0x8cc298 is set up (200 x 200,
+// synced to the palette) the first time, though nothing draws into it. Flag 1 takes the stack's drawn unit; flag 0x2000
+// gives draw mode 3 (else 1) and the sheath's mode 2.
+void vehdraw_draw_own(void *buf, int veh, int x, int y, int flags, int num, int den, int tilt) {
+    if (!buf) return;
+    uint32_t light_in[3];
+    memcpy(light_in, game_at(LIGHT_IN), 12);
+    if (flags & 1) veh = veh_draw_pick(veh);
+    int sx = game_vehs[veh].x, sy = game_vehs[veh].y;
+    int facing = (int8_t)((const uint8_t *)&game_vehs[veh])[0x29];
+    if (facing == -1) facing = 0;
+    float up[3], rot[9], inv[9], light_local[3], eye[3];
+    if (tilt && ((*game_map)[*game_map_half_width * sy + (sx >> 1)].climate & 0xe0) >= 0x60) {
+        int h[4];
+        for (int c = 0; c < 4; c++) h[c] = game_mapwin_relative_alt(game_at(CONSOLE), sx, sy, c + 1);
+        square_normal(h, up);
+    } else {
+        memcpy(up, UP, 12);
+    }
+    vehdraw_mat_from_up(up, rot);
+    memcpy(game_at(LIGHT_COPY), light_in, 12);
+    game_mat_inverse(rot, inv);
+    game_mat_apply(inv, (const float *)light_in, light_local);
+    memcpy(game_at(LIGHT_LOCAL), light_local, 12);
+    void *m = game_at(MAP_MODEL);
+    game_model_set_mode(m, game_at(MODEL_MODE));
+    for (int i = 0; i < 3; i++) eye[i] = (float)((long double)rot[6 + i] * *gfloat(EYE_DISTANCE));
+    game_model_scale(m, float_bits((float)((long double)num * *gfloat(SCALE_BASE) / den)));
+    game_model_view(m, eye, rot);
+    game_vehdraw_construct_vehicle(veh, m);
+    light((facing - 3) & 7);
+    struct game_buffer *own = game_at(OWN_BUFFER);
+    if (!own->bits) {
+        buffer_init(own, 200, 200, 0, NULL);
+        buffer_sync_to_palette(own, (struct palette *)game_at(OWN_PALETTE));
+    }
+    game_model_draw(m, buf, x, y, ((flags & 0x2000) | 0x1000) >> 12);
+    draw_sheath(veh, buf, x, y, (flags >> 12) & 2);
 }
 
 // ---- The turn before a move (0x4bf8d0, 0x4bfc70) ----------------------------------------------------------
@@ -1407,6 +1467,8 @@ SHADOW_WRITER(&vehdraw_module, void, model_build_armor, (int a, int b, int c, in
               (a, b, c, d, e, f), model_writes(&w_, f), "%d, %d, %d, %d, %d", a, b, c, d, e)
 SHADOW_WRITER(&vehdraw_module, void, model_build_reactor, (int a, int b, int c, int d, int e, void *f),
               (a, b, c, d, e, f), model_writes(&w_, f), "%d, %d, %d, %d, %#x", a, b, c, d, e)
+SHADOW_WRITER(&vehdraw_module, void, model_build_all, (int a, int b, int c, int d, int e, uint32_t f, void *g),
+              (a, b, c, d, e, f, g), model_writes(&w_, g), "%d, %d, %d, %d, %d, %#x", a, b, c, d, e, (unsigned)f)
 SHADOW_WRITER(&vehdraw_module, void, vehdraw_mat_from_up, (const float *a, float *b), (a, b),
               (WRITES(b, 9 * sizeof(float)), WRITES(game_at(MAT_ANGLES), 3 * sizeof(float))), "%a, %a, %a", (double)a[0],
               (double)a[1], (double)a[2])
@@ -1487,6 +1549,13 @@ static void vehdraw_sweep(void) {
         check_model_build_abil((uint32_t)(s * 2654435761u), m, f);
     }
     for (int veh = 0; veh < *game_veh_count; veh++) check_vehdraw_construct_vehicle(veh, m);
+    // The build-everything helper over a slice of designs (the probe team's speeder with every armor among them).
+    for (int chassis = 0; chassis <= 9; chassis++)
+        for (int armor = 0; armor <= 14; armor++) {
+            int weapon = chassis == 1 && (s & 1) ? WEAPON_PROBE_TEAM : (int)((s + (unsigned)armor) % 27);
+            check_model_build_all((int)(s % 8), chassis, weapon, armor, (int)((s + (unsigned)chassis) % 5),
+                                  (uint32_t)(s * 2654435761u) ^ ((uint32_t)armor << 15), m);
+        }
 
     // The slope tables for the map's RenderScale and two others, then put back as they were.
     static uint8_t tables[4 * SLOPE_TABLE_SIZE];
@@ -1542,11 +1611,13 @@ static const struct hook vehdraw_hooks[] = {
     HOOK(0x4c2470, model_build_chassis, 0x55, 0x8b, 0xec, 0x51, 0x8b, 0x4d, 0x08),  // ...; push ecx; mov ecx, [ebp+8]
     HOOK(0x4c2cf0, model_build_weapon, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x68),         // ...; sub esp, 0x68
     HOOK(0x4c3090, model_build_armor, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x14),          // ...; mov ecx, [ebp+20]
+    HOOK(0x4c2360, model_build_all, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x10),            // ...; mov eax, [ebp+16]
     HOOK(0x4c3800, model_build_reactor, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x14),        // ...; mov eax, [ebp+20]
     HOOK(0x4bfe00, vehdraw_view, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x14, 0x01, 0x00, 0x00),  // ...; sub esp, 0x114
     // The draws write pixels through the Model's methods: no shadow check, the same code in on and shadow mode, checked by
     // tests/scenes/vehdraw_map.scene (as a rebuilt screen is).
     UI_HOOK(0x4c0f50, vehdraw_draw, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x78),                         // ...; sub esp, 0x78
+    UI_HOOK(0x4c1740, vehdraw_draw_own, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x9c, 0x00, 0x00, 0x00),    // ...; sub esp, 0x9c
     UI_HOOK(0x4c12a0, vehdraw_draw_tilt, 0x55, 0x8b, 0xec, 0x81, 0xec, 0xa8, 0x00, 0x00, 0x00),  // ...; sub esp, 0xa8
     // The turn before a move: reached only from veh_scoot (held in a check), and its frame's draw, checked the same way.
     UI_HOOK(0x4bf8d0, vehdraw_turn, 0x55, 0x8b, 0xec, 0x81, 0xec, 0xa0, 0x00, 0x00, 0x00),       // ...; sub esp, 0xa0

@@ -76,4 +76,13 @@ mask 265 580 760 680
 204 snap help
 207 key Escape
 211 snap help-closed
-213 close
+# the two functions nothing calls, by the host (their Buffers' hashes are state, ww_bufs): the terrain redrawn without and with
+# the resize, and the second view box (drawn only while the word 0x90d930 is set, in colour 0xfb)
+213 host worldwin 9 0 0 0
+216 snap redraw-terrain
+218 host worldwin 9 1 0 0
+221 snap redraw-terrain-resize
+223 poke 0x90d930 1
+224 host worldwin 8 0 0 0
+227 snap view-box-2
+229 close

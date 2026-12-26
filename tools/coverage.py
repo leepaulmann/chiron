@@ -35,6 +35,9 @@ LIBRARY = 0x644dc0  # the C runtime starts here, after the game's zlib 1.0.2 (0x
 # 0x593a00 and 0x4e4430, and 0x408c08 is a stray call target inside the hooked basewin_draw_psych (0x408b20), before
 # its only ret.
 NOT_STARTS = {0x45A81A, 0x45A880, 0x5DCB19, 0x594150, 0x4E4550, 0x408C08}
+# 0x4c895d is nop padding after 0x4c8950's `xor eax, eax; ret`: the "call" pointing there is the byte 0xe8 of the entry
+# 0x004c3ce8 in WorldWin_right_menu's jump table at 0x4c3d10 (its rel32 is the next entry's low bytes).
+NOT_STARTS |= {0x4C895D}
 
 
 def find_exe():

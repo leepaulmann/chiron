@@ -30,16 +30,19 @@
 // planet, 320 by 152 for the smallest maps, so the picture is stretched and the offsets are 0; the unit test checks the
 // arithmetic); the window cleared before the terrain is drawn again (left out: no snap changed, the whole planet is
 // drawn over it) and right_menu's last button_group_set (left out: no snap changed).
+// Two functions nothing calls are hooked and reached by scene.c's `host worldwin 8` and `9`, which hash the window's
+// three Buffers (0x444, 0xa1c, 0xfa4) into a state region `ww_bufs`: the full terrain redraw 0x4c4230 (with and
+// without its resize argument) and draw_view_box's twin 0x4c47f0 (drawn only while the word 0x239d0 is set, from the
+// main MapWin 0x7d3c40's view words); worldwin.scene's steps from 213 on.
+// The destructor (0x4c4a70), the scalar deleting destructor (0x4c4c70) and the Buffer's operator-delete thunk
+// (0x4c4ca0) are hooked in uilife2.c and checked there against spies; the static initializer (0x4c38b0) and its
+// atexit thunk (0x4c38d0) are statinit.c's.
 // Not hooked (still the original's):
-// - on_left_double_click (0x4c3e90, `ret 8`): a planted click from it changed no snap of a double click on the world
-//   map, so no double click reaches it here;
-// - the destructor (0x4c4a70; it runs at exit, after every scene), the scalar deleting destructor (0x4c4c70) and the
-//   Buffer's operator-delete thunk (0x4c4ca0) (the object is static: nothing deletes it), the static initializer
-//   (0x4c38b0) and its atexit thunk (0x4c38d0) are statinit.c's (they only call the constructor and the destructor);
-// - clear_terrain (0x4c45e0), an empty `ret` that world_climate calls: nothing to plant;
-// - the dead functions, which nothing calls and no table holds: 0x4c38e0 and 0x4c3910 (close and open without the mode
-//   word), 0x4c3a70 (the video rectangle, inlined in init), 0x4c4230 (a full redraw), 0x4c4610 (redraw_update's
-//   twin), 0x4c47f0 (draw_view_box's twin) and 0x4c4cb0 (a window-list append).
+// - on_left_double_click (0x4c3e90, `ret 8`) and clear_terrain (0x4c45e0, `ret`, called by world_climate): shorter
+//   than a jump;
+// - the other dead functions, which nothing calls and no table holds and coverage.py does not count as starts: 0x4c38e0
+//   and 0x4c3910 (close and open without the mode word), 0x4c3a70 (the video rectangle, inlined in init), 0x4c4610
+//   (redraw_update's twin) and 0x4c4cb0 (a window-list append).
 //
 // Differences from the original that can't be seen: the exception frames are not reproduced.
 // Differences from OpenSMACX/Thinker: neither has these functions' bodies; the names are our own.
@@ -172,6 +175,8 @@ enum {
     POPUP_CALLBACK = 0x539920,
     VIDEO_FLAGS = 0x939ed8, VIDEO_RECT = 0x7af51c, WIN_RECT = 0x939f08, INIT_DONE = 0x90d938, MAIN_INTERFACE = 0x7ae820,
     BOX_COLOR = 0xff,
+    MAIN_MAPWIN = 0x7d3c40,  // MapWin *: the main map
+    REDRAW_BUSY = 0x90d93c,  // set while redraw_terrain runs
 };
 // The menu's lines (labels.txt entries, by byte offset as the original reads them) and ids.
 enum { MENU_ID_GOTO = 1, MENU_ID_REDRAW = 2, MENU_ID_MAP = 4, MENU_ID_HELP = 0x14, MENU_SEPARATOR = 0x63 };
@@ -271,6 +276,24 @@ int UI_THIS worldwin_map_to_world(struct game_worldwin *ww, int x, int y, int32_
 // The box of the squares the main map shows, drawn into the window's Buffer, when the main map is not scrolled by
 // pixels. A box that does not cross the map's east edge is one rectangle; one that does is drawn as its two ends, each
 // open towards the edge of the planet picture.
+static void view_box(struct game_worldwin *ww, const int32_t r[4], int color) {
+    struct game_buffer *b = &ww->buf;
+    int left = r[0], top = r[1], right = r[2] - 1, bottom = r[3] - 1;
+    if (left <= r[2]) {
+        buffer_box_rect(b, (int32_t *)r, color, color);
+        return;
+    }
+    // The western end, from the picture's left edge to the box's right.
+    buffer_hline(b, ww->off_x, right, top, color);
+    buffer_hline(b, ww->off_x, right - 1, bottom, color);
+    buffer_vline(b, right, top + 1, bottom, color);
+    // The eastern end, from the box's left to the picture's right edge.
+    int edge = ww->off_x ? win_buf(mw_win(ww->map))->width + ww->off_x - 1 : ww->buf.width - 1;
+    buffer_hline(b, left + 1, edge, top, color);
+    buffer_hline(b, left, edge, bottom, color);
+    buffer_vline(b, left, top, bottom - 1, color);
+}
+
 void UI_THIS worldwin_draw_view_box(struct game_worldwin *ww) {
     if (!word(VIEW_COLS_A) || word(VIEW_PIXEL_LEFT) || word(VIEW_PIXEL_TOP)) return;
     int32_t r[4];  // left, top, right, bottom
@@ -278,21 +301,54 @@ void UI_THIS worldwin_draw_view_box(struct game_worldwin *ww) {
     if (worldwin_map_to_world(ww, word(VIEW_TILE_LEFT) + word(VIEW_COLS_B) + word(VIEW_COLS_A),
                               word(VIEW_TILE_TOP) + word(VIEW_ROWS_B) + word(VIEW_ROWS_A), &r[2], &r[3]))
         return;
-    struct game_buffer *b = &ww->buf;
-    int left = r[0], top = r[1], right = r[2] - 1, bottom = r[3] - 1;
-    if (left <= r[2]) {
-        buffer_box_rect(b, r, BOX_COLOR, BOX_COLOR);
+    view_box(ww, r, BOX_COLOR);
+}
+
+// 0x4c47f0 (nothing calls it): the view box's twin: drawn only while the word 0x239d0 is set (init clears it), from the
+// main map's words read through its pointer (0x7d3c40) whatever its pixel scroll, in colour 0xfb.
+void UI_THIS worldwin_draw_view_box_2(struct game_worldwin *ww) {
+    if (!ww->unused_d0) return;
+    uint8_t *main = *(uint8_t **)game_at(MAIN_MAPWIN);
+    int32_t r[4];
+    int32_t *m = (int32_t *)main;
+    if (worldwin_map_to_world(ww, m[0x1dda4 / 4], m[0x1dda8 / 4], &r[0], &r[1])) return;
+    if (worldwin_map_to_world(ww, m[0x1ddd4 / 4] + m[0x1ddcc / 4] + m[0x1dda4 / 4], m[0x1ddd8 / 4] + m[0x1ddd0 / 4] + m[0x1dda8 / 4],
+                              &r[2], &r[3]))
         return;
+    view_box(ww, r, 0xfb);
+}
+
+// 0x4c4230 (nothing calls it): a redraw of the terrain alone, kept from re-entering by the word 0x90d93c: the planet's
+// size worked out and the MapWin set to the whole map, zoomed out; with `resize` the view window and both Buffers sized
+// to the picture and the window cleared, else the window's picture copied into the terrain Buffer first; then the
+// terrain drawn and the terrain Buffer copied back over it (so without `resize` the window ends as it was).
+void UI_THIS worldwin_redraw_terrain(struct game_worldwin *ww, int resize) {
+    int32_t *busy = word_at(REDRAW_BUSY);
+    if (*busy) return;
+    *busy = 1;
+    int unit = worldwin_square_unit(word(LIFT_SCALE), word(LIFT_SCALE_DIV));
+    worldwin_planet_size(word(MAP_W), word(MAP_H), unit, &ww->planet_w, &ww->planet_h);
+    *mw_word(ww, MW_CENTER_X) = word(MAP_W) / 2;
+    *mw_word(ww, MW_ZOOM) = MW_ZOOM_PLANET;
+    *mw_word(ww, MW_CENTER_Y) = word(MAP_H) / 2;
+    *mw_word(ww, MW_FLAGS) = MW_FLAGS_TERRAIN;
+    uint8_t *mw = ww->map;
+    struct game_win *view = mw_win(mw);
+    struct game_buffer *view_buf = win_buf(view);
+    if (resize) {
+        ((void (*)(void))game_at(SET_DIRTY))();
+        UI_VCALL(win_size_fn, view, VT_RESIZE, ww->planet_w, ww->planet_h, 1);
+        buffer_resize(&ww->terrain, ww->planet_w, ww->planet_h);
+        buffer_resize(&ww->with_bases, ww->planet_w, ww->planet_h);
+        graphic_win_fill(view, 0);
+    } else {
+        buffer_copy_full(&ww->terrain, view_buf, 0, 0, 0, 0, ww->planet_w, ww->planet_h);
     }
-    // The western end, from the picture's left edge to the box's right.
-    buffer_hline(b, ww->off_x, right, top, BOX_COLOR);
-    buffer_hline(b, ww->off_x, right - 1, bottom, BOX_COLOR);
-    buffer_vline(b, right, top + 1, bottom, BOX_COLOR);
-    // The eastern end, from the box's left to the picture's right edge.
-    int edge = ww->off_x ? win_buf(mw_win(ww->map))->width + ww->off_x - 1 : ww->buf.width - 1;
-    buffer_hline(b, left + 1, edge, top, BOX_COLOR);
-    buffer_hline(b, left, edge, bottom, BOX_COLOR);
-    buffer_vline(b, left, top, bottom - 1, BOX_COLOR);
+    *mw_word(ww, MW_FLAGS) = MW_FLAGS_TERRAIN;
+    ((mw_int_fn)game_at(MAPWIN_DRAW_MAP))(mw, 0);
+    buffer_copy_full(view_buf, &ww->terrain, 0, 0, 0, 0, ww->planet_w, ww->planet_h);
+    ((void (*)(void))game_at(SET_DIRTY_QUIET))();
+    *busy = 0;
 }
 
 // The window drawn: the planet's size worked out again if asked (the MapWin set to the whole map, zoomed out, and its
@@ -488,6 +544,8 @@ static const struct hook worldwin_hooks[] = {
     UI_HOOK(0x4c43f0, worldwin_pixel_to_square, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x99, 0xc4, 0x39, 0x02, 0x00),
     UI_HOOK(0x4c44e0, worldwin_map_to_world, 0x55, 0x8b, 0xec, 0xa0, 0x8c, 0x98, 0x94, 0x00),
     UI_HOOK(0x4c45f0, worldwin_redraw_update, 0x56, 0x8b, 0xf1, 0x8b, 0x06, 0xff, 0x50, 0x30),
+    UI_HOOK(0x4c47f0, worldwin_draw_view_box_2, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x1c),  // push ebp; mov ebp, esp; sub esp, 0x1c
+    UI_HOOK(0x4c4230, worldwin_redraw_terrain, 0x55, 0x8b, 0xec, 0xa1, 0x3c, 0xd9, 0x90, 0x00),  // ...; mov eax, [0x90d93c]
     UI_HOOK(0x4c4630, worldwin_draw_view_box, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x1c, 0xa1, 0x7c, 0x34, 0x93, 0x00),
     UI_HOOK(0x4c49a0, worldwin_init, 0x55, 0x8b, 0xec, 0xa0, 0xd8, 0x9e, 0x93, 0x00),
     UI_HOOK(0x4c4bf0, worldwin_ctor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x74, 0x9e, 0x65, 0x00),

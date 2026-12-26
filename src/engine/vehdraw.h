@@ -9,6 +9,7 @@ void model_build_chassis(int faction, int chassis, int weapon, int armor, int re
 void model_build_weapon(int faction, int chassis, int weapon, void *model);
 void model_build_armor(int owner, int chassis, int weapon, int armor, int flag, void *model);
 void model_build_reactor(int owner, int chassis, int weapon, int reactor, int abilities, void *model);
+void model_build_all(int faction, int chassis, int weapon, int armor, int reactor, uint32_t abilities, void *model);
 void vehdraw_projection(void);
 // Entry `index` (corner heights h1..h4 at 1..7: ((h1 - 1) * 7 + h2 - 1) * 7 ...) of slope table 0..3: a triangle's normal.
 float *vehdraw_slope(int table, int index);
@@ -17,6 +18,7 @@ int vehdraw_slope_index(const int corner[4]);
 void vehdraw_view(int veh, int facing, int steps, int flags);
 void vehdraw_draw(void *buf, int x, int y, int step, int zoom);
 void vehdraw_draw_tilt(void *buf, int veh, int x, int y, int flags, int zoom, int tilt);
+void vehdraw_draw_own(void *buf, int veh, int x, int y, int flags, int num, int den, int tilt);
 int vehdraw_turn(int veh, int facing, int speed, int flags);
 int vehdraw_turn_frames(float from, float to, int speed, float full, float k, float *step);
 void vehdraw_draw_turn(void *buf, int x, int y, int step, int zoom);

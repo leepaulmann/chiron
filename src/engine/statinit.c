@@ -4,9 +4,10 @@
 // Fame's and the trade window's objects, and the wall of CaviarData, Sprite and Texture globals that the Datalinks'
 // and the art's model blocks use), the two at 0x5d7170 and 0x5d71d0 (ten Sprite-like objects at 0x9b37e0 and a
 // Sprite at 0x9b3a50, whose handlers keep a guard byte), and every other initializer of the CRT's table in these four
-// shapes outside 0x420000-0x42ffff, 0x480000-0x48ffff and 0x5f0000-0x5fffff (the screens' global objects, the sound
-// objects, the toolkit's Sprite and Buffer globals, the palettes and the rest). Left to the original: the
-// initializers of other shapes (0x462080, 0x47a770 and 0x47a7a0 pass the constructor arguments; 0x50e9b0 builds
+// shapes outside 0x420000-0x42ffff and 0x5f0000-0x5fffff (the screens' global objects, the sound objects, the
+// toolkit's Sprite and Buffer globals, the palettes and the rest). The plan window's initializer 0x48ae00 passes its
+// constructor an argument and its handler unmakes a virtual base too, so uilife2.c checks those two. Left to the
+// original: the initializers of other shapes (0x462080, 0x47a770 and 0x47a7a0 pass the constructor arguments; 0x50e9b0 builds
 // several objects; 0x52db40 fills a table inline; 0x590500 is a lone jump; 0x59a1b0 only registers a handler;
 // 0x6051c0 reads GetSystemMetrics), and 0x6168a0, whose handler's destructor (0x6169c0) is a lone jump that a mock's
 // trampoline could not carry if strings.c were skipped. Reimplemented from terranx.exe 2.0's disassembly.
@@ -207,7 +208,8 @@ static uint32_t rec_add(uint32_t fn, const void *self, int nargs, const uint32_t
     THIS(0x4ba6b0) THIS(0x4be7d0) THIS(0x4c4a70) THIS(0x4c4bf0) THIS(0x4c4dd0) THIS(0x4c4e60) THIS(0x4c5740) \
     THIS(0x4c5780) THIS(0x4c5940) THIS(0x4c5980) THIS(0x5389f0) THIS(0x538d10) THIS(0x559290) THIS(0x55b740) \
     THIS(0x5c97f0) THIS(0x5c9e00) THIS(0x5fe2a0) THIS(0x6161d0) THIS(0x616200) \
-    THIS(0x616da0) THIS(0x617020) THIS(0x618ea0) THIS(0x618ee0) THIS(0x5fe500)
+    THIS(0x616da0) THIS(0x617020) THIS(0x618ea0) THIS(0x618ee0) THIS(0x5fe500) \
+    THIS(0x4849d0) THIS(0x484810) THIS(0x48ac10) THIS(0x48a8e0) THIS(0x4921e0) THIS(0x491df0) THIS(0x62b7c0) THIS(0x62b7f0)
 MOCK_LIST(MOCK_THIS, MOCK_STD5, MOCK_STD4, MOCK_CDECL1)
 
 // Shadow-only entries; the bytes are the original's, for when the function's own module is skipped.
@@ -291,6 +293,14 @@ static const struct hook statinit_mock_hooks[] = {
     MOCK_HOOK(0x618ea0, 0, 0x8b, 0xc1, 0x33, 0xc9, 0xc7, 0x00, 0xff, 0xff, 0xff, 0xff),
     MOCK_HOOK(0x618ee0, 0, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),
     MOCK_HOOK(0x5fe500, 0, 0x53, 0x55, 0x56, 0x57, 0x8d, 0xb1, 0x08, 0x04, 0x00, 0x00),  // Palette close, where 0x5fe2e0 jumps
+    MOCK_HOOK(0x4849d0, 0, 0x55, 0x8b, 0xec, 0x6a, 0xff),  // the New Tech window's constructor
+    MOCK_HOOK(0x484810, 0, 0x55, 0x8b, 0xec, 0x6a, 0xff),  // its destructor
+    MOCK_HOOK(0x48ac10, 0, 0x55, 0x8b, 0xec, 0x6a, 0xff),  // PickWin's constructor
+    MOCK_HOOK(0x48a8e0, 0, 0x55, 0x8b, 0xec, 0x6a, 0xff),  // its destructor
+    MOCK_HOOK(0x4921e0, 0, 0x55, 0x8b, 0xec, 0x6a, 0xff),  // the Preferences window's constructor
+    MOCK_HOOK(0x491df0, 0, 0x55, 0x8b, 0xec, 0x6a, 0xff),  // its destructor
+    MOCK_HOOK(0x62b7c0, 0, 0x8b, 0xd1, 0x57, 0x33, 0xc0),  // a button group's constructor
+    MOCK_HOOK(0x62b7f0, 0, 0x57, 0x8b, 0xf9, 0x33, 0xc0),  // its close
 };
 
 // ---- The sweep -----------------------------------------------------------------------------------------------------

@@ -148,7 +148,8 @@ static void *UI_THIS reportif_ctor(struct game_reportif *ri) {
     return ri;
 }
 
-static __attribute__((unused)) void UI_THIS reportif_dtor(struct game_reportif *ri) {
+// The destructor (0x4acda0): hooked in uilife2.c, checked on twins there.
+void UI_THIS reportif_dtor(struct game_reportif *ri) {
     for (int i = 3; i >= 0; i--) sprite_close(&ri->mark[i]);
     spot_dtor(&ri->spot);
     for (int i = 2; i >= 0; i--) flat_button_dtor(&ri->button_f[i]);
@@ -227,12 +228,6 @@ static void UI_THIS reportif_init(struct game_reportif *ri) {
 }
 
 // ---- Closing -----------------------------------------------------------------------------------------------
-
-// The report is closed: the window's modal loop let go of and this sub interface taken off the main interface.
-static __attribute__((unused)) void UI_THIS reportif_done(struct game_reportif *ri) {
-    win_release_modal(game_at(REPORTWIN));
-    game_release_iface_mode(ri);
-}
 
 // ---- Drawing ----------------------------------------------------------------------------------------------
 
@@ -2554,7 +2549,6 @@ static void UI_THIS reportif_bl_anim(struct game_reportif *ri) {
 // showed in "spot".
 static const struct hook reportif_hooks[] = {
     UI_HOOK(0x4a3460, reportif_init, SEH_PROLOGUE, 0x68, 0x8b, 0x95, 0x65, 0x00),
-    // NOT HOOKED (see above): UI_HOOK(0x4a3930, reportif_done, 0x56, 0x8b, 0xf1, 0xb9, 0x78, 0x64, 0x87, 0x00),  // push esi; mov esi, ecx; mov ecx, ReportWin
     UI_HOOK(0x4a3950, reportif_report, PROLOGUE, 0x56, 0x8b, 0xf1),  // push esi; mov esi, ecx
     UI_HOOK(0x4a41d0, reportif_enter, PROLOGUE, 0x83, 0xec, 0x3c),  // sub esp, 0x3c
     UI_HOOK(0x4a3d20, reportif_reset, PROLOGUE, 0x51, 0x53, 0x56),
@@ -2582,7 +2576,6 @@ static const struct hook reportif_hooks[] = {
     UI_HOOK(0x4ab600, reportif_draw_security, PROLOGUE, 0x81, 0xec, 0x08, 0x01, 0x00, 0x00),  // sub esp, 0x108
     UI_HOOK(0x4abe70, reportif_draw_score, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
     UI_HOOK(0x4ac140, reportif_draw_intel, PROLOGUE, 0x83, 0xec, 0x60),  // sub esp, 0x60
-    // UI_HOOK(0x4acda0, reportif_dtor, SEH_PROLOGUE, 0x68, 0x6a, 0x8f, 0x65, 0x00),
     UI_HOOK(0x4ad170, reportif_ctor, SEH_PROLOGUE, 0x68, 0x2a, 0x91, 0x65, 0x00),
     UI_HOOK(0x4a6050, reportif_on_iface_selected, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
     UI_HOOK(0x4a6330, reportif_on_iface_button_clicked, PROLOGUE, 0x83, 0xec, 0x0c),  // sub esp, 0xc

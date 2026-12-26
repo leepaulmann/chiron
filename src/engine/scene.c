@@ -488,7 +488,9 @@ static const struct open_entry open_table[] = {
     {"cw_iface_s10", 0x427120, {0, 0, 0, 0}, 0x6ff694},
     {"cw_close", 0x427160, {0}, 0x6fec80},
     {"splash_close", 0x589b20, {0}, .discard = 1},  // the title window taken down and input given to the Console (frontend.c)
-    {"hall_of_fame", 0x44ae50, {0}},  // void hall_of_fame(int final): 0 only shows the list
+    {"hall_of_fame", 0x44ae50, {0}},
+    // The sound engine's version warning (0x4c9080, cdecl text, text2): its label is in no script file, so nothing shows.
+    {"version_warning", 0x4c9080, {0x687b58, 0x687b3c, 0, 0}, .discard = 1},  // void hall_of_fame(int final): 0 only shows the list
     {"purge_rivals", 0x588f90, {0}, 0, 0, 0, 1},  // purge_rivals() (src/ui/setupdlg.c): config_game's last step, which no scene reaches with a turn 0 and a faction to purge (a scene pokes both)
     // Console_give_veh(veh): the one order whose key (Ctrl+Shift+U) the script host cannot send without the game
     // taking it for the quit question.
@@ -1179,6 +1181,11 @@ static int mw_select_tile(int dx, int dy, int c, int d) {
 }
 // The plan window (PlanWin, see src/ui/planwin.c): `plan_line dx1 dy1 dx2 dy2` adds a line (colour 10) between the squares that far from the
 // first unit's, and `plan_draw dx1 dy1 dx2 dy2` draws one (colour 12); both are five-argument calls an open entry can't carry. They call
+// A hash of a Buffer's pixels (0 if it has none).
+static uint32_t buffer_hash(const struct game_buffer *buf) {
+    int rows = buf->neg_height < 0 ? -buf->neg_height : buf->neg_height;
+    return buf->bits ? fnv(buf->bits, (size_t)buf->pitch * (size_t)rows, 2166136261u) : 0;
+}
 // the game's own functions, so both modes run their own code.
 static int plan_line(int dx1, int dy1, int dx2, int dy2) {
     typedef void(__attribute__((thiscall)) * line_call)(void *, int, int, int, int, int);
@@ -1202,11 +1209,20 @@ static int plan_mono(int dx, int dy, int force, int d) {
 // `plan_drawn dx1 dy1 dx2 dy2`: a line drawn by hand between those squares (draw_line, colour 12) and one between the last two bases
 // (draw_line_base, colour 13), then the window's Buffer copied to the class's (unk1), all in one step, so that no redraw comes between
 // (the main screen's blink timer redraws the window, copying the class's Buffer over the hand-drawn lines).
+// The window lies under the main map's, so what they draw never reaches the screen: a hash of the window's Buffer after each
+// draw, and of the class's Buffer after the copy, goes into a state region `plan_drawn`.
+static uint32_t plan_drawn_hash[3];
 static int plan_drawn(int dx1, int dy1, int dx2, int dy2) {
+    const struct game_buffer *win = (const struct game_buffer *)((uint8_t *)game_at(0x856dc0) + 0x444);
+    const struct game_buffer *back = (const struct game_buffer *)game_at(0x8567e0);
     plan_draw(dx1, dy1, dx2, dy2);
+    plan_drawn_hash[0] = buffer_hash(win);
     typedef void(__attribute__((thiscall)) * base_call)(void *, int, int, int);
     ((base_call)game_at(0x48bab0))(game_at(0x834d70), *game_base_count - 2, *game_base_count - 1, 13);
+    plan_drawn_hash[1] = buffer_hash(win);
     ((void(__attribute__((thiscall)) *)(void *))game_at(0x48b3c0))(game_at(0x834d70));
+    plan_drawn_hash[2] = buffer_hash(back);
+    scene_live_state("plan_drawn", plan_drawn_hash, sizeof plan_drawn_hash);
     return 0;
 }
 // `plan_view x1 x2 x3 x4`: PlanWin_find_view on two lines with those columns (as given, so the map's wrap is reached) and rows 0, 2, 4
@@ -1229,15 +1245,36 @@ static int plan_optif(int a, int b, int c, int d) { return plan_opti_(a, b, c, d
 // `worldwin WHICH a b c`: a call of the world map's (WorldWin, 0x8e9f60) methods by the game's addresses, each with its own
 // arguments: 0 open (the world map shown in the panel), 1 close (the spare map window shown instead), 2 show_all, 3 hide_all,
 // 4 redraw_update and 5 follow (drawn again and put on screen), 6 click at the window's pixel (a, b) with `shift` c (as a
-// Shift-click), 7 pixel_to_square of (a, b) (the answer and the square are printed).
+// Shift-click), 7 pixel_to_square of (a, b) (the answer and the square are printed), 8 the second view box (0x4c47f0, drawn
+// only while the word 0x90d930 is set) and 9 the terrain redraw (0x4c4230) with `resize` a, both uncalled in the game.
 static int host_worldwin(int which, int a, int b, int c) {
     typedef void(__attribute__((thiscall)) * m0)(void *);
     typedef void(__attribute__((thiscall)) * m2)(void *, int, int);
     typedef void(__attribute__((thiscall)) * m4)(void *, int, int, int, int);
     typedef int(__attribute__((thiscall)) * p2s)(void *, int, int, int32_t *, int32_t *);
-    static const uint32_t addr[] = {0x4c3990, 0x4c3950, 0x4c39d0, 0x4c3a40, 0x4c45f0, 0x4c3ea0, 0x4c3d40, 0x4c43f0};
-    if (which < 0 || which > 7) return -1;
+    static const uint32_t addr[] = {0x4c3990, 0x4c3950, 0x4c39d0, 0x4c3a40, 0x4c45f0, 0x4c3ea0, 0x4c3d40, 0x4c43f0, 0x4c47f0, 0x4c4230};
+    if (which < 0 || which > 9) return -1;
     void *ww = game_at(0x8e9f60), *f = game_at(addr[which]);
+    if (which >= 8) {
+        // The two that nothing calls draw only into Buffers: the window's (0x444), the bases' (0xa1c) and the terrain's
+        // (0xfa4), hashed after the call into a state region `ww_bufs`. Before the full redraw (9) the window's and the
+        // terrain's pixels are filled with 0x55, so that what the redraw writes shows even where it draws the same
+        // picture they held.
+        static uint32_t ww_bufs[3];
+        typedef void(__attribute__((thiscall)) * m1)(void *, int);
+        static const uint32_t off[3] = {0x444, 0xa1c, 0xfa4};
+        if (which == 9)
+            for (int k = 0; k < 3; k += 2) {
+                struct game_buffer *buf = (struct game_buffer *)((uint8_t *)ww + off[k]);
+                int rows = buf->neg_height < 0 ? -buf->neg_height : buf->neg_height;
+                if (buf->bits) memset(buf->bits, 0x55, (size_t)buf->pitch * (size_t)rows);
+            }
+        if (which == 8) ((m0)f)(ww);
+        else ((m1)f)(ww, a);
+        for (int k = 0; k < 3; k++) ww_bufs[k] = buffer_hash((const struct game_buffer *)((uint8_t *)ww + off[k]));
+        scene_live_state("ww_bufs", ww_bufs, sizeof ww_bufs);
+        return 0;
+    }
     if (which <= 3) ((m0)f)(ww);
     else if (which <= 5) ((m2)f)(ww, a, b);
     else if (which == 6) ((m4)f)(ww, a, b, 0, c);
@@ -1458,6 +1495,19 @@ static int vd_stand(int flags, int zoom, int tilt, int d) {
     ((void (*)(void *, int, int, int, int, int, int))game_at(0x4c12a0))(vd_buffer(), *game_veh_count - 1, 200, 200, flags, zoom,
                                                                        tilt);
     return vd_hash("vd_stand");
+}
+// `vd_own flags num den tilt`: the newest unit's third standing draw (0x4c1740, which nothing calls) into the Console's Buffer
+// at (200, 200), scaled num / den. Its hash (vd_hash's) is logged and folded into a state region `vd_own` (with the draw's own
+// Buffer 0x8cc298, which it sets up once), so that every later snap carries it.
+static int vd_own(int flags, int num, int den, int tilt) {
+    static uint32_t h[2];
+    vd_clear();
+    ((void (*)(void *, int, int, int, int, int, int, int))game_at(0x4c1740))(vd_buffer(), *game_veh_count - 1, 200, 200, flags,
+                                                                            num, den, tilt);
+    h[0] = h[0] * 0x01000193u ^ (uint32_t)vd_hash("vd_own");
+    h[1] = buffer_hash((const struct game_buffer *)game_at(0x8cc298));
+    scene_live_state("vd_own", h, sizeof h);
+    return (int)h[0];
 }
 // ---- Steps for the map's animations (src/engine/vehanim.c) ----
 // A unit by number, a negative one counting back from the newest (-1 the newest).
@@ -2247,7 +2297,8 @@ static int net_lobby(int a, int b, int c, int d) {
 // `net_call WHICH a b`: calls a function of the network set-up window (netsetup.c) by its game address while the window is up:
 // 0 its redraw, 1 a chat line from seat a ("scene"), 2 record a filled from faction b (-1 Random), 3 the faction list sent to a
 // (0x47b020), 4 the records sent to a (0x47b0f0), 5 record a sent (0x47b1d0), 6 the options sent to a (0x47b260), 7 the setup sent
-// to a (0x47b2e0), 8 the seat colour of seat a (into the log), 9 the players menu (0x47e010), which no line of the window opens.
+// to a (0x47b2e0), 8 the seat colour of seat a (into the log), 9 the players menu (0x47e010), which no line of the window opens,
+// 10 the key handler (0x483310) with key a (13 sends the chat line), 11 the chat list's colour callback (0x4832d0) for seat a.
 static int host_net_call(int which, int a, int b, int d) {
     (void)d;
     void *w = game_at(0x80a6f8);
@@ -2266,6 +2317,8 @@ static int host_net_call(int which, int a, int b, int d) {
     case 7: return ((int (*)(int, int))game_at(0x47b2e0))(0, a);
     case 9: return ((m0)game_at(0x47e010))(w);
     case 8: fprintf(stderr, "chiron: net_call colour %d: %d\n", a, ((m1)game_at(0x47b380))(w, a)); return 0;
+    case 10: return ((m1)game_at(0x483310))(w, a);
+    case 11: ((void (*)(int))game_at(0x4832d0))(a); return 0;
     }
     return 0;
 }
@@ -2317,6 +2370,25 @@ static int host_dw_chat_state(int a, int b, int c, int d) {
         }
     }
     scene_live_state("dw_chat", dw_chat, sizeof dw_chat);
+    return 0;
+}
+// `net_chat_state 0`: the network set-up window's chat list (its StringBox's own list, 0x80dfa8), which never shows in a scene, as a
+// state region `net_chat`: the count and, for each of the first 16 lines, the node's id, a hash of the text and the item's kind.
+static uint32_t net_chat[1 + 16 * 3];
+static int host_net_chat_state(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    memset(net_chat, 0, sizeof net_chat);
+    const uint32_t *l = game_at(0x80dfa8);
+    int count = (int32_t)l[4];
+    net_chat[0] = (uint32_t)count;
+    const struct game_strnode *n = (const struct game_strnode *)(uintptr_t)l[2];
+    for (int i = 0; i < count && i < 16 && n; i++, n = n->next) {
+        const struct game_list_item *it = n->item;
+        net_chat[1 + 3 * i] = (uint32_t)n->id;
+        net_chat[2 + 3 * i] = it ? str_hash(it->text) : 0;
+        net_chat[3 + 3 * i] = it ? (uint32_t)it->lines : 0;
+    }
+    scene_live_state("net_chat", net_chat, sizeof net_chat);
     return 0;
 }
 // `mw_draw TICK`: the Commlink panel (src/ui/multiwin.c) drawn by its game address (0x479330) with the network timer's tick
@@ -2774,7 +2846,7 @@ static const struct {
     // BaseWin's expenses
     {"set_word", set_word}, {"peek", peek_word},
     // vehdraw
-    {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand}, {"vd_turn", vd_turn}, {"md_units", md_units}, {"md_bases", md_bases},
+    {"vd_byte", vd_byte}, {"vd_move", vd_move}, {"vd_stand", vd_stand}, {"vd_own", vd_own}, {"vd_turn", vd_turn}, {"md_units", md_units}, {"md_bases", md_bases},
     // the FLIC player
     {"flic_play", flic_play},
     // the EA movie decoders
@@ -2785,7 +2857,7 @@ static const struct {
     {"net_sends", host_net_sends},
     {"net_call", host_net_call},
     // the trade window's and the Commlink panel's network paths (diplowin.c, multiwin.c)
-    {"dw_call", host_dw_call}, {"dw_chat_state", host_dw_chat_state}, {"mw_draw", host_mw_draw},
+    {"dw_call", host_dw_call}, {"dw_chat_state", host_dw_chat_state}, {"net_chat_state", host_net_chat_state}, {"mw_draw", host_mw_draw},
     // the credits
     {"credits_at", credits_at},
     {"amovie", host_amovie},

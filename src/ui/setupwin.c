@@ -198,7 +198,7 @@ static void list_add(struct game_strlist *l, int id, char *s) {
 
 // ---- Construction and destruction ----------------------------------------------------------------------------
 
-static void *UI_THIS setupwin_ctor(struct game_setupwin *sw) {
+void *UI_THIS setupwin_ctor(struct game_setupwin *sw) {
     graphic_win_ctor(&sw->win);
     buffer_ctor(&sw->canvas);
     game_spot_ctor(&sw->spot);
@@ -216,7 +216,7 @@ static void *UI_THIS setupwin_ctor(struct game_setupwin *sw) {
     return sw;
 }
 
-static void UI_THIS setupwin_close(struct game_setupwin *sw) {
+void UI_THIS setupwin_close(struct game_setupwin *sw) {
     sw->sel = 0;
     sw->rows = 0;
     sw->screen_w = sw->screen_h = 0;
@@ -225,7 +225,7 @@ static void UI_THIS setupwin_close(struct game_setupwin *sw) {
     list_empty((struct game_strlist *)sw->list);
 }
 
-static void UI_THIS setupwin_dtor(struct game_setupwin *sw) {
+void UI_THIS setupwin_dtor(struct game_setupwin *sw) {
     sw->win.vtable = (void **)(uintptr_t)game_va(VTABLE_WIN);
     sw->buf.vtable = (void **)(uintptr_t)game_va(VTABLE_BUF);
     setupwin_close(sw);
@@ -244,26 +244,12 @@ static void UI_THIS setupwin_dtor(struct game_setupwin *sw) {
     graphic_win_dtor(&sw->win);
 }
 
-static void *UI_THIS setupwin_scalar_dtor(struct game_setupwin *sw, int flags) {
-    setupwin_dtor(sw);
-    if (flags & 1) game_free(sw);
-    return sw;
-}
 
-// The Buffer's deleting destructor: the Buffer is the window's second part.
-static void *UI_THIS setupwin_operator_delete(struct game_buffer *buf, int flags) {
-    return setupwin_scalar_dtor((struct game_setupwin *)((uint8_t *)buf - offsetof(struct game_setupwin, buf)), flags);
-}
 
 // ---- Scaling (UNK1 to UNK4) ------------------------------------------------------------------------------------
 
-static int UI_THIS setupwin_scale_x_fn(struct game_setupwin *sw, int v) { return setupwin_scale_x(sw->screen_w, v); }
-static int UI_THIS setupwin_scale_y_fn(struct game_setupwin *sw, int v) { return setupwin_scale_y(sw->screen_h, v); }
-static int UI_THIS setupwin_zero(void *unused, int v) {
-    (void)unused;
-    (void)v;
-    return 0;
-}
+int UI_THIS setupwin_scale_x_fn(struct game_setupwin *sw, int v) { return setupwin_scale_x(sw->screen_w, v); }
+int UI_THIS setupwin_scale_y_fn(struct game_setupwin *sw, int v) { return setupwin_scale_y(sw->screen_h, v); }
 
 // ---- Drawing one line --------------------------------------------------------------------------------------
 
@@ -540,24 +526,18 @@ static int UI_THIS setupwin_do_menu_2(struct game_setupwin *sw, struct game_win 
 #define SEH_PROLOGUE PROLOGUE, 0x6a, 0xff  // push -1 (the exception frame's)
 
 static const struct hook setupwin_hooks[] = {
-    // The entries marked UNVERIFIED are left with the original: no planted wrong value in them can be seen by a scene.
+    // No scene can see these, so they are hooked in uilife2.c and checked there on twins or by answer:
     // - The constructor: its fields are all set again before they are used (do_menu_rightside clears the counts and takes
     //   the screen's size; top_menu sets the parent window itself, after the constructor), so a constructor that left
     //   the parent empty changed no snap of setupwin.scene.
     // - close: what it clears, do_menu_rightside clears again before the next list.
-    // - The two scaling slots and the two zero slots: virtual slots nothing in the scenes calls (planted ones that wrote
-    //   to the log never did).
+    // - The two scaling slots (the two zero slots are constant stubs, uilife2.c's too): virtual slots nothing in the
+    //   scenes calls (planted ones that wrote to the log never did).
     // - The destructors and the delete operator: run when a setup screen's function returns, after which nothing that
     //   a scene sees depends on them.
     // do_menu_2 (the list of a popup's lines, which the title menu and the Start Game set-up use) is hooked: an initial line
     // one further had changed no snap of setupwin_start.scene, but the answer one further sent setupwin.scene's Start Game
     // click to the next line ("start-list" on).
-    // UNVERIFIED: UI_HOOK(0x4ad880, setupwin_ctor, SEH_PROLOGUE),
-    // UNVERIFIED: UI_HOOK(0x4ad9c0, setupwin_close, PROLOGUE, 0x51, 0x53),
-    // UNVERIFIED: UI_HOOK(0x4ada80, setupwin_scale_x_fn, PROLOGUE, 0x8b, 0x81),
-    // UNVERIFIED: UI_HOOK(0x4adaa0, setupwin_scale_y_fn, PROLOGUE, 0x8b, 0x89),
-    // UNVERIFIED: UI_HOOK(0x4adad0, setupwin_zero, 0x33, 0xc0, 0xc2, 0x04, 0x00),
-    // UNVERIFIED: UI_HOOK(0x4adae0, setupwin_zero, 0x33, 0xc0, 0xc2, 0x04, 0x00),
     UI_HOOK(0x4adaf0, setupwin_do_menu, PROLOGUE, 0x8b, 0x45, 0x0c),
     UI_HOOK(0x4adb20, setupwin_do_menu_2, PROLOGUE, 0x8b, 0x45, 0x08),
     UI_HOOK(0x4adb70, setupwin_do_menu_rightside, PROLOGUE, 0x64, 0xa1),
@@ -565,9 +545,6 @@ static const struct hook setupwin_hooks[] = {
     UI_HOOK(0x4ae380, setupwin_on_mouse_move, PROLOGUE, 0x8b, 0x55, 0x08),
     UI_HOOK(0x4ae3e0, setupwin_on_key_click, PROLOGUE, 0x8b, 0x45, 0x0c),
     UI_HOOK(0x4ae4d0, setupwin_draw_item, PROLOGUE, 0x83, 0xec, 0x10),
-    // UNVERIFIED: UI_HOOK(0x4ae760, setupwin_scalar_dtor, PROLOGUE, 0x56, 0x8b, 0xf1),
-    // UNVERIFIED: UI_HOOK(0x4ae790, setupwin_dtor, SEH_PROLOGUE),
-    // UNVERIFIED: UI_HOOK(0x4ae9a0, setupwin_operator_delete, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00),
 };
 
 struct hook_module setupwin_module = {"setupwin", setupwin_hooks, UI_HOOK_COUNT(setupwin_hooks), NULL, NULL, -1};

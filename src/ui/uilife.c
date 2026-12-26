@@ -43,6 +43,7 @@
 #include "../engine/hooks.h"
 #include "../engine/quiet.h"
 #include "../engine/shadow.h"
+#include "uilife.h"
 
 #define UL_THIS __attribute__((thiscall))
 #define UILIFE (&uilife_module)
@@ -769,24 +770,6 @@ SHADOW_PASS_T(UILIFE, void, radio_parts_dtor, (uint8_t * o), (o))
 
 // ---- The sweep: twins -----------------------------------------------------------------------------------------------
 
-// A class: its size, the game's constructor (thiscall, `this` only, or with a most-derived flag of 1), and the words that
-// hold heap blocks after construction (compared by whether they are set).
-struct twin_class {
-    const char *name;
-    uint32_t size;
-    uint32_t ctor;
-    int ctor_most;  // the constructor takes a most-derived flag (pass 1)
-    const uint32_t *slots;  // words that hold heap pointers (compared by whether they are set), 0-terminated
-    const uint32_t *lists;  // the string lists the sweep fills with nodes, 0-terminated
-    int nargs;              // or the constructor's arguments after `this`
-    uint32_t args[3];
-    uint32_t ctor2, ctor2_off;  // a member's constructor run after the object's (its offset)
-    // What the sweep gives the new object so that its destructor has work to do: blocks filled with 0x5a (offset and
-    // length; button groups, which their close clears), and Sprites given pixels (offset and count, 0x2c bytes apart).
-    const uint32_t *scribble;
-    const uint32_t *sprites;
-};
-
 static uint8_t *twin_a, *twin_b;
 static uint32_t twin_cap;
 
@@ -867,7 +850,6 @@ static int same_word(uint32_t x, uint32_t y, uint32_t size) {
     return da < size && da == db;
 }
 
-typedef uint32_t (*twin_fn)(void *o);
 
 // Run `orig` on twin A and `ours` on twin B and compare; a difference is reported to `s`.
 // A constructor's check gives `after`, which takes both objects apart again (with the original's destructor); the
@@ -1221,4 +1203,14 @@ static const struct hook uilife_hooks[] = {
     HOOK(0x406a90, radio_parts_dtor, 0x8b, 0xc1, 0x56, 0x8b, 0x50, 0xe8),  // mov eax, ecx; push esi; mov edx, [eax-0x18]
     HOOK(0x47ad70, netmsg_scalar_dtor, SCALAR_ENTRY),
 };
-struct hook_module uilife_module = {"uilife", uilife_hooks, HOOK_COUNT(uilife_hooks), uilife_sweep, NULL, -1};
+// The twin machinery, for uilife2.c.
+int uilife_twins_room(uint32_t size) { return twins_room(size); }
+void uilife_twin_build(const struct twin_class *c, uint8_t fill) { twin_build(c, fill); }
+int uilife_twin_check(struct hook_stats *s, const struct twin_class *c, twin_fn orig, twin_fn ours, void (*after)(void *)) {
+    return twin_check(s, c, orig, ours, after);
+}
+void *uilife_sprite_pixels(uint8_t *s) { return sprite_with_pixels(s); }
+uint8_t *uilife_twin(int which) { return which ? twin_b : twin_a; }
+
+extern struct hook_module uilife2_module;
+struct hook_module uilife_module = {"uilife", uilife_hooks, HOOK_COUNT(uilife_hooks), uilife_sweep, &uilife2_module, -1};
