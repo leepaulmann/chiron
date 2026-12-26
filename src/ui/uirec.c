@@ -302,6 +302,134 @@ static int UR_CDECL land_near(int x, int y) {
     return 0;
 }
 
+// ---- Sprite cutters before the art loader (no caller in the executable) -------------------------------------------
+
+// Each cuts a sprite from the picture Buffer 0x798668 (its colours 0x106 and 0x107 first made transparent with 0x109,
+// 0x5de580) by Sprite's cut 0x5e39a0 (the transparent colour 0x109) or plain cut 0x619710.
+enum { SHEET = 0x798668 };
+typedef void(UR_THIS *ur_cut_fn)(void *, void *, int, int, int, int, int, int);
+static void sheet_keys(void) {
+    ((void(UR_THIS *)(void *, int, int))game_at(0x5de580))(game_at(SHEET), 0x107, 0x109);
+    ((void(UR_THIS *)(void *, int, int))game_at(0x5de580))(game_at(SHEET), 0x106, 0x109);
+}
+static void sheet_cut(void *sprite, int x, int y, int w, int h) {
+    ((ur_cut_fn)game_at(0x5e39a0))(sprite, game_at(SHEET), 0x109, x, y, w, h, 0);
+}
+static void UR_CDECL cut_450de0(void *s, int x, int y) { sheet_keys(), sheet_cut(s, x, y, 100, 50); }
+static void UR_CDECL cut_450e30(void *s, int x, int y) { sheet_keys(), sheet_cut(s, x, y, 100, 62); }
+static void UR_CDECL cut_450e80(void *s, int x, int y) { sheet_keys(), sheet_cut(s, x, y, 100, 75); }
+static void UR_CDECL cut_450ed0(void *s, int x, int y, int w, int h) { sheet_keys(), sheet_cut(s, x, y, w, h); }
+static void UR_CDECL cut_450f30(void *s, int x, int y, int w, int h) { sheet_keys(), sheet_cut(s, x, y, w, h); }
+static void UR_CDECL cut_450f90(void *s, int x, int y) {
+    ((void(UR_THIS *)(void *, void *, int, int, int, int, int))game_at(0x619710))(s, game_at(SHEET), x, y, 0x38, 0x38, 0);
+}
+// 0x450fb0: a 28-pixel quarter of a 57-pixel cell: k's bit 1 the lower half, (k + 1)'s bit 1 the right half.
+static void UR_CDECL cut_450fb0(void *s, int x, int y, int k, int keys) {
+    if (keys) sheet_keys();
+    sheet_cut(s, x + ((k + 1) & 2 ? 0x1d : 0), y + (k & 2 ? 0x1d : 0), 0x1c, 0x1c);
+}
+
+// ---- Help-text glue (no caller in the executable) -----------------------------------------------------------------
+
+// 0x44c7d0: the line handed to the StringBox kept at 0x7591b0 (its add, 0x601980).
+static void UR_CDECL help_line_add(const char *line) {
+    ((void(UR_THIS *)(void *, const char *))game_at(0x601980))(*(void **)game_at(0x7591b0), line);
+}
+// 0x44c7f0: a technology's help text (0x44b9e0) into a StringBox, kept at 0x7591b0 for the lines.
+static void UR_CDECL help_tech_into(void *box, int a, int b) {
+    U32(game_at(0x7591b0), 0) = (uint32_t)(uintptr_t)box;
+    ((void(UR_CDECL *)(void *, int, int, int))game_at(0x44b9e0))(game_at(0x44c7d0), a, b, -1);
+}
+// 0x44c830: the same text with the lines dropped (the bare ret 0x44c820).
+static void UR_CDECL help_tech_none(void *unused, int a, int b) {
+    (void)unused;
+    ((void(UR_CDECL *)(void *, int, int, int))game_at(0x44b9e0))(game_at(0x44c820), a, b, -1);
+}
+// 0x44cb80: "<pre>a<mid>b<post>" appended to a string (strcat 0x645470, the pieces at 0x683544, 0x683540, 0x68353c).
+static void UR_CDECL help_join(char *dst, const char *a, const char *b) {
+    typedef char *(UR_CDECL * cat_fn)(char *, const char *);
+    cat_fn cat = (cat_fn)game_at(0x645470);
+    cat(dst, game_at(0x683544)), cat(dst, a), cat(dst, game_at(0x683540)), cat(dst, b), cat(dst, game_at(0x68353c));
+}
+// 0x44cbd0: a script popup (0x5bf310) from the label, then again from the label at 0x7591c8 for as long as the
+// popup's flag 0x7592c8 comes back set (it is cleared before each).
+static void UR_CDECL help_popup_loop(const char *label) {
+    typedef void(UR_CDECL * pop_fn)(const char *, int);
+    U32(game_at(0x7592c8), 0) = 0;
+    ((pop_fn)game_at(0x5bf310))(label, 0);
+    while (U32(game_at(0x7592c8), 0)) {
+        U32(game_at(0x7592c8), 0) = 0;
+        ((pop_fn)game_at(0x5bf310))(game_at(0x7591c8), 0);
+    }
+}
+// 0x44b340: the callback given the line at 0x684638 once (when 0x7591bc is clear and 0x684634 is -1; 0x7591bc then
+// set), then the string 0x9b7d00 points at.
+static void UR_CDECL help_once(void(UR_CDECL *fn)(const void *)) {
+    if (!U32(game_at(0x7591bc), 0) && U32(game_at(0x684634), 0) == 0xffffffff) {
+        U32(game_at(0x7591bc), 0) = 1;
+        fn(game_at(0x684638));
+    }
+    fn(*(void **)game_at(0x9b7d00));
+}
+// 0x4468f0: which way the map window 0x7d3c3c scrolls to bring column x into view: its centre word (0x1dd9c) and a
+// quarter of the map's width, in half-columns; 1 or -1.
+static int UR_CDECL scroll_way(int x) {
+    int w = (int)U32(game_at(0x949870), 0);
+    int c = (int)U32(*(uint8_t **)game_at(0x7d3c3c), 0x1dd9c) / 2, q = w / 4, h = w / 2, xx = x / 2;
+    int e = q + c;
+    if (e > h) e -= h;
+    if (c < q) return xx > c && xx < e ? 1 : -1;
+    return xx >= c || xx <= e ? 1 : -1;
+}
+// 0x455e50: a Buffer made on the stack (0x5d7210) and taken apart (0x5d7410), nothing else.
+static void UR_CDECL buffer_once(void) {
+    uint8_t b[0x588];
+    ((ur_th0)game_at(0x5d7210))(b);
+    ((ur_th0)game_at(0x5d7410))(b);
+}
+
+// ---- Two set-up methods -----------------------------------------------------------------------------------------
+
+// 0x4595c0 (game_init's last call): the StringBox 0x7cd2ec set up 0x140 pixels narrower than the screen and centred,
+// four lines high (the line height: the font 0x7cfedc's height plus its leading, or its other height when the first
+// is negative) above the main interface's top 0x7af558, in the console's window; its Buffer 0x7cd730 given the font
+// and the colours, the words 0x7cdd00/0x7cdd04 set, the box cleared and shown.
+static void UR_CDECL textbox_init(void) {
+    int sw = (int)U32(game_at(0x9b7b1c), 0), w = sw - 0x140;
+    int fh = (int)U32(game_at(0x7cfedc), 0);
+    int line = fh >= 0 ? fh + (int)U32(game_at(0x7cfeec), 0) : (int)U32(game_at(0x7cfee8), 0);
+    int h = line * 4, top = (int)U32(game_at(0x7af558), 0) - h, left = (sw - w) / 2;
+    uint8_t *console = game_at(0x9156b0);
+    void *parent = console + ((int32_t *)*(void **)console)[1];
+    ((void(UR_THIS *)(void *, int, int, int, int, void *, int, int))game_at(0x6292d0))(game_at(0x7cd2ec), left, top, w, h,
+                                                                                    parent, 0, 0x1000022);
+    U32(game_at(0x7cdd00), 0) = 1;
+    U32(game_at(0x7cdd04), 0) = 4;
+    ((void(UR_THIS *)(void *, void *, void *, void *, void *))game_at(0x5dac70))(game_at(0x7cd730), game_at(0x7cfedc), NULL,
+                                                                               NULL, NULL);
+    ((void(UR_THIS *)(void *, int, int, int, int))game_at(0x5dacb0))(game_at(0x7cd730), 0x5f, -1, 1, 1);
+    ((ur_th0)game_at(0x629780))(game_at(0x7cd2ec));
+    ((void(UR_THIS *)(void *, int))game_at(0x5ed9d0))(game_at(0x7cd2ec), 0);
+}
+// 0x479270: a rectangle made a hot spot (kind 3, id 2) of the list at 0x28ac, and, for a player whose faction word
+// 0x96ea34 (0x20cc a faction) is above 0, a string of up to three marks (0x682820 then 0x6867c0 that many times, in
+// the buffer 0x9b86a0) written centred in it on the Buffer at 0x444.
+static void UR_THIS marks_479270(uint8_t *o, int32_t *r) {
+    ((void(UR_THIS *)(void *, int, int, int, int, int, int))game_at(0x5fa960))(o + 0x28ac, 3, 2, r[0], r[1], r[2] - r[0],
+                                                                              r[3] - r[1]);
+    int32_t n = *(int32_t *)game_at(0x96ea34 + 0x20cc * U32(game_at(0x939284), 0));
+    if (n < 0) return;
+    if (n > 3) n = 3;
+    if (!n) return;
+    typedef char *(UR_CDECL * cat_fn)(char *, const char *);
+    char *buf = (char *)game_at(0x9b86a0);
+    buf[0] = 0;
+    ((cat_fn)game_at(0x645470))(buf, game_at(0x682820));
+    for (; n > 0; n--) ((cat_fn)game_at(0x645470))(buf, game_at(0x6867c0));
+    int len = ((int(UR_CDECL *)(const char *))game_at(0x6453e0))(buf);
+    ((void(UR_THIS *)(void *, const char *, int32_t *, int))game_at(0x5dd130))(o + 0x444, buf, r, len);
+}
+
 // ---- Cases ------------------------------------------------------------------------------------------------------------
 
 // A callee replaced by a recorder: its address (or an import slot's, with UR_SLOT in kind), the bytes it pops, how many
@@ -850,6 +978,55 @@ static void su_land_near(struct ur_ctx *c) {
     int x[4] = {(turn * 7) % (w ? w : 1), 0, w - 1, -1}, y[4] = {(turn * 3) % (h ? h : 1), h / 2, h - 1, 4};
     c->args[0] = (uint32_t)x[c->round], c->args[1] = (uint32_t)y[c->round];
 }
+#define CUT(addr, su) {addr, UR_VOID | UR_RAWECX, 0, 0, su, {{0x5de580, 8, 2, 0, UR_RND}, {0x5e39a0, 28, 7, 0, UR_RND}}}
+// 0x450fb0's quarter k is the round, its keys flag every other round.
+static void su_cut_quarter(struct ur_ctx *c) {
+    su_args(c);
+    c->args[3] = (uint32_t)c->round, c->args[4] = (uint32_t)c->round & 1;
+}
+static void su_help_box(struct ur_ctx *c) {
+    su_args(c);
+    U32(game_at(0x7591b0), 0) = 0x5000 + (uint32_t)c->round;
+}
+// The popup's flag comes back set after the first two popups.
+static void oc_popup_flag(int n, uint32_t who, const uint32_t *args) {
+    (void)args;
+    if (who == 0x5bf310 && n < 2) U32(game_at(0x7592c8), 0) = 1;
+}
+// The callback is a mocked function (strcat's address); the once-only word clear or set, the guard -1 or not.
+static void su_help_once(struct ur_ctx *c) {
+    c->args[0] = (uint32_t)(uintptr_t)game_at(0x645470);
+    U32(game_at(0x7591bc), 0) = c->round == 1;
+    U32(game_at(0x684634), 0) = c->round == 2 ? 3 : 0xffffffff;
+    U32(game_at(0x9b7d00), 0) = 0x9000 + (uint32_t)c->round;
+}
+// The map window points at the scratch object, whose centre word and the map's width vary.
+static void su_scroll_way(struct ur_ctx *c) {
+    static const int32_t centre[4] = {10, 70, 37, -9}, width[4] = {80, 80, 64, 50}, x[4] = {30, 5, 70, -7};
+    U32(game_at(0x7d3c3c), 0) = (uint32_t)(uintptr_t)c->obj;
+    U32(c->obj, 0x1dd9c) = (uint32_t)centre[c->round];
+    U32(game_at(0x949870), 0) = (uint32_t)width[c->round];
+    c->args[0] = (uint32_t)(x[c->round] + (int)(U32(game_at(0x9a64d4), 0) % 40));
+    if (c->round == 2) c->args[0] = 36;  // on the centre column
+}
+static void su_textbox(struct ur_ctx *c) {
+    static const int32_t fh[4] = {12, -1, 0, 30};
+    U32(game_at(0x7cfedc), 0) = (uint32_t)fh[c->round];
+    U32(game_at(0x7af558), 0) = 600 + 7 * (uint32_t)c->round;
+    U32(game_at(0x7cdd00), 0) = 0x33, U32(game_at(0x7cdd04), 0) = 0x44;
+    // the console's word: a virtual base table in the scratch object (the console's Win 0x100 on)
+    U32(game_at(0x9156b0), 0) = (uint32_t)(uintptr_t)(c->obj + 0x40);
+    U32(c->obj, 0x44) = 0x100 + 8 * (uint32_t)c->round;
+}
+// Player 0, whose faction word is -1, 0, 2 or 7.
+static void su_marks(struct ur_ctx *c) {
+    static const int32_t n[4] = {-1, 0, 2, 7};
+    c->args[0] = (uint32_t)(uintptr_t)(c->obj + 0x100);
+    for (int i = 0; i < 4; i++) U32(c->obj, 0x100 + 4 * i) = (uint32_t)(10 + 30 * i + c->round);
+    U32(game_at(0x939284), 0) = 0;
+    U32(game_at(0x96ea34), 0) = (uint32_t)n[c->round];
+    U32(game_at(0x9b86a0), 0) = 0x41414141;
+}
 #define HELP_CASE(addr) {addr, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0x429180, 8, 2, 0, UR_RND}}}
 #define INIT_CASE(addr, ctor) {addr, UR_RAWECX, 0, 0, NULL, {{ctor, 0, 0, 0, UR_RND}, {0x645398, 0, 1, UR_CDECLK, UR_RND}}}
 static const struct ur_case ur_cases[] = {
@@ -919,6 +1096,26 @@ static const struct ur_case ur_cases[] = {
     {0x404f90, 0, 0, 0, su_args, {{0x5f5ad0, 8, 2, 0, UR_RND}}},
     {0x406860, UR_VOID, 0, 0x1000, su_hide_406860, {{0x5edcd0, 0, 0, 0, UR_RND}}},
     {0x4620c0, UR_RAWECX, 0, 0, su_land_near},
+    // the sprite cutters before the art loader
+    CUT(0x450de0, su_args), CUT(0x450e30, su_args), CUT(0x450e80, su_args), CUT(0x450ed0, su_args),
+    CUT(0x450f30, su_args), CUT(0x450fb0, su_cut_quarter),
+    {0x450f90, UR_VOID | UR_RAWECX, 0, 0, su_args, {{0x619710, 24, 6, 0, UR_RND}}},
+    // help-text glue
+    {0x44c7d0, UR_VOID | UR_RAWECX, 0, 0, su_help_box, {{0x601980, 4, 1, 0, UR_RND}}, {{0}}, {{0x7591b0, 4}}},
+    {0x44c7f0, UR_VOID | UR_RAWECX, 0, 0, su_args, {{0x44b9e0, 0, 4, UR_CDECLK, UR_RND}}, {{0}}, {{0x7591b0, 4}}},
+    {0x44c830, UR_VOID | UR_RAWECX, 0, 0, su_args, {{0x44b9e0, 0, 4, UR_CDECLK, UR_RND}}},
+    {0x44cb80, UR_VOID | UR_RAWECX, 0, 0, su_args, {{0x645470, 0, 2, UR_CDECLK, UR_RND}}},
+    {0x44cbd0, UR_VOID | UR_RAWECX, 0, 0, su_args, {{0x5bf310, 0, 2, UR_CDECLK, UR_RND}}, {{0}}, {{0x7592c8, 4}},
+     oc_popup_flag},
+    {0x44b340, UR_VOID | UR_RAWECX, 0, 0, su_help_once, {{0x645470, 0, 1, UR_CDECLK, UR_RND}}, {{0}},
+     {{0x7591bc, 4}, {0x684634, 4}, {0x9b7d00, 4}}},
+    {0x4468f0, UR_RAWECX, 0, 0x1e000, su_scroll_way, {{0}}, {{0}}, {{0x7d3c3c, 4}, {0x949870, 4}}},
+    {0x455e50, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0x5d7210, 0, 0, 0, UR_RND}, {0x5d7410, 0, 0, 0, UR_RND}}},
+    {0x4595c0, UR_VOID | UR_RAWECX, 0, 0, su_textbox, {{0x6292d0, 28, 7, 0, UR_RND}, {0x5dac70, 16, 4, 0, UR_RND},
+     {0x5dacb0, 16, 4, 0, UR_RND}, {0x629780, 0, 0, 0, UR_RND}, {0x5ed9d0, 4, 1, 0, UR_RND}}, {{0}},
+     {{0x7cdd00, 8}, {0x7cfedc, 4}, {0x7af558, 4}, {0x9156b0, 4}}},
+    {0x479270, UR_VOID, 0, 0x3000, su_marks, {{0x5fa960, 24, 6, 0, UR_RND}, {0x645470, 0, 2, UR_CDECLK, UR_RND},
+     {0x6453e0, 0, 1, UR_CDECLK, UR_RND}, {0x5dd130, 12, 3, 0, UR_RND}}, {{0}}, {{0x9b86a0, 4}, {0x939284, 4}, {0x96ea34, 4}}},
     // help.c's dead glue (hooked in help's own table)
     {0x44c860, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
     {0x44c870, UR_VOID | UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x7591c4, 4}}},
@@ -1180,6 +1377,23 @@ static const struct hook uirec_hooks[] = {
     UR_HOOK(0x404f90, fwd_404f90, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),
     UR_HOOK(0x406860, hide_406860, 0x8b, 0x81, 0xa8, 0x0a, 0x00, 0x00),
     UR_HOOK(0x4620c0, land_near, 0x55, 0x8b, 0xec, 0x51, 0x8b, 0x45, 0x0c),
+    UR_HOOK(0x450de0, cut_450de0, 0x55, 0x8b, 0xec, 0x68, 0x09, 0x01, 0x00, 0x00),
+    UR_HOOK(0x450e30, cut_450e30, 0x55, 0x8b, 0xec, 0x68, 0x09, 0x01, 0x00, 0x00),
+    UR_HOOK(0x450e80, cut_450e80, 0x55, 0x8b, 0xec, 0x68, 0x09, 0x01, 0x00, 0x00),
+    UR_HOOK(0x450ed0, cut_450ed0, 0x55, 0x8b, 0xec, 0x68, 0x09, 0x01, 0x00, 0x00),
+    UR_HOOK(0x450f30, cut_450f30, 0x55, 0x8b, 0xec, 0x68, 0x09, 0x01, 0x00, 0x00),
+    UR_HOOK(0x450f90, cut_450f90, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x10),
+    UR_HOOK(0x450fb0, cut_450fb0, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x18),
+    UR_HOOK(0x44c7d0, help_line_add, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
+    UR_HOOK(0x44c7f0, help_tech_into, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x10),
+    UR_HOOK(0x44c830, help_tech_none, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x10),
+    UR_HOOK(0x44cb80, help_join, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0x75, 0x08),
+    UR_HOOK(0x44cbd0, help_popup_loop, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
+    UR_HOOK(0x44b340, help_once, 0x55, 0x8b, 0xec, 0xa1, 0xbc, 0x91, 0x75, 0x00),
+    UR_HOOK(0x4468f0, scroll_way, 0x55, 0x8b, 0xec, 0xa1, 0x3c, 0x3c, 0x7d, 0x00),
+    UR_HOOK(0x455e50, buffer_once, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x88, 0x05, 0x00, 0x00),
+    UR_HOOK(0x4595c0, textbox_init, 0xa1, 0x1c, 0x7b, 0x9b, 0x00),
+    UR_HOOK(0x479270, marks_479270, 0x55, 0x8b, 0xec, 0x53, 0x56, 0x8b, 0x75, 0x08),
     UR_HOOK(0x44af70, fame_clear, 0xb8, 0x40, 0x38, 0x9a, 0x00),
     UR_HOOK(0x44af90, fame_file, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c),
     UR_HOOK(0x44b000, fame_load, 0x56, 0x68, 0x0c, 0x46, 0x68, 0x00),
