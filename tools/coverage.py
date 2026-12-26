@@ -26,7 +26,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOGIC = (0x4E0000, 0x5D0000)
-LIBRARY = 0x640000  # the C runtime and other linked libraries start about here
+LIBRARY = 0x644dc0  # the C runtime starts here, after the game's zlib 1.0.2 (0x63cf00-0x644dbf)
 # Starts the heuristics find inside a function, checked by hand: 0x45a81a (a stray call
 # target in the middle of an instruction, after a c3 byte) and 0x45a880 lie in
 # maininterface_init (0x459680), and 0x5dcb19 in buffer_write_multi_font_raw_l (the
