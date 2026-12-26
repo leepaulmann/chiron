@@ -41,8 +41,8 @@
 //   the strip's stack box): a plant in either changed nothing; the forwarders whose slot does nothing in the main
 //   screen's sub interface (0x45c600, 0x45c5c0, 0x45c6c0, 0x45c680, 0x45c870, 0x45c8b0, 0x45c8f0; what another mode's
 //   sub interface does with them no scene here reaches) and the list forwarder 0x45ca00 (its plant changed nothing:
-//   the message box reaches slot 0x28 another way); the destructor (0x45eb80, 0x45f1c0, 0x45f1f0) and the static
-//   initializer's thunks (0x459560, 0x459580), run at the start and the exit only; the bare ret stubs (0x45c170,
+//   the message box reaches slot 0x28 another way); the destructor (0x45eb80, 0x45f1c0, 0x45f1f0) (the static
+//   initializer's thunks, 0x459560 and 0x459580, are statinit.c's), run at the exit only; the bare ret stubs (0x45c170,
 //   0x45c280, 0x45c5b0, 0x45cc80, 0x45cc90, 0x45cca0, 0x45cdb0); and set_alert and the mode stack's push and pop
 //   (0x45d2a0, 0x45d2e0, 0x45d310, 0x45d380), which belong to the transitions.
 //

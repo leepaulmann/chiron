@@ -31,7 +31,10 @@ LIBRARY = 0x644dc0  # the C runtime starts here, after the game's zlib 1.0.2 (0x
 # target in the middle of an instruction, after a c3 byte) and 0x45a880 lie in
 # maininterface_init (0x459680), and 0x5dcb19 in buffer_write_multi_font_raw_l (the
 # target of a jne at 0x5dcafe). Both functions are hooked, so their bytes count as replaced.
-NOT_STARTS = {0x45A81A, 0x45A880, 0x5DCB19}
+# 0x594150 and 0x4e4550 are words of data tables that point into the middle of an instruction of the hooked
+# 0x593a00 and 0x4e4430, and 0x408c08 is a stray call target inside the hooked basewin_draw_psych (0x408b20), before
+# its only ret.
+NOT_STARTS = {0x45A81A, 0x45A880, 0x5DCB19, 0x594150, 0x4E4550, 0x408C08}
 
 
 def find_exe():

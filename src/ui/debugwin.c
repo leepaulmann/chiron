@@ -8,13 +8,12 @@
 // vtable is 0x66fa88 (slot 0 the deleting destructor, slot 0x30 the draw) and the Buffer part's 0x66fa80.
 //
 // Rebuilt from terranx.exe 2.0's disassembly as one class (see "Rebuilding a screen" in CLAUDE.md): the constructor 0x5c97f0 (run by
-// the static initializer 0x5c97c0, inside the entry point, after hooks_apply), init 0x5c9860 (system_init, frontend.c), the Time's
+// the static initializer 0x5c97c0, statinit.c's, inside the entry point, after hooks_apply), init 0x5c9860 (system_init, frontend.c), the Time's
 // callback 0x5c9900 and the draw 0x5c9920. CHIRON_SKIP=debugwin gives them back. Checked by tests/scenes/debugwin.scene, which
 // shows the window with an `open` entry, pokes the daemon's ids and records, and snaps after the Time's redraw.
 //
 // Left with the original, and why: the class's close 0x5c98e0 (it only clears the daemon pointer, at exit), the destructor 0x5c9e00,
-// the deleting destructor 0x5c9e80 and the Buffer part's thunk 0x5c9eb0 (exit only), the static initializer 0x5c97c0 and its atexit
-// handler 0x5c97e0, and 0x5c98f0 (a redraw forwarder nothing references).
+// the deleting destructor 0x5c9e80 and the Buffer part's thunk 0x5c9eb0 (exit only), and 0x5c98f0 (a redraw forwarder nothing references).
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the names are our own.
 #include "debugwin.h"

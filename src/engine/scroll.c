@@ -14,9 +14,10 @@
 // Rebuilt in src/ui/listui.c (module listui, without shadow checks, checked by scenes): Scroll's
 // init and its wrappers; ListBox's attach, item, update_changes, on_scrolling, on_mouse_move,
 // on_left_down, on_key_down and the entries through its other parts; StringBox's init, adding,
-// removing, add_fixup and redraw; StringList's load. Left to the original: Scroll's on_mouse_move
-// and on_button_pressed (the first reads timeGetTime and posts a message, the second also sleeps:
-// timing no check can put back) and on_left_click (which does nothing).
+// removing, add_fixup and redraw; StringList's load; Scroll's on_mouse_move and on_button_pressed
+// (the first reads timeGetTime and posts a message, the second also sleeps: timing no check can put
+// back; tests/scenes/scroll_mouse.scene checks them). Left to the original: Scroll's on_left_click
+// (which does nothing).
 //
 // Differences from OpenSMACX and Thinker: neither lays the Scroll out; the inventory's UNK1 and UNK2
 // are the pictures for the up and down arrows (this file's set_sprite_up and set_sprite_down). A

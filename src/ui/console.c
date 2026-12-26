@@ -169,8 +169,8 @@
 // (in a single game they return at once, so no scene can see them); governor_directives (0x516da0) has no caller and
 // needs the network turn's words; quit_game (0x514990, no caller: on_key_click's quit question is inlined) and new_game;
 // the auto-play timer (0x50e890, Ctrl+Shift+F11); the static initializers and
-// destructors around the Console (0x50e850, 0x50e870, 0x50e980..0x50ea30: the CRT's thunks to the hooked constructor and
-// their atexit records, which change nothing a scene sees); the frame handlers (nc_hittest 0x50f680, the post-redraw
+// destructors around the Console (0x50e850, 0x50e870, 0x50e9b0..0x50ea30: the CRT's thunks to the hooked constructor and
+// their atexit records, which change nothing a scene sees; 0x50e980 and its handler are statinit.c's); the frame handlers (nc_hittest 0x50f680, the post-redraw
 // 0x50f960, nc_left_down 0x50fb10, nc_left_up 0x50fe70, nc_mouse_move 0x510110: Chiron's user32 sends no WM_NCHITTEST or
 // WM_NC* mouse messages, so only scene.c's direct calls reach the map's own, mapwin.c); the scenario editor's commands
 // (C8; on_key_click calls them at their addresses).

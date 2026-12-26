@@ -41,8 +41,8 @@
 //    code through them; a thunk itself only subtracts.
 //  - stubs shorter than a 5-byte jump: SpriteBox's on_mouse_move and on_mouse_leave (0x611040, 0x611050, `ret 8`)
 //    and 0x612960 (a lone `ret`).
-//  - the CheckBox's sprites' static initializers (0x60e5f0, 0x60e630, CRT table) and the classes' close_class
-//    (0x60e5d0, 0x60fd60), run at start before any scene and at exit.
+//  - the classes' close_class (0x60e5d0, 0x60fd60), run at exit (the CheckBox's sprites' static initializers, 0x60e5f0
+//    and 0x60e630, are statinit.c's).
 //  - the CheckBox's and SpriteBox's deleting destructors (0x60fd90, 0x6117e0) and the sprite list's destructor and
 //    remove_all (0x6116e0, 0x611730): they free heap memory, and nothing a scene can see shows a mistake there.
 //  - SpriteBox_init_2 and init_3 (0x610440, 0x610480): no caller in the game.

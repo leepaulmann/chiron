@@ -24,7 +24,7 @@
 //   never show.
 // - 0x559230-0x5592c0, the static initialisers of communicate's file (two of its global objects built by 0x559290 and
 //   their destructors registered with atexit): start-up code the C runtime runs once from its table, not a function of the
-//   talks; left for the start-up lane.
+//   talks; they are statinit.c's.
 //
 // Differences from the original that can't be seen: the exception frames are not reproduced; diplomacy_menu calls the
 // Popup's loader directly where the original goes through a one-line wrapper (0x43ef70) with the same arguments.
