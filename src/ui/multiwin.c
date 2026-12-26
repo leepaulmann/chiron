@@ -12,13 +12,16 @@
 //
 // What stays with the original, and why:
 // - Everything a network game does differently: the hooked functions call the original's code (through their trampolines) when the
-//   game is a network game (0x93f660 set), since no scene can play one. The network game's own drawing helper (0x478be0, the
-//   players' lines and messages) is not hooked at all.
+//   game is a network game (0x93f660 set), since no scene can play one. The network game's clock line (0x478be0), which only the
+//   network game's draw calls, is rebuilt and hooked: tests/scenes/multiwin_net.scene pokes the network flag (with the send
+//   replaced by a recorder and the Console's timers held) and draws the panel by hand, with and without the timer's tick. So are
+//   the two small helpers only that draw calls, 0x47a6f0 (a hit rectangle from a RECT; the panel's hit list as state) and 0x47a720
+//   (a centred text: the marks under the clock). The clock line's paths that scene does not walk: a clock run out with warnings
+//   on (the state's 0x800 and its sound), the Council's clock run out (the player's vote sent as -3, a network message), and the
+//   hold words 0x93f664/0x93f668.
 // - The constructor (0x47a590) only builds the members (all overwritten by `setup` before anything is drawn), and the destructor,
 //   its scalar form and the thunk from the Buffer part (0x47a430, 0x47a6c0, 0x47a760) run at exit: no snap can see a planted mistake.
 // - 0x479900 (a layout helper of the same shape as `setup`'s) has no callers.
-// - The two small helpers 0x47a6f0 (a spot rectangle from a RECT) and 0x47a720 (a centred text) are reached only from the network
-//   game's drawing.
 //
 // The menu's two treaty choices, demand withdrawal (0x53e4c0) and renounce the pact (0x53e5c0), are free functions the game calls
 // only from the menu; they are here, in the same module, as the menu's actions (the network game's paths, again, the original's).
@@ -141,6 +144,7 @@ enum {
     NO_CONTACT_COLOR_A = 0x68a5a4,
     NO_CONTACT_COLOR_B = 0x68a5b0,
     STR_BUFFER = 0x9b86a0,      // the game's scratch string
+    HUMANS_BYTE = 0x9a64e8,     // byte: a bit to each human faction
     MENU_CALLBACK = 0x539920,
     S_WITHDRAWAL_COMPLY = 0x68d68c,  // the notices for demand withdrawal's answer under sunspots: 0, 1 and 2
     S_WITHDRAWAL_REFUSE = 0x68d680,
@@ -673,6 +677,190 @@ static void multiwin_break_pact(int faction, int other) {
     game_net_daemon_unlock(game_net_daemon);
 }
 
+// ---- A network game's clock line ----------------------------------------------------------------------------
+
+enum {
+    CLOCK_MS = 0x93a960,          // the turn clock: milliseconds left
+    COUNCIL_ON = 0x703de0,        // the Council is in session: its own clock is shown
+    COUNCIL_MS = 0x6ff6bc,        // the Council's clock
+    COUNCIL_VOTING = 0x703de4,    // the Council's vote is being taken
+    COUNCIL_DONE = 0x6ff6a4,
+    COUNCIL_VOTES = 0x6ff6d4,     // a word to each faction: its vote, 0 not yet cast
+    TICKS = 0x7fff7c,             // the clock's ticks, counted; the flash shows on odd ones
+    LAST_SECONDS = 0x7fff78,      // the seconds part last shown
+    HOLD_A = 0x93f664,            // either set (or PAUSED), the clock stands and the line flashes
+    HOLD_COUNT = 0x93f668,        // counted down by each tick while it is above 0
+    PAUSED = 0x93e8e0,
+    UPKEEP = 0x93a938,            // the upkeep is running: its line and count instead
+    UPKEEP_COUNT = 0x93a93c,
+    TURN_FLAGS = 0x9a681c,        // byte: 0x10, a faction's turn is shown (by its player's name)
+    TURN_FACTION = 0x9a6820,
+    TURN_OTHER = 0x93a954,
+    WARNINGS = 0x93e8d4,          // the clock's warnings are on
+    DONE_FACTIONS = 0x93e8ec,     // a bit to each faction that has ended its turn
+    TIME_CONTROLS = 0x9a64e0,     // the game has a turn clock
+    NET_DAEMON = 0x93cd90,
+    NETMSG = 0x805338,
+    SOUNDS = 0x749cf8,
+    S_CLOCK_SEP = 0x6867a4, S_CLOCK_ZERO = 0x6867a8, S_TIME_WARNING = 0x6867ac, S_CLOCK_SEP_2 = 0x6867b8, S_CLOCK_ZERO_2 = 0x6867bc,
+};
+enum { LABEL_TURN_CLOCK = 0x103, LABEL_UPKEEP = 0x104, LABEL_PAUSED = 0x111, LABEL_CLOCK = 0x262, LABEL_NO_TIME_CONTROL = 0x281 };
+enum { CLOCK_COLOR = 0xe4 };
+
+static void cat(const char *s) { strcat(str(), s); }
+static void cat_number(int n) {
+    char num[16];
+    snprintf(num, sizeof num, "%d", n);  // the original's _itoa, base 10
+    cat(num);
+}
+static void write_line(struct game_multiwin *m, const struct ui_rect *r) {
+    buffer_write_cent_l_7(&m->buf, str(), &r->left, (int)strlen(str()));
+}
+
+// The two words of the caller's stack that the original reads without setting them (whether the clock was above 0 before the
+// tick, and whether the line flashes): set only by a tick, and in part only on some of a tick's paths. The entry keeps what lies
+// where the original's frame would have them (0x10 and 0x14 below the return address), so a line drawn without a tick reads
+// the same bytes as the original would.
+int32_t multiwin_clock_stale_warn, multiwin_clock_stale_flash;
+void UI_THIS multiwin_clock_line_c(struct game_multiwin *m, const struct ui_rect *r, int tick);
+__asm__(".text\n"
+        ".globl multiwin_clock_line\n"
+        "multiwin_clock_line:\n"
+        "    movl -0x10(%esp), %eax\n"
+        "    movl %eax, multiwin_clock_stale_warn\n"
+        "    movl -0x14(%esp), %eax\n"
+        "    movl %eax, multiwin_clock_stale_flash\n"
+        "    jmp multiwin_clock_line_c\n");
+void UI_THIS multiwin_clock_line(struct game_multiwin *m, const struct ui_rect *r, int tick);
+
+// The clock line (0x478be0), drawn by the panel's draw in a network game under the player list: a hit rectangle over it, then
+// the Council's clock while the Council sits ("COUNCIL: m:ss"), else the upkeep's line and count, else the name of the player
+// whose turn it is (in a game showing one), else "Turn Clock: " and the time left, or "Clock: PAUSED" or "No Time Control" (the
+// "Turn Clock: " put in first and then dropped, as the original does). A
+// tick (every half second, from the Console's network timer) counts the ticks and takes 500 ms off the clock shown, unless the
+// clock stands (paused, or either hold word), when the line flashes instead (black on odd ticks). With warnings on, a clock run
+// out marks the state's 0x800 (with a sound if it ran out at this tick), and each of its last 15 seconds plays a sound, the
+// first of them with the TIMEWARNING notice. The Council's clock run out with no vote yet cast sends the player's vote as -3.
+// The seconds shown are kept for the next tick's comparison.
+void UI_THIS multiwin_clock_line_c(struct game_multiwin *m, const struct ui_rect *r, int tick) {
+    int warn = multiwin_clock_stale_warn, flash = multiwin_clock_stale_flash;
+    spot_add(&m->spot, 0, KIND_OTHER, r->left, r->top, r->right - r->left, r->bottom - r->top);
+    buffer_set_font(&m->buf, &m->font_big, NULL, NULL, NULL);
+    int council = word(COUNCIL_ON);
+    if (tick) {
+        put_word(TICKS, word(TICKS) + 1);
+        int count = word(HOLD_COUNT);
+        if (!word(HOLD_A) && !word(PAUSED) && !count) {
+            flash = 0;
+            uint32_t clock = council ? COUNCIL_MS : CLOCK_MS;
+            int t = word(clock);
+            warn = t > 0;
+            t -= 500;
+            put_word(clock, t < 0 ? 0 : t);
+        } else {
+            flash = 1;
+            if (count > 0) put_word(HOLD_COUNT, count - 1);
+        }
+    }
+    int t = word(CLOCK_MS);
+    if (t < 0) t = 0;
+    if (council) {
+        t = word(COUNCIL_MS);
+        if (t < 0) t = 0;
+    }
+    int secs = (t + 999) / 1000, min = secs / 60, sec = secs - min * 60;
+    if (council) {
+        str()[0] = 0;
+        cat(game_label(LABEL_COUNCIL));
+        (*game_char_upper)(str());
+        cat(text(S_COLON));
+        cat_number(min);
+        cat(text(S_CLOCK_SEP));
+        if (sec <= 9) cat(text(S_CLOCK_ZERO));
+        cat_number(sec);
+        buffer_set_text_color(&m->buf, CLOCK_COLOR, -1, 1, 1);
+        write_line(m, r);
+        int me = view();
+        if (warn && t == 0 && !word(COUNCIL_DONE) && word(COUNCIL_VOTING) && !word(COUNCIL_VOTES + 4 * (uint32_t)me))
+            ((int (*)(int, int, int, int, int, int))game_at(0x592ee0))(0x2601, 0, me, -3, 0, 0);
+        put_word(LAST_SECONDS, sec);
+        return;
+    }
+    if (word(UPKEEP)) {
+        str()[0] = 0;
+        cat(game_label(LABEL_UPKEEP));
+        (*game_char_upper)(str());
+        cat(text(S_SPACE));
+        cat_number(word(UPKEEP_COUNT));
+        write_line(m, r);
+        put_word(LAST_SECONDS, sec);
+        return;
+    }
+    int me = view();
+    if (*(uint8_t *)at(TURN_FLAGS) & 0x10) {
+        int who = word(TURN_FACTION);
+        if (who != me || word(TURN_OTHER)) {
+            if (*(uint8_t *)at(HUMANS_BYTE) & (uint8_t)(1u << (who & 31))) {
+                str()[0] = 0;
+                int id = ((int(UI_THIS *)(void *, int))game_at(0x4e2660))(at(NET_DAEMON), who);
+                cat(((char *(UI_THIS *)(void *, int))game_at(0x631a20))(at(NET_DAEMON), id));
+                buffer_set_text_color(&m->buf, CLOCK_COLOR, -1, 1, 1);
+                write_line(m, r);
+            }
+            put_word(LAST_SECONDS, sec);
+            return;
+        }
+    }
+    if (tick && word(WARNINGS) && !word(PAUSED) && word(TIME_CONTROLS)) {
+        uint32_t mine = 1u << (me & 31);
+        if (t == 0 && !((uint32_t)word(DONE_FACTIONS) & mine) && sec != word(LAST_SECONDS)) {
+            put_word(STATE, word(STATE) | 0x800);
+            if (warn) ((void (*)(int))game_at(0x4455f0))(0x21);
+        }
+        if (min == 0 && sec != 0 && sec <= 15 && sec != word(LAST_SECONDS) && !word(UPKEEP) && !(word(STATE) & 0x800) &&
+            !((uint32_t)word(DONE_FACTIONS) & mine)) {
+            if (sec == 15)
+                ((int(UI_THIS *)(void *, const char *, int, int, int))game_at(0x47a890))(at(NETMSG), text(S_TIME_WARNING), -5000, 0, 0);
+            ((void(UI_THIS *)(void *, int))game_at(0x446a00))(at(SOUNDS), 0x23);
+        }
+    }
+    str()[0] = 0;
+    cat(game_label(LABEL_TURN_CLOCK));
+    cat(text(S_COLON));
+    if (word(PAUSED)) {
+        str()[0] = 0;
+        cat(game_label(LABEL_CLOCK));
+        cat(text(S_COLON));
+        cat(game_label(LABEL_PAUSED));
+    } else if (word(UPKEEP)) {
+        str()[0] = 0;
+        cat(game_label(LABEL_CLOCK));
+        cat(text(S_COLON));
+        cat(game_label(LABEL_UPKEEP));
+    } else if (!word(TIME_CONTROLS)) {
+        str()[0] = 0;
+        cat(game_label(LABEL_NO_TIME_CONTROL));
+    } else {
+        cat_number(min);
+        cat(text(S_CLOCK_SEP_2));
+        if (sec <= 9) cat(text(S_CLOCK_ZERO_2));
+        cat_number(sec);
+    }
+    buffer_set_text_color(&m->buf, flash && (word(TICKS) & 1) ? 0 : CLOCK_COLOR, -1, 1, 1);
+    write_line(m, r);
+    put_word(LAST_SECONDS, sec);
+}
+
+// Two small helpers only the network game's draw calls: a hit rectangle added from a RECT (0x47a6f0, a method of the spot list),
+// and a text written centred in a rectangle (0x47a720, a method of the Buffer; 0 for no text, else what the write answers).
+static int UI_THIS multiwin_spot_rect(struct game_spot *spot, int id, int kind, const struct ui_rect *r) {
+    return spot_add(spot, id, kind, r->left, r->top, r->right - r->left, r->bottom - r->top);
+}
+static int UI_THIS multiwin_write_centred(struct game_buffer *b, const char *s, const struct ui_rect *r) {
+    if (!s) return 0;
+    return buffer_write_cent_l_7(b, s, &r->left, (int)strlen(s));
+}
+
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 #define SEH_START 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68  // push ebp; mov ebp, esp; push -1; push (the handler)
@@ -703,6 +891,9 @@ static const struct hook multiwin_hooks[] = {
     // push ebp; mov ebp, esp; push ebx; mov ebx, [ebp+12]; push esi
     {0x53e5c0, (const uint8_t[]){0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x0c, 0x56}, 8, (void *)multiwin_break_pact,
      (void *)multiwin_break_pact, &orig_break_pact, &(struct hook_stats){"multiwin_break_pact"}},
+    UI_HOOK(0x478be0, multiwin_clock_line, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x60),
+    UI_HOOK(0x47a6f0, multiwin_spot_rect, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x10),
+    UI_HOOK(0x47a720, multiwin_write_centred, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0x75, 0x08),
     UI_HOOK(0x477f00, multiwin_on_button_clicked, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x83, 0xe8, 0x00),  // ...; mov eax, [ebp+8]; sub eax, 0
 };
 

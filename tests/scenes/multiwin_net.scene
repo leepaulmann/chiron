@@ -1,0 +1,72 @@
+# The Commlink panel (MultiWin, src/ui/multiwin.c) in a made-up network game: the network flag poked (0x93f660), the network
+# library's send replaced by a recorder (`host net_sends 0`), and the Console's timers held (0x915620), so that the network
+# panel's half-second timer does not draw the panel on its own; `host mw_draw TICK` draws it as that timer does (TICK 1) or as a
+# redraw does (0). The panel's draw is the original's in a network game; under the player list it shows the clock line (0x478be0):
+# no time control; the turn clock (2:05) and a tick; the clock's last 16 seconds with warnings on, where the tick into the 15th
+# second puts up the TIMEWARNING notice; the clock paused (the line flashes black on odd ticks); the upkeep's count; the Council's
+# own clock; and the name of the player whose turn it is (a player record and a Jackal player entry poked into the net daemon).
+# The tick count is put back to even before each untick draw, since a draw without a tick reads the flash from an unset word of
+# the caller's stack.
+25 load
+mask 270 610 600 655      # the info panel's text, which types itself out on a clock of its own
+42 host net_sends 0
+42 state mw_clock 0x93a960 4
+42 state mw_council 0x6ff6bc 4
+42 state mw_ticks 0x7fff78 8
+42 state mw_holds 0x93f664 8
+42 state mw_state 0x9a64c0 4
+42 state mw_spot 0x7ffef8 8
+43 click 362 735
+44 poke 0x7ad34c 1
+45 open tut_off
+46 click 960 538           # COMMLINK, opened before the game is made a network game
+50 poke 0x915620 1
+50.5 poke 0x93f660 1
+51 poke 0x9a64e0 0
+51.2 poke 0x970b00 2       # the player's faction word at +0x2054: marks drawn under the clock
+52 host mw_draw 0
+54 snap no-control
+57 poke 0x9a64e0 1
+57.5 poke 0x93a960 125000
+58 host mw_draw 0
+60 snap clock
+63 host mw_draw 1
+65 snap clock-tick
+68 poke 0x93a960 16400
+68.5 poke 0x93e8d4 1
+69 host mw_draw 1          # 0:16
+71 snap clock-16
+74 host mw_draw 1          # 0:16 again (15.4 s)
+76 snap clock-16b
+79 host mw_draw 1          # 0:15: the TIMEWARNING notice
+80.5 snap warning
+86 host mw_draw 1          # 0:14
+88 snap warning-14
+91 poke 0x93e8e0 1
+92 host mw_draw 1          # paused: the sixth tick (even) shows the line, the seventh (odd) blanks it
+94 snap paused-a
+97 host mw_draw 1
+99 snap paused-b
+102 poke 0x7fff7c 0
+102.5 poke 0x93e8e0 0
+103 poke 0x93a938 1
+103.5 poke 0x93a93c 7
+104 host mw_draw 0
+106 snap upkeep
+109 poke 0x93a938 0
+109.5 poke 0x703de0 1
+110 poke 0x6ff6bc 65000
+111 host mw_draw 1
+113 snap council
+116 poke 0x703de0 0
+116.5 poke 0x9a681c 0x10 or
+117 poke 0x9a6820 2
+117.5 poke 0x9a64e8 0x4 or
+118 poke 0x93d6b8 0x1234
+118.5 poke 0x93d6bc 2
+119 poke 0x93cee4 0x1234
+119.5 poke 0x93cef9 0x6e656353
+120 poke 0x93cefd 0x65
+121 host mw_draw 0
+123 snap turn-name
+126 close

@@ -2266,6 +2266,64 @@ static int host_net_call(int which, int a, int b, int d) {
     }
     return 0;
 }
+// `dw_call WHICH a b`: calls a method of the trade window (src/ui/diplowin.c, 0x73acd8) by its game address, as the comm code of
+// a network or e-mail game does: 0 propose (0x442740), 1 propose_armed (0x4426f0), 2 clear_selections (0x4413b0), 3 clear_side(a)
+// (0x4413c0), 4 reset (0x4429c0), 5 the vtable's hide (0x443c50), 6 chat_line("scene line N", faction a) with N = b (0x4412f0),
+// 7 the chat replay of the pair (a, b) (0x441100, cdecl).
+static int host_dw_call(int which, int a, int b, int d) {
+    (void)d;
+    void *w = game_at(0x73acd8);
+    typedef void(__attribute__((thiscall)) * m0)(void *);
+    typedef void(__attribute__((thiscall)) * m1)(void *, int);
+    typedef void(__attribute__((thiscall)) * m2)(void *, const char *, int);
+    static char line[32];
+    switch (which) {
+    case 0: ((m0)game_at(0x442740))(w); break;
+    case 1: ((m0)game_at(0x4426f0))(w); break;
+    case 2: ((m0)game_at(0x4413b0))(w); break;
+    case 3: ((m1)game_at(0x4413c0))(w, a); break;
+    case 4: ((m0)game_at(0x4429c0))(w); break;
+    case 5: ((m0)game_at(0x443c50))(w); break;
+    case 6:
+        snprintf(line, sizeof line, "scene line %d", b);
+        ((m2)game_at(0x4412f0))(w, line, a);
+        break;
+    case 7: ((void (*)(int, int))game_at(0x441100))(a, b); break;
+    }
+    return 0;
+}
+// `dw_chat_state 0`: the trade window's chat as a state region `dw_chat`, since the chat box (drawn in the interface's panel, which
+// only a network game puts up) shows nothing in a scene: for the box's own list (0x747bd0) and the chat record of the pair (1, 2)
+// (0x737eb8), the count and, for each of the first 16 lines, the node's id, a hash of the text and the item's kind word. Run it
+// before each snap that should compare the chat.
+static uint32_t dw_chat[2][1 + 16 * 3];
+static int host_dw_chat_state(int a, int b, int c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    memset(dw_chat, 0, sizeof dw_chat);
+    const uint32_t lists[2] = {0x747bd0, 0x737eb8};
+    for (int k = 0; k < 2; k++) {
+        const uint32_t *l = game_at(lists[k]);
+        int count = (int32_t)l[4];
+        dw_chat[k][0] = (uint32_t)count;
+        const struct game_strnode *n = (const struct game_strnode *)(uintptr_t)l[2];
+        for (int i = 0; i < count && i < 16 && n; i++, n = n->next) {
+            const struct game_list_item *it = n->item;
+            dw_chat[k][1 + 3 * i] = (uint32_t)n->id;
+            dw_chat[k][2 + 3 * i] = it ? str_hash(it->text) : 0;
+            dw_chat[k][3 + 3 * i] = it ? (uint32_t)it->lines : 0;
+        }
+    }
+    scene_live_state("dw_chat", dw_chat, sizeof dw_chat);
+    return 0;
+}
+// `mw_draw TICK`: the Commlink panel (src/ui/multiwin.c) drawn by its game address (0x479330) with the network timer's tick
+// argument, as the Console's network timer (0x50ef10, every half second) draws it; in a network game the draw shows the clock line
+// (0x478be0), which the tick moves on.
+static int host_mw_draw(int tick, int b, int c, int d) {
+    (void)b, (void)c, (void)d;
+    ((void(__attribute__((thiscall)) *)(void *, int))game_at(0x479330))(game_at(0x7fd648), tick);
+    return 0;
+}
 static int host_net_sends(int a, int b, int c, int d) {
     (void)a, (void)b, (void)c, (void)d;
     // (Written over whatever is there: jacknet_lib's hook of the send is a jmp too.)
@@ -2723,6 +2781,8 @@ static const struct {
     // the network game's set-up window (netsetup.c)
     {"net_sends", host_net_sends},
     {"net_call", host_net_call},
+    // the trade window's and the Commlink panel's network paths (diplowin.c, multiwin.c)
+    {"dw_call", host_dw_call}, {"dw_chat_state", host_dw_chat_state}, {"mw_draw", host_mw_draw},
     // the credits
     {"credits_at", credits_at},
     {"amovie", host_amovie},
