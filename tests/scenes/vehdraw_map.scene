@@ -132,4 +132,15 @@
 230.5 snap vd-units
 234 key Right   # the active unit moves east: the camera and the mid-move draw
 238 snap moved
-241.5 close
+# the third standing draw (0x4c1740, nothing calls it) by `vd_own flags num den tilt`, its hashes folded into the state
+# region vd_own: the Ogre leaning on its hills and upright, then a sheathed Rover
+240 host vd_own 0 7 5 1
+241.5 host vd_own 8192 3 4 1
+243 host vd_own 1 1 1 0
+244.5 host veh_init 11 1 -2 -2
+246 host vd_byte 0x29 3
+247.5 host vd_own 0 7 5 1
+249 host vd_own 8192 5 3 0
+250.5 open map_redraw
+253.5 snap vd-own
+256 close

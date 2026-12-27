@@ -38,8 +38,6 @@
 // recorders in the import table (src/engine/lifestate.c), and compares the calls and the fields step by step.
 //
 // Written but not hooked (they are used by the hooked functions, or kept for the class's sake):
-// - The EA library's poll (0x4bf390): the play hands it to the library, but the library never calls it for the game's
-//   movies (a plant that stops the movie at the first call changed nothing; the play's own loop takes the keys).
 // - The MCI device's destructor (0x4042c0), the MCI window's destructor (0x404310), deleting destructor (0x4043a0) and
 //   playing test (0x4041c0, a vtable slot of its modal loop). The two destructors run on every movie, on objects of
 //   amovie_project_2's stack, but what they do leaves no trace a scene sees, and only the original's amovie_project_2
@@ -56,8 +54,8 @@
 //   0x5f2c40) is written but walked by no scene: the preferences have DirectDraw off.
 //
 // Left with the original: the functions nothing calls (a byte scan finds no call, jump or pointer): the MCI window's
-// constructor (0x404010, which amovie_project_2 inlines), the EA player's destructor (0x4043d0, likewise), a method twin of
-// the per-letter callback (0x4bedc0); the MCI window's one-line vtable stubs (0x4041e0 to 0x4042b0); the EA player's
+// constructor (0x404010, which amovie_project_2 inlines), the EA player's destructor (0x4043d0, likewise);
+// the MCI window's one-line vtable stubs (0x4041e0 to 0x4042b0); the EA player's
 // constructor (0x4bea30, outside the range: a Buffer's constructor and one word cleared) is called by address.
 //
 // Odd things the original does that are kept: the play's message loop takes messages with PeekMessage and GetMessage and
@@ -592,8 +590,9 @@ static int stops(const msg_t *m) {
 }
 
 // The poll the EA library calls between frames (0x4bf390): takes one message, if any; 1 (and the movie marked stopped)
-// when it stops the movie.
-static int UI_CDECL ea_poll(void) {
+// when it stops the movie. The library never calls it for the game's movies, so it is hooked in uilife2.c and checked
+// there with PeekMessage and GetMessage swapped for recorders.
+int UI_CDECL ea_poll(void) {
     msg_t m;
     if (!PeekMessage_(&m, NULL, 0, 0, 0)) return 0;
     if (!GetMessage_(&m, NULL, 0, 0)) return 0;
@@ -853,7 +852,7 @@ static void UI_CDECL do_video(void) {
 // Referenced so the compiler keeps the written-but-unhooked functions (see the header for why each is not hooked).
 void *const movie_unhooked[] = {(void *)mci_wndproc, (void *)mci_open,          (void *)mci_play,
                                 (void *)mci_stop,    (void *)mciwin_scalar_dtor, (void *)mciwin_playing,
-                                (void *)ea_poll,     (void *)do_video};
+                                (void *)do_video};
 
 // 0x5d44fc: the game's thunk for DirectDrawCreate, a jump through its import (0x669018), which the EA player's set-up
 // calls (as does the Jackal video player, which nothing opens). Hooked by its bytes; movie.scene sees a plant in it.

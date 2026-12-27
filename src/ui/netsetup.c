@@ -16,9 +16,11 @@
 // The exec 0x482490 (the faction list made, the host's records sent, the layout, the chat parts and the two buttons, the modal loop,
 // the parts taken down), the faction list's build 0x481fd0 (read from the script and the faction files, or copied from the host's
 // packet) and the constructor 0x481c50 (a static initializer, after hooks_apply) are rebuilt too and checked by netsetup.scene.
-// Left to the original: the launch 0x482d90 (it faults without a session, in the original's code too), the destructors, the
-// 3-byte stubs at 0x47f940/0x47f950 and the constant 0x47b750, and the dead 0x483190 and 0x47fe80. The key handler, the chat line
-// and its colour callback are written but not hooked (see the table at the end).
+// The key handler, the chat line and its colour callback are hooked too and checked through host steps (see the table at the
+// end); the destructor, its member's destructor, the deleting destructor and its thunk, and the player record's constructor
+// are uilife2.c's, checked on twins and spies. Left to the original: the launch 0x482d90 (it faults without a session, in the
+// original's code too: a scene can only end at its question), the 3-byte stubs at 0x47f940/0x47f950 and the constant
+// 0x47b750, and the dead 0x47fe80. The idle method 0x483190, which nothing calls, is uilife2.c's, checked against spies.
 //
 // Things a scene cannot see that may differ: the original builds a string list on the stack in the settings' draw that it never
 // uses (not built here), and a Popup in the password check that it never shows (built here too); packets' bytes that the
@@ -1611,15 +1613,11 @@ static const struct hook netsetup_hooks[] = {
     UI_HOOK(0x47b1d0, netsetup_send_seat, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x8c, 0x01, 0x00, 0x00),
     UI_HOOK(0x47b260, netsetup_send_options, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x28),
     UI_HOOK(0x47b2e0, netsetup_send_setup, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x78, 0x01, 0x00, 0x00),
-};
-// Written but not hooked: the chat list (a StringBox) never shows in a scene, so neither the line its colour callback draws
-// (0x4832d0) nor a line added by 0x483420 (called only by the network handler 0x5379d7) can be seen; and Escape closes the window
-// through the modal loop without reaching the key handler (0x483310), whose other keys go to the chat line, which never shows
-// either. A plant in any of them changed nothing a scene compares.
-__attribute__((used)) static const struct hook netsetup_unhooked[] = {
+    // The chat list never shows and Escape ends the window through the modal loop, so netsetup.scene reaches these three
+    // through `host net_call 1/10/11` and keeps the chat list (`host net_chat_state`), the chat Buffer's text colours and the
+    // chat line's text as state.
     UI_HOOK(0x4832d0, netsetup_line_color, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
     UI_HOOK(0x483420, netsetup_chat_line, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x00, 0x01, 0x00, 0x00),
     UI_HOOK(0x483310, netsetup_on_key, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08, 0x56),
 };
-
 struct hook_module netsetup_module = {"netsetup", netsetup_hooks, UI_HOOK_COUNT(netsetup_hooks), NULL, NULL, -1};

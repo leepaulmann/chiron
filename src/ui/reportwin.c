@@ -179,7 +179,8 @@ static void *UI_THIS reportwin_ctor(struct game_reportwin *rw) {
     return rw;
 }
 
-static void UI_THIS reportwin_dtor(struct game_reportwin *rw) {
+// The destructor (0x4ad3b0): hooked in uilife2.c, checked on twins there.
+void UI_THIS reportwin_dtor(struct game_reportwin *rw) {
     game_flic_dtor(rw->flic);
     game_palette_dtor(rw->flic + FLIC_PALETTE);
     buffer_dtor((struct game_buffer *)(rw->flic + FLIC_BUFFER));
@@ -202,16 +203,6 @@ static void UI_THIS reportwin_dtor(struct game_reportwin *rw) {
     graphic_win_dtor(&rw->win);
 }
 
-static void *UI_THIS reportwin_scalar_dtor(struct game_reportwin *rw, int flags) {
-    reportwin_dtor(rw);
-    if (flags & 1) game_free(rw);
-    return rw;
-}
-
-// The Buffer's deleting destructor: the Buffer is the window's second part.
-static __attribute__((unused)) void *UI_THIS reportwin_operator_delete(struct game_buffer *buf, int flags) {
-    return reportwin_scalar_dtor((struct game_reportwin *)((uint8_t *)buf - offsetof(struct game_reportwin, buf)), flags);
-}
 
 // ---- Set-up ------------------------------------------------------------------------------------------------
 
@@ -2882,10 +2873,6 @@ static __attribute__((unused)) void UI_THIS reportwin_show(struct game_reportwin
     if (!win_is_visible(&rw->win)) game_set_iface_mode(game_at(REPORTIF));
 }
 
-static __attribute__((unused)) void UI_THIS reportwin_hide(struct game_reportwin *rw) {
-    if (win_is_visible(&rw->win)) game_release_iface_mode(game_at(REPORTIF));
-}
-
 // ---- Scrolling ----------------------------------------------------------------------------------------------
 
 // Sets the scroll bar: its position, range and page; the bar is moved to the position.
@@ -3777,9 +3764,10 @@ static void sat_attack_dialog(int faction, int target, int kind) {
 #define RET8 0xc2, 0x08, 0x00, 0x90, 0x90
 
 // Each hooked entry was switched on after a planted wrong value in it changed a snap (init, reset, on_redraw, the mouse's
-// two, set_scroll, on_scrolled, on_scrolling, show, the constructor, and the three reports' drawing). NOT hooked: hide
-// (leaving ReportIf's sub interface in place changed no snap of reportwin_score.scene, as in the round before), and the
-// destructor, the scalar deleting destructor and the delete operator (run as the game exits, after a scene's last snap).
+// two, set_scroll, on_scrolled, on_scrolling, show, the constructor, and the three reports' drawing). hide (no snap
+// showed a plant), the destructor, the scalar deleting destructor, the delete operator and the two timer callbacks
+// (run as the game exits, after a scene's last snap, or only through a timer) are hooked in uilife2.c and checked there
+// on twins and against spies.
 static const struct hook reportwin_hooks[] = {
     UI_HOOK(0x496960, reportwin_init, 0x56, 0x8b, 0xf1, 0x57, 0xb9, 0x10, 0x00, 0x00, 0x00),  // push esi; mov esi, ecx; push edi; mov ecx, 0x10
     UI_HOOK(0x496bb0, reportwin_reset, 0x53, 0x56, 0x8b, 0xf1, 0x57, 0xbb, 0x07, 0x00, 0x00, 0x00),  // push ebx; push esi; mov esi, ecx; push edi; mov ebx, 7
@@ -3801,7 +3789,6 @@ static const struct hook reportwin_hooks[] = {
     UI_HOOK(0x498180, reportwin_on_scrolled, PROLOGUE, 0x8b, 0x45, 0x0c),
     UI_HOOK(0x498200, reportwin_on_scrolling, PROLOGUE, 0x8b, 0x45, 0x0c),
     UI_HOOK_CALL(0x4a5f00, reportwin_show, 0xe8, 0x8b, 0x1f, 0x15, 0x00),  // call win_is_visible
-    // NOT HOOKED (see above): UI_HOOK_CALL(0x4a5f20, reportwin_hide, 0xe8, 0x6b, 0x1f, 0x15, 0x00),
     // UI_HOOK(0x4ad3b0, reportwin_dtor, SEH_PROLOGUE, 0x68, 0xe4, 0x92, 0x65, 0x00),
     UI_HOOK(0x498b30, reportwin_draw_labs, PROLOGUE, 0x81, 0xec, 0x18, 0x02, 0x00, 0x00),  // sub esp, 0x218
     UI_HOOK(0x49b450, labs_line, PROLOGUE, 0x83, 0xec, 0x08),  // sub esp, 8
@@ -3816,8 +3803,6 @@ static const struct hook reportwin_hooks[] = {
     UI_HOOK(0x4a1140, reportwin_draw_score, PROLOGUE, 0x81, 0xec, 0x80, 0x01, 0x00, 0x00),  // sub esp, 0x180
     UI_HOOK(0x4a2210, reportwin_draw_intel, PROLOGUE, 0x81, 0xec, 0x9c, 0x00, 0x00, 0x00),  // sub esp, 0x9c
     UI_HOOK(0x4ad6b0, reportwin_ctor, SEH_PROLOGUE, 0x68, 0x0f, 0x94, 0x65, 0x00),
-    // UI_HOOK_CALL(0x4ad840, reportwin_scalar_dtor, PROLOGUE, 0x56, 0x8b, 0xf1, 0xe8, 0x65, 0xfb, 0xff, 0xff),
-    // UI_HOOK(0x4ad870, reportwin_operator_delete, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00),  // sub ecx, 0x444 (then a jump to the scalar destructor)
 };
 
 // Proved by plants: the constructor, on_redraw, on_mouse_move, on_mouse_leave, set_scroll (the round before); init (the

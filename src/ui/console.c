@@ -155,9 +155,6 @@
 //   and a snap skips animated pixels, its frame count depends on wall time), the blink (0x50ee80; the route lines drawn
 //   again by every redraw anyway: no 0x467970 call changed nothing in mapwin_mouse.scene), the network panel's timer
 //   (0x50ef10; nothing in a single game).
-// - the go_to list's sorts (0x4d5f70 by key, 0x4d5ff0 by base name): the game's code has no caller of either (go_to
-//   inlines its own copies at 0x4d7058), so nothing can reach them; console_sort_by_key and console_sort_by_name are
-//   their tested pure parts, which Chiron's go_to calls.
 // - on_sys_close (slot 0x38): a scene's `close` ends the process in DefWindowProc, so nothing can see it.
 // - survey2, menu_detail/simple (menu_proc's 0x51 and 0x52, which inline them in the game's code), base_me, menu_update,
 //   0x51d760, 0x515430: not reached by any scene yet (several have no static caller).
@@ -3477,11 +3474,11 @@ restore:
     popup_end(pop);
 }
 
-// The go-to list's two sorts as the game would call them (0x4d5f70, 0x4d5ff0; NOT HOOKED: nothing calls them, see the
-// header): items by their keys, and base ids by the bases' names, as many as there are bases.
+// The go-to list's two sorts as the game would call them (0x4d5f70, 0x4d5ff0; nothing calls them: hooked in uilife2.c and
+// checked there on scratch lists): items by their keys, and base ids by the bases' names, as many as there are bases.
 static const char *base_name(int id) { return game_bases[id].name; }
-static void UI_CDECL console_sort_by_key_entry(int32_t *items, int32_t *keys, int n) { console_sort_by_key(items, keys, n); }
-static void UI_CDECL console_sort_bases(int32_t *ids) { console_sort_by_name(ids, *game_base_count, base_name); }
+void UI_CDECL console_sort_by_key_entry(int32_t *items, int32_t *keys, int n) { console_sort_by_key(items, keys, n); }
+void UI_CDECL console_sort_bases(int32_t *ids) { console_sort_by_name(ids, *game_base_count, base_name); }
 
 // ---- Key dispatch -------------------------------------------------------------------------------------------------
 
@@ -6372,6 +6369,6 @@ void *console_unhooked[] = {(void *)console_menu_update, (void *)console_reset_r
                             (void *)console_toggle_patrol, (void *)console_prev_cursor,
                             (void *)console_cursor_to, (void *)console_set_view,
                             (void *)console_cursor_on, (void *)console_cursor_off, (void *)console_move_cursor,
-                            (void *)console_sort_by_key_entry, (void *)console_sort_bases, (void *)console_net_timer, (void *)console_clock_timer, (void *)console_blink_timer, (void *)console_stop_timers};
+                            (void *)console_net_timer, (void *)console_clock_timer, (void *)console_blink_timer, (void *)console_stop_timers};
 
 struct hook_module console_module = {"console", console_hooks, UI_HOOK_COUNT(console_hooks), NULL, NULL, -1};

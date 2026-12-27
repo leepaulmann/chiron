@@ -39,9 +39,9 @@
 // map walks text's worth of bonuses until it reads off the image's end (0xa0c000). scened_mapcmd.scene takes the other
 // answer for that reason.
 //
-// Not hooked: 0x4da760 (a two-sided treaty switch by check box, the twin of 0x4da7e0 for the treaty word) has no caller in
-// the game; it is rebuilt and left unhooked, since no scene can reach it. Of the map commands, editor_map_save (0xa00,
-// 0x4e09e0) opens the Windows file dialog (save_map, 0x5abb90, always uses it, and Chiron does not provide it), and
+// 0x4da760 (a two-sided treaty switch by check box, the twin of 0x4da7e0 for the treaty word) has no caller in the game:
+// it is hooked in uilife2.c and checked there against spies of the check box and the treaty calls. Not hooked: of the
+// map commands, editor_map_save (0xa00, 0x4e09e0) opens the Windows file dialog (save_map, 0x5abb90, always uses it, and Chiron does not provide it), and
 // editor_build_world (9, 0xa31, 0x4e0fd0), editor_build_world_hidden (0, 0xa32, 0x4e10c0) and editor_world (0xa50,
 // 0x4e1290) build a new world, which is not repeatable between two runs, so no scene compares them; these four are rebuilt
 // and left unhooked. editor_map_load (0xa01, 0x4e0a00) is hooked: its file box is the game's own now (src/ui/savedlg.c),
@@ -457,8 +457,8 @@ static void apply_treaty_pair(struct diplo_win *w, uint32_t bit) {
     else if (!on && has) treaty_off(w->faction, w->other, bit);
 }
 
-// 0x4da760: the same, with no caller in the game (not hooked).
-static void UI_THIS diplo_treaty_pair(struct diplo_win *w, uint32_t bit) { apply_treaty_pair(w, bit); }
+// 0x4da760: the same, with no caller in the game: hooked in uilife2.c and checked there against spies of the calls it makes.
+void UI_THIS diplo_treaty_pair(struct diplo_win *w, uint32_t bit) { apply_treaty_pair(w, bit); }
 
 // 0x4da7e0: an agenda bit from its check box on both sides (0x55ba80, 0x55b820).
 static void UI_THIS diplo_agenda_pair(struct diplo_win *w, uint32_t bit) {
@@ -2551,6 +2551,5 @@ static const struct hook scened_hooks[] = {
 struct hook_module scened_module = {"scened", scened_hooks, UI_HOOK_COUNT(scened_hooks), NULL, NULL, -1};
 
 // Kept for reading: the unhooked functions (see the header).
-void *scened_unhooked_treaty_pair = (void *)diplo_treaty_pair;
 void *scened_unhooked_map[] = {(void *)editor_map_save, (void *)editor_build_world,
                                (void *)editor_build_world_hidden, (void *)editor_world};

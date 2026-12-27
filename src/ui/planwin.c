@@ -11,18 +11,13 @@
 //
 // Rebuilt from the original (see "Rebuilding a screen" in CLAUDE.md): the whole class is here; CHIRON_SKIP=planwin gives it back.
 // Each hooked function was switched on after a planted wrong value in it changed a snap of planwin.scene or planwin_mono.scene.
-// Written but NOT hooked: the destructor, the scalar deleting destructor and the two deleting entries of the virtual tables. The
-// game reaches the destructor only from the atexit handler (0x48ae20), as the game exits, after a scene's last snap, and the
-// deleting entries never (nothing deletes the global object), so no plant in them can change a snap; they stay with the
-// original. (A plant that wrote to the log from the destructor printed nothing in a scene's run: a scene ends before it runs.)
-// Also NOT hooked: blink. The main screen's blink timer (0x50ea9e) calls it on every tick while the window is up, so whatever
-// it does shows as pixels that change within a snap's burst, which snapcheck leaves out as animated: a planted blink that
-// never flips changed no snap. It stays with the original.
-// Also NOT hooked: draw_line, draw_line_base and unk1 (the window's Buffer copied to the class's). The plan window lies under
-// the main map's window: only a sliver of it shows (about (782..789, 599..605), and where its bases are drawn, at the
-// panel's right), so what these three put into its Buffer never reaches a snap. Planted wrong values (the line in another
-// colour and moved by four squares, a line across the map from (-30, -24) to (30, 24) squares off the first unit, the copy
-// left out) changed no snap on any attempt; they stay with the original.
+// The destructor, the scalar deleting destructor, the two deleting entries of the virtual tables, the virtual-base
+// thunks and blink are hooked in uilife2.c and checked there against spies (the game reaches the destructor only from
+// the atexit handler as it exits, and blink's every tick is animation to a scene).
+// draw_line, draw_line_base and unk1 (the window's Buffer copied to the class's) draw into the plan window's Buffer,
+// which lies under the main map's window (only a sliver shows), so scene.c's `host plan_drawn dx1 dy1 dx2 dy2` draws a
+// line by hand and one between the last two bases and hashes the window's Buffer and the class's into a state region
+// `plan_drawn`: planted wrong values in each (the colour, the base's y, the copy's width) showed there.
 // Differences from the original that can't be seen: the "is it a window" test of the GraphicWin's address (never null) is left out.
 // Differences from OpenSMACX/Thinker: they have none of these bodies; the names of the fields are our own.
 #include "planwin.h"
@@ -130,11 +125,11 @@ static void draw_between(void *obj, int tx1, int ty1, int tx2, int ty2, int colo
     buffer_pat_line(win_buffer(obj), p1x + ox, p1y + oy, p2x + ox, p2y + oy, 0, color, 4, 4, *game_line_phase);
 }
 
-static __attribute__((unused)) void UI_THIS planwin_draw_line_base(void *obj, int base_a, int base_b, int color) {
+static void UI_THIS planwin_draw_line_base(void *obj, int base_a, int base_b, int color) {
     draw_between(obj, game_bases[base_a].x, game_bases[base_a].y, game_bases[base_b].x, game_bases[base_b].y, color);
 }
 
-static __attribute__((unused)) void UI_THIS planwin_draw_line(void *obj, int x1, int y1, int x2, int y2, int color) { draw_between(obj, x1, y1, x2, y2, color); }
+static void UI_THIS planwin_draw_line(void *obj, int x1, int y1, int x2, int y2, int color) { draw_between(obj, x1, y1, x2, y2, color); }
 
 // ---- The window ------------------------------------------------------------------------------------------
 
@@ -196,7 +191,7 @@ static void UI_THIS planwin_on_redraw(void *win) {
 }
 
 // The window's Buffer copied into the class's own (the map as it is, before the lines).
-static __attribute__((unused)) void UI_THIS planwin_unk1(void *obj) {
+static void UI_THIS planwin_unk1(void *obj) {
     struct game_buffer *wbuf = win_buffer(obj);
     buffer_copy(wbuf, &tail_of(obj)->back, 0, 0, wbuf->width, -wbuf->neg_height);
 }
@@ -280,8 +275,9 @@ static void UI_THIS planwin_find_view(void *obj, int x1, int y1, int x2, int y2,
     *map_word(obj, 0x1dda0) = (ya + yb) / 2;
 }
 
-// The blink: the lit half flips, and the GraphicWin base is asked (virtual slot 0x30) to show what changed.
-static __attribute__((unused)) int UI_THIS planwin_blink(void *obj) {
+// The blink (0x48bc20): the lit half flips, and the GraphicWin base is asked (virtual slot 0x30) to show what changed.
+// Hooked in uilife2.c, checked there on a made-up object.
+int UI_THIS planwin_blink(void *obj) {
     struct planwin_tail *t = tail_of(obj);
     if (!t->active) return 0;
     t->blink_on = t->blink_on == 0;
@@ -336,7 +332,8 @@ static void small_dtor(void *o) {
 // The destructor (`win` is the GraphicWin base): the class's Buffer, then the MapWin part as the compiler inlined its destructor (MapWin's
 // tables put back, its clear_all(0), and its members from the last: four image buttons, three fonts, three Buffers, and the small objects
 // of its two arrays and the one between them, each array from its last element).
-static void UI_THIS planwin_dtor(void *win) {
+// (Hooked in uilife2.c, checked on twins there.)
+void UI_THIS planwin_dtor(void *win) {
     char *obj = (char *)win - PLANWIN_WIN;
     buffer_dtor(&tail_of(obj)->back);
     int32_t vb = (*(int32_t **)obj)[1];
@@ -356,24 +353,7 @@ static void UI_THIS planwin_dtor(void *win) {
     for (int i = 4 - 1; i >= 0; i--) small_dtor(obj + 0xc + i * 0x260);
 }
 
-// The scalar deleting destructor (`win` is the GraphicWin base): the destructor, the GraphicWin's, and the object freed when bit 0 is set.
-static void *UI_THIS planwin_scalar_dtor(void *win, int flags) {
-    char *obj = (char *)win - PLANWIN_WIN;
-    planwin_dtor(win);
-    graphic_win_dtor((struct game_win *)win);
-    if (flags & 1) game_free(obj);
-    return obj;
-}
 
-// The deleting entries of the virtual tables: the GraphicWin's (`this` less the displacement word before it) and its Buffer's (0x444
-// further, and its own displacement word).
-static __attribute__((unused)) void *UI_THIS planwin_operator_delete(void *win, int flags) {
-    return planwin_scalar_dtor((char *)win - ((int32_t *)win)[-1], flags);
-}
-static __attribute__((unused)) void *UI_THIS planwin_buffer_delete(void *buf, int flags) {
-    char *win = (char *)buf - *(int32_t *)((char *)buf - 0x448);
-    return planwin_scalar_dtor(win - 0x444, flags);
-}
 
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
@@ -382,21 +362,16 @@ static const struct hook planwin_hooks[] = {
     UI_HOOK(0x48ae90, planwin_add_line_2, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c, 0x53, 0x56),  // push ebp; mov ebp, esp; mov eax, [ebp+12]
     UI_HOOK(0x48af20, planwin_clear_lines, 0xc7, 0x81, 0xf8, 0x1f, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00),  // mov [ecx+0x21ff8], 0
     UI_HOOK(0x48af30, planwin_on_redraw, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x2c, 0x57, 0x8b, 0xf9),  // push ebp; mov ebp, esp; sub esp, 0x2c; push edi; mov edi, ecx
-    // NOT HOOKED (see the header): UI_HOOK(0x48b3c0, planwin_unk1, 0x8b, 0x01, 0x8b, 0x50, 0x04, 0x8d, 0x04, 0x0a),  // mov eax, [ecx]; mov edx, [eax+4]; lea eax, [edx+ecx]
+    UI_HOOK(0x48b3c0, planwin_unk1, 0x8b, 0x01, 0x8b, 0x50, 0x04, 0x8d, 0x04, 0x0a),  // mov eax, [ecx]; mov edx, [eax+4]; lea eax, [edx+ecx]
     UI_HOOK(0x48b3f0, planwin_back_redraw, 0x56, 0x8b, 0xf1, 0x6a, 0x00),  // push esi; mov esi, ecx; push 0
     UI_HOOK(0x48b8e0, planwin_monocenter, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x14, 0x53, 0x56),  // push ebp; mov ebp, esp; sub esp, 0x14; push ebx; push esi
-    // NOT HOOKED (see the header): UI_HOOK(0x48bab0, planwin_draw_line_base, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x0c, 0x8b, 0x45, 0x08),
-    // NOT HOOKED (see the header): UI_HOOK(0x48bb80, planwin_draw_line, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08, 0x8b, 0x55, 0x0c),
-    // NOT HOOKED (see the header): UI_HOOK(0x48bc20, planwin_blink, 0x8b, 0x81, 0x68, 0x1a, 0x02, 0x00, 0x85, 0xc0),  // mov eax, [ecx+0x21a68]; test eax, eax
+    UI_HOOK(0x48bab0, planwin_draw_line_base, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x0c, 0x8b, 0x45, 0x08),
+    UI_HOOK(0x48bb80, planwin_draw_line, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08, 0x8b, 0x55, 0x0c),
     UI_HOOK(0x48bc50, planwin_close, 0xc7, 0x81, 0x68, 0x1a, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00),  // mov [ecx+0x21a68], 0 (then a jump to MapWin_close)
     UI_HOOK(0x48bc60, planwin_init, 0x56, 0x8b, 0xf1, 0xb8, 0x01, 0x00, 0x00, 0x00),  // push esi; mov esi, ecx; mov eax, 1
     UI_HOOK(0x48b450, planwin_find_view, 0x55, 0x8b, 0xec, 0x51, 0x8b, 0x45, 0x14),  // push ebp; mov ebp, esp; push ecx; mov eax, [ebp+20]
     UI_HOOK(0x48b630, planwin_opticenter, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x14, 0x53),  // push ebp; mov ebp, esp; sub esp, 0x14; push ebx
     UI_HOOK(0x48bcd0, planwin_ctor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xfb, 0x81, 0x65, 0x00),  // push ebp; mov ebp, esp; push -1; push handler
-    // NOT HOOKED (reached only at exit, see the header): UI_HOOK(0x48bd80, planwin_dtor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xd4, 0x82, 0x65, 0x00),  // push ebp; mov ebp, esp; push -1; push handler
-    // NOT HOOKED (reached only at exit, see the header): UI_HOOK(0x48bf20, planwin_scalar_dtor, 0x55, 0x8b, 0xec, 0x56, 0x8d, 0xb1, 0xb0, 0xdf, 0xfd, 0xff),  // push ebp; mov ebp, esp; push esi; lea esi, [ecx-0x22050]
-    // NOT HOOKED (reached only at exit, see the header): UI_HOOK_CALL(0x48bf10, planwin_operator_delete, 0x2b, 0x49, 0xfc, 0xe9, 0x08, 0x00, 0x00, 0x00),  // sub ecx, [ecx-4]; jmp the scalar destructor
-    // NOT HOOKED (reached only at exit, see the header): UI_HOOK(0x48c040, planwin_buffer_delete, 0x2b, 0x89, 0xb8, 0xfb, 0xff, 0xff),  // sub ecx, [ecx-0x448] (then sub ecx, 0x444 and a jump)
 };
 
 struct hook_module planwin_module = {"planwin", planwin_hooks, UI_HOOK_COUNT(planwin_hooks), NULL, NULL, -1};
