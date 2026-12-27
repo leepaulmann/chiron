@@ -16,9 +16,14 @@ static int tex_w, tex_h;
 //   sharp (default): blown up by the largest whole number that fits, with
 //     hard pixel edges, then smoothly stretched the rest of the way. Pixels
 //     stay crisp without some rows and columns coming out wider than others.
+//   crisp: blown up with hard edges by the smallest whole number that reaches
+//     the window, then smoothly shrunk to fit. Shrinking a little blurs much
+//     less than stretching, so edges stay crisper than sharp's at fractional
+//     scales (a 1024x768 frame on a 2160-line screen: 3x and shrunk by 0.94,
+//     rather than 2x and stretched by 1.41).
 //   nearest: hard edges all the way (uneven pixel sizes at fractional scales).
 //   smooth: one smooth stretch (soft at large scales).
-enum { SCALE_SHARP, SCALE_NEAREST, SCALE_SMOOTH };
+enum { SCALE_SHARP, SCALE_CRISP, SCALE_NEAREST, SCALE_SMOOTH };
 static int scale_mode;
 static SDL_Texture *scaled;  // sharp: the frame at a whole-number scale
 static int scaled_k;
@@ -30,9 +35,10 @@ void sdl_host_init(void) {
     done = 1;
     const char *mode = getenv("CHIRON_SCALE");
     if (mode && !strcmp(mode, "nearest")) scale_mode = SCALE_NEAREST;
+    else if (mode && !strcmp(mode, "crisp")) scale_mode = SCALE_CRISP;
     else if (mode && !strcmp(mode, "smooth")) scale_mode = SCALE_SMOOTH;
     else if (mode && *mode && strcmp(mode, "sharp"))
-        fprintf(stderr, "chiron: CHIRON_SCALE=%s: expected sharp, nearest or smooth; using sharp\n", mode);
+        fprintf(stderr, "chiron: CHIRON_SCALE=%s: expected sharp, crisp, nearest or smooth; using sharp\n", mode);
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");  // let SIGINT/SIGTERM end the process
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
@@ -93,13 +99,18 @@ void sdl_host_snapshot_tick(void) {
 // For sharp scaling, draw the frame into `scaled` at the largest whole-number
 // scale that fits the window's real pixels (which differ from its size on a
 // high-DPI screen), with hard edges; the caller then stretches `scaled` the
-// rest of the way smoothly. Returns 0 to draw the frame directly instead: at
-// 1x, or if the renderer has no target textures.
+// rest of the way smoothly. Crisp scaling takes the smallest whole number that
+// reaches the window instead, and the caller shrinks `scaled` to fit. Returns
+// 0 to draw the frame directly instead: at 1x, or if the renderer has no
+// target textures.
 static int sharp_scale(void) {
-    if (scale_mode != SCALE_SHARP) return 0;
+    if (scale_mode != SCALE_SHARP && scale_mode != SCALE_CRISP) return 0;
     int ow, oh;
     if (SDL_GetRendererOutputSize(renderer, &ow, &oh)) return 0;
     int k = ow / tex_w < oh / tex_h ? ow / tex_w : oh / tex_h;
+    // The fitting scale, rounded up unless the frame already fills the window
+    // at a whole number.
+    if (scale_mode == SCALE_CRISP && (k * tex_w < ow && k * tex_h < oh)) k++;
     if (k <= 1) {
         // No whole-number step fits; just stretch smoothly.
         SDL_SetTextureScaleMode(texture, SDL_ScaleModeLinear);

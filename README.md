@@ -82,7 +82,10 @@ Options: `--screen WxH` sets the screen size the game sees and
 `--volume 0-100` scales the sound. `CHIRON_SCALE` picks how the picture is
 stretched to the window: `sharp` (the default) enlarges it by the largest
 whole number that fits with crisp pixels and then smooths the rest of the way,
-`nearest` keeps hard pixel edges throughout (at fractional sizes some pixels
+`crisp` enlarges it with crisp pixels by the smallest whole number that
+reaches the window and then smoothly shrinks it to fit (shrinking a little
+blurs less than stretching, so edges stay crisper at sizes such as 1024x768
+on a 4K screen), `nearest` keeps hard pixel edges throughout (at fractional sizes some pixels
 come out wider than others), and `smooth` is a single smooth stretch.
 `CHIRON_TEXT_AA=1` smooths the game's text: glyphs are drawn with grey levels
 and each edge pixel takes the nearest palette colour to the blend, in the
