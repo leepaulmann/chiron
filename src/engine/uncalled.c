@@ -11,6 +11,12 @@
 // - helplist_open (0x590dc0, no caller): the help-link list's chooser (the class is helpers.c's): the Datalinks set up,
 //   each item with the id named (a facility past 0x46 turned into a project), the first opened. The Datalinks' calls
 //   and the kind table's name functions are recorders.
+// - The faction blurb window's build (0x589760) and redraw (0x589560), and the desktop window's open (0x589b60), the
+//   front end's (no callers: the start-up's own copies are frontend.c's). The window toolkit's calls, the Popup's and
+//   the Buffer's are recorders, the windows scratch objects with stand-in vtables.
+// - popmenu_run (0x59d3b0, no caller): a menu Popup (a Popup with a window member) on the stack, started, run by
+//   popmenu_exec and taken apart by its inlined destructor. Every member's constructor and destructor is a recorder,
+//   with addresses inside the Popup logged by their offset.
 //
 // The game's calls run the original in shadow mode. The sweep runs each function on a protected copy of the game, the
 // original (through its trampoline) and Chiron's, with the callees recorded instead of run: the call logs (function,
@@ -39,27 +45,40 @@ extern struct hook_module uncalled_module;
 // ---- The recorder ----
 
 struct rcall {
-    uint32_t fn, self, n, arg[6], state;
+    uint32_t fn, self, n, arg[10], state, text;
 };
 enum { RMAX = 64 };
 static struct rcall rlog[2][RMAX];
 static int rn[2], rover[2], rside = -1;
 static pthread_t rthread;
 static uintptr_t rstack;  // the sweep's stack pointer at the run, for telling stack arguments
+static uint8_t *rpool[2];  // each side's scratch block, whose addresses the log keeps by offset
+static size_t rpool_size;
 
 static int rec_on(void) { return rside >= 0 && pthread_equal(pthread_self(), rthread); }
 
-// A word as the log keeps it: an address on the stack only as "on the stack", since the two runs' frames differ.
+// A word as the log keeps it: an address on the stack only as "on the stack", since the two runs' frames differ, and
+// an address in the side's scratch block by its offset.
+static uintptr_t rbase[2];  // an object on the stack whose members the log keeps by offset (a Popup), or 0
 static uint32_t rnorm(uint32_t v) {
+    if (rbase[rside] && v >= rbase[rside] && v < rbase[rside] + 0x8000) return 0x5ac00000 + (v - (uint32_t)rbase[rside]);
     if (v < rstack + 0x1000 && v > rstack - 0x40000) return 0x57ac0000;
+    if (rpool[rside] && v >= U(rpool[rside]) && v < U(rpool[rside]) + rpool_size) return 0xb10c0000 + (v - U(rpool[rside]));
     return v;
 }
 
-// Each mocked function may have a word of game state recorded with its calls, and an answer.
+static uint32_t text_hash(const char *t, int n) {
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < n && t[i]; i++) h = (h ^ (uint8_t)t[i]) * 16777619u;
+    return h;
+}
+
+// Each mocked function may have a word of game state recorded with its calls, and an answer (which may also act, on
+// `this` or the game).
 struct rspec {
     uint32_t fn;
     uint32_t state_at;  // a game address whose word is recorded at each call, or 0
-    uint32_t (*answer)(int side, int index, const uint32_t *arg);
+    uint32_t (*answer)(int side, int index, void *self, const uint32_t *arg);
 };
 static const struct rspec *rspecs;
 static int rspec_n;
@@ -76,39 +95,98 @@ static uint32_t rec(uint32_t fn, const void *self, int n, const uint32_t *a) {
         r->fn = fn, r->self = rnorm(U(self)), r->n = (uint32_t)n;
         for (int i = 0; i < n; i++) r->arg[i] = rnorm(a[i]);
         if (sp && sp->state_at) r->state = (uint32_t)W32(sp->state_at);
+        r->text = text_hash(game_at(0x9b86a0), 0x100);  // the game's text buffer, which callees often read
     } else
         rover[s]++;
-    return sp && sp->answer ? sp->answer(s, idx, a) : 0;
+    return sp && sp->answer ? sp->answer(s, idx, (void *)self, a) : 0;
 }
 
 static void rdump(const char *what) {
     for (int s = 0; s < 2; s++)
         for (int i = 0; i < rn[s]; i++) {
             const struct rcall *r = &rlog[s][i];
-            fprintf(stderr, "chiron: uncalled %s %s %d: %x this %x (%u) %x %x %x %x state %x\n", what, s ? "ours" : "orig", i,
-                    r->fn, r->self, r->n, r->arg[0], r->arg[1], r->arg[2], r->arg[3], r->state);
+            fprintf(stderr, "chiron: uncalled %s %s %d: %x this %x (%u) %x %x %x %x %x %x state %x text %x\n", what,
+                    s ? "ours" : "orig", i, r->fn, r->self, r->n, r->arg[0], r->arg[1], r->arg[2], r->arg[3], r->arg[4],
+                    r->arg[5], r->state, r->text);
         }
 }
 
-// The mocks, by calling convention and argument count.
+// The mocks, by calling convention (C cdecl, T thiscall, S stdcall) and argument count.
 #define TR(name) static void *tr_##name
-#define MOCK_C0(name, addr) \
-    TR(name);               \
-    static uint32_t mk_##name(void) { return rec_on() ? rec(addr, NULL, 0, NULL) : ((uint32_t(*)(void))tr_##name)(); }
-#define MOCK_C1(name, addr)                                                                                        \
-    TR(name);                                                                                                      \
-    static uint32_t mk_##name(uint32_t a) {                                                                        \
-        return rec_on() ? rec(addr, NULL, 1, (uint32_t[]){a}) : ((uint32_t(*)(uint32_t))tr_##name)(a);             \
+#define P0 void
+#define P1 uint32_t a1
+#define P2 P1, uint32_t a2
+#define P3 P2, uint32_t a3
+#define P4 P3, uint32_t a4
+#define P5 P4, uint32_t a5
+#define P6 P5, uint32_t a6
+#define P7 P6, uint32_t a7
+#define P8 P7, uint32_t a8
+#define P9 P8, uint32_t a9
+#define P10 P9, uint32_t a10
+#define A0
+#define A1 a1
+#define A2 A1, a2
+#define A3 A2, a3
+#define A4 A3, a4
+#define A5 A4, a5
+#define A6 A5, a6
+#define A7 A6, a7
+#define A8 A7, a8
+#define A9 A8, a9
+#define A10 A9, a10
+// (the same with a leading comma, after `this`)
+#define PC0
+#define PC1 , P1
+#define PC2 , P2
+#define PC3 , P3
+#define PC4 , P4
+#define PC5 , P5
+#define PC6 , P6
+#define PC7 , P7
+#define PC8 , P8
+#define PC9 , P9
+#define PC10 , P10
+#define AC0
+#define AC1 , A1
+#define AC2 , A2
+#define AC3 , A3
+#define AC4 , A4
+#define AC5 , A5
+#define AC6 , A6
+#define AC7 , A7
+#define AC8 , A8
+#define AC9 , A9
+#define AC10 , A10
+#define MOCK_C(name, addr, n)                                                                                \
+    TR(name);                                                                                                \
+    static uint32_t mk_##name(P##n) {                                                                        \
+        uint32_t a_[] = {0 AC##n};                                                                       \
+        return rec_on() ? rec(addr, NULL, n, a_ + 1) : ((uint32_t(*)(P##n))tr_##name)(A##n);                 \
     }
-#define MOCK_T0(name, addr)                                                                                        \
-    TR(name);                                                                                                      \
-    static uint32_t UC_THIS mk_##name(void *t) {                                                                   \
-        return rec_on() ? rec(addr, t, 0, NULL) : ((uint32_t(UC_THIS *)(void *))tr_##name)(t);                     \
+#define MOCK_S(name, addr, n)                                                                                \
+    TR(name);                                                                                                \
+    static uint32_t __attribute__((stdcall)) mk_##name(P##n) {                                               \
+        uint32_t a_[] = {0 AC##n};                                                                       \
+        return rec_on() ? rec(addr, NULL, n, a_ + 1)                                                         \
+                        : ((uint32_t(__attribute__((stdcall)) *)(P##n))tr_##name)(A##n);                     \
     }
-#define MOCK_T1(name, addr)                                                                                        \
-    TR(name);                                                                                                      \
-    static uint32_t UC_THIS mk_##name(void *t, uint32_t a) {                                                       \
-        return rec_on() ? rec(addr, t, 1, (uint32_t[]){a}) : ((uint32_t(UC_THIS *)(void *, uint32_t))tr_##name)(t, a); \
+#define MOCK_T(name, addr, n)                                                                                \
+    TR(name);                                                                                                \
+    static uint32_t UC_THIS mk_##name(void *t PC##n) {                                                   \
+        uint32_t a_[] = {0 AC##n};                                                                       \
+        return rec_on() ? rec(addr, t, n, a_ + 1) : ((uint32_t(UC_THIS *)(void * PC##n))tr_##name)(t AC##n); \
+    }
+#define MOCK_C0(name, addr) MOCK_C(name, addr, 0)
+#define MOCK_C1(name, addr) MOCK_C(name, addr, 1)
+#define MOCK_T0(name, addr) MOCK_T(name, addr, 0)
+#define MOCK_T1(name, addr) MOCK_T(name, addr, 1)
+
+// A stand-in vtable's slots, which record their calls as 0xf000 + the slot's offset.
+#define VSLOT(off, n)                                                                                        \
+    static uint32_t UC_THIS vslot_##off(void *t PC##n) {                                                 \
+        uint32_t a_[] = {0 AC##n};                                                                       \
+        return rec_on() ? rec(0xf000 + off, t, n, a_ + 1) : 0;                                               \
     }
 
 MOCK_C0(undo_save, 0x5abf20)
@@ -123,14 +201,48 @@ MOCK_T0(path_init, 0x59a220)
 MOCK_T0(worldwin_redraw, 0x5d5a70)
 
 MOCK_C0(world_fixup, 0x5c5a30)
-TR(random_fn);
-static uint32_t mk_random_fn(uint32_t a, uint32_t b) {
-    return rec_on() ? rec(0x625810, NULL, 2, (uint32_t[]){a, b}) : ((uint32_t(*)(uint32_t, uint32_t))tr_random_fn)(a, b);
-}
+MOCK_C(random_fn, 0x625810, 2)
 MOCK_C1(game_free_fn, 0x644ef2)
 MOCK_T0(datalink_init_fn, 0x429300)
 MOCK_T1(datalink_show_fn, 0x42bd40)
 MOCK_C1(help_menu_index_fn, 0x44cb40)
+
+MOCK_C(op_new, 0x64558a, 1)
+MOCK_T(desk_ctor, 0x5d4cf0, 0)
+MOCK_T(win_init, 0x5d4ef0, 9)
+MOCK_T(win_init_2, 0x5d50a0, 6)
+MOCK_T(win_set_flags, 0x5d5250, 1)
+MOCK_T(buf_ctor, 0x5d7210, 0)
+MOCK_T(buf_dtor, 0x5d7410, 0)
+MOCK_T(buf_load_pcx, 0x5d7de0, 4)
+MOCK_T(buf_copy, 0x5d9610, 9)
+MOCK_T(pal_set, 0x5fe460, 0)
+MOCK_C(flush_all, 0x5fcbb0, 0)
+MOCK_T(buf_fill, 0x5e2dd3, 2)
+MOCK_T(win_caption, 0x5edf50, 1)
+MOCK_T(sprite_draw, 0x5e4b9a, 4)
+MOCK_T(pop_start, 0x406380, 6)
+MOCK_T(sbox_sprite, 0x6108e0, 3)
+MOCK_T(pop_fonts, 0x6046f0, 4)
+MOCK_T(pop_pos, 0x601b80, 2)
+MOCK_T(pop_width, 0x601b20, 1)
+MOCK_T(pop_exec3, 0x602600, 2)
+MOCK_T(popup_ctor, 0x4048a0, 0)
+MOCK_T(win_member_ctor, 0x5f8800, 0)
+MOCK_T(popmenu_exec, 0x59d250, 3)
+MOCK_T(win_member_close, 0x5f88a0, 0)
+MOCK_T(popup_close, 0x404900, 0)
+MOCK_T(scroll_close, 0x605370, 0)
+MOCK_T(button_close, 0x607da0, 0)
+MOCK_T(button_end, 0x607040, 0)
+MOCK_T(win_dtor, 0x5d4dd0, 0)
+MOCK_T(basepop_close, 0x600f00, 0)
+MOCK_T(m3098_close, 0x5fa870, 0)
+MOCK_T(m2358_close, 0x406910, 0)
+MOCK_T(m2d70_close, 0x608e10, 0)
+MOCK_T(list_close, 0x4066c0, 0)
+MOCK_T(sprite_close, 0x5e3820, 0)
+MOCK_T(arena_close, 0x5d45b0, 0)
 
 // The editor pane's slots, through a stand-in vtable put on the pane (0x7b0cb8) for a run.
 enum { PANE = 0x7b0cb8 };
@@ -205,6 +317,169 @@ void UC_THIS helplist_open(uint8_t *list, int id) {
 }
 SHADOW_PASS_T(UNCALLED, void, helplist_open, (uint8_t * l, int id), (l, id))
 
+typedef uint32_t(UC_THIS *t0_fn)(void *);
+static uint32_t t0(uint32_t addr, void *o) { return ((t0_fn)game_at(addr))(o); }
+#define VCALL0(o, slot) ((void(UC_THIS *)(void *))((*(void ***)(o))[(slot) / 4]))(o)
+#define VCALL1(o, slot, a) ((void(UC_THIS *)(void *, int))((*(void ***)(o))[(slot) / 4]))((o), (a))
+#define P32(p, off) (*(int32_t *)((uint8_t *)(p) + (off)))
+
+// 0x589560: the faction blurb window's redraw (the faction at 0xa34, the kind at 0xa38): its Buffer filled over the
+// client rectangle (0x474) with the colour 0x78d690, the faction's name as the caption, the text buffer given the blurb's
+// label (0x68f594 for kind 1, else 0x68f5a0), the faction's portrait drawn into the Buffer, the Popup (0xa3c) started from
+// the faction's file with that label (flags 0x400, the window as its parent) and, for kind 1, again with 0x68f5a8 (flags
+// 0x80); the portrait set in the Popup's sprite box (and its icon, when the box is not empty); the caption again; the
+// Popup's fonts, its place (0xa2, 2), its width (the window's width 0xa1c less 0xa9, read before the starts) and its run;
+// the window's slot 0xfc.
+void UC_THIS blurb_redraw(uint8_t *w) {
+    int32_t rect[4];
+    memcpy(rect, w + 0x474, sizeof rect);
+    ((void(UC_THIS *)(void *, void *, int))game_at(0x5e2dd3))(w + 0x444, rect, 0x78d690);
+    int f = P32(w, 0xa34);
+    ((void(UC_THIS *)(void *, void *))game_at(0x5edf50))(w, game_at(0x946dd4 + 0x59c * f));
+    char *sb = game_at(0x9b86a0);
+    sb[0] = 0;
+    strcat(sb, game_at(P32(w, 0xa38) ? 0x68f594 : 0x68f5a0));
+    uint8_t *sprite = *(uint8_t **)game_at(0x6846d8 + 4 * P32(w, 0xa34));
+    ((void(UC_THIS *)(void *, void *, int, int, int))game_at(0x5e4b9a))(sprite, w ? w + 0x444 : NULL, sprite[8], 0, 2);
+    int width = P32(w, 0xa1c) - 0xa9;
+    uint8_t *pop = w + 0xa3c;
+    typedef void(UC_THIS * start_fn)(void *, void *, char *, int, int, int, void *);
+    ((start_fn)game_at(0x406380))(pop, game_at(0x946a54 + 0x59c * P32(w, 0xa34)), sb, -1, 0, 0x400, w);
+    if (P32(w, 0xa38)) {
+        sb[0] = 0;
+        strcat(sb, game_at(0x68f5a8));
+        ((start_fn)game_at(0x406380))(pop, game_at(0x946a54 + 0x59c * P32(w, 0xa34)), sb, -1, 0, 0x80, w);
+    }
+    int32_t portrait = *(int32_t *)game_at(0x6846d8 + 4 * P32(w, 0xa34));
+    P32(pop, 0x2144) = P32(pop, 0x2274) ? 0 : portrait;
+    ((void(UC_THIS *)(void *, int, int, int))game_at(0x6108e0))(pop + 0x2240, portrait, 0, 0);
+    ((void(UC_THIS *)(void *, void *))game_at(0x5edf50))(w, game_at(0x946dd4 + 0x59c * P32(w, 0xa34)));
+    ((void(UC_THIS *)(void *, int, int, int, int))game_at(0x6046f0))(pop, W32(0x9457ec), W32(0x945764), W32(0x945768), 0);
+    ((void(UC_THIS *)(void *, int, int))game_at(0x601b80))(pop, 0xa2, 2);
+    ((void(UC_THIS *)(void *, int))game_at(0x601b20))(pop, width);
+    ((void(UC_THIS *)(void *, int, int))game_at(0x602600))(pop, 0, 0);
+    VCALL0(w, 0xfc);
+}
+SHADOW_PASS_T(UNCALLED, void, blurb_redraw, (uint8_t * w), (w))
+
+// 0x589760: the blurb window built for faction `f` and kind `kind`: a Buffer on the stack made and unmade around it
+// (unused); the faction, the kind and the window's place and size (5, 0x2d, 0x226 by 0x12c, or 0x2c0 by 0x180 when the
+// screen is 1000 or more wide, 0x939e5c), its rectangle at 0xa24, the window made (0x5d50a0, caption 0x68f5b4, style
+// 0x1400000, the desktop as its parent), its flags 9 and its slot 4 with 0.
+void UC_THIS blurb_build(uint8_t *w, int f, int kind) {
+    uint8_t buf[0x588];
+    t0(0x5d7210, buf);
+    P32(w, 0xa34) = f, P32(w, 0xa38) = kind;
+    P32(w, 0xa14) = 5, P32(w, 0xa18) = 0x2d, P32(w, 0xa1c) = 0x226, P32(w, 0xa20) = 0x12c;
+    if (W32(0x939e5c) >= 1000) P32(w, 0xa1c) = 0x2c0, P32(w, 0xa20) = 0x180;
+    int32_t *r = (int32_t *)(w + 0xa24);
+    r[0] = 5, r[1] = 0x2d, r[2] = P32(w, 0xa1c) + 5, r[3] = P32(w, 0xa20) + 0x2d;
+    ((void(UC_THIS *)(void *, void *, void *, int, int, int, int))game_at(0x5d50a0))(w, r, game_at(0x68f5b4), 0x1400000,
+                                                                                     W32(0x945824), 0, 0);
+    ((void(UC_THIS *)(void *, int))game_at(0x5d5250))(w, 9);
+    VCALL1(w, 4, 0);
+    t0(0x5d7410, buf);
+}
+SHADOW_PASS_T(UNCALLED, void, blurb_build, (uint8_t * w, int f, int kind), (w, f, kind))
+
+// 0x589b60: the desktop window (0x945824) opened with the picture `pcx`. Without one, it is made (new 0xa14 bytes, its
+// constructor) and set up over the screen (0x9b7b1c by 0x9b7b20, style 0x400000); with no memory the answer is 4, and
+// when the set-up fails the focus word 0x9b8dd0 takes 0x9156b0's virtual base, the window is deleted (its slot 0 with 1)
+// and the set-up's answer returned. Then: its flags 0; a Buffer on the stack loads the picture (0, 10, 0xec) and is
+// copied into the window's Buffer (the picture's size, the window's), and the window's slot 0xfc; the Buffer unmade, the
+// palette set (0x94c590), the window's slot 4 with 0, the pending draws flushed, and the focus word given the desktop.
+// Answers 0.
+int desktop_open(const char *pcx) {
+    if (!W32(0x945824)) {
+        void *o = ((void *(*)(int))game_at(0x64558a))(0xa14);
+        void *d = o ? (void *)(uintptr_t)t0(0x5d4cf0, o) : NULL;
+        W32(0x945824) = (int32_t)(uintptr_t)d;
+        if (!d) return 4;
+        typedef int(UC_THIS * init_fn)(void *, int, int, int, int, int, int, int, int, int);
+        int r = ((init_fn)game_at(0x5d4ef0))(d, 0, 0, W32(0x9b7b1c), W32(0x9b7b20), 0, 0x400000, 0, 0, 0);
+        if (r) {
+            W32(0x9b8dd0) = 0x9156b0 + *(int32_t *)(uintptr_t)(W32(0x9156b0) + 4);
+            void *cur = (void *)(uintptr_t)W32(0x945824);
+            if (cur) {
+                VCALL1(cur, 0, 1);
+                W32(0x945824) = 0;
+            }
+            return r;
+        }
+    }
+    ((void(UC_THIS *)(void *, int))game_at(0x5d5250))((void *)(uintptr_t)W32(0x945824), 0);
+    uint8_t buf[0x58c];
+    t0(0x5d7210, buf);
+    if (W32(0x945824)) {
+        ((void(UC_THIS *)(void *, const char *, int, int, int))game_at(0x5d7de0))(buf, pcx, 0, 0xa, 0xec);
+        uint8_t *d = (uint8_t *)(uintptr_t)W32(0x945824);
+        typedef void(UC_THIS * copy_fn)(void *, void *, int, int, int, int, int, int, int, int);
+        ((copy_fn)game_at(0x5d9610))(buf, d ? d + 0x444 : NULL, 0, 0, P32(buf, 0x80), -P32(buf, 0x84), 0, 0, P32(d, 0x4c4),
+                                     -P32(d, 0x4c8));
+        VCALL0((void *)(uintptr_t)W32(0x945824), 0xfc);
+    }
+    t0(0x5d7410, buf);
+    t0(0x5fe460, game_at(0x94c590));
+    VCALL1((void *)(uintptr_t)W32(0x945824), 4, 0);
+    ((void (*)(void))game_at(0x5fcbb0))();
+    W32(0x9b8dd0) = W32(0x945824);
+    return 0;
+}
+SHADOW_PASS(UNCALLED, int, desktop_open, (const char *pcx), (pcx))
+
+// The Popup's destructor as popmenu_run inlines it (commlink.c's pop_end): the vtables stored before each member's close,
+// the members in the destructor's order.
+static void pop_vtables(uint8_t *o, uint32_t win, uint32_t buf) { P32(o, 0) = (int32_t)game_va(win), P32(o, 0x444) = (int32_t)game_va(buf); }
+static void pop_button_end(uint8_t *m) {
+    pop_vtables(m, 0x669754, 0x66974c);
+    t0(0x607da0, m);
+    t0(0x607040, m);
+}
+static void pop_list_end(uint8_t *m) {
+    t0(0x4066c0, m);
+    P32(m, 0) = (int32_t)game_va(0x6693ac);
+    W32(0x9b3374) = P32(m, 4);
+}
+static void pop_end(uint8_t *pop) {
+    pop_vtables(pop, 0x6695c8, 0x6695c0);
+    t0(0x404900, pop);
+    pop_vtables(pop + 0x3230, 0x669d58, 0x669d50);
+    t0(0x605370, pop + 0x3230);
+    pop_button_end(pop + 0x4828);
+    pop_button_end(pop + 0x3cdc);
+    t0(0x5d4dd0, pop + 0x3230);
+    pop_vtables(pop, 0x6698d4, 0x6698cc);
+    t0(0x600f00, pop);
+    t0(0x5fa870, pop + 0x3098);
+    t0(0x406910, pop + 0x2358);
+    t0(0x608e10, pop + 0x2d70);
+    t0(0x5d4dd0, pop + 0x2358);
+    pop_list_end(pop + 0x21a8);
+    pop_list_end(pop + 0x2178);
+    t0(0x5e3820, pop + 0x2118);
+    pop_button_end(pop + 0x15a8);
+    pop_button_end(pop + 0xa5c);
+    t0(0x5d45b0, pop + 0xa28);
+    t0(0x5d4dd0, pop);
+}
+
+// 0x59d3b0: a menu Popup (the Popup with a window member at 0x537c, vtables 0x66a8a8/0x66a8a0 and 0x66a738/0x66a730) made
+// on the stack, started from `file` and `label` (-1, 0, 0, 0), run by popmenu_exec with (a, b, c), its window member
+// closed and the Popup taken apart. Answers popmenu_exec's answer.
+int popmenu_run(const char *file, const char *label, int a, int b, int c) {
+    uint8_t pop[0x62c8] __attribute__((aligned(16)));
+    t0(0x4048a0, pop);
+    t0(0x5f8800, pop + 0x537c);
+    pop_vtables(pop, 0x66a8a8, 0x66a8a0);
+    pop_vtables(pop + 0x537c, 0x66a738, 0x66a730);
+    ((void(UC_THIS *)(void *, const char *, const char *, int, int, int, int))game_at(0x406380))(pop, file, label, -1, 0, 0, 0);
+    int r = ((int(UC_THIS *)(void *, int, int, int))game_at(0x59d250))(pop, a, b, c);
+    t0(0x5f88a0, pop + 0x537c);
+    pop_end(pop);
+    return r;
+}
+SHADOW_PASS(UNCALLED, int, popmenu_run, (const char *f, const char *l, int a, int b, int c), (f, l, a, b, c))
+
 // ---- The checks ----
 
 static uint8_t pool[2][0x100];  // the "this" the sweep passes (the Console's own is not read)
@@ -218,6 +493,7 @@ static int check_pair(struct hook_stats *s, const char *what, run_fn run, void (
     uint32_t r[2];
     rthread = pthread_self();
     rn[0] = rn[1] = rover[0] = rover[1] = 0;
+    rbase[0] = rbase[1] = 0;
     int marker;
     rstack = U(&marker);
     hooks_writes_begin(&w);
@@ -306,12 +582,12 @@ static void map_init_effect(void) {
     W32(0x949884) = W32(0x68faf0) * W32(0x949874);
     W32(0x94a30c) = (int32_t)(uintptr_t)new_map;
 }
-static uint32_t ans_map_init(int side, int idx, const uint32_t *a) {
-    (void)side, (void)idx, (void)a;
+static uint32_t ans_map_init(int side, int idx, void *self, const uint32_t *a) {
+    (void)side, (void)idx, (void)self, (void)a;
     map_init_effect();
     return 0;
 }
-static uint32_t ans_random(int side, int idx, const uint32_t *a) { (void)side, (void)a; return (uint32_t)(0x1234 + 77 * idx); }
+static uint32_t ans_random(int side, int idx, void *self, const uint32_t *a) { (void)side, (void)self, (void)a; return (uint32_t)(0x1234 + 77 * idx); }
 static const struct rspec shrink_specs[] = {
     {0x590ed0, 0x949870, ans_map_init},
     {0x625810, 0x949874, ans_random},
@@ -394,6 +670,124 @@ static void sweep_help(void) {
     rspecs = NULL, rspec_n = 0;
 }
 
+// The window checks' scratch objects, shared by both runs (and so put back between them), with a stand-in vtable whose
+// slots 0, 4 and 0xfc record.
+VSLOT(0x0, 1)
+VSLOT(0x4, 1)
+VSLOT(0xfc, 0)
+static void *win_vtable[0x60];
+static uint8_t win_obj[0x3000] __attribute__((aligned(16)));
+static void win_obj_make(uint32_t seed) {
+    for (size_t i = 0; i < sizeof win_obj; i++) win_obj[i] = (uint8_t)(i * 13 + seed);
+    for (int i = 0; i < 0x60; i++) win_vtable[i] = NULL;
+    win_vtable[0] = (void *)vslot_0x0, win_vtable[1] = (void *)vslot_0x4, win_vtable[0xfc / 4] = (void *)vslot_0xfc;
+    *(void ***)win_obj = win_vtable;
+}
+static void extra_win_obj(struct hook_writes *w) { hooks_writes_add(w, win_obj, sizeof win_obj); }
+// A Buffer or Popup made on the stack by a recorded constructor gets a pattern, so that what is read of it is the same
+// in both runs; a Popup's place is where the log's offsets count from.
+static uint32_t ans_fill_buffer(int side, int idx, void *self, const uint32_t *a) {
+    (void)side, (void)idx, (void)a;
+    for (int i = 0; i < 0x588; i++) ((uint8_t *)self)[i] = (uint8_t)(i * 7 + 3);
+    return U(self);
+}
+static uint32_t ans_fill_popup(int side, int idx, void *self, const uint32_t *a) {
+    (void)idx, (void)a;
+    rbase[side] = U(self);
+    for (int i = 0; i < 0x62c8; i++) ((uint8_t *)self)[i] = (uint8_t)(i * 11 + 5);
+    return U(self);
+}
+static uint32_t ans_index(int side, int idx, void *self, const uint32_t *a) { (void)side, (void)self, (void)a; return (uint32_t)(3 + idx); }
+
+static int blurb_which, blurb_f, blurb_kind;
+static uint32_t run_blurb(int side) {
+    uint8_t *w = win_obj;
+    if (blurb_which) side ? blurb_build(w, blurb_f, blurb_kind) : orig_blurb_build(w, blurb_f, blurb_kind);
+    else side ? blurb_redraw(w) : orig_blurb_redraw(w);
+    return 0;
+}
+static void sweep_blurb(void) {
+    static const struct rspec specs[] = {
+        {0x5d7210, 0, ans_fill_buffer}, {0x5edf50, 0x9b86a0, NULL}, {0x406380, 0x9b86a0, NULL}, {0x602600, 0, ans_index},
+    };
+    rspecs = specs, rspec_n = (int)(sizeof specs / sizeof specs[0]);
+    int32_t width = W32(0x939e5c);
+    for (int f = 1; f < 8; f++) {
+        if (!*(void **)game_at(0x6846d8 + 4 * f)) continue;  // no portrait: the original reads through it
+        for (int v = 0; v < 4; v++) {
+            win_obj_make((uint32_t)(f * 4 + v));
+            P32(win_obj, 0xa34) = f, P32(win_obj, 0xa38) = v & 1;
+            P32(win_obj + 0xa3c, 0x2274) = v & 2 ? 0 : 0x5555;
+            blurb_which = 0;
+            char what[32];
+            snprintf(what, sizeof what, "redraw %d/%d", f, v);
+            check_pair(&stats_blurb_redraw, what, run_blurb, extra_win_obj);
+            blurb_which = 1, blurb_f = f, blurb_kind = v & 1;
+            W32(0x939e5c) = v & 2 ? 1024 : 800;
+            snprintf(what, sizeof what, "build %d/%d", f, v);
+            check_pair(&stats_blurb_build, what, run_blurb, extra_win_obj);
+            W32(0x939e5c) = width;
+        }
+    }
+    rspecs = NULL, rspec_n = 0;
+}
+
+// desktop_open: with a desktop, and without one: no memory, a constructor that fails, a set-up that fails or works.
+static int desk_variant;
+static uint32_t ans_new(int side, int idx, void *self, const uint32_t *a) {
+    (void)side, (void)idx, (void)self, (void)a;
+    return desk_variant == 1 ? 0 : U(win_obj);
+}
+static uint32_t ans_desk_ctor(int side, int idx, void *self, const uint32_t *a) {
+    (void)side, (void)idx, (void)a;
+    return desk_variant == 2 ? 0 : U(self);
+}
+static uint32_t ans_win_init(int side, int idx, void *self, const uint32_t *a) {
+    (void)side, (void)idx, (void)self, (void)a;
+    return desk_variant == 3 ? 7 : 0;
+}
+static uint32_t run_desk(int side) {
+    const char *pcx = game_at(0x68f5b4);
+    return (uint32_t)(side ? desktop_open(pcx) : orig_desktop_open(pcx));
+}
+static void sweep_desktop(void) {
+    static const struct rspec specs[] = {
+        {0x64558a, 0x945824, ans_new}, {0x5d4cf0, 0x945824, ans_desk_ctor}, {0x5d4ef0, 0x945824, ans_win_init},
+        {0x5d7210, 0x945824, ans_fill_buffer}, {0xf000, 0x945824, NULL}, {0xf004, 0x9b8dd0, NULL},
+    };
+    rspecs = specs, rspec_n = (int)(sizeof specs / sizeof specs[0]);
+    int32_t desk = W32(0x945824);
+    for (desk_variant = 0; desk_variant < 5; desk_variant++) {
+        win_obj_make((uint32_t)desk_variant);
+        P32(win_obj, 0x4c4) = 640 + desk_variant, P32(win_obj, 0x4c8) = 480 - desk_variant;
+        W32(0x945824) = desk_variant == 0 ? (int32_t)U(win_obj) : 0;
+        char what[32];
+        snprintf(what, sizeof what, "variant %d", desk_variant);
+        check_pair(&stats_desktop_open, what, run_desk, extra_win_obj);
+    }
+    W32(0x945824) = desk;
+    rspecs = NULL, rspec_n = 0;
+}
+
+// popmenu_run: a few label and argument choices.
+static int pm_v;
+static uint32_t run_popmenu(int side) {
+    const char *file = game_at(0x9b8aa8), *label = game_at(0x68f5a0 + 0 * pm_v);
+    return (uint32_t)(side ? popmenu_run(file, label, pm_v, pm_v * 3 - 1, -pm_v)
+                           : orig_popmenu_run(file, label, pm_v, pm_v * 3 - 1, -pm_v));
+}
+static void sweep_popmenu(void) {
+    static const struct rspec specs[] = {{0x4048a0, 0x9b3374, ans_fill_popup}, {0x59d250, 0x9b3374, ans_index},
+                                         {0x4066c0, 0x9b3374, NULL}};
+    rspecs = specs, rspec_n = (int)(sizeof specs / sizeof specs[0]);
+    for (pm_v = 0; pm_v < 3; pm_v++) {
+        char what[32];
+        snprintf(what, sizeof what, "variant %d", pm_v);
+        check_pair(&stats_popmenu_run, what, run_popmenu, NULL);
+    }
+    rspecs = NULL, rspec_n = 0;
+}
+
 static void uncalled_sweep(void) {
     if (hooks_checking() || !*game_map) return;
     int sweeping = hooks_sweeping;
@@ -401,6 +795,9 @@ static void uncalled_sweep(void) {
     sweep_world();
     sweep_shrink();
     sweep_help();
+    sweep_blurb();
+    sweep_desktop();
+    sweep_popmenu();
     hooks_sweeping = sweeping;
 }
 
@@ -410,6 +807,10 @@ static const struct hook uncalled_hooks[] = {
     HOOK_CALL(0x4e1290, editor_world, 0xe8, 0x8b, 0xac, 0x0c, 0x00),                     // call 0x5abf20
     HOOK(0x592b40, map_shrink, 0x55, 0x8b, 0xec, 0xa1, 0x70, 0x98, 0x94, 0x00),          // push ebp; mov ebp, esp; mov eax, [0x949870]
     HOOK(0x590dc0, helplist_open, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08),                   // push ebp; mov ebp, esp; sub esp, 8
+    HOOK(0x589560, blurb_redraw, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),                    // push ebp; mov ebp, esp; sub esp, 0x10
+    HOOK(0x589760, blurb_build, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x4b, 0x02, 0x66, 0x00),  // ...; push -1; push handler
+    HOOK(0x589b60, desktop_open, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x80, 0x02, 0x66, 0x00),
+    HOOK(0x59d3b0, popmenu_run, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),        // ...; mov eax, fs:[0]
 };
 struct hook_module uncalled_module = {"uncalled", uncalled_hooks, HOOK_COUNT(uncalled_hooks), uncalled_sweep, NULL, -1};
 
@@ -436,6 +837,42 @@ static const struct hook uncalled_mock_hooks[] = {
     MOCK(0x644ef2, game_free_fn),
     MOCK(0x429300, datalink_init_fn),
     MOCK(0x42bd40, datalink_show_fn),
+    MOCK(0x64558a, op_new),
+    MOCK(0x5d4cf0, desk_ctor),
+    MOCK(0x5d4ef0, win_init),
+    MOCK(0x5d50a0, win_init_2),
+    MOCK(0x5d5250, win_set_flags),
+    MOCK(0x5d7210, buf_ctor),
+    MOCK(0x5d7410, buf_dtor),
+    MOCK(0x5d7de0, buf_load_pcx),
+    MOCK(0x5d9610, buf_copy),
+    MOCK(0x5fe460, pal_set),
+    MOCK(0x5fcbb0, flush_all),
+    MOCK(0x5e2dd3, buf_fill),
+    MOCK(0x5edf50, win_caption),
+    MOCK(0x5e4b9a, sprite_draw),
+    MOCK(0x406380, pop_start),
+    MOCK(0x6108e0, sbox_sprite),
+    MOCK(0x6046f0, pop_fonts),
+    MOCK(0x601b80, pop_pos),
+    MOCK(0x601b20, pop_width),
+    MOCK(0x602600, pop_exec3),
+    MOCK(0x4048a0, popup_ctor),
+    MOCK(0x5f8800, win_member_ctor),
+    MOCK(0x59d250, popmenu_exec),
+    MOCK(0x5f88a0, win_member_close),
+    MOCK(0x404900, popup_close),
+    MOCK(0x605370, scroll_close),
+    MOCK(0x607da0, button_close),
+    MOCK(0x607040, button_end),
+    MOCK(0x5d4dd0, win_dtor),
+    MOCK(0x600f00, basepop_close),
+    MOCK(0x5fa870, m3098_close),
+    MOCK(0x406910, m2358_close),
+    MOCK(0x608e10, m2d70_close),
+    MOCK(0x4066c0, list_close),
+    MOCK(0x5e3820, sprite_close),
+    MOCK(0x5d45b0, arena_close),
     MOCK_B(0x44cb40, help_menu_index_fn, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push ebp; mov ebp, esp; mov eax, [ebp+8]
 };
 struct hook_module uncalled_mocks_module = {"uncalled_mocks", uncalled_mock_hooks, HOOK_COUNT(uncalled_mock_hooks), NULL,
