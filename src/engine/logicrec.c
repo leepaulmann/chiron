@@ -1492,7 +1492,7 @@ static void setup_save_map(struct lr_ctx *x) {
 // 0x14000, the compressed file at 0x15000, the file's bytes at 0x1c000); the folder holds four entries (one a folder);
 // the poll gives a message every third call and the handler moves every wait on; in round 3 Escape is held after the
 // 40th call.
-static int ft_next, ft_sel;
+static int ft_next, ft_sel, ft_quiet;
 static void setup_file_transfer(struct lr_ctx *x) {
     U32(x->obj, 0x1b30) = x->round != 2;
     U32(x->obj, 0x764) = 0x33;
@@ -1501,7 +1501,7 @@ static void setup_file_transfer(struct lr_ctx *x) {
     W(NT_STAGE) = 0, W(NT_ACKS) = 0, W(NT_CANCEL) = 0;
     strcpy((char *)game_at(NT_FOLDER), x->round & 1 ? "C:\\saves\\net" : "netgame");
     strcpy((char *)game_at(NT_NAME), "shared");
-    ft_next = 0;
+    ft_next = 0, ft_quiet = 0;
     for (int i = 0; i < 3; i++) U8(x->obj, 0x930 + i * 0x19c) = 0;
     int me = 1 + (x->round & 1);
     ft_sel = 0;
@@ -1533,8 +1533,15 @@ static uint32_t on_file_transfer(int n, uint32_t who, uint32_t ecx, uint32_t *ar
         ft_fill((uint8_t *)(uintptr_t)args[1], ft_next++);
         return 1;
     case 0x630a00:
+        // A message on every third call; a loop that makes three calls a pass (the client's wait for stage 3) would never
+        // see one and run until the call counter wrapped (a minute and a half a turn), so seven quiet polls in a row
+        // also bring one.
         *(uint32_t *)(uintptr_t)args[0] = 0x11, *(uint32_t *)(uintptr_t)args[1] = 0x22;
-        return n % 3 == 2 ? 0x40 : 0;
+        if (n % 3 == 2 || ++ft_quiet > 6) {
+            ft_quiet = 0;
+            return 0x40;
+        }
+        return 0;
     case 0x534400: {
         W(NT_ACKS) = ft_sel;
         uint8_t *recs = (uint8_t *)(uintptr_t)WU(NT_RECS);
