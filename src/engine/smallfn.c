@@ -5,7 +5,7 @@
 // padding before them shows (the scroll-bar forwarders 0x5f8530..0x5f8590, the Model's work Buffers' atexit handlers
 // 0x616ac0/0x616b00, the word setters and clears, the group destructor 0x5f8630, the sprite list's close 0x6116c0,
 // the generator's state 0x625800, the CD letter 0x6003a0, the jump 0x608c00, the look clear and copy 0x62bd40/0x62bdd0,
-// the list's widest text 0x604ea0
+// the list's widest text 0x604ea0, the reparenting callback 0x5f4d50
 // and the constant stubs of five bytes).
 // Copyright (C) 2026 Chiron contributors. GPL-3.0-or-later.
 //
@@ -749,6 +749,15 @@ int THISCALL sf_list_widest(uint8_t *s) {
     }
     return best;
 }
+// 0x5f4d50 (no caller; an EnumThreadWindows callback's shape): a window of ours (its Win in GWL_USERDATA) without
+// flag 0x20 at +0x98 whose parent is the old desktop window (0x9b7b40) is given the new one (0x9b7b44); always 1.
+int STD sf_reparent(int32_t hwnd, int32_t lparam) {
+    (void)lparam;
+    uint8_t *w = (uint8_t *)(intptr_t)((int(STD *)(int32_t, int))(intptr_t)G32(0x66934c))(hwnd, -21);
+    if (w && !(w[0x98] & 0x20) && ((int(STD *)(int32_t))(intptr_t)G32(0x6692c4))(hwnd) == G32(0x9b7b40))
+        ((int(STD *)(int32_t, int32_t))(intptr_t)G32(0x6692c0))(hwnd, G32(0x9b7b44));
+    return 1;
+}
 int32_t THISCALL sf_look_default(uint8_t *s) {
     W32(s + 4, G32(0x9bc080)), W32(s + 8, G32(0x9bc08c)), W32(s + 0xc, G32(0x9bc084)), W32(s + 0x10, G32(0x9bc088));
     for (int k = 0; k < 33; k++) W32(s + 0x14 + 4 * k, G32(0x9bc090 + 4 * k));
@@ -893,7 +902,7 @@ static void shadow_m_free(void *p) {
 // The imports the closes call, swapped in the import table for a run: DeleteObject, DestroyWindow, UnregisterClassA.
 static pthread_t sweep_thread;
 static int on_run(void) { return recording && pthread_equal(pthread_self(), sweep_thread); }
-enum { NIMP = 9 };
+enum { NIMP = 11 };
 static int32_t real_imp[NIMP];
 static int STD imp_delete_object(int32_t h) {
     if (!on_run()) return ((int(STD *)(int32_t))(intptr_t)real_imp[0])(h);
@@ -949,10 +958,24 @@ static int STD imp_metrics(int i) {
     rec(0x669334, 0, &i, 1);
     return answer_of[NSLOT - 6];
 }
-static const uint32_t imp_slots[NIMP] = {0x669058, 0x66930c, 0x6692a4, 0x66934c, 0x6692b0, 0x669358, 0x66935c, 0x669340, 0x669334};
+static int32_t imp_parent;
+static int STD imp_get_parent(int32_t h) {
+    if (!on_run()) return ((int(STD *)(int32_t))(intptr_t)real_imp[9])(h);
+    rec(0x6692c4, 0, &h, 1);
+    return imp_parent;
+}
+static int STD imp_set_parent(int32_t h, int32_t parent) {
+    if (!on_run()) return ((int(STD *)(int32_t, int32_t))(intptr_t)real_imp[10])(h, parent);
+    int32_t a[2] = {h, parent};
+    rec(0x6692c0, 0, a, 2);
+    return answer_of[NSLOT - 7];
+}
+static const uint32_t imp_slots[NIMP] = {0x669058, 0x66930c, 0x6692a4, 0x66934c, 0x6692b0, 0x669358,
+                                         0x66935c, 0x669340, 0x669334, 0x6692c4, 0x6692c0};
 static void *const imp_mocks[NIMP] = {(void *)imp_delete_object, (void *)imp_destroy_window, (void *)imp_unregister_class,
                                       (void *)imp_get_window_long, (void *)imp_def_window_proc, (void *)imp_peek,
-                                      (void *)imp_translate, (void *)imp_dispatch, (void *)imp_metrics};
+                                      (void *)imp_translate, (void *)imp_dispatch, (void *)imp_metrics,
+                                      (void *)imp_get_parent, (void *)imp_set_parent};
 static void imports_swap(int on) {
     for (int i = 0; i < NIMP; i++)
         if (on) real_imp[i] = G32(imp_slots[i]), G32(imp_slots[i]) = (int32_t)(intptr_t)imp_mocks[i];
@@ -1115,6 +1138,7 @@ SF_ENTRY(sf_zero_2)
 SF_ENTRY(sf_look_clear)
 SF_ENTRY(sf_look_default)
 SF_ENTRY(sf_list_widest)
+SF_ENTRY(sf_reparent)
 
 #define CHECK(name, self, a, cmp, ...)                                                                    \
     do {                                                                                                  \
@@ -1410,6 +1434,16 @@ static void sweep_rest(void) {
             CHECK(sf_list_widest, o, a, 1, {0x619280, 4, 1});
             G32(0x9b8d80) = c1, G32(0x9b8d84) = c2;
         }
+        // The reparenting callback: a Win at 0x300 or none, its flag 0x20 or not, the parent the old desktop or not.
+        {
+            int32_t d0 = G32(0x9b7b40), d1 = G32(0x9b7b44);
+            G32(0x9b7b40) = 0x1000 + rnd(4), G32(0x9b7b44) = 0x2000 + rnd(100);
+            imp_window = rnd(4) ? at(0x300) : 0;
+            sc[0x300 + 0x98] = (uint8_t)(rnd(3) ? 0 : 0x20);
+            imp_parent = rnd(3) ? G32(0x9b7b40) : 0x1000 + rnd(4);
+            compare(&stats_sf_reparent, orig_sf_reparent, (void *)sf_reparent, NULL, a, 1, NULL, 0, 1);
+            G32(0x9b7b40) = d0, G32(0x9b7b44) = d1;
+        }
     }
 }
 
@@ -1516,6 +1550,7 @@ static const struct hook smallfn_hooks[] = {
     SF_HOOK(0x616b30, sf_zero_2, 0, 0x33, 0xc0, 0xc2, 0x08, 0x00),
     SF_HOOK(0x62bd40, sf_look_clear, 0, 0x33, 0xc0, 0x89, 0x41, 0x04),
     SF_HOOK(0x62bdd0, sf_look_default, 0, 0xa1, 0x80, 0xc0, 0x9b, 0x00),
+    SF_HOOK(0x5f4d50, sf_reparent, 0, 0x56, 0x8b, 0x74, 0x24, 0x08),
     SF_HOOK(0x604ea0, sf_list_widest, 0, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0xb0, 0x30, 0x00, 0x00),
 };
 extern struct hook_module zlib_module;
