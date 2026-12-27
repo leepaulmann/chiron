@@ -51,6 +51,9 @@ the game thread's message pump (the table is in scene.c), for screens no click
 reaches; a modal screen keeps the script running inside it, so the scene's
 later steps (a snap, a key that closes it) go on as usual.
 
+A scene line "startprobe V" sets CHIRON_START_PROBE=V for both modes (the start-up probe, src/engine/startprobe.c, which
+records WinMain's calls and words for the state region `start_probe`), and "args WORDS" puts WORDS on the game's command line.
+
 A scene line "screen W H" runs both modes on a screen of that size (Chiron's
 --screen; the prepare run stays 1024x768). Only 800x600 is known: the game
 then lays its screens out for 800x600 (the base screen's narrow layout), and
@@ -73,7 +76,7 @@ FIXED_TIME = "946728000"  # 2000-01-01 12:00 UTC
 def read_scene(path):
     """The scene's steps, the rectangles its mask lines leave out, and the files its file lines make."""
     steps, masks, files = [], [], []
-    global SCREEN
+    global SCREEN, START_PROBE, GAME_ARGS
     with open(path) as f:
         for line in f:
             line = line.split("#", 1)[0].strip()
@@ -83,6 +86,10 @@ def read_scene(path):
                 SCREEN = tuple(int(v) for v in line.split()[1:3])
                 if SCREEN not in LOAD_CLICKS:
                     sys.exit(f"screen {SCREEN[0]} {SCREEN[1]}: only " + ", ".join("%dx%d" % k for k in LOAD_CLICKS) + " known")
+            elif line.startswith("startprobe "):
+                START_PROBE = line.split()[1]
+            elif line.startswith("args "):
+                GAME_ARGS = line.split()[1:]
             elif line.startswith("file "):
                 w = line.split()
                 files.append((w[1], int(w[2], 0), int(w[3], 0) if len(w) > 3 else 0))
@@ -206,6 +213,8 @@ def compare(a_paths, b_paths, diff_path, masks=()):
 
 
 SCREEN = (1024, 768)         # the screen size the scene runs on ("screen W H")
+START_PROBE = None           # CHIRON_START_PROBE for both modes ("startprobe V", src/engine/startprobe.c)
+GAME_ARGS = []               # the game's command line after its name ("args WORDS")
 # The title screen's Load Game, and the Load dialog's second file under saves/ (scene.SAV), by screen size.
 LOAD_CLICKS = {(1024, 768): ((835, 512), (417, 269)), (800, 600): ((611, 344), (400, 308))}
 LOAD_GAME, SCENE_SAVE = LOAD_CLICKS[SCREEN]
@@ -255,6 +264,9 @@ def run(mode, steps, out, binary, timeout, save=None, files=()):
     env = dict(os.environ, CHIRON_USER_DIR=user, CHIRON_FIXED_TIME=FIXED_TIME, CHIRON_MUTE="1",
                CHIRON_SCRIPT="; ".join(script))
     env.pop("CHIRON_REIMPL", None)
+    env.pop("CHIRON_START_PROBE", None)
+    if START_PROBE and not mode.startswith("prepare"):
+        env["CHIRON_START_PROBE"] = START_PROBE
     env.pop("CHIRON_SNAPSHOT", None)
     # A window class of its own, so a window manager rule can keep test windows out of the way
     # (SDL takes the class from these on X11 and Wayland).
@@ -263,6 +275,8 @@ def run(mode, steps, out, binary, timeout, save=None, files=()):
     args =[binary] + (["--original"] if mode.startswith(("original", "prepare")) else [])
     if SCREEN != (1024, 768) and not mode.startswith("prepare"):
         args += ["--screen", "%dx%d" % SCREEN]
+    if GAME_ARGS and not mode.startswith("prepare"):
+        args += ["--"] + GAME_ARGS
     with open(os.path.join(out, f"{mode}.log"), "w") as log:
         try:
             r = subprocess.run(["timeout", "-s", "INT", str(timeout)] + args, cwd=ROOT, env=env,

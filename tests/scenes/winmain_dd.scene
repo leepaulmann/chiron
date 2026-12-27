@@ -1,0 +1,7 @@
+# WinMain with DirectDraw (src/ui/winmain.c, src/engine/startprobe.c): the probe answers the DirectDraw preference 1, the
+# video mode 800 (the 800x600 mode) and DirectSound3D 0 (the sound started with the plain flags). The Jackal start is
+# called without its display-mode bit, so the host's display stays as it is; the log has what WinMain gave it.
+startprobe 0x16
+18 host start_probe 0
+20 snap title
+23 close

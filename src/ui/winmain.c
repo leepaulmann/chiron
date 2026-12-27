@@ -6,12 +6,17 @@
 // static Font at 0x7d3948, and then the game run (0x52aa30, which returns when the player quits) and the font and the window
 // shut down. A failed check, window or drawing set-up answers 0.
 //
-// Not a screen class but a single function, with a module of its own (winmain_module). SWITCHED OFF: the module is not listed
-// in hooks.c's modules[], so the game runs the original's WinMain. Every run goes through the start-up, but nothing a scene
-// sees depends on it: plants that forced 800 by 600, made the start-up font 16 high or left the start-up word 0x9a6488 at 0
-// changed no snap (the host's screen does not follow the mode asked for while DirectDraw is off in the preferences, and the
-// font and the word are overwritten or unread before the first snap). Until a check can see this function, it stays the
-// original's; listing winmain_module in modules[] switches it on.
+// Not a screen class but a single function, with a module of its own (winmain_module). No scene sees its work directly (the
+// host's screen does not follow the mode asked for while DirectDraw is off in the preferences, and the words it writes are
+// overwritten or unread before the first snap), so it is checked by the start-up probe (src/engine/startprobe.c): with
+// CHIRON_START_PROBE set the host records, in both modes alike, every call it makes with its arguments and answers, and at
+// run_game's entry the words it wrote, for the state region `start_probe`. winmain.scene runs it with the preferences as they
+// are (and words on the command line); winmain_dd, winmain_dd1024, winmain_ddscreen and winmain_ddmetrics have the probe
+// answer the DirectDraw, video mode, DirectSound3D and EAX preferences and Shift so that each branch is taken. The failure
+// paths (a failed DirectX check, Jackal start or drawing set-up, which answer 0 and end the program) and the shutdowns after
+// run_game are compared by hand from the probe's stderr lines and the exit status (CHIRON_START_PROBE 0x100, 0x200, 0x400),
+// since the program ends before any snap. The start-up Font is set up through its game address, as the original calls it,
+// so that the probe sees the call.
 //
 // Odd things the original does that are kept: the window procedure word (0x696ecc) is set to 0x604e40 and then, after a test of
 // a constant address that cannot fail, to 0x404fb0; with DirectDraw off in the preferences the width, height and depth given to
@@ -21,7 +26,6 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "../engine/font.h"
 #include "../engine/game.h"
 #include "ui.h"
 
@@ -43,7 +47,7 @@ enum {
 // The game's functions it calls: the DirectX version check, the window's creation, the drawing set-up, the sound's start, the
 // game itself, and the font's and the window's shutdown.
 enum { DX_CHECK = 0x62d570, MAKE_WINDOW = 0x62d3a0, DRAW_SETUP = 0x6185a0, SOUND_START = 0x4c5ce0, RUN_GAME = 0x52aa30,
-       FONT_SHUTDOWN = 0x618d20, WINDOW_SHUTDOWN = 0x62d500 };
+       FONT_SHUTDOWN = 0x618d20, WINDOW_SHUTDOWN = 0x62d500, FONT_INIT_2 = 0x6190d0 };
 enum { VK_SHIFT = 0x10 };
 
 static char *text(uint32_t addr) { return game_at(addr); }
@@ -88,7 +92,8 @@ static int __attribute__((stdcall)) winmain(void *instance, void *previous, char
         }
     }
     if (!(((uint16_t)game_get_async_key_state(VK_SHIFT) >> 8) & 0xff)) ((void (*)(int, int))game_at(SOUND_START))(*at(HWND_WORD), sound);
-    font_init_2(game_at(FONT), text(S_FONT_FILE), *(char **)game_at(FACE), 0xc, 0);
+    ((int(__attribute__((thiscall)) *)(void *, const char *, const char *, int, int))game_at(FONT_INIT_2))(
+        game_at(FONT), text(S_FONT_FILE), *(char **)game_at(FACE), 0xc, 0);
     ((fn0)game_at(RUN_GAME))();
     ((fn0)game_at(FONT_SHUTDOWN))();
     ((fn0)game_at(WINDOW_SHUTDOWN))();

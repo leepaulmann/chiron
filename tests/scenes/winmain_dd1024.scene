@@ -1,0 +1,6 @@
+# WinMain with DirectDraw and a video mode of 1280 (the 1024x768 mode), DirectSound3D and EAX on (src/ui/winmain.c,
+# src/engine/startprobe.c).
+startprobe 0x4a
+18 host start_probe 0
+20 snap title
+23 close

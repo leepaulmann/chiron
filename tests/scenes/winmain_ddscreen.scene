@@ -1,0 +1,7 @@
+# WinMain with DirectDraw and no video mode, on an 800x600 screen: the screen's width is asked (GetSystemMetrics) and picks
+# the 800x600 mode; DirectSound3D on, EAX off (src/ui/winmain.c, src/engine/startprobe.c).
+screen 800 600
+startprobe 0x822
+18 host start_probe 0
+20 snap title
+23 close

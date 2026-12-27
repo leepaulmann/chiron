@@ -87,8 +87,6 @@ def hooked():
     """Addresses of the replaced functions, and of those only hooked for shadow mode."""
     replaced, shadow_only = set(), set()
     for path in glob.glob(os.path.join(ROOT, 'src', '*', '*.c')) + [os.path.join(ROOT, 'src', 'engine', 'statinit_list.h')]:
-        if os.path.basename(path) == 'winmain.c':  # its module is left out of hooks.c's list
-            continue
         src = open(path).read()
         # Tables of written-but-unhooked entries (`struct hook X_unhooked[]`) are never installed.
         src = re.sub(r'struct hook \w*(?:unhooked|unproven)\w*\[\][^=]*=\s*\{.*?\n\};', '', src, flags=re.S)
