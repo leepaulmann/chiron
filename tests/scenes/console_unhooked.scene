@@ -4,6 +4,7 @@
 # preference pages (0x514ef0..0x514f40) open the Preferences at a page. The state regions are the Console's pick words and
 # group count, the Console map's cursor fields and the system cursor. (The Console's Time objects differ from run to run, so
 # stop_timers, 0x50f440, has no state to show here and stays unhooked.)
+mask 275 627 595 652     # the info panel's typing, which the later steps restart
 25 load
 30 poke 0x7ad34c 1
 30.5 poke 0x7ad320 0
