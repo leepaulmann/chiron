@@ -94,9 +94,11 @@ mask 500 610 600 655      # the info panel's text, which types itself out on a c
 190 host net_call 7 2 0 0
 192 snap sends
 # the chat list's colour callback for seat 2 (into the chat Buffer's text colours), and the key handler: a character
-# typed into the chat line, then Return, which sends the line (a packet) and empties it
+# typed into the chat line, then Return, which sends the line (a packet) and empties it (the line's text is poked first,
+# since the edit line has no focus here and takes no character)
 194 host net_call 11 2 0 0
 196 host net_call 10 120 0 0
+197 poke 0x80e9ec 0x636261
 198 host net_call 10 13 0 0
 201 snap chat_keys
 # CANCEL ends the window; then a client's window (READY sends its record) closed by Escape
