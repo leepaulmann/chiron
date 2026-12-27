@@ -5,7 +5,7 @@
 // padding before them shows (the scroll-bar forwarders 0x5f8530..0x5f8590, the Model's work Buffers' atexit handlers
 // 0x616ac0/0x616b00, the word setters and clears, the group destructor 0x5f8630, the sprite list's close 0x6116c0,
 // the generator's state 0x625800, the CD letter 0x6003a0, the jump 0x608c00, the look clear and copy 0x62bd40/0x62bdd0,
-// the list's widest text 0x604ea0, the reparenting callback 0x5f4d50
+// the list's widest text 0x604ea0, the reparenting callback 0x5f4d50, the owner setter 0x5f4d90
 // and the constant stubs of five bytes).
 // Copyright (C) 2026 Chiron contributors. GPL-3.0-or-later.
 //
@@ -758,6 +758,29 @@ int STD sf_reparent(int32_t hwnd, int32_t lparam) {
         ((int(STD *)(int32_t, int32_t))(intptr_t)G32(0x6692c0))(hwnd, G32(0x9b7b44));
     return 1;
 }
+// 0x5f4d90 (no caller): a window given a new owner window `w` (+0xa8): none answers 0x10, the same one 0; otherwise
+// `w` is sized (its slot 0xc: width, height, 1) to the old owner's rectangle (+0x13c), or to this window's when it had
+// none, unless its own (+0x474) already equals it; then every listed window (0x9b6e48, 0x9b7b34 of them) with flag 1
+// at +0x9c is restacked (0x5f4ec0), the drag state (0x9b7b30, and 0x9b7a78 when the dragged window 0x9b7a6c is
+// listed) cleared, and this window redrawn (slot 0xfc); answers 0.
+int THISCALL sf_set_owner(uint8_t *s, uint8_t *w) {
+    if (!w) return 0x10;
+    uint8_t *old = (uint8_t *)(intptr_t)R32(s + 0xa8);
+    if (w == old) return 0;
+    uint8_t *from = old ? old : s;
+    if (!((int(STD *)(void *, void *))(intptr_t)G32(0x6692bc))(from + 0x13c, w + 0x474))
+        ((void(THISCALL *)(void *, int, int, int))(intptr_t)R32(R32(w) + 0xc))(w, R32(from + 0x144) - R32(from + 0x13c),
+                                                                             R32(from + 0x148) - R32(from + 0x140), 1);
+    W32(s + 0xa8, (intptr_t)w);
+    G32(0x9b7b30) = 0;
+    for (int i = 0; i < G32(0x9b7b34); i++) {
+        int32_t win = G32(0x9b6e48 + 4 * i);
+        if (G32(0x9b7a6c) && G32(0x9b7a6c) == win) G32(0x9b7b30) = 0, G32(0x9b7a78) = 0;
+        if (*((uint8_t *)(intptr_t)win + 0x9c) & 1) ((void (*)(int32_t))game_at(0x5f4ec0))(win);
+    }
+    ((void(THISCALL *)(void *))(intptr_t)R32(R32(s) + 0xfc))(s);
+    return 0;
+}
 int32_t THISCALL sf_look_default(uint8_t *s) {
     W32(s + 4, G32(0x9bc080)), W32(s + 8, G32(0x9bc08c)), W32(s + 0xc, G32(0x9bc084)), W32(s + 0x10, G32(0x9bc088));
     for (int k = 0; k < 33; k++) W32(s + 0x14 + 4 * k, G32(0x9bc090 + 4 * k));
@@ -902,7 +925,7 @@ static void shadow_m_free(void *p) {
 // The imports the closes call, swapped in the import table for a run: DeleteObject, DestroyWindow, UnregisterClassA.
 static pthread_t sweep_thread;
 static int on_run(void) { return recording && pthread_equal(pthread_self(), sweep_thread); }
-enum { NIMP = 11 };
+enum { NIMP = 12 };
 static int32_t real_imp[NIMP];
 static int STD imp_delete_object(int32_t h) {
     if (!on_run()) return ((int(STD *)(int32_t))(intptr_t)real_imp[0])(h);
@@ -970,12 +993,19 @@ static int STD imp_set_parent(int32_t h, int32_t parent) {
     rec(0x6692c0, 0, a, 2);
     return answer_of[NSLOT - 7];
 }
+static int imp_equal;
+static int STD imp_equal_rect(int32_t a, int32_t b) {
+    if (!on_run()) return ((int(STD *)(int32_t, int32_t))(intptr_t)real_imp[11])(a, b);
+    int32_t v[2] = {a, b};
+    rec(0x6692bc, 0, v, 2);
+    return imp_equal;
+}
 static const uint32_t imp_slots[NIMP] = {0x669058, 0x66930c, 0x6692a4, 0x66934c, 0x6692b0, 0x669358,
-                                         0x66935c, 0x669340, 0x669334, 0x6692c4, 0x6692c0};
+                                         0x66935c, 0x669340, 0x669334, 0x6692c4, 0x6692c0, 0x6692bc};
 static void *const imp_mocks[NIMP] = {(void *)imp_delete_object, (void *)imp_destroy_window, (void *)imp_unregister_class,
                                       (void *)imp_get_window_long, (void *)imp_def_window_proc, (void *)imp_peek,
                                       (void *)imp_translate, (void *)imp_dispatch, (void *)imp_metrics,
-                                      (void *)imp_get_parent, (void *)imp_set_parent};
+                                      (void *)imp_get_parent, (void *)imp_set_parent, (void *)imp_equal_rect};
 static void imports_swap(int on) {
     for (int i = 0; i < NIMP; i++)
         if (on) real_imp[i] = G32(imp_slots[i]), G32(imp_slots[i]) = (int32_t)(intptr_t)imp_mocks[i];
@@ -1005,7 +1035,7 @@ static int shadow_m_fclose(void *f) {
 // Game words a function writes, saved around the runs and compared.
 static const uint32_t words[] = {0x9b3374, 0x9b8178, 0x9b90d0, 0x9b90cc, 0x9b7ba0, 0x9b7cf0, 0x9b7cf4, 0x9b7cf8,
                                  0x9b7cfc, 0x9bbff8, 0x9b90f8, 0x9b90fc, 0x9b7b28, 0x9b7b14, 0x9bc4b0, 0x9b7ab8, 0x9b7b9c, 0x9b8dd4, 0x9b8e24,
-                                 0x9bb568, 0x9b8198, 0x9b9104};
+                                 0x9bb568, 0x9b8198, 0x9b9104, 0x9b7b30, 0x9b7a78};
 enum { NWORDS = sizeof words / sizeof words[0] };
 
 static void compare(struct hook_stats *s, void *orig, void *ours, void *self, const int32_t *args, int cmp_answer,
@@ -1139,6 +1169,7 @@ SF_ENTRY(sf_look_clear)
 SF_ENTRY(sf_look_default)
 SF_ENTRY(sf_list_widest)
 SF_ENTRY(sf_reparent)
+SF_ENTRY(sf_set_owner)
 
 #define CHECK(name, self, a, cmp, ...)                                                                    \
     do {                                                                                                  \
@@ -1176,6 +1207,13 @@ static int THISCALL fk_scroll(void *t, int a, int b) {
     rec(0x7005, (int32_t)(intptr_t)t, v, 2);
     return 9;
 }
+
+static int THISCALL fk_size(void *t, int a, int b, int c) {
+    int32_t v[3] = {a, b, c};
+    rec(0x7006, (int32_t)(intptr_t)t, v, 3);
+    return 3;
+}
+static void *fk_vt_size[0x80];
 
 static void sweep_lists(void) {
     int32_t a[6] = {0};
@@ -1444,6 +1482,31 @@ static void sweep_rest(void) {
             compare(&stats_sf_reparent, orig_sf_reparent, (void *)sf_reparent, NULL, a, 1, NULL, 0, 1);
             G32(0x9b7b40) = d0, G32(0x9b7b44) = d1;
         }
+        // A new owner: windows at 0x100 (this), 0x600 (the old owner, or none), 0xc00 (the new one, or the old one, or
+        // none), the list's first entries made windows of the block at 0x1400.. with or without flag 1.
+        {
+            memcpy(fk_vt_size, fk_vt, sizeof fk_vt_size);
+            fk_vt_size[0xc / 4] = (void *)fk_size;
+            for (int k = 0; k < 3; k++) W32(sc + 0x100 + 0x500 * k + (k == 2 ? 0x100 : 0), (intptr_t)fk_vt_size);
+            W32(sc + 0x100 + 0xa8, rnd(3) ? at(0x600) : 0);
+            int pick = rnd(6);
+            a[0] = pick == 0 ? 0 : pick == 1 ? R32(sc + 0x100 + 0xa8) : at(0xc00);
+            imp_equal = rnd(3) == 0;
+            static int32_t list[8];
+            int32_t n0 = G32(0x9b7b34), drag = G32(0x9b7a6c);
+            memcpy(list, game_at(0x9b6e48), sizeof list);
+            int n = rnd(5);
+            for (int k = 0; k < n; k++) {
+                G32(0x9b6e48 + 4 * k) = at(0x1400 + 0x100 * k);
+                sc[0x1400 + 0x100 * k + 0x9c] = (uint8_t)rnd(4);
+            }
+            G32(0x9b7b34) = n;
+            G32(0x9b7a6c) = rnd(2) && n ? at(0x1400 + 0x100 * rnd(n)) : rnd(2) ? 0 : 0x77;
+            static const struct callee c[] = {{0x5f4ec0, 0, 1, 1}};
+            compare(&stats_sf_set_owner, orig_sf_set_owner, (void *)sf_set_owner, sc + 0x100, a, 1, c, 1, 1);
+            memcpy(game_at(0x9b6e48), list, sizeof list);
+            G32(0x9b7b34) = n0, G32(0x9b7a6c) = drag;
+        }
     }
 }
 
@@ -1551,6 +1614,7 @@ static const struct hook smallfn_hooks[] = {
     SF_HOOK(0x62bd40, sf_look_clear, 0, 0x33, 0xc0, 0x89, 0x41, 0x04),
     SF_HOOK(0x62bdd0, sf_look_default, 0, 0xa1, 0x80, 0xc0, 0x9b, 0x00),
     SF_HOOK(0x5f4d50, sf_reparent, 0, 0x56, 0x8b, 0x74, 0x24, 0x08),
+    SF_HOOK(0x5f4d90, sf_set_owner, 0, 0x56, 0x8b, 0x74, 0x24, 0x08),
     SF_HOOK(0x604ea0, sf_list_widest, 0, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0xb0, 0x30, 0x00, 0x00),
 };
 extern struct hook_module zlib_module;
