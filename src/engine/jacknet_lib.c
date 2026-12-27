@@ -47,7 +47,8 @@
 // with mem_get and free mocked by a pool (so both runs get the same blocks), the critical-section and other kernel32
 // imports swapped for recorders on the sweep thread, and a made-up DirectPlay object whose vtable slots are
 // recorders, and compares the calls, the answers, the object, the pool and the globals. The functions with no
-// caller are written but not hooked; the sweep compares them against the game's code all the same.
+// caller are hooked with HOOK_LATE (ours in every mode, no shadow entry), and the sweep compares them against the
+// original through their trampolines (jl_orig).
 // The send's pump (0x632db0) and reset (0x62e010) are jackalnet's hooks, so their mocks are in a second module,
 // jacknet_lib_late, listed after jackalnet so that they chain in front; the module itself sits between arena and
 // netwrap, so that netwrap's and jackalnet's mocks chain in front of its hooks and its mem_get mock in front of
@@ -1961,8 +1962,37 @@ SHADOW_PASS(NULL, int, jn_receive, (uint8_t *t), (t))
 SHADOW_PASS_T(NULL, int, jn_service_open, (void *o, const uint8_t *b), (o, b))
 
 // The game's own code of the functions with no caller, compared by the sweep.
-#define GAME_T(addr, ret, ...) ((ret(THISCALL *)(__VA_ARGS__))game_at(addr))
-#define GAME_S(addr, ret, ...) ((ret(STD *)(__VA_ARGS__))game_at(addr))
+// The functions nothing in the game calls (the receive side's siblings, the packet check, the player callback, the
+// queue's uncalled takes and peeks, the host bit and the group removal) are hooked with no shadow entry of their own:
+// the game never reaches them, so the sweep is their check, and it reaches the original through the trampoline.
+static void *jl_late_orig[15];
+static const struct {
+    uint32_t addr;
+    void **orig;
+} jl_late[] = {
+    {0x630980, &jl_late_orig[0]},
+    {0x6309c0, &jl_late_orig[1]},
+    {0x630a40, &jl_late_orig[2]},
+    {0x630a80, &jl_late_orig[3]},
+    {0x630b00, &jl_late_orig[4]},
+    {0x630b80, &jl_late_orig[5]},
+    {0x632fa0, &jl_late_orig[6]},
+    {0x630c80, &jl_late_orig[7]},
+    {0x633ba0, &jl_late_orig[8]},
+    {0x633c90, &jl_late_orig[9]},
+    {0x633e80, &jl_late_orig[10]},
+    {0x634020, &jl_late_orig[11]},
+    {0x634160, &jl_late_orig[12]},
+    {0x632290, &jl_late_orig[13]},
+    {0x62ee00, &jl_late_orig[14]},
+};
+static void *jl_orig(uint32_t addr) {
+    for (unsigned i = 0; i < sizeof jl_late / sizeof *jl_late; i++)
+        if (jl_late[i].addr == addr && *jl_late[i].orig) return *jl_late[i].orig;
+    return game_at(addr);
+}
+#define GAME_T(addr, ret, ...) ((ret(THISCALL *)(__VA_ARGS__))jl_orig(addr))
+#define GAME_S(addr, ret, ...) ((ret(STD *)(__VA_ARGS__))jl_orig(addr))
 
 // The made-up world: an object (queues, the network object's words, out-parameters), a pool for mem_get, and the
 // globals.
@@ -2965,19 +2995,19 @@ static int run_poll(int ours) {
                      : orig_jn_poll(obj, pr_out(pr_from_ptr, 0), pr_out(pr_size_ptr, 2)));
 }
 static int run_poll_peek(int ours) {
-    return norm((ours ? (poll_p_fn)jn_poll_peek : (poll_p_fn)game_at(0x630980))(obj, pr_out(pr_from_ptr, 0), pr_out(pr_size_ptr, 2)));
+    return norm((ours ? (poll_p_fn)jn_poll_peek : (poll_p_fn)jl_orig(0x630980))(obj, pr_out(pr_from_ptr, 0), pr_out(pr_size_ptr, 2)));
 }
 static int run_poll_wait(int ours) {
-    return norm((ours ? (poll_p_fn)jn_poll_wait : (poll_p_fn)game_at(0x630a80))(obj, pr_out(pr_from_ptr, 0), pr_out(pr_size_ptr, 2)));
+    return norm((ours ? (poll_p_fn)jn_poll_wait : (poll_p_fn)jl_orig(0x630a80))(obj, pr_out(pr_from_ptr, 0), pr_out(pr_size_ptr, 2)));
 }
 static int run_poll_peek_from(int ours) {
-    return norm((ours ? (poll_b_fn)jn_poll_peek_from : (poll_b_fn)game_at(0x6309c0))(obj, pr_from, pr_out(pr_size_ptr, 2)));
+    return norm((ours ? (poll_b_fn)jn_poll_peek_from : (poll_b_fn)jl_orig(0x6309c0))(obj, pr_from, pr_out(pr_size_ptr, 2)));
 }
 static int run_poll_from(int ours) {
-    return norm((ours ? (poll_b_fn)jn_poll_from : (poll_b_fn)game_at(0x630a40))(obj, pr_from, pr_out(pr_size_ptr, 2)));
+    return norm((ours ? (poll_b_fn)jn_poll_from : (poll_b_fn)jl_orig(0x630a40))(obj, pr_from, pr_out(pr_size_ptr, 2)));
 }
 static int run_poll_wait_from(int ours) {
-    return norm((ours ? (poll_b_fn)jn_poll_wait_from : (poll_b_fn)game_at(0x630b00))(obj, pr_from, pr_out(pr_size_ptr, 2)));
+    return norm((ours ? (poll_b_fn)jn_poll_wait_from : (poll_b_fn)jl_orig(0x630b00))(obj, pr_from, pr_out(pr_size_ptr, 2)));
 }
 static int run_drain(int ours) {
     if (ours) jn_drain(obj, pr_from);
@@ -3294,6 +3324,9 @@ static void vt_init(void) {
 #define MOCK(addr, id, ...)                                                                                  \
     {addr, (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}), (void *)shadow_m_##id, \
      (void *)shadow_m_##id, (void **)&orig_m_##id, &stats_m_##id, 1}
+// An uncalled function's hook: ours in every mode, the trampoline kept for the sweep.
+#define HOOK_LATE(addr, name, k, ...) \
+    {addr, (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}), (void *)name, (void *)name, &jl_late_orig[k]}
 static const struct hook jacknet_lib_hooks[] = {
     HOOK(0x6339c0, jq_init, 0x56, 0x8b, 0xf1, 0x33, 0xc0),
     HOOK(0x6339e0, jq_close, 0x53, 0x55, 0x56, 0x8b, 0xf1),
@@ -3326,6 +3359,21 @@ static const struct hook jacknet_lib_hooks[] = {
     HOOK(0x630080, jn_send_raw, 0x81, 0xec, 0xe4, 0x00, 0x00, 0x00),
     HOOK(0x631ba0, jn_dp_error, 0x8b, 0x44, 0x24, 0x04, 0x3d, 0xaa, 0x00, 0x77, 0x88),
     HOOK(0x630a00, jn_poll, 0xa1, 0x00, 0xe6, 0x9b, 0x00),
+    HOOK_LATE(0x630980, jn_poll_peek, 0, 0xa1, 0x00, 0xe6, 0x9b, 0x00),
+    HOOK_LATE(0x6309c0, jn_poll_peek_from, 1, 0xa1, 0x00, 0xe6, 0x9b, 0x00),
+    HOOK_LATE(0x630a40, jn_poll_from, 2, 0xa1, 0x00, 0xe6, 0x9b, 0x00),
+    HOOK_LATE(0x630a80, jn_poll_wait, 3, 0xa1, 0x00, 0xe6, 0x9b, 0x00),
+    HOOK_LATE(0x630b00, jn_poll_wait_from, 4, 0xa1, 0x00, 0xe6, 0x9b, 0x00),
+    HOOK_LATE(0x630b80, jn_drain, 5, 0xa1, 0x00, 0xe6, 0x9b, 0x00),
+    HOOK_LATE(0x632fa0, jn_seen, 6, 0x8d, 0x91, 0x54, 0x01, 0x00, 0x00),
+    HOOK_LATE(0x630c80, jn_player_found, 7, 0x51, 0xa1, 0xb8, 0xc4, 0x9b, 0x00),
+    HOOK_LATE(0x633ba0, jq_put_front, 8, 0x53, 0x56, 0x8b, 0xf1, 0x57),
+    HOOK_LATE(0x633c90, jq_take_both, 9, 0x51, 0x53, 0x55, 0x8b, 0xe9),
+    HOOK_LATE(0x633e80, jq_take_a, 10, 0x53, 0x8b, 0xd9, 0x55, 0x56),
+    HOOK_LATE(0x634020, jq_peek_both, 11, 0x56, 0x8b, 0xf1, 0x57, 0x8d, 0x7e, 0x0c),
+    HOOK_LATE(0x634160, jq_peek_a, 12, 0x56, 0x8b, 0xf1, 0x57, 0x8d, 0x7e, 0x0c),
+    HOOK_LATE(0x632290, jn_player_host_bit, 13, 0xa1, 0x00, 0xe6, 0x9b, 0x00),
+    HOOK_LATE(0x62ee00, jn_dp_remove_from_group, 14, 0xa1, 0x00, 0xe6, 0x9b, 0x00),
     HOOK(0x630bf0, jn_service_found, 0x56, 0x8b, 0x74, 0x24, 0x08),
     HOOK(0x630c30, jn_session_found, 0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0),
     HOOK(0x62d570, jn_version_check, 0x8b, 0x44, 0x24, 0x04, 0x68, 0x78, 0x74, 0x69, 0x00),
