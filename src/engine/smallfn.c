@@ -5,7 +5,8 @@
 // padding before them shows (the scroll-bar forwarders 0x5f8530..0x5f8590, the Model's work Buffers' atexit handlers
 // 0x616ac0/0x616b00, the word setters and clears, the group destructor 0x5f8630, the sprite list's close 0x6116c0,
 // the generator's state 0x625800, the CD letter 0x6003a0, the jump 0x608c00, the look clear and copy 0x62bd40/0x62bdd0,
-// the list's widest text 0x604ea0, the reparenting callback 0x5f4d50, the owner setter 0x5f4d90
+// the list's widest text 0x604ea0, the reparenting callback 0x5f4d50, the owner setter 0x5f4d90, six of the old
+// window procedure's message crackers (0x5f1230..0x5f1420)
 // and the constant stubs of five bytes).
 // Copyright (C) 2026 Chiron contributors. GPL-3.0-or-later.
 //
@@ -781,6 +782,49 @@ int THISCALL sf_set_owner(uint8_t *s, uint8_t *w) {
     ((void(THISCALL *)(void *))(intptr_t)R32(R32(s) + 0xfc))(s);
     return 0;
 }
+// The window procedure's message crackers for the Win class (0x5f1230..0x5f1420; nothing calls them any more, since
+// the rebuilt window procedure answers these messages itself): the Win kept in GWL_USERDATA gets the message through
+// a slot of its vtable; a window that has none answers 0, or goes to DefWindowProc for the two messages that need an
+// answer.
+static uint8_t *win_of(int32_t hwnd) {
+    return (uint8_t *)(intptr_t)((int(STD *)(int32_t, int))(intptr_t)G32(0x66934c))(hwnd, -21);
+}
+static int def_proc(int32_t h, int m, int w, int l) {
+    return ((int(STD *)(int32_t, int, int, int))(intptr_t)G32(0x6692b0))(h, m, w, l);
+}
+typedef int(THISCALL *slot1_fn)(void *, int);
+typedef int(THISCALL *slot2_fn)(void *, int, int);
+typedef int(THISCALL *slot3_fn)(void *, int, int, int);
+#define WIN_SLOT(w, off, type) ((type)(intptr_t)R32(R32(w) + (off)))
+// 0x5f1230: WM_WINDOWPOSCHANGING (0x46): the game window (0x9b7b28) and windows not ours to DefWindowProc, ours to
+// slot 0x110.
+int sf_msg_poschanging(int32_t h, int lp) {
+    uint8_t *w = win_of(h);
+    if (!w || G32(0x9b7b28) == h) return def_proc(h, 0x46, 0, lp);
+    return WIN_SLOT(w, 0x110, slot1_fn)(w, lp);
+}
+int sf_msg_114(int32_t h, int a) {  // 0x5f1280
+    uint8_t *w = win_of(h);
+    return w ? WIN_SLOT(w, 0x114, slot1_fn)(w, a) : 0;
+}
+int sf_msg_118(int32_t h, int a, int b) {  // 0x5f12b0
+    uint8_t *w = win_of(h);
+    return w ? WIN_SLOT(w, 0x118, slot2_fn)(w, a, b) : 0;
+}
+int sf_msg_11c(int32_t h, int a, int b, int c) {  // 0x5f12e0
+    uint8_t *w = win_of(h);
+    return w ? WIN_SLOT(w, 0x11c, slot3_fn)(w, a, b, c) : 0;
+}
+int sf_msg_120(int32_t h, int a, int b, int c) {  // 0x5f1310
+    uint8_t *w = win_of(h);
+    return w ? WIN_SLOT(w, 0x120, slot3_fn)(w, a, b, c) : 0;
+}
+// 0x5f1420: WM_NCHITTEST: ours to slot 0x12c (x, y), others to DefWindowProc with the point packed.
+int sf_msg_hittest(int32_t h, int x, int y) {
+    uint8_t *w = win_of(h);
+    if (w) return WIN_SLOT(w, 0x12c, slot2_fn)(w, x, y);
+    return def_proc(h, 0x84, 0, (int)(((uint32_t)y & 0xffff) << 16 | ((uint32_t)x & 0xffff)));
+}
 int32_t THISCALL sf_look_default(uint8_t *s) {
     W32(s + 4, G32(0x9bc080)), W32(s + 8, G32(0x9bc08c)), W32(s + 0xc, G32(0x9bc084)), W32(s + 0x10, G32(0x9bc088));
     for (int k = 0; k < 33; k++) W32(s + 0x14 + 4 * k, G32(0x9bc090 + 4 * k));
@@ -1170,6 +1214,12 @@ SF_ENTRY(sf_look_default)
 SF_ENTRY(sf_list_widest)
 SF_ENTRY(sf_reparent)
 SF_ENTRY(sf_set_owner)
+SF_ENTRY(sf_msg_poschanging)
+SF_ENTRY(sf_msg_114)
+SF_ENTRY(sf_msg_118)
+SF_ENTRY(sf_msg_11c)
+SF_ENTRY(sf_msg_120)
+SF_ENTRY(sf_msg_hittest)
 
 #define CHECK(name, self, a, cmp, ...)                                                                    \
     do {                                                                                                  \
@@ -1214,6 +1264,21 @@ static int THISCALL fk_size(void *t, int a, int b, int c) {
     return 3;
 }
 static void *fk_vt_size[0x80];
+static int THISCALL fk_a1(void *t, int a) {
+    rec(0x7007, (int32_t)(intptr_t)t, &a, 1);
+    return 11;
+}
+static int THISCALL fk_a2(void *t, int a, int b) {
+    int32_t v[2] = {a, b};
+    rec(0x7008, (int32_t)(intptr_t)t, v, 2);
+    return 12;
+}
+static int THISCALL fk_a3(void *t, int a, int b, int c) {
+    int32_t v[3] = {a, b, c};
+    rec(0x7009, (int32_t)(intptr_t)t, v, 3);
+    return 13;
+}
+static void *fk_vt_msg[0x80];
 
 static void sweep_lists(void) {
     int32_t a[6] = {0};
@@ -1507,6 +1572,24 @@ static void sweep_rest(void) {
             memcpy(game_at(0x9b6e48), list, sizeof list);
             G32(0x9b7b34) = n0, G32(0x9b7a6c) = drag;
         }
+        // The message crackers: a Win at 0x300 or none, the window the game's own or not.
+        {
+            memcpy(fk_vt_msg, fk_vt, sizeof fk_vt_msg);
+            fk_vt_msg[0x110 / 4] = fk_vt_msg[0x114 / 4] = (void *)fk_a1;
+            fk_vt_msg[0x118 / 4] = fk_vt_msg[0x12c / 4] = (void *)fk_a2;
+            fk_vt_msg[0x11c / 4] = fk_vt_msg[0x120 / 4] = (void *)fk_a3;
+            args6(a);
+            W32(sc + 0x300, (intptr_t)fk_vt_msg);
+            imp_window = rnd(4) ? at(0x300) : 0;
+            G32(0x9b7b28) = rnd(3) ? a[0] : a[0] + 1;
+            compare(&stats_sf_msg_poschanging, orig_sf_msg_poschanging, (void *)sf_msg_poschanging, NULL, a, 1, NULL, 0, 1);
+            compare(&stats_sf_msg_114, orig_sf_msg_114, (void *)sf_msg_114, NULL, a, 1, NULL, 0, 1);
+            compare(&stats_sf_msg_118, orig_sf_msg_118, (void *)sf_msg_118, NULL, a, 1, NULL, 0, 1);
+            compare(&stats_sf_msg_11c, orig_sf_msg_11c, (void *)sf_msg_11c, NULL, a, 1, NULL, 0, 1);
+            compare(&stats_sf_msg_120, orig_sf_msg_120, (void *)sf_msg_120, NULL, a, 1, NULL, 0, 1);
+            a[1] = rnd(2) ? rnd(0x20000) - 0x10000 : a[1], a[2] = rnd(2) ? rnd(0x20000) - 0x10000 : a[2];
+            compare(&stats_sf_msg_hittest, orig_sf_msg_hittest, (void *)sf_msg_hittest, NULL, a, 1, NULL, 0, 1);
+        }
     }
 }
 
@@ -1614,6 +1697,12 @@ static const struct hook smallfn_hooks[] = {
     SF_HOOK(0x62bd40, sf_look_clear, 0, 0x33, 0xc0, 0x89, 0x41, 0x04),
     SF_HOOK(0x62bdd0, sf_look_default, 0, 0xa1, 0x80, 0xc0, 0x9b, 0x00),
     SF_HOOK(0x5f4d50, sf_reparent, 0, 0x56, 0x8b, 0x74, 0x24, 0x08),
+    SF_HOOK(0x5f1230, sf_msg_poschanging, 0, 0x56, 0x8b, 0x74, 0x24, 0x08),
+    SF_HOOK(0x5f1280, sf_msg_114, 0, 0x8b, 0x44, 0x24, 0x04, 0x6a, 0xeb),
+    SF_HOOK(0x5f12b0, sf_msg_118, 0, 0x8b, 0x44, 0x24, 0x04, 0x6a, 0xeb),
+    SF_HOOK(0x5f12e0, sf_msg_11c, 0, 0x8b, 0x44, 0x24, 0x04, 0x6a, 0xeb),
+    SF_HOOK(0x5f1310, sf_msg_120, 0, 0x8b, 0x44, 0x24, 0x04, 0x6a, 0xeb),
+    SF_HOOK(0x5f1420, sf_msg_hittest, 0, 0x56, 0x8b, 0x74, 0x24, 0x08),
     SF_HOOK(0x5f4d90, sf_set_owner, 0, 0x56, 0x8b, 0x74, 0x24, 0x08),
     SF_HOOK(0x604ea0, sf_list_widest, 0, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0xb0, 0x30, 0x00, 0x00),
 };
