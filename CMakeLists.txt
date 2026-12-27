@@ -219,7 +219,11 @@ add_executable(chiron
   src/engine/bufshape.c
   src/ui/ddsetup.c
   src/engine/netopen.c
-  src/ui/uilife2.c)
+  src/ui/uilife2.c
+
+  src/engine/jackdd.c
+  src/engine/jackdd_life.c
+  src/engine/cvrstate.c)
 target_include_directories(chiron PRIVATE src/win32)
 target_link_libraries(chiron PRIVATE Threads::Threads PkgConfig::SDL2 PkgConfig::FREETYPE PkgConfig::FONTCONFIG m)
 

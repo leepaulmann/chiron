@@ -1,0 +1,6 @@
+# The page pool (src/engine/jackdd.c, 0x634fb0..0x6353ff), reached only from pool paths the game never takes: the host's
+# `pool_life 0` step (src/engine/jackdd_life.c) runs a scratch pool through its constructors, takes, re-inits and free by
+# the game's addresses, into the state region `pool`.
+18 host pool_life 0
+20 snap title
+23 close

@@ -14,7 +14,8 @@
 // network thread 0x632740 with its DirectPlay receive 0x6327e0 (threads, events and the session's set-up), the library's close (0x62d500: the toolkit's tear-down at exit; the start,
 // 0x62d3a0, is winplumb.c's), the session dialogs (0x62c850, 0x630d70, 0x631050, 0x63bb20-0x63caa0: without
 // DirectPlay no scene opens them; the DirectDraw chooser and set-up 0x62c860..0x62d2c0 are src/ui/ddsetup.c's), the static constructors and
-// destructors and the address list (0x62d6a0, 0x633010-0x633740, owned by arena's list code), the 16-byte stubs
+// destructors and the session dialog window's destructors (0x62d6a0, 0x633010, 0x633160; the voice list's add 0x633180
+// is jackdd.c's, checked by a host step), the 16-byte stubs
 // 0x6339a0/0x6339b0 and the constant stubs (0x62d390, 0x62ed30, the lone rets 0x62ee80, 0x62ee90, 0x631a10).
 // DirectPlay (0x9be600) is never set in Chiron, so the DirectPlay paths are reached only by the sweep; the sweep swaps
 // WinExec and DirectPlayCreate too, so it starts no program and creates nothing.
@@ -2731,7 +2732,6 @@ static const struct hook jacknet_lib_hooks[] = {
     MOCK(0x62f390, send_2, 0x81, 0xec, 0xe4, 0x00, 0x00, 0x00),
     MOCK(0x632350, drop, 0x81, 0xec, 0x00, 0x01, 0x00, 0x00),
     MOCK(0x62d5f0, send_players, 0x83, 0xec, 0x08, 0x53, 0x55),
-    MOCK(0x633180, addr_add, 0x6a, 0xff, 0x68, 0x64, 0x38, 0x66, 0x00),
     MOCK(0x5d49d0, addr_sort, 0x83, 0xec, 0x0c, 0x53, 0x56),
     MOCK(0x625ec0, says, 0x8b, 0x54, 0x24, 0x08, 0x85, 0xd2),
     MOCK(0x627200, pop5, 0x8b, 0x44, 0x24, 0x14, 0x8b, 0x4c, 0x24, 0x10),
@@ -2754,8 +2754,8 @@ static const struct hook jacknet_lib_late_hooks[] = {
 struct hook_module jacknet_lib_late_module = {"jacknet_lib_late", jacknet_lib_late_hooks, HOOK_COUNT(jacknet_lib_late_hooks), NULL,
                                               NULL, -1};
 
-// The mocks on functions that other modules hook or may hook (the popups, the 0x400000 lists): listed late, after
-// netturn_mocks, so that they chain in front of every real hook at their addresses.
+// The mocks on functions that other modules hook or may hook (the popups, the 0x400000 lists, the voice list's add):
+// listed late, after netturn_mocks, so that they chain in front of every real hook at their addresses.
 static int (*orig_m_pop7)(const char *a, const char *b, int c, int d);
 static struct hook_stats stats_m_pop7 = {"(jacknet_lib mock popup_7)"};
 static int shadow_m_pop7(const char *a, const char *b, int c, int d) {
@@ -2786,6 +2786,7 @@ static const struct hook jacknet_lib_mocks_hooks[] = {
     MOCK(0x628f30, dx_setup, 0x81, 0xec, 0x48, 0x03, 0x00, 0x00),
     MOCK(0x401760, list_add, 0x55, 0x8b, 0xec, 0x51, 0x53),
     MOCK(0x401d80, session_add, 0x55, 0x8b, 0xec, 0x6a, 0xff),
+    MOCK(0x633180, addr_add, 0x6a, 0xff, 0x68, 0x64, 0x38, 0x66, 0x00),  // the voice list's add, jackdd.c's
 };
 struct hook_module jacknet_lib_mocks_module = {"jacknet_lib_mocks", jacknet_lib_mocks_hooks, HOOK_COUNT(jacknet_lib_mocks_hooks),
                                                NULL, NULL, -1};
