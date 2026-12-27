@@ -6,7 +6,7 @@
 // palette, 0x5ffb10 to one colour); BasePop's text (0x601a40); the edit box's window procedure (0x609bf0); the
 // StringBox's scroll copy (0x60c1e0) and id list removals (0x6298b0, 0x629980); the RadioButton's forwarders
 // (0x60cee0, 0x60cf20); the combined widget's dispatch slots and set-ups (0x612ef0..0x613260, 0x613400, 0x613530,
-// 0x613610); the file widget's pattern, names, delay and text line (0x6142d0, 0x614320, 0x614b60, 0x615180);
+// 0x613610); the file widget's pattern, names and cancel (0x6142d0, 0x614320, 0x614b60); EditBox_init_font (0x615180);
 // CaviarData's list, palette and block helpers (0x616b40, 0x616c80, 0x616d40) and its loader's C runtime wrappers
 // (0x618e10..0x618e90); the Model's extent, flagged draw, four part adders, words, target and the Caviar box
 // (0x617080..0x618560); the button set-ups with an owner (0x625340, 0x625380); the two [0, 1) random generators
@@ -682,14 +682,14 @@ int THISCALL tr_fw_delay(uint8_t *s) {
     W32(s + 0x638, 300);
     return vcall0(P(R32(s + 0x63c)), 0xe8);
 }
-// 0x615180: a text measured in the Buffer part's font (0x5dac70, then the line height 0x5dcab0) and the widget's
-// 0x614fe0 called with the height + 2.
-int THISCALL tr_fw_text_line(uint8_t *s, int32_t text, int a, int b, int c, int d, int e) {
-    if (!text) return 3;
+// 0x615180, EditBox_init_font: the edit box's Buffer part given the font (0x5dac70) and the box set up (EditBox_init,
+// 0x614fe0) with the font's line height (0x5dcab0) + 2; 3 without a font. The sixth argument is not used.
+int THISCALL tr_edit_init_font(uint8_t *s, int32_t font, int x, int y, int w, int parent, int unused) {
+    if (!font) return 3;
     uint8_t *part = s + 0x444;
-    ((vfn4)game_at(0x5dac70))(part, text, 0, 0, 0);
+    ((vfn4)game_at(0x5dac70))(part, font, 0, 0, 0);
     int h = call_t0(0x5dcab0, part);
-    return ((int(THISCALL *)(void *, int, int, int, int, int, int))game_at(0x614fe0))(s, a, b, c, h + 2, d, 0);
+    return ((int(THISCALL *)(void *, int, int, int, int, int, int))game_at(0x614fe0))(s, x, y, w, h + 2, parent, 0);
 }
 
 // ---- Lists and the Model ----
@@ -1594,7 +1594,7 @@ static void text_at(int off, const char *alphabet, int len) {
     X(tr_radio_fwd_24) X(tr_widget_sb_330) X(tr_widget_sb_1a0) X(tr_widget_sb_290) X(tr_widget_sb_1f0)               \
     X(tr_widget_event4) X(tr_widget_event1) X(tr_widget_event0) X(tr_widget_radio_24) X(tr_widget_init_2)            \
     X(tr_widget_init_5) X(tr_widget_init_3) X(tr_fw_set_pattern) X(tr_fw_clear_names) X(tr_fw_delay)                 \
-    X(tr_fw_text_line) X(tr_triple_list_free) X(tr_cvr_palette) X(tr_cvr_free_18) X(tr_model_extent)                 \
+    X(tr_edit_init_font) X(tr_triple_list_free) X(tr_cvr_palette) X(tr_cvr_free_18) X(tr_model_extent)                 \
     X(tr_model_draw_flag) X(tr_model_add_mat) X(tr_model_add_mat_colour) X(tr_model_add_copy)                        \
     X(tr_model_add_copy_colour) X(tr_model_get_3) X(tr_model_set_target) X(tr_cvr_box) X(tr_cvr_box_to)              \
     X(tr_cvr_alloc) X(tr_cvr_free) X(tr_cvr_read) X(tr_cvr_write) X(tr_cvr_lseek) X(tr_cvr_tell)                     \
@@ -1881,7 +1881,7 @@ static void sweep_filewidget(void) {
         VT(fk_vt, 0xe8, 0);
         CHECK(tr_fw_delay, s, a, 1, {0xe8, 0, 0});
         a[0] = rnd(5) ? at(0x2000) : 0;
-        CHECK(tr_fw_text_line, s, a, 1, {0x5dac70, 0x10, 4}, {0x5dcab0, 0, 0}, {0x614fe0, 0x18, 6});
+        CHECK(tr_edit_init_font, s, a, 1, {0x5dac70, 0x10, 4}, {0x5dcab0, 0, 0}, {0x614fe0, 0x18, 6});
     }
 }
 
@@ -2162,7 +2162,7 @@ static const struct hook toolrec_hooks[] = {
     SF_HOOK(0x6142d0, tr_fw_set_pattern, 0, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x0c),
     SF_HOOK(0x614320, tr_fw_clear_names, 0, 0x33, 0xc0, 0x88, 0x81, 0x08, 0x02, 0x00, 0x00),
     SF_HOOK(0x614b60, tr_fw_delay, 0, 0xc7, 0x81, 0x38, 0x06, 0x00, 0x00, 0x2c, 0x01, 0x00, 0x00),
-    SF_HOOK(0x615180, tr_fw_text_line, 0, 0x8b, 0x44, 0x24, 0x04, 0x57),
+    SF_HOOK(0x615180, tr_edit_init_font, 0, 0x8b, 0x44, 0x24, 0x04, 0x57),
     SF_HOOK(0x616b40, tr_triple_list_free, 0, 0x55, 0x56, 0x8b, 0xf1, 0x33, 0xed),
     SF_HOOK(0x616c80, tr_cvr_palette, 0, 0x81, 0xec, 0x00, 0x04, 0x00, 0x00),
     SF_HOOK(0x616d40, tr_cvr_free_18, 0, 0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x08),
