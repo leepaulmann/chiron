@@ -10,6 +10,12 @@ foreach(name pickwin filebox savedlg artload picktech selpart prodpicker infowin
   add_test(NAME ui_${name} COMMAND ui_${name})
 endforeach()
 
+# The high-resolution text layer (the host's, not the engine's).
+add_executable(host_hires host_hires.c ${CMAKE_SOURCE_DIR}/src/win32/gdi32_hires.c)
+target_include_directories(host_hires PRIVATE ${CMAKE_SOURCE_DIR}/src/win32)
+target_link_libraries(host_hires PkgConfig::FREETYPE m pthread)
+add_test(NAME host_hires COMMAND host_hires)
+
 # Loader tests use a small Win32 program built with mingw, so they run without
 # any game files.
 find_program(MINGW_CC i686-w64-mingw32-gcc)

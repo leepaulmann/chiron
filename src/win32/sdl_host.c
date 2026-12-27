@@ -107,6 +107,16 @@ static void snapshot_frame(const struct surface *fb) {
 // Save the frame on screen now (a script's "snap FILE" step).
 void sdl_host_save_frame(const char *path) {
     if (!snap || SDL_SaveBMP(snap, path)) fprintf(stderr, "chiron: snap %s: no frame\n", path);
+    // With CHIRON_OUTPUT_SNAPSHOT, the composited picture goes beside it, as NAME.out.bmp.
+    if (output_snapshot && *output_snapshot && out_snap) {
+        char out[600];
+        size_t n = strlen(path);
+        if (n > 4 && !strcmp(path + n - 4, ".bmp")) n -= 4;
+        snprintf(out, sizeof(out), "%.*s.out.bmp", (int)n, path);
+        SDL_SaveBMP(out_snap, out);
+        fprintf(stderr, "chiron: hires at %s\n", out);
+        if (last_fb) hires_report(last_fb);
+    }
 }
 
 static void output_tick(void) {

@@ -94,15 +94,23 @@ same place and width as the plain text (which is what Windows drew in the
 game's 256-colour mode).
 
 `CHIRON_TEXT_HIRES=1` (experimental) draws the game's text again at the
-window's own resolution, over the enlarged picture: the bottom panels, popups
-and tutorial notes, the base screen, buttons and map labels. It changes only
-what the window shows, not what the game draws or what snapshots capture. Text
-that Chiron cannot be sure of (something drawn across it, or copied in a way
-it does not follow) keeps its usual look. `CHIRON_TEXT_HIRES_STATS=1` prints
-what it costs. To look at the enlarged picture itself,
-`CHIRON_OUTPUT_SNAPSHOT=file.bmp` saves the composited output, and
-`CHIRON_OUTPUT_SIZE=2880x2160` composites it at that size whatever the
-window's.
+window's own resolution, over the enlarged picture. It covers the bottom
+panels, popups and tutorial notes, the title menu and its dialogs, the base
+screen and production picker, map labels, menus, the message ticker and
+message list, the Datalinks, design workshop, social engineering, the
+diplomacy screens, the Council, the reports, preferences, the load and save
+box and the Hall of Fame. It changes only what the window shows, not what the
+game draws or what snapshots capture. Text that Chiron cannot be sure of keeps
+its usual look: where something is drawn across it (the map cursor over a base
+name, a part's picture over its label), where a highlight inverts it (the
+selected name in the load and save box), and the scrolling credits, whose
+letters are a tint of the picture behind them rather than a colour.
+`CHIRON_TEXT_HIRES_STATS=1` prints what it costs; `2` also lists what was
+redrawn and what was not, and why; `3` also draws the redrawn text in magenta.
+To look at the enlarged picture itself, `CHIRON_OUTPUT_SNAPSHOT=file.bmp`
+saves the composited output (and a script's `snap NAME` steps save it beside
+the frame as `NAME.out.bmp`), and `CHIRON_OUTPUT_SIZE=2880x2160` composites it
+at that size whatever the window's.
 
 For debugging, `--trace` logs Windows calls, `CHIRON_SNAPSHOT=file.bmp`
 saves the screen as it is presented (`tools/bmp2png.py` converts it),

@@ -170,6 +170,7 @@ int THISCALL buffer_draw_dest(buffer_t *b, buffer_t *d, int key, int x, int y, c
     point_sprite(b, key_of(key));
     int r = sprite_draw_dest(game_buffer_sprite, d, key, x, y, table);
     let_go();
+    tell_drawn(b, d, x, y);  // the pixels but colour 0 are copied as they are
     return r;
 }
 int THISCALL buffer_draw_dest_2(buffer_t *b, buffer_t *d, int key, int x, int y, int num, int den, const uint8_t *table) {
@@ -177,6 +178,7 @@ int THISCALL buffer_draw_dest_2(buffer_t *b, buffer_t *d, int key, int x, int y,
     point_sprite(b, key_of(key));
     int r = sprite_draw_dest_2(game_buffer_sprite, d, key, x, y, num, den, table);
     let_go();
+    if (d && num == den) tell_drawn(b, d, x, y);  // the pixels but colour 0 are copied as they are
     return r;
 }
 // The two that are not given a key colour use the game's default.

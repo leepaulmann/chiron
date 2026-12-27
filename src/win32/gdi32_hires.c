@@ -1,23 +1,32 @@
 // A high-resolution text layer, on with CHIRON_TEXT_HIRES=1. The game draws its text into 8-bit Buffers at 1024x768,
 // which the window then blows up, so 10-pixel letters come out blocky. With the layer on, each string TextOutA draws is
 // also recorded (font, characters, colour, and the pixels it set) against the surface it was drawn on, and the record
-// follows the pixels as they are copied: through BitBlt and StretchBlt here, and through Chiron's Buffer copies
-// (buffer.c tells us). When the window is presented, each record is checked against the frame: every pixel the string
-// set must still have the string's colour (or lie under a newer string that passes), and the box around it must hold no
-// more of that colour (there or just around it) than it did when drawn. A record that passes has its pixels painted out of a copy of the frame,
-// with the background taken from alongside, and the string is drawn again at the window's own resolution into an
-// overlay (sdl_host.c composites it). A record that fails is left alone, so that text looks as it does without the
-// layer. It is for display only: no surface, no game memory and nothing a snapshot captures is changed.
+// follows the pixels as they are copied: through an unscaled SRCCOPY BitBlt or StretchBlt here, and through Chiron's
+// Buffer copies (buffer.c, bufdraw.c tell us): buffer_copy_full and buffer_copy_mask, and unscaled buffer_draw,
+// buffer_draw_2 and the buffer_draw_dest pair (the title menu's windows: colour 0 goes through a table, the rest is
+// copied). Scaled copies and draws through colour tables are not followed. When the window is presented, each record is
+// checked against the frame: every pixel the string set must still have the string's colour (or lie under a newer string
+// that passes), and there must not be much more of that colour in and around its box than when it was drawn. A record
+// that passes has its pixels painted out of a copy of the frame, with the background taken from alongside, and the
+// string is drawn again at the window's own resolution into an overlay (sdl_host.c composites it). A record that fails is
+// left alone, so that text looks as it does without the layer. It is for display only: no surface, no game memory and
+// nothing a snapshot captures is changed.
+//
+// Screens seen covered: the panels, popups and tutorial notes, the title menu and its dialogs, the base screen and
+// production picker, unit popups, map labels, menus, ticker and message list, the Datalinks, design workshop, social
+// engineering, comm and trade windows, Council, reports, preferences, load and save box and Hall of Fame, at 1024x768
+// and 800x600. Seen falling back: text something is drawn across (the map cursor over a base's name, a weapon's picture
+// over its title), the inverted selection in the load and save box, and the credits, whose letters are colour 0 drawn
+// through a tint table (each pixel takes its colour from the picture behind).
 //
 // CHIRON_TEXT_HIRES_STATS=1 prints the cost every 200 presents; =2 also lists, at each output snapshot, the strings
-// shown, those rejected, and those that never reached the window.
+// shown, those rejected and why, and those that never reached the window; =3 also draws the layer's text in magenta.
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-
 
 #include "gdi32.h"
 #include "gdi32_hires.h"
@@ -338,15 +347,17 @@ static int stands(const struct surface *fb, const struct run *r) {
     return own >= 3 && own * 3 >= h->count;
 }
 
+// Whether much more of the run's colour lies around it than when it was drawn, as when a patch of that colour has taken
+// its place. A few such pixels are let by: a menu line's underlined letter is ruled after the text, right under it.
 static int crowded(const struct surface *fb, const struct run *r) {
     const struct shape *h = r->shape;
     uint32_t rgb = r->raw & 0xffffff;
-    int n = 0;
+    int n = 0, allowed = r->extra + (h->w + h->h) / 2;
     for (int y = -1; y <= h->h; y++)
         for (int x = -1; x <= h->w; x++) {
             int fx = r->x + x, fy = r->y + y;
             if (set_by(h, x, y) || fx < 0 || fy < 0 || fx >= fb->width || fy >= fb->height) continue;
-            if (claim[fy * fb->width + fx] != generation && FB(fx, fy) == rgb && ++n > r->extra) return 1;
+            if (claim[fy * fb->width + fx] != generation && FB(fx, fy) == rgb && ++n > allowed) return 1;
         }
     return 0;
 }
@@ -374,22 +385,23 @@ static void choose(const struct surface *fb, struct tracked *t) {
     for (int i = 0; i < t->n; i++) order[i] = &t->runs[i];
     qsort(order, (size_t)t->n, sizeof(*order), by_seq);
     memset(bad, 0, (size_t)t->n);
-    // A run that turns out to be crowded takes its claim with it, so go round again without it.
+    // A run that turns out to be crowded takes its claim with it, so go round again without it. (Only the runs that stood
+    // this round are asked: their pixels are claimed now, so they would no longer stand on their own.)
     for (int again = 1, round = 0; again; round++) {
         again = 0;
         generation++;
         n_shown = 0;
         for (int i = t->n - 1; i >= 0; i--) {
             struct run *r = order[i];
-            if (bad[i] || !stands(fb, r)) continue;
+            if (bad[r - t->runs] || !stands(fb, r)) continue;
             const struct shape *h = r->shape;
             for (int y = 0; y < h->h; y++)
                 for (int x = 0; x < h->w; x++)
                     if (h->mask[y * h->w + x]) claim[(r->y + y) * fb->width + r->x + x] = generation;
             shown[n_shown++] = r;
         }
-        for (int i = t->n - 1; i >= 0; i--)
-            if (!bad[i] && stands(fb, order[i]) && crowded(fb, order[i])) bad[i] = 1, again = 1;
+        for (int i = 0; i < n_shown; i++)
+            if (crowded(fb, shown[i])) bad[shown[i] - t->runs] = 1, again = 1;
         if (round == 3 && again) {
             n_shown = 0;
             break;
@@ -490,6 +502,7 @@ static void blend(uint32_t *out, uint32_t rgb, unsigned a) {
 static void draw_run(uint32_t *argb, int ow, int oh, double sx, double sy, const struct run *r, RECT *box) {
     const struct shape *h = r->shape;
     uint32_t rgb = r->raw & 0xffffff;
+    if (stats_level() >= 3) rgb = 0xff00ff;  // what the layer draws stands out from what it left alone
     RECT c = {(LONG)lround((r->x + r->clip.left) * sx), (LONG)lround((r->y + r->clip.top) * sy),
               (LONG)lround((r->x + r->clip.right) * sx), (LONG)lround((r->y + r->clip.bottom) * sy)};
     if (c.left < 0) c.left = 0;
@@ -639,6 +652,28 @@ int hires_compose(const struct surface *fb, uint32_t *frame, int ow, int oh, uin
     return n;
 }
 
+// Why a run on the window was not shown, for the report.
+static const char *why_not(const struct surface *fb, const struct run *r) {
+    static char text[96];
+    const struct shape *h = r->shape;
+    if (r->x < 0 || r->y < 0 || r->x + h->w > fb->width || r->y + h->h > fb->height) return "leaves the window";
+    int wrong = 0, under = 0, fx = 0, fy = 0;
+    uint32_t got = 0, rgb = r->raw & 0xffffff;
+    for (int y = 0; y < h->h; y++)
+        for (int x = 0; x < h->w; x++) {
+            if (!h->mask[y * h->w + x]) continue;
+            if (claim[(r->y + y) * fb->width + r->x + x] == generation) under++;
+            else if (FB(r->x + x, r->y + y) != rgb && !wrong++) fx = r->x + x, fy = r->y + y, got = FB(r->x + x, r->y + y);
+        }
+    if (wrong)
+        snprintf(text, sizeof(text), "%d of %d pixels changed, first (%d,%d) %06x not %06x", wrong, h->count, fx, fy, got, rgb);
+    else if ((h->count - under) < 3 || (h->count - under) * 3 < h->count)
+        snprintf(text, sizeof(text), "%d of %d pixels under newer text", under, h->count);
+    else
+        snprintf(text, sizeof(text), "its colour %06x around it (%d allowed)", rgb, r->extra);
+    return text;
+}
+
 void hires_report(const struct surface *fb) {
     if (stats_level() < 2 || !hires_on()) return;
     pthread_mutex_lock(&lock);
@@ -653,7 +688,8 @@ void hires_report(const struct surface *fb) {
             int reached = 0;
             for (int k = 0; screen && t != screen && k < screen->n; k++) reached |= shape_same(screen->runs[k].shape, r->shape);
             if (t == screen)
-                fprintf(stderr, "chiron: hires  %s (%d,%d) \"%s\"\n", on ? "shown " : "reject", r->x, r->y, r->shape->text);
+                fprintf(stderr, "chiron: hires  %s (%d,%d) \"%s\"%s%s\n", on ? "shown " : "reject", r->x, r->y,
+                        r->shape->text, on ? "" : ": ", on ? "" : why_not(fb, r));
             else if (!reached)
                 fprintf(stderr, "chiron: hires  unseen %dx%d (%d,%d) \"%s\"\n", t->s->width, t->s->height, r->x, r->y,
                         r->shape->text);
