@@ -6,7 +6,7 @@
 // 0x616ac0/0x616b00, the word setters and clears, the group destructor 0x5f8630, the sprite list's close 0x6116c0,
 // the generator's state 0x625800, the CD letter 0x6003a0, the jump 0x608c00, the look clear and copy 0x62bd40/0x62bdd0,
 // the list's widest text 0x604ea0, the reparenting callback 0x5f4d50, the owner setter 0x5f4d90, six of the old
-// window procedure's message crackers (0x5f1230..0x5f1420)
+// window procedure's message crackers (0x5f1230..0x5f1420), its palette handlers 0x5f1070/0x5f1150
 // and the constant stubs of five bytes).
 // Copyright (C) 2026 Chiron contributors. GPL-3.0-or-later.
 //
@@ -825,6 +825,49 @@ int sf_msg_hittest(int32_t h, int x, int y) {
     if (w) return WIN_SLOT(w, 0x12c, slot2_fn)(w, x, y);
     return def_proc(h, 0x84, 0, (int)(((uint32_t)y & 0xffff) << 16 | ((uint32_t)x & 0xffff)));
 }
+// 0x5f1070 and 0x5f1150 (no caller; the old window procedure's WM_QUERYNEWPALETTE and WM_PALETTECHANGED): unless the
+// word 0x9bc494 is set (and, for the second, unless the window that changed it is the one given), the game's palette
+// (0x9b8178) is selected into the screen's DC and realized. The DC is the one held (0x9b7b2c, counted in 0x9b3ab0),
+// or taken from the DirectDraw surface (0x9bc498, its slot 0x44) or with GetDC on the game window, and given back
+// (slot 0x68 or ReleaseDC) when the count falls to 0. The first answers 1 when the word is set, else 0.
+static int32_t palette_dc_take(void) {
+    int32_t dc;
+    if (G32(0x9b3ab0)) {
+        G32(0x9b3ab0) = G32(0x9b3ab0) + 1;
+        return G32(0x9b7b2c);
+    }
+    void *dd = (void *)(intptr_t)G32(0x9bc498);
+    if (dd) {
+        ((int(STD *)(void *, void *))(intptr_t)R32(R32(dd) + 0x44))(dd, game_at(0x9b7b2c));
+        dc = G32(0x9b7b2c);
+    } else {
+        dc = G32(0x9b7b2c) = ((int32_t(STD *)(int32_t))(intptr_t)G32(0x66927c))(G32(0x9b7b28));
+    }
+    if (dc) G32(0x9b3ab0) = 1;
+    return dc;
+}
+static int palette_realize(int32_t dc) {
+    if (!dc) return 0;
+    ((int(STD *)(int32_t, int32_t, int))(intptr_t)G32(0x6690b8))(dc, G32(0x9b8178), 0);
+    ((int(STD *)(int32_t))(intptr_t)G32(0x66909c))(G32(0x9b7b2c));
+    G32(0x9b3ab0) = G32(0x9b3ab0) - 1;
+    if (G32(0x9b3ab0)) return G32(0x9b3ab0);
+    void *dd = (void *)(intptr_t)G32(0x9bc498);
+    int r;
+    if (dd) r = ((int(STD *)(void *, int32_t))(intptr_t)R32(R32(dd) + 0x68))(dd, G32(0x9b7b2c));
+    else r = ((int(STD *)(int32_t, int32_t))(intptr_t)G32(0x669280))(G32(0x9b7b28), G32(0x9b7b2c));
+    G32(0x9b7b2c) = 0;
+    return r;
+}
+int sf_query_palette(void) {
+    if (G32(0x9bc494)) return 1;
+    palette_realize(palette_dc_take());
+    return 0;
+}
+int sf_palette_changed(int32_t hwnd, int32_t from) {
+    if (hwnd == from || G32(0x9bc494)) return 0;
+    return palette_realize(palette_dc_take());
+}
 int32_t THISCALL sf_look_default(uint8_t *s) {
     W32(s + 4, G32(0x9bc080)), W32(s + 8, G32(0x9bc08c)), W32(s + 0xc, G32(0x9bc084)), W32(s + 0x10, G32(0x9bc088));
     for (int k = 0; k < 33; k++) W32(s + 0x14 + 4 * k, G32(0x9bc090 + 4 * k));
@@ -969,7 +1012,7 @@ static void shadow_m_free(void *p) {
 // The imports the closes call, swapped in the import table for a run: DeleteObject, DestroyWindow, UnregisterClassA.
 static pthread_t sweep_thread;
 static int on_run(void) { return recording && pthread_equal(pthread_self(), sweep_thread); }
-enum { NIMP = 12 };
+enum { NIMP = 16 };
 static int32_t real_imp[NIMP];
 static int STD imp_delete_object(int32_t h) {
     if (!on_run()) return ((int(STD *)(int32_t))(intptr_t)real_imp[0])(h);
@@ -1044,12 +1087,37 @@ static int STD imp_equal_rect(int32_t a, int32_t b) {
     rec(0x6692bc, 0, v, 2);
     return imp_equal;
 }
-static const uint32_t imp_slots[NIMP] = {0x669058, 0x66930c, 0x6692a4, 0x66934c, 0x6692b0, 0x669358,
-                                         0x66935c, 0x669340, 0x669334, 0x6692c4, 0x6692c0, 0x6692bc};
+static int32_t imp_dc;
+static int STD imp_get_dc(int32_t h) {
+    if (!on_run()) return ((int(STD *)(int32_t))(intptr_t)real_imp[12])(h);
+    rec(0x66927c, 0, &h, 1);
+    return imp_dc;
+}
+static int STD imp_select_palette(int32_t dc, int32_t pal, int bg) {
+    if (!on_run()) return ((int(STD *)(int32_t, int32_t, int))(intptr_t)real_imp[13])(dc, pal, bg);
+    int32_t v[3] = {dc, pal, bg};
+    rec(0x6690b8, 0, v, 3);
+    return answer_of[NSLOT - 8];
+}
+static int STD imp_realize_palette(int32_t dc) {
+    if (!on_run()) return ((int(STD *)(int32_t))(intptr_t)real_imp[14])(dc);
+    rec(0x66909c, 0, &dc, 1);
+    return answer_of[NSLOT - 9];
+}
+static int STD imp_release_dc(int32_t h, int32_t dc) {
+    if (!on_run()) return ((int(STD *)(int32_t, int32_t))(intptr_t)real_imp[15])(h, dc);
+    int32_t v[2] = {h, dc};
+    rec(0x669280, 0, v, 2);
+    return answer_of[NSLOT - 10];
+}
+static const uint32_t imp_slots[NIMP] = {0x669058, 0x66930c, 0x6692a4, 0x66934c, 0x6692b0, 0x669358, 0x66935c, 0x669340,
+                                         0x669334, 0x6692c4, 0x6692c0, 0x6692bc, 0x66927c, 0x6690b8, 0x66909c, 0x669280};
 static void *const imp_mocks[NIMP] = {(void *)imp_delete_object, (void *)imp_destroy_window, (void *)imp_unregister_class,
                                       (void *)imp_get_window_long, (void *)imp_def_window_proc, (void *)imp_peek,
                                       (void *)imp_translate, (void *)imp_dispatch, (void *)imp_metrics,
-                                      (void *)imp_get_parent, (void *)imp_set_parent, (void *)imp_equal_rect};
+                                      (void *)imp_get_parent, (void *)imp_set_parent, (void *)imp_equal_rect,
+                                      (void *)imp_get_dc, (void *)imp_select_palette, (void *)imp_realize_palette,
+                                      (void *)imp_release_dc};
 static void imports_swap(int on) {
     for (int i = 0; i < NIMP; i++)
         if (on) real_imp[i] = G32(imp_slots[i]), G32(imp_slots[i]) = (int32_t)(intptr_t)imp_mocks[i];
@@ -1079,7 +1147,8 @@ static int shadow_m_fclose(void *f) {
 // Game words a function writes, saved around the runs and compared.
 static const uint32_t words[] = {0x9b3374, 0x9b8178, 0x9b90d0, 0x9b90cc, 0x9b7ba0, 0x9b7cf0, 0x9b7cf4, 0x9b7cf8,
                                  0x9b7cfc, 0x9bbff8, 0x9b90f8, 0x9b90fc, 0x9b7b28, 0x9b7b14, 0x9bc4b0, 0x9b7ab8, 0x9b7b9c, 0x9b8dd4, 0x9b8e24,
-                                 0x9bb568, 0x9b8198, 0x9b9104, 0x9b7b30, 0x9b7a78};
+                                 0x9bb568, 0x9b8198, 0x9b9104, 0x9b7b30, 0x9b7a78,
+                                 0x9b3ab0, 0x9b7b2c, 0x9bc494, 0x9bc498};
 enum { NWORDS = sizeof words / sizeof words[0] };
 
 static void compare(struct hook_stats *s, void *orig, void *ours, void *self, const int32_t *args, int cmp_answer,
@@ -1220,6 +1289,8 @@ SF_ENTRY(sf_msg_118)
 SF_ENTRY(sf_msg_11c)
 SF_ENTRY(sf_msg_120)
 SF_ENTRY(sf_msg_hittest)
+SF_ENTRY(sf_query_palette)
+SF_ENTRY(sf_palette_changed)
 
 #define CHECK(name, self, a, cmp, ...)                                                                    \
     do {                                                                                                  \
@@ -1279,6 +1350,18 @@ static int THISCALL fk_a3(void *t, int a, int b, int c) {
     return 13;
 }
 static void *fk_vt_msg[0x80];
+static int32_t fk_dd_dc;
+static int STD fk_dd_get_dc(void *t, int32_t *out) {
+    int32_t a = (int32_t)(intptr_t)out;
+    rec(0x700a, (int32_t)(intptr_t)t, &a, 1);
+    *out = fk_dd_dc;
+    return 0;
+}
+static int STD fk_dd_release_dc(void *t, int32_t dc) {
+    rec(0x700b, (int32_t)(intptr_t)t, &dc, 1);
+    return 21;
+}
+static void *fk_vt_dd[0x80];
 
 static void sweep_lists(void) {
     int32_t a[6] = {0};
@@ -1590,6 +1673,23 @@ static void sweep_rest(void) {
             a[1] = rnd(2) ? rnd(0x20000) - 0x10000 : a[1], a[2] = rnd(2) ? rnd(0x20000) - 0x10000 : a[2];
             compare(&stats_sf_msg_hittest, orig_sf_msg_hittest, (void *)sf_msg_hittest, NULL, a, 1, NULL, 0, 1);
         }
+        // The palette handlers: the held DC's count 0..2, a DirectDraw surface at 0x500 or none, a DC from it or GetDC.
+        for (int k = 0; k < 3; k++) {
+            memcpy(fk_vt_dd, fk_vt, sizeof fk_vt_dd);
+            fk_vt_dd[0x44 / 4] = (void *)fk_dd_get_dc, fk_vt_dd[0x68 / 4] = (void *)fk_dd_release_dc;
+            W32(sc + 0x500, (intptr_t)fk_vt_dd);
+            G32(0x9bc494) = rnd(4) == 0;
+            G32(0x9b3ab0) = rnd(3);
+            G32(0x9b7b2c) = G32(0x9b3ab0) ? 0x3000 + rnd(16) : 0;
+            G32(0x9bc498) = rnd(2) ? at(0x500) : 0;
+            fk_dd_dc = rnd(4) ? 0x4000 + rnd(16) : 0;
+            imp_dc = rnd(4) ? 0x5000 + rnd(16) : 0;
+            G32(0x9b8178) = 0x6000 + rnd(16);
+            args6(a);
+            if (rnd(3) == 0) a[1] = a[0];
+            compare(&stats_sf_query_palette, orig_sf_query_palette, (void *)sf_query_palette, NULL, a, 1, NULL, 0, 1);
+            compare(&stats_sf_palette_changed, orig_sf_palette_changed, (void *)sf_palette_changed, NULL, a, 0, NULL, 0, 1);
+        }
     }
 }
 
@@ -1697,6 +1797,8 @@ static const struct hook smallfn_hooks[] = {
     SF_HOOK(0x62bd40, sf_look_clear, 0, 0x33, 0xc0, 0x89, 0x41, 0x04),
     SF_HOOK(0x62bdd0, sf_look_default, 0, 0xa1, 0x80, 0xc0, 0x9b, 0x00),
     SF_HOOK(0x5f4d50, sf_reparent, 0, 0x56, 0x8b, 0x74, 0x24, 0x08),
+    SF_HOOK(0x5f1070, sf_query_palette, 0, 0xa1, 0x94, 0xc4, 0x9b, 0x00),
+    SF_HOOK(0x5f1150, sf_palette_changed, 0, 0x8b, 0x44, 0x24, 0x04, 0x8b, 0x4c, 0x24, 0x08),
     SF_HOOK(0x5f1230, sf_msg_poschanging, 0, 0x56, 0x8b, 0x74, 0x24, 0x08),
     SF_HOOK(0x5f1280, sf_msg_114, 0, 0x8b, 0x44, 0x24, 0x04, 0x6a, 0xeb),
     SF_HOOK(0x5f12b0, sf_msg_118, 0, 0x8b, 0x44, 0x24, 0x04, 0x6a, 0xeb),
