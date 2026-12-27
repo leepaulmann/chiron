@@ -4,7 +4,8 @@
 // the BasePop's write_check, the Palette class's close and a few stubs; and the small uncalled methods that only the
 // padding before them shows (the scroll-bar forwarders 0x5f8530..0x5f8590, the Model's work Buffers' atexit handlers
 // 0x616ac0/0x616b00, the word setters and clears, the group destructor 0x5f8630, the sprite list's close 0x6116c0,
-// the generator's state 0x625800, the CD letter 0x6003a0, the jump 0x608c00, the look clear and copy 0x62bd40/0x62bdd0
+// the generator's state 0x625800, the CD letter 0x6003a0, the jump 0x608c00, the look clear and copy 0x62bd40/0x62bdd0,
+// the list's widest text 0x604ea0
 // and the constant stubs of five bytes).
 // Copyright (C) 2026 Chiron contributors. GPL-3.0-or-later.
 //
@@ -701,6 +702,53 @@ int THISCALL sf_look_clear(uint8_t *s) {
     for (int k = 1; k <= 37; k++) W32(s + 4 * k, 0);
     return 0;
 }
+// 0x604ea0 (no caller): the widest text of a list in the object's font (0x316c, font_width 0x619280): with flag
+// 0x10000 of 0x30a8 clear the first caption (0x3224, else 0x9b8d80, else the string at 0x697014), with flag 0x40 the
+// second (0x3228, 0x9b8d84, 0x697018), then every item's name (+4) of the ring at 0x2158 (head, cursor 0x215c, count
+// 0x2160, index 0x2164), walked from the head's previous node forwards as the ring's own iteration does; 0 when the
+// word at 0x30b0 is clear. The cursor and index are left where the walk ends.
+static int font_width_of(uint8_t *s, const void *text) {
+    return ((int(THISCALL *)(void *, const void *))game_at(0x619280))((void *)(intptr_t)R32(s + 0x316c), text);
+}
+static const void *caption_or(uint8_t *s, int off, uint32_t fallback, uint32_t literal) {
+    if (R32(s + off)) return (const void *)(intptr_t)R32(s + off);
+    if (G32(fallback)) return (const void *)(intptr_t)G32(fallback);
+    return game_at(literal);
+}
+int THISCALL sf_list_widest(uint8_t *s) {
+    if (!R32(s + 0x30b0)) return 0;
+    int best = 0;
+    if (!(R32(s + 0x30a8) & 0x10000)) {
+        int w = font_width_of(s, caption_or(s, 0x3224, 0x9b8d80, 0x697014));
+        if (w > 0) best = w;
+    }
+    if (R32(s + 0x30a8) & 0x40) {
+        int w = font_width_of(s, caption_or(s, 0x3228, 0x9b8d84, 0x697018));
+        if (w > best) best = w;
+    }
+    int32_t count = R32(s + 0x2160);
+    if (count - 1 >= -1) {
+        W32(s + 0x215c, R32(s + 0x2158));
+        if (1 <= count) {
+            W32(s + 0x215c, R32((uint8_t *)(intptr_t)R32(s + 0x215c) + 0x10));
+            W32(s + 0x2164, count - 1);
+        }
+    }
+    for (int i = 0; i < R32(s + 0x2160); i++) {
+        int32_t head = R32(s + 0x2158);
+        if (head) {
+            W32(s + 0x215c, R32((uint8_t *)(intptr_t)R32(s + 0x215c) + 0xc));
+            W32(s + 0x2164, R32(s + 0x2164) + 1);
+            if (R32(s + 0x2164) == R32(s + 0x2160)) W32(s + 0x2164, 0);
+        }
+        const void *name = NULL;
+        uint8_t *cur = (uint8_t *)(intptr_t)R32(s + 0x215c);
+        if (cur) name = (const void *)(intptr_t)R32((uint8_t *)(intptr_t)R32(cur + 8) + 4);  // (a cursor with no head faults, as the original)
+        int w = font_width_of(s, name);
+        if (w > best) best = w;
+    }
+    return best;
+}
 int32_t THISCALL sf_look_default(uint8_t *s) {
     W32(s + 4, G32(0x9bc080)), W32(s + 8, G32(0x9bc08c)), W32(s + 0xc, G32(0x9bc084)), W32(s + 0x10, G32(0x9bc088));
     for (int k = 0; k < 33; k++) W32(s + 0x14 + 4 * k, G32(0x9bc090 + 4 * k));
@@ -1066,6 +1114,7 @@ SF_ENTRY(sf_zero_3b)
 SF_ENTRY(sf_zero_2)
 SF_ENTRY(sf_look_clear)
 SF_ENTRY(sf_look_default)
+SF_ENTRY(sf_list_widest)
 
 #define CHECK(name, self, a, cmp, ...)                                                                    \
     do {                                                                                                  \
@@ -1340,6 +1389,27 @@ static void sweep_rest(void) {
             CHECK0(sf_look_default, sc + 0x100, a, 1);
             memcpy(game_at(0x9bc080), look, sizeof look);
         }
+        // The list's widest text: the object at the block's start (its words reach 0x3228), a ring of up to five nodes
+        // at 0x3600 with items at 0x3700 and names at 0x3800.
+        {
+            uint8_t *o = sc;
+            int n = rnd(6);
+            for (int k = 0; k < n; k++) {
+                uint8_t *node = sc + 0x3600 + 0x20 * k, *item = sc + 0x3700 + 0x10 * k;
+                W32(node + 8, (intptr_t)item), W32(node + 0xc, at(0x3600 + 0x20 * ((k + 1) % n)));
+                W32(node + 0x10, at(0x3600 + 0x20 * ((k + n - 1) % n)));
+                W32(item + 4, rnd(5) ? at(0x3800 + 0x10 * k) : 0);
+            }
+            W32(o + 0x2158, n ? at(0x3600) : 0), W32(o + 0x215c, n ? at(0x3600 + 0x20 * rnd(n)) : 0);
+            W32(o + 0x2160, n), W32(o + 0x2164, rnd(5));
+            W32(o + 0x30b0, rnd(5) ? 1 : 0), W32(o + 0x30a8, (rnd(2) ? 0x10000 : 0) | (rnd(2) ? 0x40 : 0));
+            W32(o + 0x3224, rnd(2) ? at(0x3900) : 0), W32(o + 0x3228, rnd(2) ? at(0x3910) : 0);
+            W32(o + 0x316c, at(0x3920));
+            int32_t c1 = G32(0x9b8d80), c2 = G32(0x9b8d84);
+            G32(0x9b8d80) = rnd(2) ? at(0x3930) : 0, G32(0x9b8d84) = rnd(2) ? at(0x3940) : 0;
+            CHECK(sf_list_widest, o, a, 1, {0x619280, 4, 1});
+            G32(0x9b8d80) = c1, G32(0x9b8d84) = c2;
+        }
     }
 }
 
@@ -1446,6 +1516,7 @@ static const struct hook smallfn_hooks[] = {
     SF_HOOK(0x616b30, sf_zero_2, 0, 0x33, 0xc0, 0xc2, 0x08, 0x00),
     SF_HOOK(0x62bd40, sf_look_clear, 0, 0x33, 0xc0, 0x89, 0x41, 0x04),
     SF_HOOK(0x62bdd0, sf_look_default, 0, 0xa1, 0x80, 0xc0, 0x9b, 0x00),
+    SF_HOOK(0x604ea0, sf_list_widest, 0, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0xb0, 0x30, 0x00, 0x00),
 };
 extern struct hook_module zlib_module;
 struct hook_module smallfn_module = {"smallfn", smallfn_hooks, HOOK_COUNT(smallfn_hooks), smallfn_sweep, &zlib_module, -1};
