@@ -1,7 +1,10 @@
 // Chiron: the small toolkit functions in 0x5f0000-0x63ffff that no screen module took: the this-adjusting thunks of the
 // dialog widgets' and the Buffer-side windows' virtual tables, the widgets' deleting destructors and their sprite list,
 // the SpriteBox's init overloads, CheckBox_close, the rectangle helpers, the let-go helper, the window list's clears,
-// the BasePop's write_check, the Palette class's close and a few stubs.
+// the BasePop's write_check, the Palette class's close and a few stubs; and the small uncalled methods that only the
+// padding before them shows (the scroll-bar forwarders 0x5f8530..0x5f8590, the Model's work Buffers' atexit handlers
+// 0x616ac0/0x616b00, the word setters and clears, the group destructor 0x5f8630, the sprite list's close 0x6116c0,
+// the generator's state 0x625800, the CD letter 0x6003a0, the jump 0x608c00 and the constant stubs of five bytes).
 // Copyright (C) 2026 Chiron contributors. GPL-3.0-or-later.
 //
 // None of these has a shadow check: the game's calls run ours in every mode, as a screen's do. They are checked by
@@ -22,8 +25,11 @@
 // saved list head is 0 and clears the head in either case; 0x616890 leaves eax as its caller had it.
 //
 // Left to the original: the lone `ret`/`ret N` stubs (0x5f54b0, 0x5f54c0, 0x5f54d0, 0x5f6a40, 0x5fe4f0, 0x606310,
-// 0x611040, 0x611050, 0x612960, 0x6339a0, 0x6339b0, 0x634c20, 0x639380, 0x63b930, 0x63c500 is jacksess.c's), too short
-// for a jump.
+// 0x611040, 0x611050, 0x612960, 0x6339a0, 0x6339b0, 0x634c20, 0x639380, 0x63b930, 0x63c500 is jacksess.c's; and those
+// found after padding: 0x5fd280, 0x5fd290, 0x5fd2a0, 0x614350, 0x616d90, 0x618250..0x618270, 0x618290, 0x6183a0,
+// 0x62a710, 0x62aaf0, 0x62ab00, 0x62acc0, 0x62b5f0, 0x62d150, 0x62ee80, 0x62ee90, 0x631a10, 0x63c9c0), the three- and
+// four-byte answers (`xor eax,eax; ret`: 0x5fc9e0, 0x5fd2b0, 0x62d140; `mov eax,ecx; ret`: 0x616d70, 0x634ba0), all
+// too short for a jump.
 
 #include <stdint.h>
 #include <stdio.h>
@@ -67,6 +73,7 @@ static void crt_free(void *p) { ((void (*)(void *))game_at(0x644ef2))(p); }
     SF_THUNK(0x6256f0, K444, 0x6256d0, 4)         \
     SF_THUNK(0x62c850, K444, 0x62c830, 4)         \
     SF_THUNK(0x5fe2e0, JMP, 0x5fe500, 0)          \
+    SF_THUNK(0x608c00, JMP, 0x5fd970, 0)          \
     SF_THUNK(0x60cf60, D4, 0x60cb70, 4)           \
     SF_THUNK(0x60cfd0, D4, 0x60c6d0, 8)           \
     SF_THUNK(0x60d010, D448, 0x60ce50, 4)         \
@@ -621,6 +628,72 @@ int THISCALL sf_stringbox_on_scrolling(uint8_t *s, int a, int b) {
     return ((int(THISCALL *)(void *, int, int))(intptr_t)R32(R32(s) + 0xc0))(s, a, b);
 }
 
+// ---- Small methods and stubs found after padding (nothing in the game calls them) ----
+
+// 0x5f8530, 0x5f8550, 0x5f8570, 0x5f8590: a window's forwarders to its vertical (+0x43c) or horizontal (+0x440) scroll
+// bar's methods 0x606320 and 0x606440, when it has that bar.
+static void bar_forward(uint8_t *s, int off, uint32_t fn, int v) {
+    void *bar = (void *)(intptr_t)R32(s + off);
+    if (bar) ((void(THISCALL *)(void *, int))game_at(fn))(bar, v);
+}
+void THISCALL sf_bar_v_a(uint8_t *s, int v) { bar_forward(s, 0x43c, 0x606320, v); }
+void THISCALL sf_bar_h_a(uint8_t *s, int v) { bar_forward(s, 0x440, 0x606320, v); }
+void THISCALL sf_bar_v_b(uint8_t *s, int v) { bar_forward(s, 0x43c, 0x606440, v); }
+void THISCALL sf_bar_h_b(uint8_t *s, int v) { bar_forward(s, 0x440, 0x606440, v); }
+// 0x616ac0, 0x616b00: the Model's two work Buffers' atexit handlers (guard bits 1 and 2 of 0x9b9104): the first run
+// closes the Buffer (0x5d7410), a second does nothing.
+static void work_buffer_exit(int bit, uint32_t buffer) {
+    uint8_t *guard = (uint8_t *)game_at(0x9b9104);
+    if (*guard & bit) return;
+    *guard |= (uint8_t)bit;
+    ((void(THISCALL *)(void *))game_at(0x5d7410))(game_at(buffer));
+}
+void sf_work_buffer_exit_1(void) { work_buffer_exit(1, 0x9b9108); }
+void sf_work_buffer_exit_2(void) { work_buffer_exit(2, 0x9b96b0); }
+// 0x616b20: three words cleared; answers the object. 0x5fd860: the text's first byte and the four words at 0x150
+// cleared; answers the object.
+void *THISCALL sf_clear3(int32_t *s) {
+    s[0] = s[1] = s[2] = 0;
+    return s;
+}
+void *THISCALL sf_text_clear(uint8_t *s) {
+    s[0] = 0;
+    W32(s + 0x150, 0), W32(s + 0x154, 0), W32(s + 0x158, 0), W32(s + 0x15c, 0);
+    return s;
+}
+// 0x618320: three words at 0x2c; answers the last. 0x618280 and 0x5f05c0: one word at 0x108 or 0x128.
+int32_t THISCALL sf_set_2c(uint8_t *s, int32_t a, int32_t b, int32_t c) {
+    W32(s + 0x2c, a), W32(s + 0x30, b), W32(s + 0x34, c);
+    return c;
+}
+int32_t THISCALL sf_set_108(uint8_t *s, int32_t a) { W32(s + 0x108, a); return a; }
+int32_t THISCALL sf_set_128(uint8_t *s, int32_t a) { W32(s + 0x128, a); return a; }
+// 0x6116c0: the sprite list at 0x28 emptied (0x611730), its base's vtable put back and the saved heap word (0x2c) back
+// in 0x9b3374.
+int32_t THISCALL sf_sprites_close(uint8_t *s) {
+    uint8_t *list = s + 0x28;
+    ((void(THISCALL *)(void *))game_at(0x611730))(list);
+    int32_t saved = R32(list + 4);
+    W32(list, 0x6693ac);
+    G32(0x9b3374) = saved;
+    return saved;
+}
+// 0x5f8630: a destructor that puts the class's vtable back and goes on to the base's (0x62bbf0).
+int THISCALL sf_dtor_66ff34(uint8_t *s) {
+    W32(s, 0x66ff34);
+    return ((int(THISCALL *)(void *))game_at(0x62bbf0))(s);
+}
+// 0x625800: the global generator's state. 0x6003a0: the CD folder's first letter (0x9b8198), sign-extended.
+int sf_rand_state(void) { return G32(0x9bb568); }
+int sf_cd_letter(void) { return *(int8_t *)game_at(0x9b8198); }
+// Constant stubs, each five bytes or more: 0x62ed30 answers 1 (one argument), 0x6176c0, 0x6176d0, 0x616d80 and
+// 0x616b30 answer 0 (three, four, three and two arguments).
+int THISCALL sf_one_1(void *s, int a) { (void)s, (void)a; return 1; }
+int THISCALL sf_zero_3(void *s, int a, int b, int c) { (void)s, (void)a, (void)b, (void)c; return 0; }
+int THISCALL sf_zero_4(void *s, int a, int b, int c, int d) { (void)s, (void)a, (void)b, (void)c, (void)d; return 0; }
+int THISCALL sf_zero_3b(void *s, int a, int b, int c) { (void)s, (void)a, (void)b, (void)c; return 0; }
+int THISCALL sf_zero_2(void *s, int a, int b) { (void)s, (void)a, (void)b; return 0; }
+
 // ---- The sweep ----
 
 enum { SC_SIZE = 0x4000, NREC = 64, NSLOT = 16 };
@@ -847,7 +920,8 @@ static int shadow_m_fclose(void *f) {
 
 // Game words a function writes, saved around the runs and compared.
 static const uint32_t words[] = {0x9b3374, 0x9b8178, 0x9b90d0, 0x9b90cc, 0x9b7ba0, 0x9b7cf0, 0x9b7cf4, 0x9b7cf8,
-                                 0x9b7cfc, 0x9bbff8, 0x9b90f8, 0x9b90fc, 0x9b7b28, 0x9b7b14, 0x9bc4b0, 0x9b7ab8, 0x9b7b9c, 0x9b8dd4, 0x9b8e24};
+                                 0x9b7cfc, 0x9bbff8, 0x9b90f8, 0x9b90fc, 0x9b7b28, 0x9b7b14, 0x9bc4b0, 0x9b7ab8, 0x9b7b9c, 0x9b8dd4, 0x9b8e24,
+                                 0x9bb568, 0x9b8198, 0x9b9104};
 enum { NWORDS = sizeof words / sizeof words[0] };
 
 static void compare(struct hook_stats *s, void *orig, void *ours, void *self, const int32_t *args, int cmp_answer,
@@ -957,6 +1031,26 @@ SF_ENTRY(sf_widget_init_arena)
 SF_ENTRY(sf_filewidget_close)
 SF_ENTRY(sf_pops_close)
 SF_ENTRY(sf_stringbox_on_scrolling)
+SF_ENTRY(sf_bar_v_a)
+SF_ENTRY(sf_bar_h_a)
+SF_ENTRY(sf_bar_v_b)
+SF_ENTRY(sf_bar_h_b)
+SF_ENTRY(sf_work_buffer_exit_1)
+SF_ENTRY(sf_work_buffer_exit_2)
+SF_ENTRY(sf_clear3)
+SF_ENTRY(sf_text_clear)
+SF_ENTRY(sf_set_2c)
+SF_ENTRY(sf_set_108)
+SF_ENTRY(sf_set_128)
+SF_ENTRY(sf_sprites_close)
+SF_ENTRY(sf_dtor_66ff34)
+SF_ENTRY(sf_rand_state)
+SF_ENTRY(sf_cd_letter)
+SF_ENTRY(sf_one_1)
+SF_ENTRY(sf_zero_3)
+SF_ENTRY(sf_zero_4)
+SF_ENTRY(sf_zero_3b)
+SF_ENTRY(sf_zero_2)
 
 #define CHECK(name, self, a, cmp, ...)                                                                    \
     do {                                                                                                  \
@@ -1195,6 +1289,34 @@ static void sweep_rest(void) {
         W32(sc + 0x100, (intptr_t)fk_vt);
         args6(a);
         CHECK0(sf_stringbox_on_scrolling, sc + 0x100, a, 1);
+
+        // The small methods found after padding.
+        args6(a);
+        W32(sc + 0x100 + 0x43c, rnd(3) ? at(0x800) : 0), W32(sc + 0x100 + 0x440, rnd(3) ? at(0x900) : 0);
+        CHECK(sf_bar_v_a, sc + 0x100, a, 0, {0x606320, 4, 1});
+        CHECK(sf_bar_h_a, sc + 0x100, a, 0, {0x606320, 4, 1});
+        CHECK(sf_bar_v_b, sc + 0x100, a, 0, {0x606440, 4, 1});
+        CHECK(sf_bar_h_b, sc + 0x100, a, 0, {0x606440, 4, 1});
+        *(uint8_t *)game_at(0x9b9104) = (uint8_t)rnd(4);
+        CHECK(sf_work_buffer_exit_1, NULL, a, 0, {0x5d7410, 0, 0});
+        CHECK(sf_work_buffer_exit_2, NULL, a, 0, {0x5d7410, 0, 0});
+        CHECK0(sf_clear3, sc + 0x100 + 4 * rnd(16), a, 1);
+        CHECK0(sf_text_clear, sc + 0x100, a, 1);
+        CHECK0(sf_set_2c, sc + 0x100, a, 1);
+        CHECK0(sf_set_108, sc + 0x100, a, 1);
+        CHECK0(sf_set_128, sc + 0x100, a, 1);
+        W32(sc + 0x100 + 0x2c, rnd(0x10000));
+        CHECK(sf_sprites_close, sc + 0x100, a, 1, {0x611730, 0, 0});
+        CHECK(sf_dtor_66ff34, sc + 0x100, a, 1, {0x62bbf0, 0, 0});
+        G32(0x9bb568) = rnd(0x10000) * 0x10001;
+        CHECK0(sf_rand_state, NULL, a, 1);
+        *(int8_t *)game_at(0x9b8198) = (int8_t)(rnd(2) ? 'A' + rnd(26) : 0x80 + rnd(0x80));
+        CHECK0(sf_cd_letter, NULL, a, 1);
+        CHECK0(sf_one_1, sc + 0x100, a, 1);
+        CHECK0(sf_zero_3, sc + 0x100, a, 1);
+        CHECK0(sf_zero_4, sc + 0x100, a, 1);
+        CHECK0(sf_zero_3b, sc + 0x100, a, 1);
+        CHECK0(sf_zero_2, sc + 0x100, a, 1);
     }
 }
 
@@ -1279,6 +1401,26 @@ static const struct hook smallfn_hooks[] = {
     SF_HOOK(0x613900, sf_filewidget_close, 0, 0x53, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x60, 0x06, 0x00, 0x00),
     SF_HOOK(0x6272f0, sf_pops_close, 0, 0x8b, 0x0d, 0x74, 0xc0, 0x9b, 0x00),
     SF_HOOK(0x629d40, sf_stringbox_on_scrolling, 0, 0x8b, 0x54, 0x24, 0x08, 0x8b, 0x01),
+    SF_HOOK(0x5f8530, sf_bar_v_a, 0, 0x8b, 0x89, 0x3c, 0x04, 0x00, 0x00),
+    SF_HOOK(0x5f8550, sf_bar_h_a, 0, 0x8b, 0x89, 0x40, 0x04, 0x00, 0x00),
+    SF_HOOK(0x5f8570, sf_bar_v_b, 0, 0x8b, 0x89, 0x3c, 0x04, 0x00, 0x00),
+    SF_HOOK(0x5f8590, sf_bar_h_b, 0, 0x8b, 0x89, 0x40, 0x04, 0x00, 0x00),
+    SF_HOOK(0x616ac0, sf_work_buffer_exit_1, 0, 0x8a, 0x0d, 0x04, 0x91, 0x9b, 0x00),
+    SF_HOOK(0x616b00, sf_work_buffer_exit_2, 0, 0x8a, 0x0d, 0x04, 0x91, 0x9b, 0x00),
+    SF_HOOK(0x616b20, sf_clear3, 0, 0x8b, 0xc1, 0x33, 0xc9, 0x89, 0x08),
+    SF_HOOK(0x5fd860, sf_text_clear, 0, 0x8b, 0xc1, 0x33, 0xc9, 0x88, 0x08),
+    SF_HOOK(0x618320, sf_set_2c, 0, 0x8b, 0x44, 0x24, 0x04, 0x8b, 0x54, 0x24, 0x08),
+    SF_HOOK(0x618280, sf_set_108, 0, 0x8b, 0x44, 0x24, 0x04, 0x89, 0x81, 0x08, 0x01, 0x00, 0x00),
+    SF_HOOK(0x5f05c0, sf_set_128, 0, 0x8b, 0x44, 0x24, 0x04, 0x89, 0x81, 0x28, 0x01, 0x00, 0x00),
+    SF_HOOK(0x6116c0, sf_sprites_close, 0, 0x56, 0x8d, 0x71, 0x28, 0x8b, 0xce),
+    SF_HOOK(0x5f8630, sf_dtor_66ff34, 0, 0xc7, 0x01, 0x34, 0xff, 0x66, 0x00),
+    SF_HOOK(0x625800, sf_rand_state, 0, 0xa1, 0x68, 0xb5, 0x9b, 0x00),
+    SF_HOOK(0x6003a0, sf_cd_letter, 0, 0x0f, 0xbe, 0x05, 0x98, 0x81, 0x9b, 0x00),
+    SF_HOOK(0x62ed30, sf_one_1, 0, 0xb8, 0x01, 0x00, 0x00, 0x00),
+    SF_HOOK(0x6176c0, sf_zero_3, 0, 0x33, 0xc0, 0xc2, 0x0c, 0x00),
+    SF_HOOK(0x6176d0, sf_zero_4, 0, 0x33, 0xc0, 0xc2, 0x10, 0x00),
+    SF_HOOK(0x616d80, sf_zero_3b, 0, 0x33, 0xc0, 0xc2, 0x0c, 0x00),
+    SF_HOOK(0x616b30, sf_zero_2, 0, 0x33, 0xc0, 0xc2, 0x08, 0x00),
 };
 extern struct hook_module zlib_module;
 struct hook_module smallfn_module = {"smallfn", smallfn_hooks, HOOK_COUNT(smallfn_hooks), smallfn_sweep, &zlib_module, -1};
