@@ -430,10 +430,14 @@ void THISCALL tr_pal_cycle_remove(uint8_t *s, int id) {
         }
 }
 
-// The end of a fade: the change counter set to a random number other than 0 (the game's range 0x625810).
-static void pal_new_stamp(uint8_t *s) {
+// The end of a fade: the change counter set to a random number other than 0 (the game's range 0x625810), called
+// through the original's own call at `site` (0x5ffaec, 0x5ffd61), which patches.c points at a generator of its own
+// under CHIRON_FIXED_TIME.
+static void pal_new_stamp(uint8_t *s, uint32_t site) {
+    uint8_t *call = game_at(site);
+    int (*random)(int, int) = (int (*)(int, int))(call + 5 + *(int32_t *)(call + 1));
     W32(s + 0x400, 0);
-    do W32(s + 0x400, call_c2(0x625810, 0, 0xffff));
+    do W32(s + 0x400, random(0, 0xffff));
     while (!R32(s + 0x400));
 }
 
@@ -455,7 +459,7 @@ int THISCALL tr_pal_fade_to(uint8_t *s, const uint8_t *target, int first, int co
         while (time_now() - t0 < delay) {
         }
     }
-    pal_new_stamp(s);
+    pal_new_stamp(s, 0x5ffaec);
     return 0;
 }
 
@@ -477,7 +481,7 @@ int THISCALL tr_pal_fade_to_colour(uint8_t *s, int index, int first, int count, 
         while (time_now() - t0 < delay) {
         }
     }
-    pal_new_stamp(s);
+    pal_new_stamp(s, 0x5ffd61);
     return 0;
 }
 

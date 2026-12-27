@@ -25,7 +25,7 @@
 // call the game's own sin and cos.
 //
 // Left to the original: the window's palette function (0x5fe4f0, a lone ret),
-// the cycle's stop and removal (0x5fe900, 0x5fe950: nothing calls them), the
+// the cycle's stop and removal (0x5fe900, 0x5fe950: toolrec.c's, checked by its sweep), the
 // movie device that follows the class (0x5ffd80 to 0x600320: an MCI player
 // with a Palette of its own, which only the movie front end uses, and no scene
 // plays a movie) and the HSV conversion the network and DirectDraw code use

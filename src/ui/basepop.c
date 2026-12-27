@@ -44,12 +44,13 @@
 // the bodies below are what this file calls. Written but not hooked, since no planted wrong value changed a snap or a
 // state region of any of those scenes:
 // write_check (0x601bb0: the check boxes' word it sets is set again when exec_3 attaches the boxes), EditGroup_set_default (0x6120d0: the default it keeps is not what the box shows), the sprite
-// box's right-button and double-click slots 0x5c, 0x58, 0x60, 0x74 and its left-button-up slot 0x54 (they do nothing a
-// snap sees), the list's slots 0xc4 and 0x3c (the wheel: the script's wheel step reaches the game with a different notch
-// count in each run, so no scene can use it), the focus slots 0xcc and 0x100, the scroll bar's slot 0x1c and the attach
-// from the Dialog base (0x612fe0, which no scene reaches), and the widget's set-up with an arena (0x6136b0: only a
+// box's right-button slot 0x5c (it does nothing a snap sees), the list's slots 0xc4 and 0x3c (the wheel: the script's wheel
+// step reaches the game with a different notch count in each run, so no scene can use it), and the widget's set-up with an arena (0x6136b0: only a
 // BasePop_init given a size reaches it, and the game's only such calls are the network game's, 0x62c910 and the Jackal
-// lobby). pops_close (0x6272f0, called only by the network game's file sender) is reached by no scene. Left to the original: the
+// lobby). pops_close (0x6272f0, called only by the network game's file sender) is reached by no scene. The sprite box's
+// slots 0x58, 0x60, 0x74 and 0x54, the focus slots 0xcc and 0x100, the scroll bar's slot 0x1c, the attach from the
+// Dialog base (0x612fe0) and the widget's three set-ups 0x613400, 0x613530 and 0x613610 are toolrec.c's, checked by its
+// sweep. Left to the original: the
 // deleting destructor and the thunks around the combined widget's constructor (0x612700 to 0x612820).
 //
 // Differences from the original that can't be seen: the exception frames (exec_3's for the buttons it allocates) are not
@@ -821,14 +822,6 @@ static int UI_THIS wg_attach(uint8_t *w, int kind, void *parent, int x, int y, i
     return THIS_FN(int, WG_ATTACH.fn[i], void *, void *, int, int, int)(w + WG_ATTACH.off[i], parent, x, y, flags);
 }
 
-// attach from the Dialog base (0x612fe0): the same without storing the kind; 7 for a kind with no part.
-static __attribute__((unused)) int UI_THIS wg_attach_dlg(uint8_t *v, void *parent, int x, int y, int flags) {
-    int i = wg_index(*(int32_t *)(v - 0xa20));
-    if (i < 0) return 7;
-    static const int32_t off[5] = {-0x114, -0x140, -4, -0x8c, -0x12c};
-    return THIS_FN(int, WG_ATTACH.fn[i], void *, void *, int, int, int)(v + off[i], parent, x, y, flags);
-}
-
 // item (0x612a70): a line added to the list (kind 2) or to the Dialog (the other parts); nothing for another kind.
 static int UI_THIS wg_item(uint8_t *w, char *text, int id) {
     int kind = *(int32_t *)(w + WG_KIND);
@@ -940,9 +933,6 @@ static int UI_THIS wg_slot70(uint8_t *v, int a, int b) { return wg_route2(v, WG_
 // Slot 0x68 (0x612cc0, a key down): one argument; 0 for the edit boxes and other kinds.
 static const uint32_t WG_68[5] = {0x60f8b0, 0x60af90, 0, 0x611400, 0x60e020};
 static int UI_THIS wg_slot68(uint8_t *v, int a) { return wg_route1(v, WG_68, a, 0); }
-// Slot 0xcc (0x6130e0): one argument, every part.
-static const uint32_t WG_CC[5] = {0x60fb90, 0x60c7c0, 0x612670, 0x6115e0, 0x60e300};
-static __attribute__((unused)) int UI_THIS wg_slotcc(uint8_t *v, int a) { return wg_route1(v, WG_CC, a, 1); }
 // Slot 0x30 (0x612e00, the redraw; also the Dialog side's): no arguments, every part.
 static const uint32_t WG_30[5] = {0x60fab0, 0x60c350, 0x612450, 0x611380, 0x60e220};
 static int UI_THIS wg_slot30(uint8_t *v) { return wg_route0(v, WG_30); }
@@ -950,20 +940,13 @@ static int UI_THIS wg_slot30(uint8_t *v) { return wg_route0(v, WG_30); }
 static const uint32_t WG_4C[5] = {0, 0, 0, 0x611060, 0};
 static int UI_THIS wg_slot4c(uint8_t *v, int a, int b) { return wg_route2(v, WG_4C, a, b); }
 
-// The sprite box's own (kind 8): slots 0x5c (0x612ed0), 0x74 (0x612ef0), 0x60 (0x612f40), 0x58 (0x612f60, a right click)
-// and 0x54 (0x612f10, the left button up, where another kind answers the kind). Another kind answers what the caller left
-// in the register (0 here).
+// The sprite box's own (kind 8): slot 0x5c (0x612ed0). Another kind answers what the caller left in the register (0
+// here). Its slots 0x74, 0x54, 0x60 and 0x58 (0x612ef0, 0x612f10, 0x612f40, 0x612f60) are toolrec.c's.
 static int wg_sprite(uint8_t *v, uint32_t fn, int a, int b) {
     if (WG_KINDV(v) != 8) return 0;
     return THIS_FN(int, fn, void *, int, int)(v - 0x8c, a, b);
 }
 static __attribute__((unused)) int UI_THIS wg_slot5c(uint8_t *v, int a, int b) { return wg_sprite(v, 0x611240, a, b); }
-static __attribute__((unused)) int UI_THIS wg_slot74(uint8_t *v, int a, int b) { return wg_sprite(v, 0x611330, a, b); }
-static __attribute__((unused)) int UI_THIS wg_slot54(uint8_t *v, int a, int b) {
-    return WG_KINDV(v) != 8 ? WG_KINDV(v) : wg_sprite(v, 0x6111a0, a, b);
-}
-static __attribute__((unused)) int UI_THIS wg_slot60(uint8_t *v, int a, int b) { return wg_sprite(v, 0x611290, a, b); }
-static __attribute__((unused)) int UI_THIS wg_slot58(uint8_t *v, int a, int b) { return wg_sprite(v, 0x6111f0, a, b); }
 
 // The list's own (kind 2): slots 0xc0 (0x612f80) and 0xc4 (0x612fa0), both the list's 0x60c5d0, and 0x3c (0x612fc0).
 // Another kind answers the kind less two.
@@ -980,17 +963,8 @@ static __attribute__((unused)) int UI_THIS wg_slot3c(uint8_t *v, int a) {
     return k != 2 ? k - 2 : THIS_FN(int, 0x60cb70, void *, int)(v - 0x140, a);
 }
 
-// Slot 0x100 (0x613180, the focus passed on): the edit boxes' own; the window's for the other parts.
-static __attribute__((unused)) int UI_THIS wg_slot100(uint8_t *v) {
-    int k = WG_KINDV(v), i = wg_index(k);
-    if (i < 0) return k - 1;
-    if (k == 4) return THIS_FN(int, 0x6126c0, void *)(v - 4);
-    uint8_t *w = v - 0x188;
-    return THIS_FN(int, 0x5ecd20, void *)(w + ((int32_t *)*(uint8_t **)w)[1]);
-}
-
-// Slots 0x18 (0x613220) and 0x1c (0x613260): the list's scroll bar (at +0x7c of the list, when its flags have 0x40) asked
-// through its slot 0x20 or told through 0x24; otherwise 0, or the argument back.
+// Slot 0x18 (0x613220): the list's scroll bar (at +0x7c of the list, when its flags have 0x40) asked through its slot
+// 0x20; otherwise 0. Slot 0x1c (0x613260), which tells it through 0x24, is toolrec.c's.
 static uint8_t *wg_scroll(uint8_t *v) {
     if (WG_KINDV(v) != 2) return NULL;
     uint8_t *w = v - 0x188;
@@ -1001,10 +975,6 @@ static uint8_t *wg_scroll(uint8_t *v) {
 static int UI_THIS wg_slot18(uint8_t *v) {
     uint8_t *s = wg_scroll(v);
     return s ? vcall0r(s, 0x20) : 0;
-}
-static __attribute__((unused)) int UI_THIS wg_slot1c(uint8_t *v, int a) {
-    uint8_t *s = wg_scroll(v);
-    return s ? UI_VCALL(int(UI_THIS *)(void *, int), s, 0x24, a) : a;
 }
 
 // ---- Hooks -----------------------------------------------------------------------------------------------------------

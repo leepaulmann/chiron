@@ -29,8 +29,6 @@ int LUI_THIS listbox_on_key_down(void *w, int key);
 void LUI_THIS listbox_on_scrolling(void *w, int how, int pos);
 void LUI_THIS listbox_on_mouse_move(void *w, int x, int y);
 void LUI_THIS listbox_on_dialog_focus(void *w, int a);
-int LUI_THIS listbox_forward_20(void *w);
-int LUI_THIS listbox_forward_24(void *w, int a);
 
 // StringBox (`b` the box, a GraphicWin with its scroll bar at 0xa20 and its list of lines at 0x2b70, or the list at 0x2b6c
 // when one was given).
@@ -39,8 +37,6 @@ void LUI_THIS stringbox_add_fixup(uint8_t *b);
 int LUI_THIS stringbox_add(uint8_t *b, char *text, int id, int kind);
 int LUI_THIS stringbox_add_special(uint8_t *b, char *text);
 void LUI_THIS stringbox_clear(uint8_t *b);
-void LUI_THIS stringbox_remove_id(uint8_t *b, int id);
-void LUI_THIS stringbox_keep_range(uint8_t *b, uint32_t lo, uint32_t hi);
 void LUI_THIS stringbox_clip_ids(uint8_t *b, uint32_t n);
 void LUI_THIS stringbox_on_redraw(uint8_t *b);
 void LUI_THIS stringbox_on_scrolling(uint8_t *b, int a, int pos);

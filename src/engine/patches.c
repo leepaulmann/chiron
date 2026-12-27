@@ -92,7 +92,8 @@ struct patch {
 // The palette's colour cycling (0x5ff930 and 0x5ffb10, run from a timer)
 // draws from the game's random numbers too, as many times as the timer has
 // fired, so everything random after it would depend on timing. In fixed mode
-// those two calls get a generator of their own.
+// those two calls get a generator of their own (toolrec.c's rebuilds call
+// through the same two call sites).
 static uint32_t *random_state, cycle_state = 1;
 static int(__attribute__((cdecl)) * game_random_fn)(int lo, int hi);
 

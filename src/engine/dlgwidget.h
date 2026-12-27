@@ -61,4 +61,3 @@ int DW_THIS sprite_box_on_key_down(uint8_t *w, int key);
 int DW_THIS editgroup_attach(uint8_t *dlg, struct game_win *parent, int x, int y, uint32_t flags);
 int DW_THIS editgroup_edit(struct game_editgroup *g, char *label, char *text, int limit);
 int DW_THIS edit_init(struct game_editbox *e, int x, int y, int w, int h, struct game_win *parent, int flag);
-int DW_THIS edit_init_font(struct game_editbox *e, void *font, int x, int y, int w, struct game_win *parent, int unused);

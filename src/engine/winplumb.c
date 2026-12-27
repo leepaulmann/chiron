@@ -17,8 +17,8 @@
 // a function nothing in the executable calls, and drags its caption, edges and corners.
 //
 // Left with the original, with the reason:
-//   Win_close_class's EnumThreadWindows walk 0x5f0510 and callback 0x5f0540, and Win_set_display_mode (0x5f2c40): run
-//   once at exit (or start, before any scene step). Win_close_class itself (0x5f04e0), the default WM_SETCURSOR answer
+//   Win_close_class's EnumThreadWindows walk 0x5f0510 and Win_set_display_mode (0x5f2c40): run once at exit (or
+//   start, before any scene step). The walk's callback 0x5f0540 is toolrec.c's, checked by its sweep. Win_close_class itself (0x5f04e0), the default WM_SETCURSOR answer
 //   (0x5f2670), the Win vtable's on_set_cursor (0x5f6a30), the unreferenced WM_SYSCOMMAND handler (0x5f2680), the
 //   rectangle helpers (0x5f8670, 0x5f86c0), let_go (0x5f86a0) and the window list's clears (0x5f86f0, 0x5f8770) are
 //   smallfn.c's, checked by its sweep.
