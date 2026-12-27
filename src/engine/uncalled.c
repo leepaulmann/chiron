@@ -17,6 +17,10 @@
 // - popmenu_run (0x59d3b0, no caller): a menu Popup (a Popup with a window member) on the stack, started, run by
 //   popmenu_exec and taken apart by its inlined destructor. Every member's constructor and destructor is a recorder,
 //   with addresses inside the Popup logged by their offset.
+// - demo_run (0x524460, no caller: the demo build's closing screen): the screen made over the display, its picture and
+//   its two Sprites (plain and lit) for the three buttons' rectangles, the blink timer (handlers helpers.c's), the modal
+//   loop, and the chosen button's web page opened (the window hidden, ShellExecuteA). The import slots of ShowWindow and
+//   ShellExecuteA are recorders during the check.
 //
 // The game's calls run the original in shadow mode. The sweep runs each function on a protected copy of the game, the
 // original (through its trampoline) and Chiron's, with the callees recorded instead of run: the call logs (function,
@@ -243,6 +247,23 @@ MOCK_T(m2d70_close, 0x608e10, 0)
 MOCK_T(list_close, 0x4066c0, 0)
 MOCK_T(sprite_close, 0x5e3820, 0)
 MOCK_T(arena_close, 0x5d45b0, 0)
+
+MOCK_T(win_pcx, 0x5d5500, 4)
+MOCK_T(sprite_init, 0x5e39a0, 7)
+MOCK_T(buf_close, 0x5d7470, 0)
+MOCK_T(time_start, 0x616350, 4)
+// (the import slots' recorders pass any other thread's call on to what the slot held)
+static void *imp_saved[2];
+static uint32_t __attribute__((stdcall)) imp_show_window(uint32_t h, uint32_t c) {
+    if (!rec_on()) return ((uint32_t(__attribute__((stdcall)) *)(uint32_t, uint32_t))imp_saved[0])(h, c);
+    return rec(0x669320, NULL, 2, (uint32_t[]){h, c});
+}
+static uint32_t __attribute__((stdcall)) imp_shell_execute(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f) {
+    if (!rec_on())
+        return ((uint32_t(__attribute__((stdcall)) *)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t))imp_saved[1])(
+            a, b, c, d, e, f);
+    return rec(0x669268, NULL, 6, (uint32_t[]){a, b, c, d, e, f});
+}
 
 // The editor pane's slots, through a stand-in vtable put on the pane (0x7b0cb8) for a run.
 enum { PANE = 0x7b0cb8 };
@@ -479,6 +500,54 @@ int popmenu_run(const char *file, const char *label, int a, int b, int c) {
     return r;
 }
 SHADOW_PASS(UNCALLED, int, popmenu_run, (const char *f, const char *l, int a, int b, int c), (f, l, a, b, c))
+
+// 0x524460: the demo build's closing screen. A Buffer on the stack made; the window set up over the display (0x9b7b1c by
+// 0x9b7b20) and given its picture (0x68b5cc when the display is not 800 wide, else 0x68b5e0); the three buttons'
+// rectangles (0xa44, 0xa54, 0xa64) and the fourth spot's (0x939ff8) for that layout, and the lit picture (0x68b5f4 or
+// 0x68b60c) loaded into the Buffer; the plain Sprite (0xa74) cut from the window's Buffer and the lit one (0xaa0) from the
+// stack Buffer, both over the first button's rectangle with the transparent colour 0x696d14; the Buffer closed; the blink
+// timer (0xa1c: 0x524340 with the window, 600 ms, 5) started; the choice (0xa14) and the blink (0xa18) cleared and the
+// modal loop run (slot 0xe4). Choice 1, 2 or 3 hides the main window and opens its web page. Answers whether a button was
+// chosen, the Buffer unmade.
+int UC_THIS demo_run(uint8_t *w) {
+    uint8_t buf[0x588];
+    t0(0x5d7210, buf);
+    int wide = W32(0x9b7b1c) != 800;
+    typedef int(UC_THIS * init_fn)(void *, int, int, int, int, int, int, int, int, int);
+    ((init_fn)game_at(0x5d4ef0))(w, 0, 0, W32(0x9b7b1c), W32(0x9b7b20), 0, 0, 0, 0, 0);
+    typedef void(UC_THIS * pcx_fn)(void *, void *, int, int, int);
+    ((pcx_fn)game_at(0x5d5500))(w, game_at(wide ? 0x68b5cc : 0x68b5e0), 0, 0xa, 0xec);
+    static const int32_t rects[2][12] = {
+        {0x21, 0x1e1, 0x135, 0x210, 0x23a, 0x1ff, 0x2ae, 0x228, 0x14a, 0x182, 0x1d6, 0x22a},
+        {0x2b, 0x268, 0x18b, 0x2a3, 0x2da, 0x28e, 0x36e, 0x2c2, 0x1a7, 0x1ef, 0x259, 0x2c5},
+    };
+    static const int32_t spot[2][4] = {{0x1c5, 0x23a, 0x262, 0x24e}, {0x243, 0x2da, 0x30c, 0x2f1}};
+    memcpy(w + 0xa44, rects[wide], sizeof rects[wide]);
+    memcpy(game_at(0x939ff8), spot[wide], sizeof spot[wide]);
+    ((pcx_fn)game_at(0x5d7de0))(buf, game_at(wide ? 0x68b5f4 : 0x68b60c), 0, 0xa, 0xec);
+    typedef void(UC_THIS * sprite_fn)(void *, void *, int, int, int, int, int, int);
+    int key = *(uint8_t *)game_at(0x696d14);
+    ((sprite_fn)game_at(0x5e39a0))(w + 0xa74, w ? w + 0x444 : NULL, key, P32(w, 0xa44), P32(w, 0xa48),
+                                   P32(w, 0xa4c) - P32(w, 0xa44), P32(w, 0xa50) - P32(w, 0xa48), 0);
+    key = *(uint8_t *)game_at(0x696d14);
+    ((sprite_fn)game_at(0x5e39a0))(w + 0xaa0, buf, key, P32(w, 0xa44), P32(w, 0xa48), P32(w, 0xa4c) - P32(w, 0xa44),
+                                   P32(w, 0xa50) - P32(w, 0xa48), 0);
+    t0(0x5d7470, buf);
+    ((void(UC_THIS *)(void *, void *, void *, int, int))game_at(0x616350))(w + 0xa1c, game_at(0x524340), w, 600, 5);
+    P32(w, 0xa14) = 0, P32(w, 0xa18) = 0;
+    ((void(UC_THIS *)(void *, int, int, int))((*(void ***)w)[0xe4 / 4]))(w, 0, 0, 0);
+    static const uint32_t pages[3][2] = {{0x68b66c, 0x68b620}, {0x68b6b4, 0x68b674}, {0x68b6dc, 0x68b6bc}};
+    int choice = P32(w, 0xa14);
+    if (choice >= 1 && choice <= 3) {
+        (*(int(__attribute__((stdcall)) **)(int, int))game_at(0x669320))(W32(0x9b7b28), 0);
+        (*(int(__attribute__((stdcall)) **)(int, void *, void *, int, int, int))game_at(0x669268))(
+            0, game_at(pages[choice - 1][0]), game_at(pages[choice - 1][1]), 0, 0, 1);
+    }
+    int r = P32(w, 0xa14) != 0;
+    t0(0x5d7410, buf);
+    return r;
+}
+SHADOW_PASS_T(UNCALLED, int, demo_run, (uint8_t * w), (w))
 
 // ---- The checks ----
 
@@ -788,6 +857,36 @@ static void sweep_popmenu(void) {
     rspecs = NULL, rspec_n = 0;
 }
 
+// demo_run: each choice (none, the three buttons, another value), at both display widths; the modal loop's slot sets
+// the choice.
+static int demo_choice;
+static uint32_t UC_THIS demo_modal(void *t, int a, int b, int c) {
+    if (!rec_on()) return 0;
+    P32(t, 0xa14) = demo_choice;
+    return rec(0xf0e4, t, 3, (uint32_t[]){(uint32_t)a, (uint32_t)b, (uint32_t)c});
+}
+static uint32_t run_demo(int side) { return (uint32_t)(side ? demo_run(win_obj) : orig_demo_run(win_obj)); }
+static void sweep_demo(void) {
+    static const struct rspec specs[] = {{0x5d7210, 0, ans_fill_buffer}};
+    rspecs = specs, rspec_n = (int)(sizeof specs / sizeof specs[0]);
+    void **slots[2] = {game_at(0x669320), game_at(0x669268)};
+    imp_saved[0] = *slots[0], imp_saved[1] = *slots[1];
+    *slots[0] = (void *)imp_show_window, *slots[1] = (void *)imp_shell_execute;
+    int32_t width = W32(0x9b7b1c);
+    for (int v = 0; v < 10; v++) {
+        win_obj_make((uint32_t)v);
+        win_vtable[0xe4 / 4] = (void *)demo_modal;
+        demo_choice = v % 5;
+        W32(0x9b7b1c) = v < 5 ? 1024 : 800;
+        char what[32];
+        snprintf(what, sizeof what, "choice %d, width %d", demo_choice, W32(0x9b7b1c));
+        check_pair(&stats_demo_run, what, run_demo, extra_win_obj);
+    }
+    W32(0x9b7b1c) = width;
+    *slots[0] = imp_saved[0], *slots[1] = imp_saved[1];
+    rspecs = NULL, rspec_n = 0;
+}
+
 static void uncalled_sweep(void) {
     if (hooks_checking() || !*game_map) return;
     int sweeping = hooks_sweeping;
@@ -798,6 +897,7 @@ static void uncalled_sweep(void) {
     sweep_blurb();
     sweep_desktop();
     sweep_popmenu();
+    sweep_demo();
     hooks_sweeping = sweeping;
 }
 
@@ -810,6 +910,7 @@ static const struct hook uncalled_hooks[] = {
     HOOK(0x589560, blurb_redraw, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),                    // push ebp; mov ebp, esp; sub esp, 0x10
     HOOK(0x589760, blurb_build, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x4b, 0x02, 0x66, 0x00),  // ...; push -1; push handler
     HOOK(0x589b60, desktop_open, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x80, 0x02, 0x66, 0x00),
+    HOOK(0x524460, demo_run, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xd3, 0xd6, 0x65, 0x00),
     HOOK(0x59d3b0, popmenu_run, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),        // ...; mov eax, fs:[0]
 };
 struct hook_module uncalled_module = {"uncalled", uncalled_hooks, HOOK_COUNT(uncalled_hooks), uncalled_sweep, NULL, -1};
@@ -873,6 +974,10 @@ static const struct hook uncalled_mock_hooks[] = {
     MOCK(0x4066c0, list_close),
     MOCK(0x5e3820, sprite_close),
     MOCK(0x5d45b0, arena_close),
+    MOCK_B(0x5d5500, win_pcx, 0xf7, 0x81, 0x98, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00),  // test dword [ecx+0x98], 0x800000
+    MOCK(0x5e39a0, sprite_init),
+    MOCK(0x5d7470, buf_close),
+    MOCK(0x616350, time_start),
     MOCK_B(0x44cb40, help_menu_index_fn, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push ebp; mov ebp, esp; mov eax, [ebp+8]
 };
 struct hook_module uncalled_mocks_module = {"uncalled_mocks", uncalled_mock_hooks, HOOK_COUNT(uncalled_mock_hooks), NULL,

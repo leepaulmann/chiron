@@ -6,8 +6,9 @@ the hook tables in src/*/*.c, and prints, for each 64 KB block of the code, how
 many bytes the hooked functions cover. A function runs from its address to the
 next function start, so the totals are estimates. Starts are hook table
 addresses and, after padding or a `ret`: the usual `push ebp; mov ebp, esp` on
-a 16-byte boundary, the targets of direct calls, and 16-byte-aligned code
-addresses in the data sections (vtables, the CRT's tables).
+a 16-byte boundary, the targets of direct calls, 16-byte-aligned code
+addresses in the data sections (vtables, the CRT's tables), and any 16-byte
+boundary after padding that follows a ret or jmp (code nothing refers to).
 
 Written-but-unhooked tables, winmain.c and shadow-only hooks (QUIET_HOOK, entries with no replacement, REC_HOOK) leave the
 game's code in place, so they mark a start but don't count as hooked.
@@ -37,7 +38,14 @@ LIBRARY = 0x644dc0  # the C runtime starts here, after the game's zlib 1.0.2 (0x
 # 0x594150 and 0x4e4550 are words of data tables that point into the middle of an instruction of the hooked
 # 0x593a00 and 0x4e4430, and 0x408c08 is a stray call target inside the hooked basewin_draw_psych (0x408b20), before
 # its only ret.
-NOT_STARTS = {0x45A81A, 0x45A880, 0x5DCB19, 0x594150, 0x4E4550, 0x408C08}
+# 0x5d1fc5 is a stray call target (bytes elsewhere that decode as a call) inside TQI's 32-bit row writer 0x5d1b88,
+# straight-line code from 0x5d1b88 to its only ret at 0x5d2036 that no instruction jumps or calls into.
+# 0x62a71b is a nop of the padding (0x62a711..0x62a71f) between a lone ret (0x62a710) and the hooked
+# flic_delta (0x62a720).
+NOT_STARTS = {0x45A81A, 0x45A880, 0x5DCB19, 0x594150, 0x4E4550, 0x408C08, 0x5D1FC5, 0x62A71B}
+# 0x4c895d is nop padding after 0x4c8950's `xor eax, eax; ret`: the "call" pointing there is the byte 0xe8 of the entry
+# 0x004c3ce8 in WorldWin_right_menu's jump table at 0x4c3d10 (its rel32 is the next entry's low bytes).
+NOT_STARTS |= {0x4C895D}
 
 
 def find_exe():
@@ -85,7 +93,7 @@ def hooked():
         src = open(path).read()
         # Tables of written-but-unhooked entries (`struct hook X_unhooked[]`) are never installed.
         src = re.sub(r'struct hook \w*(?:unhooked|unproven)\w*\[\][^=]*=\s*\{.*?\n\};', '', src, flags=re.S)
-        for m in re.finditer(r'^\s*(?:UI_|PREFS_|TF_)?HOOK(?:_CALL)?\((0x[0-9a-fA-F]+)', src, re.M):
+        for m in re.finditer(r'^\s*(?:UI_|PREFS_|TF_)?(?:HOOK|PLAIN)(?:_CALL|_JCC8)?\((0x[0-9a-fA-F]+)', src, re.M):
             replaced.add(int(m.group(1), 16))
         # statinit.c's table (statinit_list.h): an initializer and its atexit handler on each line.
         for m in re.finditer(r'^\s*SI_\w+\((0x[0-9a-fA-F]+),\s*(0x[0-9a-fA-F]+)', src, re.M):
@@ -124,12 +132,39 @@ def function_starts(base, text, others):
     return prologues, calls, tables
 
 
+def padding_starts(base, text):
+    """16-byte boundaries after padding that follows a ret or jmp: code nothing refers to."""
+    # Code nothing refers to (dead functions, and those reached only through a pointer built at run time) shows only by
+    # the padding before it: a 16-byte boundary after nop or int3 padding that follows an instruction that doesn't fall
+    # through (ret, ret n, a jmp into .text), where the code starts at once and the first word isn't an address in .text
+    # (a switch's jump table, which the compiler also puts after padding).
+    def flow_ends(k):
+        if text[k] == 0xC3:
+            return True
+        if text[k - 2] == 0xC2 and text[k] == 0 and text[k - 1] % 4 == 0 and text[k - 1] < 0x40:
+            return True
+        if text[k - 4] == 0xE9:
+            return 0 <= k + 1 + struct.unpack_from('<i', text, k - 3)[0] < len(text)
+        return False
+    padding = set()
+    for off in range(16, len(text) - 4, 16):
+        if text[off] in (0x90, 0xCC) or text[off - 1] not in (0x90, 0xCC):
+            continue
+        k = off - 1
+        while k > 0 and text[k] in (0x90, 0xCC):
+            k -= 1
+        if flow_ends(k) and not 0 <= struct.unpack_from('<I', text, off)[0] - base < len(text):
+            padding.add(base + off)
+    return padding
+
+
 def main():
     start, text, others = sections(find_exe())
     end = start + len(text)
     prologues, calls, tables = function_starts(start, text, others)
+    padding = padding_starts(start, text)
     hooks, shadow_only = hooked()
-    bounds = sorted((prologues | calls | tables | hooks | shadow_only | {LIBRARY}) - NOT_STARTS)
+    bounds = sorted((prologues | calls | tables | padding | hooks | shadow_only | {LIBRARY}) - NOT_STARTS)
 
     def size(a):
         i = bisect.bisect_right(bounds, a)
@@ -150,8 +185,9 @@ def main():
     by_prologue = game & prologues
     by_call = game & calls - by_prologue
     by_table = game & tables - by_prologue - by_call
-    print('starts: %d by prologue, %d more by direct call, %d by data table, %d only from hook tables'
-          % (len(by_prologue), len(by_call), len(by_table), len(game - prologues - calls - tables)))
+    by_padding = game & padding - by_prologue - by_call - by_table
+    print('starts: %d by prologue, %d more by direct call, %d by data table, %d by padding, %d only from hook tables'
+          % (len(by_prologue), len(by_call), len(by_table), len(by_padding), len(game - prologues - calls - tables - padding)))
     print('block      functions   KB   hooked   KB  share')
     totals = {'logic': [0, 0, 0, 0], 'all': [0, 0, 0, 0]}
     for k in sorted(blocks):
