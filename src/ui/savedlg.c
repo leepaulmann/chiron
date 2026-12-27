@@ -17,7 +17,8 @@
 // are the scenes tests/scenes/savedlg_*.scene; each hooked function's plant is listed in the hook table.
 //
 // What stays with the original, and why (each is written below but not hooked):
-// - save_map (0x5abb90, the scenario editor's Save Map): it always uses the Windows dialog (GetSaveFileNameA), which Chiron
+// - save_map (0x5abb90, the scenario editor's Save Map; logicrec.c hooks its own copy, checked against recorders): it
+//   always uses the Windows dialog (GetSaveFileNameA), which Chiron
 //   does not provide; no scene can reach past it.
 // The removal of the newest autosave (0x5abd10), reached only from the Console's quit path, is helpers.c's, checked by its
 // sweep with the CRT's remove mocked.

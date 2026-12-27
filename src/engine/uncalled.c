@@ -913,7 +913,8 @@ static const struct hook uncalled_hooks[] = {
     HOOK(0x524460, demo_run, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xd3, 0xd6, 0x65, 0x00),
     HOOK(0x59d3b0, popmenu_run, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),        // ...; mov eax, fs:[0]
 };
-struct hook_module uncalled_module = {"uncalled", uncalled_hooks, HOOK_COUNT(uncalled_hooks), uncalled_sweep, NULL, -1};
+extern struct hook_module logicrec_module;
+struct hook_module uncalled_module = {"uncalled", uncalled_hooks, HOOK_COUNT(uncalled_hooks), uncalled_sweep, &logicrec_module, -1};
 
 #define MOCK_B(addr, name, ...)                                                                                   \
     {addr, (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}), (void *)mk_##name, (void *)mk_##name, \

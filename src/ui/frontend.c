@@ -35,8 +35,7 @@
 // the service list's CANCEL and the hotseat service are reached (no scene can play a network game); the rest is written from
 // the disassembly alone.
 //
-// Written but SWITCHED OFF (left out of the hook table, so the original runs), since no scene reaches them: 0x588800 and
-// 0x588a30 (nothing in the game calls them). system_close (0x58f250) and strings_close (0x58f430), called only as the
+// 0x588800 and 0x588a30 (nothing in the game calls them) are logicrec.c's, checked by its sweep. system_close (0x58f250) and strings_close (0x58f430), called only as the
 // program ends, are helpers.c's, checked by its sweep with their callees mocked.
 // splash_close (called when the title window cannot be made, and at the end) is hooked since tests/scenes/splash.scene
 // calls it by hand at the title (open entry splash_close), with the title window's word (0x945824) and the input window

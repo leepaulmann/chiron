@@ -45,11 +45,9 @@
 //   clear 0x50ea30, the setter 0x589750 and the auto-play timer 0x50e890 (PostMessageA and SetCursorPos swapped in the import table for
 //   its check, so no key or click reaches the game).
 //
-// Left to the original in these blocks, and why: the lone `ret`/`ret 8` stubs (0x4e32c0..0x4e32f0, 0x58ee50,
-// 0x5ad3d0..0x5ad420: too short for a jump); the DirectPlay session dialogs (0x4e26e0, 0x4e2a30, 0x4e2e50 and their
-// driver 0x4e31e0: they enumerate services and sessions and join or create one through real DirectPlay); save_map
-// (0x5abb90: the Windows file dialog, as savedlg.c notes) and the editor's Save Map that calls it (0x4e09e0, scened.c's,
-// written but unhooked for the same reason).
+// The lone `ret`/`ret 8` stubs (0x4e32c0..0x4e32f0, 0x58ee50, 0x5ad3d0..0x5ad420), the DirectPlay session dialogs
+// (0x4e26e0, 0x4e2a30, 0x4e2e50 and their driver 0x4e31e0), save_map (0x5abb90) and the editor's Save Map (0x4e09e0)
+// are logicrec.c's, checked by its sweep against recorders.
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>

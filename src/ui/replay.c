@@ -20,7 +20,7 @@
 // - the destructor (0x5adf10) and the scalar destructor (0x5ae0b0) with its thunk: show_replay inlines the destructor's body, so
 //   these are reached only when an exception unwinds its frame or through the vtable's slot 0 (nothing deletes the window on
 //   the stack). show_replay calls the game's out-of-line destructor (0x5adf10), which does the inlined body's steps.
-// - the input slots that are a lone `ret 8` (0x5ad3d0..0x5ad420): too short to hook, and nothing to plant.
+// - the input slots that are a lone `ret 8` (0x5ad3d0..0x5ad420) and the close 0x5ad9a0 are logicrec.c's.
 // The marker's faction set by square (0x5ad4c0) and its neighbours 0x5ad470 (a marker added) and 0x5ad500 (one removed),
 // which nothing calls (the timer's step inlines all three), and the left click (0x5ad3b0, slot 0x4c), right click (0x5ad3c0,
 // 0x58) and key (0x5ad440, 0x64) handlers, each the stop (slot 0xe8; a scene's click, right click and Space over the replay

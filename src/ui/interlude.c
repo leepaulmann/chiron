@@ -27,7 +27,7 @@
 // holds the call and makes it after, as it did the original's.
 //
 // The code after game_interlude's end (0x523b50 to 0x523c57: turn 75's chapter and the Ascent's message) is a piece of
-// the turn's phase that nothing calls by address; turn.c has it.
+// the turn's phase that nothing calls by address; turn.c has it, and logicrec.c hooks the copy at 0x523b50 itself.
 //
 // Odd things the original does that are kept: the redraw tests its object for null before it takes the Buffer's address
 // (it cannot be); the list's head saved by the constructor is put back only by the destructor, which the game's inlined

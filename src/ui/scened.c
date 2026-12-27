@@ -42,7 +42,8 @@
 // 0x4da760 (a two-sided treaty switch by check box, the twin of 0x4da7e0 for the treaty word) has no caller in the game:
 // it is hooked in uilife2.c and checked there against spies of the check box and the treaty calls. Of the map commands,
 // editor_map_save (0xa00, 0x4e09e0) opens the Windows file dialog (save_map, 0x5abb90, always uses it, and Chiron does not
-// provide it); it is rebuilt and left unhooked. editor_build_world (9, 0xa31, 0x4e0fd0), editor_build_world_hidden (0,
+// provide it); the copy here is left unhooked, and logicrec.c's, which calls everything by game address, is hooked and
+// checked by its sweep against recorders. editor_build_world (9, 0xa31, 0x4e0fd0), editor_build_world_hidden (0,
 // 0xa32, 0x4e10c0) and editor_world (0xa50, 0x4e1290) build a new world, which is not repeatable between two runs, so no
 // scene compares them: they are hooked by uncalled.c, whose sweep checks them with world_build and their other callees
 // recorded. editor_map_load (0xa01, 0x4e0a00) is hooked: its file box is the game's own now (src/ui/savedlg.c),

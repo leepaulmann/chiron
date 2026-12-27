@@ -24,8 +24,8 @@
 // Before a destructor's check the lists get rings of nodes and items (blocks of the game's heap with a stand-in vtable).
 // The exception frames the originals set up are not reproduced.
 //
-// Left to the original: the vtables' empty slots 0x4e32c0 and 0x4e32f0 (`ret 8`) and 0x4e32d0 and 0x4e32e0 (`ret`), each
-// a single instruction, too short for a hook's 5-byte jump.
+// The vtables' empty slots 0x4e32c0 and 0x4e32f0 (`ret 8`) and 0x4e32d0 and 0x4e32e0 (`ret`) are hooked by logicrec.c,
+// by their bytes with the padding after them.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

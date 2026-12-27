@@ -145,19 +145,16 @@
 //   call by its address, as their originals do; quiet.c's hold stays chained in front),
 // - mandate_color (0x50e820; picktech.scene: the colour of the next category, every snap).
 // See the notes in each order for what the original does that OpenSMACX does not say.
-// Written but NOT hooked (kept compiled in console_unhooked):
-// - the MAP menu's toggles, base labels and prev_cursor (toggle_flatten, toggle_grid, toggle_base_grid, toggle_dest,
-//   toggle_patrol, base_names, prev_cursor): Chiron's menu_proc, veh_key and on_key_click call them (console_keys1
-//   and 2, console_keyclick), but the game's own code has no caller of their addresses (its menu_proc, veh_key and
-//   on_key_click inline them), so a hook would change nothing.
-// - stop_timers (0x50f440; stopping none changed nothing in reportwin_open.scene: each callback returns at once over the
-//   base screen and the other screens), the clock (0x50ee30; its one effect, the end-turn button's movie frame, animates,
-//   and a snap skips animated pixels, its frame count depends on wall time), the blink (0x50ee80; the route lines drawn
-//   again by every redraw anyway: no 0x467970 call changed nothing in mapwin_mouse.scene), the network panel's timer
-//   (0x50ef10; nothing in a single game).
-// - on_sys_close (slot 0x38): a scene's `close` ends the process in DefWindowProc, so nothing can see it.
-// - survey2, menu_detail/simple (menu_proc's 0x51 and 0x52, which inline them in the game's code), base_me, menu_update,
-//   0x51d760, 0x515430: not reached by any scene yet (several have no static caller).
+// Hooked and checked by logicrec.c's sweep against recorders (so each calls its callees by their game addresses, where a
+// recorder sees them): the MAP menu's toggles, base labels and prev_cursor (toggle_flatten 0x515640, toggle_grid 0x5156a0,
+// toggle_base_grid 0x5156f0, toggle_dest 0x515740, toggle_patrol 0x515ef0, base_names 0x515600, prev_cursor 0x510a60;
+// Chiron's menu_proc, veh_key and on_key_click call them, but the game's own inline them), survey2 (0x515530),
+// menu_simple (0x516970), base_me (0x5169b0), menu_update (0x51d740), reset_rect (0x51d760) and desktop_again
+// (0x515430), none of which the game calls by address; and the timers' callbacks start_timers hands the timers (the
+// clock 0x50ee30, the blink 0x50ee80, the network panel's 0x50ef10), whose effects no scene can pin down (an animated
+// movie frame, route lines every redraw draws anyway, nothing outside a network game).
+// Written but NOT hooked (kept compiled in console_unhooked): stop_timers (0x50f440; stopping none changed nothing in
+// reportwin_open.scene: each callback returns at once over the base screen and the other screens) and menu_detail.
 // Hooked although the game's code never calls them, and checked by console_unhooked.scene through its open entries con_*,
 // each plant run against the original's frames: cursor_on (0x510400; the next kind's cursor: cursor-on's map cursor field),
 // cursor_off (0x510520; the arrow not put back: cursor-off), cursor_to (0x510c90; two columns east: move-east, where the
@@ -725,8 +722,9 @@ static void UI_CDECL console_base_names(void) {
 static void toggle_pref(struct game_console *c, uint32_t word, uint32_t copy, uint32_t bit, int item) {
     uint32_t p = (uint32_t)*word_at(word) ^ bit;
     *word_at(word) = (int32_t)p;
-    if (p & bit) menu_check_menu_item(&c->main_menu.menu, 2, item);
-    else menu_uncheck_menu_item(&c->main_menu.menu, 2, item);
+    // The menu's check and uncheck by their addresses (0x5fb760, 0x5fb7c0), as the game's inlined copies make them.
+    typedef int(UI_THIS * check_fn)(struct game_menu * m, int menu_id, int id);
+    ((check_fn)game_at(p & bit ? 0x5fb760 : 0x5fb7c0))(&c->main_menu.menu, 2, item);
     *word_at(copy) = *word_at(word);
     prefs_save();
     draw_map_all();
@@ -5115,8 +5113,9 @@ static void UI_CDECL console_scroll_timer(void) {
 
 // The main screen's clock (0x50ee30, every 100 ms): with neither the base screen nor the other window up, no popup, not quitting
 // and the timers not held, the Console's tick count (0x23c04) one more and the main screen told (0x45c3a0).
+static int win_shown(uint32_t w) { return ((int(UI_THIS *)(void *))game_at(0x5f7e90))(game_at(w)); }
 static void UI_CDECL console_clock_timer(void) {
-    if (win_is_visible(game_at(BASEWIN)) || win_is_visible(game_at(TUT_WIN_GAME)) || *word_at(POPUP_UP) || *word_at(QUITTING)
+    if (win_shown(BASEWIN) || win_shown(TUT_WIN_GAME) || *word_at(POPUP_UP) || *word_at(QUITTING)
         || *word_at(TIMERS_OFF))
         return;
     console()->word_23c04++;
@@ -5128,7 +5127,7 @@ static void UI_CDECL console_clock_timer(void) {
 // pick's lines (flags 0xc40000) has them drawn again (0x467970).
 static void UI_CDECL console_blink_timer(void) {
     if (*word_at(TIMERS_OFF) || *word_at(POPUP_UP)) return;
-    if (win_is_visible(game_at(BASEWIN)) || win_is_visible(game_at(TUT_WIN_GAME))) return;
+    if (win_shown(BASEWIN) || win_shown(TUT_WIN_GAME)) return;
     (*word_at(0x939fd4))--;
     game_plan_win_on_redraw(game_at(PLANWIN_WIN));
     for (int i = 0; i < 8; i++) {
@@ -6318,14 +6317,20 @@ static const struct hook console_hooks[] = {
     // Reached from basewin.c and scened.c by their addresses (console_view.scene).
     UI_HOOK(0x515400, console_center, 0xa1, 0xb8, 0x92, 0x93, 0x00, 0x6a, 0x01),    // mov eax, [0x9392b8]; push 1
     UI_HOOK(0x511480, console_set_view, 0x55, 0x8b, 0xec, 0xa1, 0x88, 0x92, 0x93, 0x00),  // ...; mov eax, [0x939288]
-    // NOT HOOKED (written; no plant showed in a scene, see the header):
-    // UI_HOOK(0x515600, console_base_names, 0xa1, 0x94, 0x64, 0x9a, 0x00, 0xf6, 0xc4, 0x10),  // mov eax, [0x9a6494]; test ah, 0x10
-    // UI_HOOK(0x515640, console_toggle_flatten, 0xa1, 0x94, 0x64, 0x9a, 0x00, 0x68, 0x09, 0x02),  // mov eax, [0x9a6494]; push 0x209
-    // UI_HOOK(0x5156a0, console_toggle_grid, 0xa1, 0x90, 0x64, 0x9a, 0x00, 0x68, 0x0a, 0x02),     // mov eax, [0x9a6490]; push 0x20a
-    // UI_HOOK(0x5156f0, console_toggle_base_grid, 0xa1, 0x90, 0x64, 0x9a, 0x00, 0x68, 0x0b, 0x02),  // mov eax, [0x9a6490]; push 0x20b
-    // UI_HOOK(0x515740, console_toggle_dest, 0xa1, 0x3c, 0x3c, 0x7d, 0x00, 0x6a, 0x01),  // mov eax, [0x7d3c3c]; push 1
-    // UI_HOOK(0x515ef0, console_toggle_patrol, 0xa1, 0x3c, 0x3c, 0x7d, 0x00, 0x56, 0x57),  // mov eax, [0x7d3c3c]; push esi; push edi
-    // UI_HOOK(0x510a60, console_prev_cursor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),          // push esi; mov esi, ecx; push edi; xor edi, edi
+    // No caller in the game (its menu_proc, veh_key and on_key_click inline the toggles): checked by logicrec.c's sweep.
+    UI_HOOK(0x515530, console_survey2, 0x8b, 0x81, 0x00, 0x3c, 0x02, 0x00),  // mov eax, [ecx+0x23c00]
+    UI_HOOK(0x516970, console_menu_simple, 0xa1, 0x94, 0x64, 0x9a, 0x00),  // mov eax, [0x9a6494]
+    UI_HOOK(0x5169b0, console_base_me, 0xa1, 0xb8, 0x92, 0x93, 0x00),      // mov eax, [0x9392b8]
+    UI_HOOK(0x51d740, console_menu_update, 0x8b, 0x81, 0xdc, 0x3b, 0x02, 0x00),  // mov eax, [ecx+0x23bdc]
+    UI_HOOK(0x51d760, console_reset_rect, 0xa1, 0x1c, 0x7b, 0x9b, 0x00),   // mov eax, [0x9b7b1c]
+    UI_HOOK(0x515430, console_desktop_again, 0x6a, 0x01, 0xc7, 0x05, 0xd8, 0x9e, 0x93, 0x00, 0x00, 0x00, 0x00, 0x00),  // push 1; mov [0x939ed8], 0
+    UI_HOOK(0x515600, console_base_names, 0xa1, 0x94, 0x64, 0x9a, 0x00, 0xf6, 0xc4, 0x10),  // mov eax, [0x9a6494]; test ah, 0x10
+    UI_HOOK(0x515640, console_toggle_flatten, 0xa1, 0x94, 0x64, 0x9a, 0x00),  // mov eax, [0x9a6494]
+    UI_HOOK(0x5156a0, console_toggle_grid, 0xa1, 0x90, 0x64, 0x9a, 0x00),  // mov eax, [0x9a6490]
+    UI_HOOK(0x5156f0, console_toggle_base_grid, 0xa1, 0x90, 0x64, 0x9a, 0x00),  // mov eax, [0x9a6490]
+    UI_HOOK(0x515740, console_toggle_dest, 0xa1, 0x3c, 0x3c, 0x7d, 0x00, 0x6a, 0x01),  // mov eax, [0x7d3c3c]; push 1
+    UI_HOOK(0x515ef0, console_toggle_patrol, 0xa1, 0x3c, 0x3c, 0x7d, 0x00, 0x56, 0x57),  // mov eax, [0x7d3c3c]; push esi; push edi
+    UI_HOOK(0x510a60, console_prev_cursor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),          // push esi; mov esi, ecx; push edi; xor edi, edi
     // UI_HOOK(0x510400, console_cursor_on, 0x55, 0x8b, 0xec, 0x51, 0x53, 0x8b, 0x5d, 0x08),         // ...; push ecx; push ebx; mov ebx, [ebp+8]
     // UI_HOOK(0x510520, console_cursor_off, 0x56, 0x57, 0xc7, 0x81, 0x10, 0x3d, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00),  // push esi; push edi; mov [ecx+0x23d10], 0
     // UI_HOOK(0x5148b0, console_move_cursor, 0x55, 0x8b, 0xec, 0x8b, 0x15, 0xb8, 0x92, 0x93, 0x00),  // ...; mov edx, [0x9392b8]
@@ -6347,9 +6352,10 @@ static const struct hook console_hooks[] = {
     UI_HOOK(0x50f3d0, console_start_timers, 0x68, 0x96, 0x00, 0x00, 0x00, 0x68, 0x96, 0x00, 0x00, 0x00),  // push 150; push 150
     // UI_HOOK(0x50f440, console_stop_timers, 0xb9, 0xb0, 0x9e, 0x93, 0x00),                      // mov ecx, 0x939eb0
     UI_HOOK(0x50ea40, console_scroll_timer, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x14, 0xa1, 0x1c, 0xf2, 0x68, 0x00),  // ...; mov eax, [0x68f21c]
-    // UI_HOOK(0x50ee30, console_clock_timer, 0xb9, 0x28, 0x76, 0x6a, 0x00),                      // mov ecx, BaseWin
-    // UI_HOOK(0x50ee80, console_blink_timer, 0xa1, 0x1c, 0xf2, 0x68, 0x00, 0x85, 0xc0),          // mov eax, [0x68f21c]; test eax, eax
-    // UI_HOOK(0x50ef10, console_net_timer, 0xa1, 0x60, 0xf6, 0x93, 0x00, 0x85, 0xc0),            // mov eax, [0x93f660]; test eax, eax
+    // The timers' callbacks: checked by logicrec.c's sweep.
+    UI_HOOK(0x50ee30, console_clock_timer, 0xb9, 0x28, 0x76, 0x6a, 0x00),                      // mov ecx, BaseWin
+    UI_HOOK(0x50ee80, console_blink_timer, 0xa1, 0x1c, 0xf2, 0x68, 0x00, 0x85, 0xc0),          // mov eax, [0x68f21c]; test eax, eax
+    UI_HOOK(0x50ef10, console_net_timer, 0xa1, 0x60, 0xf6, 0x93, 0x00, 0x85, 0xc0),            // mov eax, [0x93f660]; test eax, eax
     UI_HOOK(0x4d0450, console_skip, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0x7d, 0x08),  // ...; push esi; push edi; mov edi, [ebp+8]
 };
 
