@@ -13,19 +13,19 @@ static SDL_Texture *texture;
 static int tex_w, tex_h;
 
 // How the frame is stretched to the window, from CHIRON_SCALE:
-//   sharp (default): blown up by the largest whole number that fits, with
+//   sharp: blown up by the largest whole number that fits, with
 //     hard pixel edges, then smoothly stretched the rest of the way. Pixels
 //     stay crisp without some rows and columns coming out wider than others.
-//   crisp: blown up with hard edges by the smallest whole number that reaches
-//     the window, then smoothly shrunk to fit. Shrinking a little blurs much
+//   crisp (default): blown up with hard edges by the smallest whole number
+//     that reaches the window, then smoothly shrunk to fit. Shrinking a little blurs much
 //     less than stretching, so edges stay crisper than sharp's at fractional
 //     scales (a 1024x768 frame on a 2160-line screen: 3x and shrunk by 0.94,
 //     rather than 2x and stretched by 1.41).
 //   nearest: hard edges all the way (uneven pixel sizes at fractional scales).
 //   smooth: one smooth stretch (soft at large scales).
 enum { SCALE_SHARP, SCALE_CRISP, SCALE_NEAREST, SCALE_SMOOTH };
-static int scale_mode;
-static SDL_Texture *scaled;  // sharp: the frame at a whole-number scale
+static int scale_mode = SCALE_CRISP;
+static SDL_Texture *scaled;  // sharp and crisp: the frame at a whole-number scale
 static int scaled_k;
 static Uint32 wake_event;
 
@@ -35,10 +35,10 @@ void sdl_host_init(void) {
     done = 1;
     const char *mode = getenv("CHIRON_SCALE");
     if (mode && !strcmp(mode, "nearest")) scale_mode = SCALE_NEAREST;
-    else if (mode && !strcmp(mode, "crisp")) scale_mode = SCALE_CRISP;
+    else if (mode && !strcmp(mode, "sharp")) scale_mode = SCALE_SHARP;
     else if (mode && !strcmp(mode, "smooth")) scale_mode = SCALE_SMOOTH;
-    else if (mode && *mode && strcmp(mode, "sharp"))
-        fprintf(stderr, "chiron: CHIRON_SCALE=%s: expected sharp, crisp, nearest or smooth; using sharp\n", mode);
+    else if (mode && *mode && strcmp(mode, "crisp"))
+        fprintf(stderr, "chiron: CHIRON_SCALE=%s: expected crisp, sharp, nearest or smooth; using crisp\n", mode);
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");  // let SIGINT/SIGTERM end the process
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
