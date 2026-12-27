@@ -18,9 +18,8 @@
 // Palette by the game's addresses (bad arguments, a full table) and starts
 // two, keeping the answers, the cycle slots and the Time objects' fields as
 // state (`pal_cycle`): a cycle count one more and a timer not started each
-// changed it. Written but left unhooked, since no plant in them showed: the
-// destructor (0x5fe2e0, a jump to _close: the palettes it closes are never
-// read again) and the class's close at exit (0x5fecf0). Palette_set
+// changed it. The destructor (0x5fe2e0, a jump to _close) and the class's
+// close at exit (0x5fecf0) are smallfn.c's, checked by its sweep. Palette_set
 // (the palette Windows is showing) and the cycle's timer callback are in
 // screen.c, with the rest of what reaches the window. The tables made by hue
 // call the game's own sin and cos.

@@ -1,0 +1,40 @@
+# The Jackal session dialog and the dead or start-and-exit pieces next to it (src/engine/jacksess.c), which nothing in a
+# game reaches: the host's `sess_life V` steps (src/engine/jacksess_life.c) run them by the game's addresses on scratch
+# objects, the Windows, network and heap callees recorded; each variant is a slot of the state region `sess`.
+18 host sess_life 0
+19.5 snap v0
+21 host sess_life 1
+22.5 snap v1
+24 host sess_life 2
+25.5 snap v2
+27 host sess_life 3
+28.5 snap v3
+30 host sess_life 4
+31.5 snap v4
+33 host sess_life 5
+34.5 snap v5
+36 host sess_life 6
+37.5 snap v6
+39 host sess_life 7
+40.5 snap v7
+42 host sess_life 8
+43.5 snap v8
+45 host sess_life 9
+46.5 snap v9
+48 host sess_life 10
+49.5 snap v10
+51 host sess_life 11
+52.5 snap v11
+54 host sess_life 12
+55.5 snap v12
+57 host sess_life 13
+58.5 snap v13
+60 host sess_life 14
+61.5 snap v14
+63 host sess_life 15
+64.5 snap v15
+66 host sess_life 16
+67.5 snap v16
+69 host sess_life 17
+70.5 snap v17
+74 close
