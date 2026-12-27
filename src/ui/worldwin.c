@@ -37,12 +37,13 @@
 // The destructor (0x4c4a70), the scalar deleting destructor (0x4c4c70) and the Buffer's operator-delete thunk
 // (0x4c4ca0) are hooked in uilife2.c and checked there against spies; the static initializer (0x4c38b0) and its
 // atexit thunk (0x4c38d0) are statinit.c's.
-// Not hooked (still the original's):
-// - on_left_double_click (0x4c3e90, `ret 8`) and clear_terrain (0x4c45e0, `ret`, called by world_climate): shorter
-//   than a jump;
-// - the other dead functions, which nothing calls and no table holds and coverage.py does not count as starts: 0x4c38e0
-//   and 0x4c3910 (close and open without the mode word), 0x4c3a70 (the video rectangle, inlined in init), 0x4c4610
-//   (redraw_update's twin) and 0x4c4cb0 (a window-list append).
+// The other dead functions, which nothing calls and no table holds (coverage.py sees them by the padding before them),
+// are written below and hooked in uilife2.c, whose sweep checks them against spies and a recorder vtable: 0x4c38e0 and
+// 0x4c3910 (the world/map switch's two halves without the mode word), 0x4c3a70 (the video rectangle, inlined in
+// init) and 0x4c4610 (redraw_update's twin). 0x4c4cb0, once listed here as a window-list append, is the append of an
+// abstract item class after WorldWin's code (uilife2.c).
+// Not hooked (still the original's): on_left_double_click (0x4c3e90, `ret 8`) and clear_terrain (0x4c45e0, `ret`,
+// called by world_climate): shorter than a jump.
 //
 // Differences from the original that can't be seen: the exception frames are not reproduced.
 // Differences from OpenSMACX/Thinker: neither has these functions' bodies; the names are our own.
@@ -494,6 +495,43 @@ void UI_THIS worldwin_click(struct game_worldwin *ww, int px, int py, int right,
 
 void UI_THIS worldwin_on_left_click(struct game_worldwin *ww, int px, int py) { worldwin_click(ww, px, py, 0, 0); }
 void UI_THIS worldwin_on_right_click(struct game_worldwin *ww, int px, int py) { worldwin_click(ww, px, py, 1, 0); }
+
+// ---- Code nothing calls ---------------------------------------------------------------------------------------
+//
+// Four functions no code, vtable or table refers to, checked by uilife2.c's sweep against spies (so they call what
+// they call by its game address, where the spies sit). They ignore `this` and work on the global object.
+
+// 0x4c38e0: show_map without the mode word (close's body): the button pair set to the map's, the spare map window
+// shown, the world map hidden.
+void UI_THIS worldwin_show_map_2(struct game_worldwin *ww) {
+    (void)ww;
+    ((void(UI_THIS *)(void *, int, int))game_at(0x62b870))(game_at(BUTTON_GROUP), ID_MAP, 0);
+    UI_VCALL(win_show_fn, mw_win(map_win(1)), VT_SHOW, 0);
+    ((win_fn)game_at(0x5edcd0))(game_at(WORLDWIN_BASE));
+}
+
+// 0x4c3910: show_world without the mode word (open's body).
+void UI_THIS worldwin_show_world_2(struct game_worldwin *ww) {
+    (void)ww;
+    ((void(UI_THIS *)(void *, int, int))game_at(0x62b870))(game_at(BUTTON_GROUP), ID_WORLD, 0);
+    UI_VCALL(win_fn, mw_win(map_win(1)), VT_HIDE);
+    ((win_show_fn)game_at(0x5ed9d0))(game_at(WORLDWIN_BASE), 0);
+}
+
+// 0x4c3a70: the window's rectangle taken from the video rectangle and the flag set (init's first step, inlined there).
+// The words are copied in the original's order: left, top, bottom, right.
+void worldwin_video_rect(void) {
+    int32_t *from = word_at(VIDEO_RECT), *to = word_at(WIN_RECT);
+    to[0] = from[0], to[1] = from[1], to[3] = from[3], to[2] = from[2];
+    *word_at(VIDEO_FLAGS) |= 8;
+}
+
+// 0x4c4610: redraw_update's twin: drawn again (the vtable's redraw) and put on screen.
+void UI_THIS worldwin_redraw_update_2(struct game_worldwin *ww, int x, int y) {
+    (void)x, (void)y;
+    UI_VCALL(win_fn, ww, VT_REDRAW);
+    ((win_fn)game_at(0x5d5890))(ww);
+}
 
 // ---- Life cycle -----------------------------------------------------------------------------------------------
 

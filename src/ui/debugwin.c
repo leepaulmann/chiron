@@ -14,8 +14,8 @@
 //
 // The class's close 0x5c98e0 (it only clears the daemon pointer), the destructor 0x5c9e00, the deleting destructor 0x5c9e80 and the
 // Buffer part's thunk 0x5c9eb0 run only at exit; they are hooked too and checked by scene.c's `host life_cw`, which runs them on a
-// scratch window built by the constructor and records its fields. Left with the original: 0x5c98f0 (a redraw forwarder nothing
-// references).
+// scratch window built by the constructor and records its fields. The redraw forwarder 0x5c98f0, which nothing
+// references, is hooked in uilife2.c and checked there against a recorder vtable.
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the names are our own.
 #include "debugwin.h"

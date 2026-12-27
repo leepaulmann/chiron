@@ -15,14 +15,16 @@
 //   argument and a destructor of the object's virtual base after its own: a shape statinit.c's table has not), and the
 //   sound engine's two library forwards nothing calls (0x4c5fb0, 0x4c6000): checked against spies. A spy is a
 //   shadow-only hook on a function these call (module `uilife2_spies`, listed after every module whose hooks it chains
-//   in front of): while the sweep records, on the sweep's thread, it writes down its address, ecx and the first four
+//   in front of): while the sweep records, on the sweep's thread, it writes down its address, ecx and the first ten
 //   words of its stack arguments and returns a made-up answer without running; otherwise it hands the call on. The sweep
 //   runs the original (through its trampoline) and ours with the same registers and arguments over a scratch object
 //   and compares the spies' records, the answer, the bytes the callee popped and the scratch memory. A thunk to a
 //   function that is only `ret 8` (0x48bfd0, 0x48c000) shows only the bytes popped.
 // - Constant stubs of five bytes or more (`xor eax, eax; ret n`, `mov eax, 0xb; ret n`, `mov eax, 1; ret 0x10`):
 //   compared by their answer and the bytes they pop. Those shorter than a jump (`ret`, `ret n`, `xor eax, eax; ret`,
-//   0x4c6b00's `mov eax, [ecx+0x60]; ret`) cannot be hooked and stay the original's.
+//   0x4c6b00's `mov eax, [ecx+0x60]; ret`) cannot be hooked and stay the original's: 0x4834d0, 0x4a6010, 0x4ac130,
+//   0x4c1d00, 0x4c38a0, 0x4c3e90, 0x4c45e0, the sound engine's 0x4c5170-0x4c5b50, 0x4c6b00, 0x4c8140, 0x4c8950,
+//   0x4d9dc0 and 0x4d9dd0, and in the toolkit 0x5d5240, 0x5df570, 0x5df580, 0x5ed7c0 and 0x5ee020.
 // - The SetupWin's two scaling slots (0x4ada80, 0x4adaa0), the map square's draw rank 0x4c99d0 (nothing calls it), and
 //   the 24 static initializers at 0x48d550-0x48d820 that work out the plan window's layout words from the font sizes:
 //   compared by answer, or by the words they write (from the game's values and from random ones).
@@ -44,6 +46,30 @@
 //   soundeng, whose shadow-only recorder on the same address must chain in front of it. Spies can also answer a
 //   countdown (spy_seq: 1 for the first N calls, then 0) and let some callees run unrecorded (spy_silent: strcpy,
 //   the heap).
+// - More code nothing calls (lane DA; coverage.py sees it by the padding before it): WorldWin's four (worldwin.c), the
+//   abstract item class after it (vtable 0x66e098; constructor 0x4c4d70, destructor 0x4c4db0, list append 0x4c4cb0
+//   and remove 0x4c4d10), ReportIf's five panel closes 0x4a8470-0x4ac980, the network set-up window's close 0x481d10,
+//   the network notice 0x4cd060, soundx.dll's release 0x4c5f70 (FreeLibrary swapped for a recorder), the Wave's chain
+//   walk 0x4c7080, the base sound's constructor 0x4c8410 and destructor 0x4c8450 (reached only by unwinding) and the
+//   loaded list's remove 0x4c63d0 (a 4-byte test and a short jump: HOOK_JCC8).
+// - The toolkit's code nothing calls in 0x5c0000-0x5effff, found the same way, in this file for the same checks: the
+//   debug window's slot-0xf8 forward 0x5c98f0 and five constant stubs (0x5dfb40, 0x5e2460, 0x5e2470, 0x5ed9c0,
+//   0x5edfe0); GraphicWin's picture forwards 0x5d5470-0x5d54d0, the jump 0x5d5b70 and the row-by-row dissolve
+//   0x5d5b80 (BitBlt in a shift register's order), the window-handle forwards 0x5d6350-0x5d63b0 and the child window
+//   procedure 0x5d5c50 (GetWindowLongA and CallWindowProcA recorded), the screen fit 0x5d5590, the frame sprites
+//   0x5d68c0/0x5d6ec0, the nine-argument init 0x5d50f0, the PCX probe 0x5d7f20 (its stack Buffer recorded by offset),
+//   the word clear 0x5d8360; the Buffer's text colour 0x5dab90, the font swap around the writer 0x5db400 and the line
+//   0x5e07a0 (over a recorder DirectDraw surface whose Lock hands out a pixel block in the scratch; the original
+//   divides by zero on a flat line with dy 0, which the sweep avoids); the ten-object vector's constructor and
+//   destructor 0x5e35d0/0x5e35f0; and Win's init from a rectangle 0x5ec630, cursor set 0x5ec780, children's list add
+//   0x5ec9a0 and remove 0x5ecb60 (the allocators answer scratch blocks by call index, spy_mask_on), centre on the owner
+//   0x5ed700 (IsRectEmpty recorded), the dropped SetRect 0x5edff0, the event dispatchers 0x5ee460-0x5ee6b0 (0x5ee4d0
+//   follows a `ret 8` with no padding) and the window-DC drawing 0x5ef1e0-0x5efba0 (a line, two raised frames, a
+//   tiled rectangle, a fill: the DC's count, the primary surface and the GDI calls all recorded). The GDI imports are
+//   swapped for recorders on the sweep's thread (gdi_swap), whose answers, like the spies', come by call index under
+//   spy_mask_on, so each early exit is walked.
+// - zlib's zcalloc 0x640a50 and zcfree 0x640a70 (zlib.c's bodies), checked against spies on the C runtime's calloc and
+//   free; their hooks are in `uilife2_early`, before zlib, whose sweep's shadow-only pool chains in front of them.
 //
 // The game's calls run the original in shadow mode (SHADOW_PASS); the stubs, thunks and initializers run ours in both
 // modes (they hold nothing a check could compare and run before any game state exists). Their checks run once a turn
@@ -809,10 +835,16 @@ STUB(ul2_b_c_7110, B_RET(0xc))
 STUB(ul2_b_c_7120, B_RET(0xc))
 STUB(ul2_b_4_93e0, B_RET(4))
 STUB(ul2_one_10_6320, "    mov eax, 1\n    ret 0x10\n")
+STUB(ul2_fwd_f8_98f0, "    mov eax, [ecx]\n    jmp DWORD PTR [eax+0xf8]\n")
+STUB(ul2_eight_10_fb40, "    mov eax, 8\n    ret 0x10\n")
+STUB(ul2_eight_14_2460, "    mov eax, 8\n    ret 0x14\n")
+STUB(ul2_eight_14_2470, "    mov eax, 8\n    ret 0x14\n")
+STUB(ul2_zero_8_d9c0, ZERO_RET(8))
+STUB(ul2_zero_4_dfe0, ZERO_RET(4))
 
 // The spies. spy_rec (cdecl: the spy's address, ecx, and where the return address lies) answers whether it recorded.
 struct spy_rec {
-    uint32_t fn, ecx, a[4];
+    uint32_t fn, ecx, a[10];
 };
 static struct spy_rec spy_log[64];
 static int spy_n, spy_on;
@@ -823,6 +855,14 @@ uint32_t ul2_spy_answer;
 // each recorded answer is 1 while spy_seq counts down, then 0.
 static uint32_t spy_rel_first, spy_rel_base;
 static int spy_seq_on, spy_seq;
+// With spy_mask_on, each recorded answer is chosen by the call's index: 0 where spy_zero_mask has its bit, else
+// spy_ans_base + spy_ans_step × the index (pointers into the scratch, for the allocators). one_run clears it.
+static int spy_mask_on;
+static uint32_t spy_zero_mask, spy_ans_base, spy_ans_step;
+static uint32_t rec_answer(int idx) {
+    if (idx < 32 && (spy_zero_mask >> idx & 1)) return 0;
+    return spy_ans_base + spy_ans_step * (uint32_t)idx;
+}
 static void (*spy_fake_ctor)(uint32_t obj);  // run on the object when spy_rel_first's call is recorded
 static uint32_t spy_silent[4];  // spies that hand the call on without a record (the heap, whose addresses differ)
 static int spy_silent_n;
@@ -842,11 +882,13 @@ __attribute__((used)) int ul2_spy_rec(uint32_t fn, uint32_t ecx, const uint32_t 
         // (a cdecl callee, one that pops nothing yet takes arguments: ecx is whatever the caller left)
         uint32_t pop = nargs >> 8;
         nargs &= 0xff;
-        r->ecx = (pop == 0 && nargs) || fn == 0x64557f || fn == 0x645398 ? 0 : spy_rel(ecx);
-        for (uint32_t i = 0; i < nargs && i < 4; i++) r->a[i] = spy_rel(ret[1 + i]);
+        // (and the window DC's get and release, 0x5ec690 and 0x5ec6f0, which take nothing)
+        r->ecx = (pop == 0 && nargs) || fn == 0x64557f || fn == 0x645398 || fn == 0x5ec690 || fn == 0x5ec6f0 ? 0 : spy_rel(ecx);
+        for (uint32_t i = 0; i < nargs && i < 10; i++) r->a[i] = spy_rel(ret[1 + i]);
     }
     spy_n++;
     if (spy_seq_on) ul2_spy_answer = spy_seq > 0 ? (spy_seq--, 1u) : 0u;
+    if (spy_mask_on) ul2_spy_answer = rec_answer(spy_n - 1);
     return 1;
 }
 #define SPY(addr, pop, nargs)                                                                                  \
@@ -868,6 +910,13 @@ SPY(0x55b760, 0, 3) SPY(0x591d60, 0, 4) SPY(0x5c2020, 0, 4) SPY(0x591e50, 0, 3) 
 SPY(0x530320, 0, 0) SPY(0x600860, 0, 0) SPY(0x601bf0, 0x18, 6) SPY(0x602600, 8, 2) SPY(0x600f00, 0, 0) SPY(0x5fa870, 0, 0)
 SPY(0x406910, 0, 0) SPY(0x608e10, 0, 0) SPY(0x402970, 0, 0) SPY(0x401060, 0, 0) SPY(0x5e3820, 0, 0) SPY(0x607da0, 0, 0)
 SPY(0x607040, 0, 0) SPY(0x5d45b0, 0, 0) SPY(0x645460, 0, 2)
+SPY(0x62b870, 8, 2) SPY(0x5edcd0, 0, 0) SPY(0x5ed9d0, 4, 1) SPY(0x5d5890, 0, 0) SPY(0x609f20, 0, 0) SPY(0x4c3a40, 0, 0)
+SPY(0x47a890, 0x10, 4) SPY(0x644ef2, 0, 1) SPY(0x5fa830, 0, 0) SPY(0x629210, 0, 0) SPY(0x614f30, 0, 0) SPY(0x60e7c0, 0, 0)
+SPY(0x5d7a10, 0x10, 4) SPY(0x5d7a30, 0x10, 4) SPY(0x5d7ae0, 0x10, 4) SPY(0x5d5b80, 0, 0) SPY(0x5ebd80, 0x24, 9)
+SPY(0x5f1820, 0, 2) SPY(0x5ed7d0, 8, 2) SPY(0x5de8f0, 4, 1) SPY(0x5f2c60, 0, 0) SPY(0x5fe460, 0, 0) SPY(0x5ec690, 0, 0)
+SPY(0x646ed0, 0, 2) SPY(0x5e3503, 0, 0) SPY(0x5ec6f0, 0, 0) SPY(0x5e3563, 4, 1) SPY(0x5d9be0, 0x1c, 7) SPY(0x5d4e40, 0, 0) SPY(0x5ec680, 0x24, 9)
+SPY(0x5d7030, 0, 0) SPY(0x5eef60, 8, 2) SPY(0x5d7670, 0x10, 4) SPY(0x5d7de0, 0x10, 4) SPY(0x5d7470, 0, 0) SPY(0x5db450, 8, 2)
+SPY(0x5d4680, 4, 1) SPY(0x5d4510, 0, 1)
 
 // hcall(fn, ecx, n, args, &popped, &ecx_after): calls fn with ecx and n stack words (args[0] nearest), answers eax, and
 // stores the bytes the callee popped and ecx as the callee left it (a thunk to a lone `ret n`, or to a spy, leaves the
@@ -881,6 +930,756 @@ __asm__(".text\n.intel_syntax noprefix\nul2_hcall:\n"
         "    mov edx, esp\n    sub edx, edi\n    mov ecx, [ebp+24]\n    mov [ecx], edx\n"
         "    mov esp, esi\n    pop ebx\n    pop edi\n    pop esi\n    pop ebp\n    ret\n.att_syntax prefix\n");
 uint32_t ul2_hcall(const void *fn, uint32_t ecx, int n, const uint32_t *args, int32_t *popped, uint32_t *ecx_after);
+
+// ---- More code nothing calls in 0x480000-0x4dffff (lane DA) ---------------------------------------------------------
+//
+// None of these is referred to by any code, vtable or table of the executable (a byte scan finds no reference; coverage.py
+// sees them only by the padding before them). They call what they call by its game address, where the spies sit.
+
+// WorldWin's four (worldwin.c).
+void UL_THIS worldwin_show_map_2(void *ww);
+void UL_THIS worldwin_show_world_2(void *ww);
+void worldwin_video_rect(void);
+void UL_THIS worldwin_redraw_update_2(void *ww, int x, int y);
+
+// 0x4c4d70, 0x4c4db0, 0x4c4cb0, 0x4c4d10: an abstract class after WorldWin's code (vtable 0x66e098, every slot the C
+// runtime's _purecall), kept on a list whose ends are the words 0x90d944 (first) and 0x90d948 (last): the flags at +4
+// (bit 1: on the list), the previous item at +0x18 and the next at +0x1c. Nothing constructs one; the destructor is
+// reached only from two exception-unwinding funclets (0x659ea3, 0x659eb5).
+enum { ITEM_VTABLE = 0x66e098, ITEM_FIRST = 0x90d944, ITEM_LAST = 0x90d948 };
+void *UL_THIS item_ctor(uint8_t *o) {
+    U32(o, 0) = game_va(ITEM_VTABLE);
+    U32(o, 4) = 0;  // (a memset of 4 bytes in the original)
+    U32(o, 0xc) = 0;
+    U32(o, 0x18) = 0;
+    U32(o, 0x1c) = 0;
+    U32(o, 0x10) = 0;
+    U32(o, 0x14) = 0;
+    U32(o, 8) = 0x7f;
+    return o;
+}
+// The destructor: the vtable set back, and the object at +0x14, if any, told through its slot 0x10 (a tail jump, so
+// its answer is the destructor's; with none, eax is what the caller left).
+uint32_t UL_THIS item_dtor(uint8_t *o) {
+    U32(o, 0) = game_va(ITEM_VTABLE);
+    uint8_t *p = (uint8_t *)(uintptr_t)U32(o, 0x14);
+    if (!p) return 0;
+    return ((t0_fn)(uintptr_t)U32((void *)(uintptr_t)U32(p, 0), 0x10))(p);
+}
+// Appended at the list's end unless it has a neighbour already; answers 0. (Each word is read back from the object
+// after the writes before it, as the original does, which matters only for an item linked to itself.)
+#define PTR(v) ((uint8_t *)(uintptr_t)(v))
+uint32_t UL_THIS item_append(uint8_t *o) {
+    if (U32(o, 0x1c) || U32(o, 0x18)) return 0;
+    uint32_t *first = game_at(ITEM_FIRST), *last = game_at(ITEM_LAST), self = (uint32_t)(uintptr_t)o;
+    if (!*last) {
+        *first = self;
+        *last = self;
+        U32(o, 0x1c) = 0;
+        U32(o, 0x18) = 0;
+    } else {
+        U32(o, 0x18) = *last;
+        *last = self;
+        U32(PTR(U32(o, 0x18)), 0x1c) = self;
+        U32(o, 0x1c) = 0;
+    }
+    U32(o, 4) |= 2;
+    return 0;
+}
+// Taken off the list, if on it (flag bit 1); answers 0.
+uint32_t UL_THIS item_remove(uint8_t *o) {
+    if (!(o[4] & 2)) return 0;
+    if (U32(o, 0x18)) U32(PTR(U32(o, 0x18)), 0x1c) = U32(o, 0x1c);
+    else U32(game_at(ITEM_FIRST), 0) = U32(o, 0x1c);
+    if (U32(o, 0x1c)) U32(PTR(U32(o, 0x1c)), 0x18) = U32(o, 0x18);
+    else U32(game_at(ITEM_LAST), 0) = U32(o, 0x18);
+    o[4] &= 0xfd;
+    U32(o, 0x1c) = 0;
+    U32(o, 0x18) = 0;
+    return 0;
+}
+
+// ReportIf's panel closings that nothing calls (report, 0x4a3950, has its own inline copies; reportif.c): each closes
+// the list boxes (0x609f20) and hides the windows (vtable slot 8) its panel opened.
+static void vhide(uint8_t *w) { ((t0_fn)(uintptr_t)U32(PTR(U32(w, 0)), 8))(w); }
+// 0x4a8470: the labs panel's.
+void UL_THIS reportif_close_labs(uint8_t *r) {
+    c0(0x609f20, r + 0xa2d0);
+    vhide(r + 0xba0c);
+    vhide(r + 0xc558);
+}
+// 0x4a9020: the energy panel's (the first list box is a global one, 0x87be84).
+void UL_THIS reportif_close_energy(uint8_t *r) {
+    c0(0x609f20, game_at(0x87be84));
+    c0(0x609f20, r + 0xa2d0);
+    c0(0x609f20, r + 0xae24);
+}
+// 0x4aa930: the projects panel's, unless the report shown (+8) is 4 or 5: the world map's windows hidden (hide_all) and
+// the two global windows at 0x7b39e8 and 0x7b4534.
+void UL_THIS reportif_close_projects(uint8_t *r) {
+    if (I32(r, 8) == 4 || I32(r, 8) == 5) return;
+    c0(0x4c3a40, game_at(0x8e9f60));
+    for (uint32_t w = 0x7b39e8; w <= 0x7b4534; w += 0xb4c) vhide(game_at(w));
+}
+// 0x4abe30: the security panel's.
+void UL_THIS reportif_close_security(uint8_t *r) {
+    vhide(r + 0x1bf9c);
+    vhide(r + 0x1d634);
+    vhide(r + 0x1cae8);
+}
+// 0x4ac980: the intel panel's.
+void UL_THIS reportif_close_intel(uint8_t *r) {
+    c0(0x609f20, r + 0xa2d0);
+    c0(0x609f20, r + 0xae24);
+}
+
+// 0x481d10: the network set-up window's close (netsetup.c's object; its destructor inlines the same steps): the two
+// settings blocks freed and cleared, the two seat words set to -1, the members closed (the list's spot 0xd34, the
+// StringBox 0xd40, the edit line 0x38e0, the check box 0x4454) and the window at 0x4f7c told through its slot 0x168.
+void UL_THIS netsetup_close(uint8_t *w) {
+    void (*crt_free)(uint32_t) = (void (*)(uint32_t))game_at(0x644ef2);
+    if (U32(w, 0x772c)) {
+        crt_free(U32(w, 0x772c));
+        U32(w, 0x772c) = 0;
+    }
+    if (U32(w, 0x7730)) {
+        crt_free(U32(w, 0x7730));
+        U32(w, 0x7730) = 0;
+    }
+    I32(w, 0x761c) = -1;
+    I32(w, 0x7620) = -1;
+    c0(0x5fa830, w + 0xd34);
+    c0(0x629210, w + 0xd40);
+    c0(0x614f30, w + 0x38e0);
+    c0(0x60e7c0, w + 0x4454);
+    ((t0_fn)(uintptr_t)U32(PTR(U32(w, 0x4f7c)), 0x168))(w + 0x4f7c);
+}
+
+// 0x4cd060: in a network game (0x93f660), the main NetMsg (0x805338) shows the label 0x687fdc for 5000 ms.
+void net_notice(void) {
+    if (!*(int32_t *)game_at(0x93f660)) return;
+    ((void(UL_THIS *)(void *, void *, int, int, int))game_at(0x47a890))(game_at(0x805338), game_at(0x687fdc), 5000, 0, 0);
+}
+
+// 0x4c5f70: soundx.dll let go: the loaded flag 0x90db7c cleared, the library freed (FreeLibrary) and its handle
+// 0x90db78 cleared if there is one, and the entry table's 11 words cleared.
+void sound_lib_free(void) {
+    uint32_t h = U32(game_at(0x90db78), 0);
+    U32(game_at(0x90db7c), 0) = 0;
+    if (h) {
+        (*(int(STD **)(uint32_t))game_at(0x669128))(h);
+        U32(game_at(0x90db78), 0) = 0;
+    }
+    memset(game_at(0x90db24), 0, 11 * 4);
+}
+
+// 0x4c7080: a Wave's method (one argument, not used) that walks the chain of +0x3c links to its end and answers 1.
+uint32_t UL_THIS wave_chain_end(uint8_t *w, uint32_t unused) {
+    (void)unused;
+    for (uint8_t *p = PTR(U32(w, 0x3c)); p; p = PTR(U32(p, 0x3c))) {
+    }
+    return 1;
+}
+
+// 0x4c8410: the base sound's constructor (vtable 0x66e444): +4 = 0x7f, +8 = 0, 0x24 bytes from +0xc cleared, +0x30 = 0.
+void *UL_THIS sound_base_ctor(uint8_t *o) {
+    U32(o, 0) = game_va(0x66e444);
+    U32(o, 4) = 0x7f;
+    U32(o, 8) = 0;
+    memset(o + 0xc, 0, 0x24);
+    U32(o, 0x30) = 0;
+    return o;
+}
+// 0x4c8450: the base sound's destructor, the vtable set back (reached only from exception-unwinding funclets).
+void UL_THIS sound_base_dtor(uint8_t *o) { U32(o, 0) = game_va(0x66e444); }
+
+
+// 0x4c63d0: a sound taken off the loaded list (first 0x90db20, last 0x90db1c; the flags at +0x40, bit 1 on the list,
+// the previous at +0x44, the next at +0x48): item_remove's shape at other offsets. Nothing calls it (soundeng.c inlines
+// its body as unlink_sound, where the original inlines it); it starts with a 4-byte test and a short jump.
+uint32_t UL_THIS sound_list_remove(uint8_t *o) {
+    if (!(o[0x40] & 2)) return 0;
+    if (U32(o, 0x44)) U32(PTR(U32(o, 0x44)), 0x48) = U32(o, 0x48);
+    else U32(game_at(0x90db20), 0) = U32(o, 0x48);
+    if (U32(o, 0x48)) U32(PTR(U32(o, 0x48)), 0x44) = U32(o, 0x44);
+    else U32(game_at(0x90db1c), 0) = U32(o, 0x44);
+    uint32_t flags = U32(o, 0x40) & ~2u;
+    U32(o, 0x48) = 0, U32(o, 0x40) = flags, U32(o, 0x44) = 0;
+    return 0;
+}
+
+// ---- Code nothing calls in 0x5c0000-0x5effff (lane DA) --------------------------------------------------------------
+//
+// The toolkit's functions that no code, vtable or table refers to (coverage.py finds them by the padding before them),
+// checked here the same way, by spies and recorder vtables and import slots.
+
+// 0x5c98f0 (debugwin.c's class): a tail jump to the vtable's slot 0xf8 (STUB ul2_fwd_f8_98f0, with the stubs). The
+// constant stubs here: 0x5dfb40 (`mov eax, 8; ret 0x10`), 0x5e2460 and 0x5e2470 (`mov eax, 8; ret 0x14`), 0x5ed9c0
+// (`xor eax, eax; ret 8`) and 0x5edfe0 (`xor eax, eax; ret 4`).
+
+#define VSLOT(o, off) ((void *)(uintptr_t)U32(PTR(U32((o), 0)), (off)))
+
+// 0x5d5470, 0x5d54a0, 0x5d54d0 (graphicwin.c's class): a GraphicWin's four arguments handed to its Buffer's (at 0x444)
+// picture methods 0x5d7a10, 0x5d7a30 and 0x5d7ae0 (bufimg.c).
+typedef uint32_t(UL_THIS *t4_fn)(void *, uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t UL_THIS gw_pic_a(uint8_t *w, uint32_t a, uint32_t b, uint32_t c, uint32_t d) { return ((t4_fn)game_at(0x5d7a10))(w + 0x444, a, b, c, d); }
+uint32_t UL_THIS gw_pic_b(uint8_t *w, uint32_t a, uint32_t b, uint32_t c, uint32_t d) { return ((t4_fn)game_at(0x5d7a30))(w + 0x444, a, b, c, d); }
+uint32_t UL_THIS gw_pic_c(uint8_t *w, uint32_t a, uint32_t b, uint32_t c, uint32_t d) { return ((t4_fn)game_at(0x5d7ae0))(w + 0x444, a, b, c, d); }
+
+// 0x5d5b70: a jump to 0x5d5b80.
+uint32_t UL_THIS gw_thunk_5b80(uint8_t *w) { return c0(0x5d5b80, w); }
+
+// 0x5d6380 and 0x5d63b0 (cdecl hwnd, a, b, c): the GraphicWin a window handle keeps (GetWindowLongA -21) told through
+// its slot 0x40 or 0x154; 0 when the handle keeps none. 0x5d6380 passes (a, b, c, 0), 0x5d63b0 (a, b, c).
+typedef uint32_t(STD *get_long_fn)(uint32_t, int);
+static uint8_t *hwnd_object(uint32_t hwnd) { return PTR((*(get_long_fn *)game_at(0x66934c))(hwnd, -21)); }
+uint32_t gw_hwnd_40(uint32_t hwnd, uint32_t a, uint32_t b, uint32_t c) {
+    uint8_t *o = hwnd_object(hwnd);
+    if (!o) return 0;
+    return ((t4_fn)(uintptr_t)U32(PTR(U32(o, 0)), 0x40))(o, a, b, c, 0);
+}
+typedef uint32_t(UL_THIS *t3_fn)(void *, uint32_t, uint32_t, uint32_t);
+uint32_t gw_hwnd_154(uint32_t hwnd, uint32_t a, uint32_t b, uint32_t c) {
+    uint8_t *o = hwnd_object(hwnd);
+    if (!o) return 0;
+    return ((t3_fn)(uintptr_t)U32(PTR(U32(o, 0)), 0x154))(o, a, b, c);
+}
+// 0x5d6350 (cdecl hwnd, a, b, c): the same through slot 0x11c (a, b, c).
+uint32_t gw_hwnd_11c(uint32_t hwnd, uint32_t a, uint32_t b, uint32_t c) {
+    uint8_t *o = hwnd_object(hwnd);
+    if (!o) return 0;
+    return ((t3_fn)(uintptr_t)U32(PTR(U32(o, 0)), 0x11c))(o, a, b, c);
+}
+// 0x5d5590: the window sized to the screen (its slot 0xc with the screen's width and height, 0x9b7b1c and 0x9b7b20,
+// and 0; that slot's error answered), moved to (0, 0) (0x5ed7d0) and its Buffer synced to the palette; 0.
+uint32_t UL_THIS gw_fit_screen(uint8_t *w) {
+    uint32_t r = ((t3_fn)VSLOT(w, 0xc))(w, U32(game_at(0x9b7b1c), 0), U32(game_at(0x9b7b20), 0), 0);
+    if (r) return r;
+    ((uint32_t(UL_THIS *)(void *, int32_t, int32_t))game_at(0x5ed7d0))(w, 0, 0);
+    c1(0x5de8f0, w + 0x444, U32(game_at(0x9b8180), 0));
+    return 0;
+}
+// 0x5d5c50 (stdcall hwnd, msg, wparam, lparam): the child windows' procedure: WM_SIZE goes to the GraphicWin's slot
+// 0x11c (wparam and the two signed halves of lparam), WM_SETCURSOR to its slot 0x154 (wparam and the unsigned halves),
+// both answering 0 without one (WM_SIZE always); anything else to the game's window procedure 0x5f0650
+// (CallWindowProcA).
+uint32_t STD gw_child_proc(uint32_t hwnd, uint32_t msg, uint32_t wp, uint32_t lp) {
+    if (msg == 5) {
+        uint8_t *o = hwnd_object(hwnd);
+        if (o) ((t3_fn)(uintptr_t)U32(PTR(U32(o, 0)), 0x11c))(o, wp, (uint32_t)(int16_t)lp, (uint32_t)(int16_t)(lp >> 16));
+        return 0;
+    }
+    if (msg == 0x20) {
+        uint8_t *o = hwnd_object(hwnd);
+        if (!o) return 0;
+        return ((t3_fn)(uintptr_t)U32(PTR(U32(o, 0)), 0x154))(o, wp, lp & 0xffff, lp >> 16);
+    }
+    typedef uint32_t(STD * cwp_fn)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+    return (*(cwp_fn *)game_at(0x6692ac))(game_va(0x5f0650), hwnd, msg, wp, lp);
+}
+
+// The GraphicWin's eleven frame sprites (0x9cc..0x9f4) in the order the defaults (0x9b3394..0x9b33bc) are copied.
+static const uint16_t frame_from_default[11][2] = {{0x9cc, 0}, {0x9d4, 8}, {0x9d0, 4}, {0x9d8, 0xc}, {0x9e8, 0x10}, {0x9e4, 0x14},
+                                                   {0x9dc, 0x18}, {0x9e0, 0x1c}, {0x9ec, 0x24}, {0x9f0, 0x20}, {0x9f4, 0x28}};
+// 0x5d6ec0: a framed window's (flags 0x30000000) sprites set to the defaults.
+void UL_THIS gw_default_frame(uint8_t *w) {
+    if (!(U32(w, 0x98) & 0x30000000)) return;
+    for (int i = 0; i < 11; i++) U32(w, frame_from_default[i][0]) = U32(game_at(0x9b3394), frame_from_default[i][1]);
+}
+// 0x5d68c0 (one argument, an array of eleven sprites): the frame's sprites taken from it and, when the four needed ones
+// are set (flag 0x10: the top-left, top-right, bottom-left and bottom-right corners; else the side pieces 0x9ec, 0x9f0
+// with 0x9d0, 0x9d8), the frame's least size (0x134, 0x138) worked out from their widths (+0x18) and heights (+0x1c).
+static const uint16_t frame_from_array[11][2] = {{0x9cc, 0}, {0x9d4, 4}, {0x9d0, 8}, {0x9d8, 0xc}, {0x9e8, 0x10}, {0x9dc, 0x14},
+                                                 {0x9e0, 0x18}, {0x9e4, 0x1c}, {0x9ec, 0x24}, {0x9f0, 0x28}, {0x9f4, 0x20}};
+void UL_THIS gw_set_frame(uint8_t *w, const uint8_t *sprites) {
+    if (!sprites) return;
+    for (int i = 0; i < 11; i++) U32(w, frame_from_array[i][0]) = U32(sprites, frame_from_array[i][1]);
+    uint32_t a_off = w[0x98] & 0x10 ? 0x9cc : 0x9ec, b_off = w[0x98] & 0x10 ? 0x9d4 : 0x9f0;
+    uint8_t *a = PTR(U32(w, a_off)), *b, *c, *d;
+    if (!a) return;
+    if (!(b = PTR(U32(w, b_off)))) return;
+    if (!(c = PTR(U32(w, 0x9d0)))) return;
+    if (!(d = PTR(U32(w, 0x9d8)))) return;
+    int32_t x = I32(a, 0x18) + I32(b, 0x18), x2 = I32(d, 0x18) + I32(c, 0x18);
+    I32(w, 0x134) = x;
+    if (x <= x2) x = x2;
+    I32(w, 0x134) = x;
+    int32_t y = I32(PTR(U32(w, a_off)), 0x1c) + I32(c, 0x1c), y2 = I32(d, 0x1c) + I32(b, 0x1c);
+    I32(w, 0x138) = y;
+    if (y <= y2) y = y2;
+    I32(w, 0x138) = y;
+}
+
+// 0x5d8360: the word 0x9b3a54 cleared.
+void clear_9b3a54(void) { U32(game_at(0x9b3a54), 0) = 0; }
+
+// 0x5e35d0 and 0x5e35f0: the constructor and destructor of the ten 0x30-byte objects at 0x9b37e0 (statinit_list.h's
+// vector there): nine words cleared; the constructor answers the object, the destructor 0.
+void *UL_THIS nine_ctor(uint8_t *o) {
+    memset(o, 0, 9 * 4);
+    return o;
+}
+uint32_t UL_THIS nine_dtor(uint8_t *o) {
+    memset(o, 0, 9 * 4);
+    return 0;
+}
+
+// 0x5ec630 (thiscall rect, a, b, c, d, e): Win_init from a rectangle: 3 without one, else Win_init (0x5ebd80) with the
+// rectangle's left, top, width and height and the five arguments.
+uint32_t UL_THIS win_init_rect(uint8_t *w, const int32_t *r, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e) {
+    if (!r) return 3;
+    typedef uint32_t(UL_THIS * init_fn)(void *, int32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+    return ((init_fn)game_at(0x5ebd80))(w, r[0], r[1], r[2] - r[0], r[3] - r[1], a, b, c, d, e);
+}
+// 0x5ec780 (one argument, a cursor): 7 for a cursor whose first word is 0; else the window's cursor words set (0x188 and
+// 0x198 cleared, 0x194 the cursor) and the software cursor updated (0x5f1820(0, 1)); 0.
+uint32_t UL_THIS win_set_cursor_2(uint8_t *w, uint32_t *cur) {
+    if (cur && !*cur) return 7;
+    U32(w, 0x188) = 0;
+    U32(w, 0x194) = (uint32_t)(uintptr_t)cur;
+    U32(w, 0x198) = 0;
+    ((void (*)(int, int))game_at(0x5f1820))(0, 1);
+    return 0;
+}
+// 0x5ed700: the window centred over its owner (+0xc4) by Win_move (0x5ed7d0): 1 without an owner, 7 when the owner's
+// rectangle (0x14c) is empty (IsRectEmpty).
+uint32_t UL_THIS win_center_owner(uint8_t *w) {
+    uint8_t *p = PTR(U32(w, 0xc4));
+    if (!p) return 1;
+    int32_t r[4];
+    memcpy(r, p + 0x14c, 16);
+    if ((*(int(STD **)(const int32_t *))game_at(0x66933c))(r)) return 7;
+    int32_t y = ((I32(p, 0x158) - I32(p, 0x150) - I32(w, 0x158) + I32(w, 0x150)) >> 1) + r[1];
+    int32_t x = ((I32(p, 0x154) - I32(w, 0x154) + I32(w, 0x14c) - I32(p, 0x14c)) >> 1) + r[0];
+    return ((uint32_t(UL_THIS *)(void *, int32_t, int32_t))game_at(0x5ed7d0))(w, x, y);
+}
+// 0x5edff0 (thiscall a, b, c, d): SetRect on a rectangle of its own frame, (a, b) to (a + c, b + d), which is then
+// dropped; answers SetRect's answer.
+uint32_t UL_THIS win_rect_dropped(uint8_t *w, int32_t a, int32_t b, int32_t c, int32_t d) {
+    (void)w;
+    int32_t r[4];
+    return (*(uint32_t(STD **)(int32_t *, int32_t, int32_t, int32_t, int32_t))game_at(0x669274))(r, a, b, a + c, b + d);
+}
+
+// 0x5ee460: an event of the window's (no argument): it becomes the event window (0x9b7ab8), its callback (0x404) runs, its slot
+// 0x38, and the window at 0x18, unless its slot 0x5c answers non-zero, is told through its slot 0x1c.
+typedef uint32_t(UL_THIS *v0_fn)(void *);
+typedef uint32_t(UL_THIS *v2_fn)(void *, uint32_t, uint32_t);
+static void notify_parent(uint8_t *p) {
+    if (p && !((v0_fn)VSLOT(p, 0x5c))(p)) ((v0_fn)VSLOT(p, 0x1c))(p);
+}
+void UL_THIS win_event_460(uint8_t *w) {
+    U32(game_at(0x9b7ab8), 0) = (uint32_t)(uintptr_t)w;
+    if (U32(w, 0x404)) ((void (*)(void))(uintptr_t)U32(w, 0x404))();
+    ((v0_fn)VSLOT(w, 0x38))(w);
+    notify_parent(PTR(U32(w, 0x18)));
+}
+// 0x5ee4a0 (a, b): unless the window is closed (0x200000) or hidden (0x9c bit 8), slot 0x3c (a) when b is 0, else slot
+// 0x78 (a).
+uint32_t UL_THIS win_event_4a0(uint8_t *w, uint32_t a, uint32_t b) {
+    if ((U32(w, 0x98) & 0x200000) || (w[0x9c] & 8)) return 0;
+    return ((t1_fn)VSLOT(w, b ? 0x78 : 0x3c))(w, a);
+}
+// 0x5ee4d0, 0x5ee570, 0x5ee610, 0x5ee6b0 (x, y, double): a mouse button's event, unless closed or hidden: a single
+// press makes the window the event window, runs its callback (cdecl x, y) and its slot, then tells a window it keeps
+// (unless that one's slot 0x5c answers non-zero) through its slot 0x1c; a double click goes to another slot and window.
+static void win_button_event(uint8_t *w, uint32_t x, uint32_t y, uint32_t dbl, uint32_t cb, uint32_t slot, uint32_t keep,
+                             uint32_t slot2, uint32_t keep2) {
+    if ((U32(w, 0x98) & 0x200000) || (w[0x9c] & 8)) return;
+    if (!dbl) {
+        U32(game_at(0x9b7ab8), 0) = (uint32_t)(uintptr_t)w;
+        if (U32(w, cb)) ((void (*)(uint32_t, uint32_t))(uintptr_t)U32(w, cb))(x, y);
+        ((v2_fn)VSLOT(w, slot))(w, x, y);
+        notify_parent(PTR(U32(w, keep)));
+    } else {
+        ((v2_fn)VSLOT(w, slot2))(w, x, y);
+        notify_parent(PTR(U32(w, keep2)));
+    }
+}
+void UL_THIS win_button_4d0(uint8_t *w, uint32_t x, uint32_t y, uint32_t d) { win_button_event(w, x, y, d, 0x408, 0x44, 0x1c, 0x7c, 0x4c); }
+void UL_THIS win_button_570(uint8_t *w, uint32_t x, uint32_t y, uint32_t d) { win_button_event(w, x, y, d, 0x40c, 0x70, 0x44, 0x98, 0x68); }
+void UL_THIS win_button_610(uint8_t *w, uint32_t x, uint32_t y, uint32_t d) { win_button_event(w, x, y, d, 0x410, 0x74, 0x48, 0x9c, 0x6c); }
+void UL_THIS win_button_6b0(uint8_t *w, uint32_t x, uint32_t y, uint32_t d) { win_button_event(w, x, y, d, 0x414, 0x4c, 0x20, 0x80, 0x50); }
+
+// 0x5d5b80 (reached by the jump at 0x5d5b70): the window's Buffer copied to the screen a row at a time, the rows in the
+// order of a shift register (taps from the table 0x696b6c, indexed by the height's bit length, 0x628ab0), each row
+// below the height copied (BitBlt, SRCCOPY); row 0 never is. The Buffer is synced to the palette first; without the
+// window's DC nothing is drawn, and without the Buffer's the DC is given back at once.
+void UL_THIS gw_dissolve(uint8_t *w) {
+    uint8_t *buf = w + 0x444;
+    c1(0x5de8f0, buf, U32(game_at(0x9b8180), 0));
+    c0(0x5f2c60, w);
+    c0(0x5fe460, PTR(U32(game_at(0x9b8180), 0)));
+    uint32_t dc = ((uint32_t (*)(void))game_at(0x5ec690))();
+    if (!dc) return;
+    uint32_t src = c0(0x5e3503, buf);
+    if (!src) {
+        ((void (*)(void))game_at(0x5ec6f0))();
+        return;
+    }
+    int32_t height = -I32(w, 0x4c8), width = I32(w, 0x4c4);
+    uint32_t taps = U32(game_at(0x696b6c), 4 * ((int (*)(int))game_at(0x628ab0))(height));
+    typedef int(STD * blt_fn)(uint32_t, int, int, int, int, uint32_t, int, int, uint32_t);
+    uint32_t row = 1;
+    do {
+        if ((int32_t)row < height) (*(blt_fn *)game_at(0x669054))(dc, 0, (int)row, width, 1, src, 0, (int)row, 0xcc0020);
+        row = row & 1 ? row >> 1 : (row >> 1) ^ taps;
+    } while (row != 1);
+    ((void (*)(void))game_at(0x5ec6f0))();
+    c1(0x5e3563, buf, 1);
+}
+
+// 0x5d50f0 (nine arguments, as Win_init's, 0x5ec680): a GraphicWin set up: its parts reset (0x5d4e40), a framed window
+// (flags 0x30000000) given the default frame sprites, the window made (0x5ec680; its error answered), then the Buffer's
+// owner set, the frame's sprites laid out (0x5d7030), the client size worked out (0x5eef60 on the arguments' own slots;
+// with flag 0x800 the screen's border width 0x9b8dd4 is added for frame bits 8 and 4 instead), and the Buffer made at
+// that size (0x5d7670; its error answered) and synced to the palette; 0.
+uint32_t UL_THIS gw_init_9(uint8_t *w, uint32_t a1, uint32_t a2, int32_t a3, int32_t a4, uint32_t a5, uint32_t flags,
+                           uint32_t a7, uint32_t a8, uint32_t a9) {
+    c0(0x5d4e40, w);
+    if (flags & 0x30000000)  // (gw_default_frame's copy, tested on the argument)
+        for (int i = 0; i < 11; i++) U32(w, frame_from_default[i][0]) = U32(game_at(0x9b3394), frame_from_default[i][1]);
+    typedef uint32_t(UL_THIS * init9_fn)(void *, uint32_t, uint32_t, int32_t, int32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+                                         uint32_t);
+    uint32_t r = ((init9_fn)game_at(0x5ec680))(w, a1, a2, a3, a4, a5, flags, a7, a8, a9);
+    if (r) return r;
+    U32(w, 0x448) = (uint32_t)(uintptr_t)w;
+    c0(0x5d7030, w);
+    if (!(flags & 0x800)) {
+        ((uint32_t(UL_THIS *)(void *, int32_t *, int32_t *))game_at(0x5eef60))(w, &a3, &a4);
+    } else {
+        int32_t border = *(int32_t *)game_at(0x9b8dd4);
+        if (w[0x98] & 8) a3 += border;
+        if (w[0x98] & 4) a4 += border;
+    }
+    r = ((uint32_t(UL_THIS *)(void *, int32_t, int32_t, uint32_t, uint32_t))game_at(0x5d7670))(w + 0x444, a3, a4, 0, 0);
+    if (r) return r;
+    c1(0x5de8f0, w + 0x444, U32(game_at(0x9b8180), 0));
+    return 0;
+}
+
+// 0x5d7f20 (four arguments): a picture file read through a Buffer of its own frame (constructor 0x5d7210, read
+// 0x5d7de0 with the four arguments, close 0x5d7470 and its font member's 0x5fa870); answers the read's answer, or 0.
+uint32_t UL_THIS gw_pcx_probe(uint8_t *w, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    (void)w;
+    uint8_t buf[0x588] __attribute__((aligned(4)));
+    c0(0x5d7210, buf);
+    uint32_t r = ((t4_fn)game_at(0x5d7de0))(buf, a, b, c, d);
+    U32(buf, 0) = 0x66fdbc;
+    c0(0x5d7470, buf);
+    c0(0x5fa870, buf + 0x4b0);
+    return r;
+}
+
+// 0x5dab90 (one argument, a colour): the Buffer's text colour set (SetTextColor with 0x10ff0000 | the colour's low
+// half) on its DC, taken for the call: the DIB's (0x64) when there is no DirectDraw surface (0x58), else the surface's
+// GetDC (slot 0x44; a failure goes to the Buffer's slot 4), counted in 0x68 and given back (ReleaseDC, slot 0x68) when
+// the count runs out. A Buffer with a surface pointer at 0x50 is first told through its slot 4.
+void UL_THIS buffer_text_colour(uint8_t *b, uint32_t colour) {
+    if (U32(b, 0x50)) ((v0_fn)VSLOT(b, 4))(b);
+    uint8_t *surf = PTR(U32(b, 0x58));
+    uint32_t *dc = (uint32_t *)(b + 0x60);
+    if (!surf) {
+        *dc = U32(b, 0x64);
+        U32(b, 0x68)++;
+    } else if (*dc) {
+        U32(b, 0x68)++;
+    } else {
+        if (((uint32_t(STD *)(void *, uint32_t *))(uintptr_t)(U32(PTR(U32(surf, 0)), 0x44)))(surf, dc)) ((v0_fn)VSLOT(b, 4))(b);
+        U32(b, 0x68)++;
+    }
+    if (!*dc) return;
+    if (colour != U32(b, 0x50c)) {
+        (*(uint32_t(STD **)(uint32_t, uint32_t))game_at(0x6690b0))(*dc, (colour & 0xffff) | 0x10ff0000);
+        U32(b, 0x50c) = colour;
+    }
+    surf = PTR(U32(b, 0x58));
+    if (!surf) {
+        if (--I32(b, 0x68) <= 0) *dc = 0, U32(b, 0x68) = 0;
+        return;
+    }
+    int32_t n = --I32(b, 0x68);
+    if (!*dc || n > 0) return;
+    if (((uint32_t(STD *)(void *, uint32_t))(uintptr_t)(U32(PTR(U32(surf, 0)), 0x68)))(surf, *dc)) ((v0_fn)VSLOT(b, 4))(b);
+    U32(b, 0x68) = 0;
+    *dc = 0;
+}
+
+// 0x5db400 (font, a, b): the text writer 0x5db450 (a, b) run with the font words 0x52c..0x534 replaced for the call by
+// the font (and two zeros) when it is given and its third word is set; the words put back; answers the writer's answer.
+uint32_t UL_THIS buffer_write_with_font(uint8_t *b, uint8_t *font, uint32_t x, uint32_t y) {
+    uint32_t keep[3] = {U32(b, 0x52c), U32(b, 0x530), U32(b, 0x534)};
+    if (font && U32(font, 8)) U32(b, 0x52c) = (uint32_t)(uintptr_t)font, U32(b, 0x530) = 0, U32(b, 0x534) = 0;
+    uint32_t r = ((uint32_t(UL_THIS *)(void *, uint32_t, uint32_t))game_at(0x5db450))(b, x, y);
+    U32(b, 0x52c) = keep[0], U32(b, 0x530) = keep[1], U32(b, 0x534) = keep[2];
+    return r;
+}
+
+// 0x5e07a0 (x1, y1, x2, y2, colour): a line drawn into the Buffer's pixels (0x50: the DIB's 0x54 when there is no
+// DirectDraw surface 0x58, else the surface locked, slot 0x64, its pitch to 0x4a8), the lock counted in 0x6c and let go
+// (slot 0x80) when the count runs out. The original's quirks are kept: the clip rectangle (0x20..0x2c) is tested only
+// for a line going down (y1 < y2), and only as a whole line in or out; a line with y1 >= y2 is drawn wherever it goes;
+// a flat line (more across than down) draws runs of dx / dy + 1 bytes always rightwards, one run per row, and divides
+// by zero when dy is 0; a steep one steps by Bresenham's error. A null pixel pointer writes nothing.
+void UL_THIS buffer_line_5e07a0(uint8_t *b, int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint32_t colour) {
+    int32_t err = 0;
+    uint8_t *bits;
+    if (!U32(b, 0x58)) {
+        U32(b, 0x50) = U32(b, 0x54);
+        if (!U32(b, 0x50)) return;
+        U32(b, 0x6c)++;
+        bits = PTR(U32(b, 0x50));
+    } else if (U32(b, 0x50)) {
+        U32(b, 0x6c)++;
+        bits = PTR(U32(b, 0x50));
+    } else {
+        uint8_t *surf = PTR(U32(b, 0x58));
+        uint32_t desc[0x1b] = {0x6c};
+        if (((uint32_t(STD *)(void *, uint32_t, uint32_t *, uint32_t, uint32_t))(uintptr_t)(U32(PTR(U32(surf, 0)), 0x64)))(
+                surf, 0, desc, 1, 0))
+            return;
+        U32(b, 0x6c)++;
+        U32(b, 0x4a8) = desc[4];
+        U32(b, 0x50) = desc[9];
+        bits = PTR(desc[9]);
+    }
+    if (!bits) return;
+    int32_t left = I32(b, 0x20), top = I32(b, 0x24), right = I32(b, 0x28), bottom = I32(b, 0x2c);
+    int in;
+    if (x1 < x2) in = y1 >= y2 || (x1 >= left && y1 >= top && x2 <= right && y2 <= bottom && y2 >= top && y1 <= bottom);
+    else in = y1 >= y2 || (x2 >= left && y1 >= top && x1 <= right && y2 <= bottom && y2 >= top && y1 <= bottom);
+    if (in) {
+        int32_t dx = x2 - x1, dy = y2 - y1, sx = 1;
+        if (dx < 0) sx = -1, dx = -dx;
+        int32_t pitch = I32(b, 0x4a8), step = pitch;
+        if (dy < 0) step = -pitch, dy = -dy;
+        uint8_t *p = PTR((uint32_t)pitch * (uint32_t)y1 + U32(b, 0x50) + (uint32_t)x1);
+        if (dx > dy) {
+            int32_t run = dx / dy;
+            for (int32_t rows = dy + 1; rows; rows--) {
+                if (run >= 0)
+                    for (int32_t k = run + 1; k; k--)
+                        if (p) *p++ = (uint8_t)colour;
+                p += step;
+            }
+        } else {
+            for (int32_t k = dy + 1; k; k--) {
+                if (p) *p = (uint8_t)colour;
+                err += dx;
+                if (err > 0) err -= dy, p += sx;
+                p += step;
+            }
+        }
+    }
+    if (!U32(b, 0x58)) {
+        if (--I32(b, 0x6c) <= 0) U32(b, 0x50) = 0, U32(b, 0x6c) = 0;
+        return;
+    }
+    int32_t n = --I32(b, 0x6c);
+    uint32_t px = U32(b, 0x50);
+    if (px && n <= 0) {
+        uint8_t *surf = PTR(U32(b, 0x58));
+        ((uint32_t(STD *)(void *, uint32_t))(uintptr_t)(U32(PTR(U32(surf, 0)), 0x80)))(surf, px);
+        U32(b, 0x50) = 0, U32(b, 0x6c) = 0;
+    }
+}
+
+// 0x5ec9a0 (parent): the window added to the parent's list of children (0xcc first node, 0xd0 cursor, 0xd4 count,
+// 0xd8 cursor index, 0xdc the arena its nodes come from, else the heap), unless it is closed or hidden, has flag 0x1000
+// and no parent, or the parent has flag 0x1000. A node is 0x1c bytes (4 the window, 8 a 4-byte block, 0xc next, 0x10
+// previous; the list is a ring); a failed allocation stops short, leaving what was linked. The cursor goes back to the
+// first node whenever the count is positive, and the window's parent (0xc4) is set.
+typedef void *(*memget_fn)(uint32_t);
+static uint8_t *child_alloc(uint8_t *parent, uint32_t size) {
+    uint8_t *arena = PTR(U32(parent, 0xdc));
+    return arena ? (uint8_t *)((void *(UL_THIS *)(void *, uint32_t))game_at(0x5d4680))(arena, size)
+                 : (uint8_t *)((memget_fn)game_at(0x5d4510))(size);
+}
+#define NODE(v) PTR(v)
+#define NADDR(p) ((uint32_t)(uintptr_t)(p))
+void UL_THIS win_child_add_5ec9a0(uint8_t *w, uint8_t *parent) {
+    uint32_t flags = U32(w, 0x98);
+    if ((flags & 0x200000) || (w[0x9c] & 8)) return;
+    if ((flags & 0x1000) && !parent) return;
+    if (U32(parent, 0x98) & 0x1000) return;
+    int32_t count = I32(parent, 0xd4);
+    if (count == 0) {
+        U32(parent, 0xcc) = NADDR(child_alloc(parent, 0x1c));
+        if (!U32(parent, 0xcc)) goto tail;
+        U32(NODE(U32(parent, 0xcc)), 4) = NADDR(w);
+        U32(NODE(U32(parent, 0xcc)), 0xc) = U32(parent, 0xcc);
+        U32(NODE(U32(parent, 0xcc)), 0x10) = U32(parent, 0xcc);
+        uint32_t data = NADDR(child_alloc(parent, 4));
+        U32(NODE(U32(parent, 0xcc)), 8) = data;
+        if (!U32(NODE(U32(parent, 0xcc)), 8)) goto tail;
+        U32(parent, 0xd0) = U32(parent, 0xcc);
+    } else {
+        uint32_t node = NADDR(child_alloc(parent, 0x1c));
+        U32(NODE(U32(NODE(U32(parent, 0xcc)), 0x10)), 0xc) = node;
+        uint32_t last = U32(NODE(U32(parent, 0xcc)), 0x10), next = U32(NODE(last), 0xc);
+        if (!next) goto tail;
+        U32(NODE(next), 0x10) = last;
+        U32(NODE(U32(NODE(U32(NODE(U32(parent, 0xcc)), 0x10)), 0xc)), 0xc) = U32(parent, 0xcc);
+        U32(NODE(U32(parent, 0xcc)), 0x10) = U32(NODE(U32(NODE(U32(parent, 0xcc)), 0x10)), 0xc);
+        U32(parent, 0xd0) = U32(NODE(U32(parent, 0xcc)), 0x10);
+        U32(NODE(U32(parent, 0xd0)), 4) = NADDR(w);
+        uint32_t data = NADDR(child_alloc(parent, 4));
+        U32(NODE(U32(parent, 0xd0)), 8) = data;
+        if (!U32(NODE(U32(parent, 0xd0)), 8)) goto tail;
+    }
+    U32(parent, 0xd8) = U32(parent, 0xd4);
+    U32(parent, 0xd4) = U32(parent, 0xd8) + 1;
+tail:
+    if (I32(parent, 0xd4) - 1 >= 0) U32(parent, 0xd8) = 0, U32(parent, 0xd0) = U32(parent, 0xcc);
+    U32(w, 0xc4) = NADDR(parent);
+}
+// 0x5ecb60: the window taken off its parent's list: the search starts at the cursor and goes on for count steps, moving
+// the cursor; the node found is unlinked (the first node moved on if it was that one), the cursor left on the next
+// node, and without an arena its block and the node freed (0x644ef2); the count goes down, the first node is cleared
+// at 0, and the cursor index is set to count - 1 whether or not the window was found.
+void UL_THIS win_child_remove_5ecb60(uint8_t *w) {
+    uint8_t *parent = PTR(U32(w, 0xc4));
+    if (!parent || !U32(parent, 0xcc)) return;
+    int32_t count = I32(parent, 0xd4);
+    for (int32_t i = 0; i < count; i++) {
+        if (U32(NODE(U32(parent, 0xd0)), 4) == NADDR(w)) {
+            uint8_t *n = NODE(U32(parent, 0xd0));
+            U32(NODE(U32(n, 0xc)), 0x10) = U32(n, 0x10);
+            n = NODE(U32(parent, 0xd0));
+            U32(NODE(U32(n, 0x10)), 0xc) = U32(n, 0xc);
+            n = NODE(U32(parent, 0xd0));
+            if (NADDR(n) == U32(parent, 0xcc)) U32(parent, 0xcc) = U32(n, 0xc);
+            U32(parent, 0xd0) = U32(n, 0xc);
+            if (!U32(parent, 0xdc)) {
+                if (U32(n, 8)) ((void (*)(void *))game_at(0x644ef2))(PTR(U32(n, 8)));
+                U32(n, 8) = 0;
+                if (n) ((void (*)(void *))game_at(0x644ef2))(n);
+            }
+            I32(parent, 0xd4)--;
+            break;
+        }
+        U32(parent, 0xd0) = U32(NODE(U32(parent, 0xd0)), 0xc);
+    }
+    int32_t left = I32(parent, 0xd4);
+    if (!left) U32(parent, 0xcc) = 0;
+    I32(parent, 0xd8) = left - 1;
+}
+
+// The window DC as the toolkit's inline copies of 0x5ec690 take it: a count of users (0x9b3ab0) and the DC (0x9b7b2c),
+// from the DirectDraw primary surface's GetDC (0x9bc498, slot 0x44) or the window's (GetDC of 0x9b7b28); the copies'
+// own release (0x5ec6f0's twin) gives it back when the count runs out.
+static uint32_t inline_get_dc(void) {
+    uint32_t *count = game_at(0x9b3ab0), *dc = game_at(0x9b7b2c);
+    if (*count) {
+        ++*count;
+        return *dc;
+    }
+    uint8_t *dd = PTR(U32(game_at(0x9bc498), 0));
+    if (dd) ((uint32_t(STD *)(void *, uint32_t *))(uintptr_t)(U32(PTR(U32(dd, 0)), 0x44)))(dd, dc);
+    else *dc = (*(uint32_t(STD **)(uint32_t))game_at(0x66927c))(U32(game_at(0x9b7b28), 0));
+    if (*dc) *count = 1;
+    return *dc;
+}
+static void inline_release_dc(void) {
+    uint32_t *count = game_at(0x9b3ab0), *dc = game_at(0x9b7b2c);
+    if (--*count) return;
+    uint8_t *dd = PTR(U32(game_at(0x9bc498), 0));
+    if (dd) ((uint32_t(STD *)(void *, uint32_t))(uintptr_t)(U32(PTR(U32(dd, 0)), 0x68)))(dd, *dc);
+    else (*(uint32_t(STD **)(uint32_t, uint32_t))game_at(0x669280))(U32(game_at(0x9b7b28), 0), *dc);
+    *dc = 0;
+}
+// The window's palette brought up to date (0x5fe4f0, a lone ret) when it is not the current palette's (+0x400).
+static void sync_palette(uint8_t *w) {
+    uint8_t *pal = PTR(U32(game_at(0x9b8180), 0));
+    if (U32(w, 0x184) != U32(pal, 0x400)) {
+        ((void (*)(void *))game_at(0x5fe4f0))(w);
+        U32(w, 0x184) = U32(PTR(U32(game_at(0x9b8180), 0)), 0x400);
+    }
+}
+typedef uint32_t(STD *select_fn)(uint32_t, uint32_t);
+typedef uint32_t(STD *moveto_fn)(uint32_t, int32_t, int32_t, void *);
+typedef uint32_t(STD *lineto_fn)(uint32_t, int32_t, int32_t);
+#define WDC (*(uint32_t *)game_at(0x9b7b2c))
+// One line with a pen on the window DC, the pen put back after.
+static void pen_line(uint32_t pen, int32_t x1, int32_t y1, int32_t x2, int32_t y2) {
+    uint32_t old = (*(select_fn *)game_at(0x669060))(WDC, pen);
+    (*(moveto_fn *)game_at(0x669048))(WDC, x1, y1, NULL);
+    (*(lineto_fn *)game_at(0x6690c4))(WDC, x2, y2);
+    (*(select_fn *)game_at(0x669060))(WDC, old);
+}
+static void release_fn(void) { ((void (*)(void))game_at(0x5ec6f0))(); }
+
+// 0x5ef1e0 (x1, y1, x2, y2, pen, unused): one line on the window's DC.
+void UL_THIS win_dc_line(uint8_t *w, int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint32_t pen, uint32_t unused) {
+    (void)unused;
+    if (!inline_get_dc()) return;
+    sync_palette(w);
+    pen_line(pen, x1, y1, x2, y2);
+    inline_release_dc();
+}
+// 0x5ef310 (left, top, right, bottom, light pen, dark pen, unused): a raised frame on the window's DC, each side with
+// the DC taken and given back (0x5ec6f0): the top a pixel to the right, the bottom, the left and the right a pixel
+// down; before the right side the palette is synced by 0x5f2c60 instead.
+void UL_THIS win_dc_frame(uint8_t *w, int32_t l, int32_t t, int32_t r, int32_t b, uint32_t light, uint32_t dark, uint32_t unused) {
+    (void)unused;
+    if (inline_get_dc()) sync_palette(w), pen_line(light, l + 1, t, r + 1, t), release_fn();
+    if (inline_get_dc()) sync_palette(w), pen_line(dark, l, b, r, b), release_fn();
+    if (inline_get_dc()) sync_palette(w), pen_line(light, l, t, l, b), release_fn();
+    if (inline_get_dc()) c0(0x5f2c60, w), pen_line(dark, r, t + 1, r, b + 1), release_fn();
+}
+// 0x5ef640 (rectangle, light pen, dark pen, unused): the same frame from a rectangle, the last side's DC taken by
+// 0x5ec690 itself and the third side's palette synced by 0x5f2c60.
+void UL_THIS win_dc_frame_rect(uint8_t *w, const int32_t *rect, uint32_t light, uint32_t dark, uint32_t unused) {
+    (void)unused;
+    int32_t l = rect[0], t = rect[1], r = rect[2], b = rect[3];
+    if (inline_get_dc()) sync_palette(w), pen_line(light, l + 1, t, r + 1, t), release_fn();
+    if (inline_get_dc()) sync_palette(w), pen_line(dark, l, b, r, b), release_fn();
+    if (inline_get_dc()) c0(0x5f2c60, w), pen_line(light, l, t, l, b), release_fn();
+    if (((uint32_t (*)(void))game_at(0x5ec690))()) sync_palette(w), pen_line(dark, r, t + 1, r, b + 1), release_fn();
+}
+// 0x5ef950 (buffer, ox, oy, x, y, w, h, unused): the rectangle (x, y, w, h) of the window's DC clipped to (a region
+// that is never freed; a failed region keeps the DC) and tiled with the Buffer (0x5d9be0 on the Buffer for each tile,
+// its width 0x80 and height -0x84), starting at the offset (ox, oy) modulo the tile.
+void UL_THIS win_dc_tile(uint8_t *w, uint8_t *tile, int32_t ox, int32_t oy, int32_t x, int32_t y, int32_t width, int32_t height,
+                         uint32_t unused) {
+    (void)unused;
+    if (!tile || !inline_get_dc()) return;
+    sync_palette(w);
+    int32_t tw = I32(tile, 0x80), th = -I32(tile, 0x84);
+    int32_t rect[4] = {x, y, x + width, y + height};
+    uint32_t rgn = (*(uint32_t(STD **)(const int32_t *))game_at(0x669078))(rect);
+    if (!rgn) return;
+    (*(uint32_t(STD **)(uint32_t, uint32_t))game_at(0x669074))(WDC, rgn);
+    ox %= tw, oy %= th;
+    int32_t across = ox != 0, down = oy != 0;
+    int32_t wrest = width - ox, hrest = height - oy;
+    across += wrest / tw;
+    down += hrest / th;
+    if (wrest % tw) across++;
+    if (hrest % th) down++;
+    int32_t x0 = x - ox, ty = y - oy;
+    for (int32_t j = down; j > 0; j--, ty += th) {
+        int32_t tx = x0;
+        for (int32_t i = across; i > 0; i--, tx += tw)
+            ((uint32_t(UL_THIS *)(void *, void *, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t))game_at(0x5d9be0))(
+                tile, w, 0, 0, tx, ty, I32(tile, 0x80), -I32(tile, 0x84));
+    }
+    inline_release_dc();
+}
+// 0x5efba0 (x, y, w, h, colour, unused): the rectangle filled on the window's DC with a brush of the current palette's
+// colour (its RGB bytes at 4 × colour), the brush deleted; a failed brush keeps the DC.
+void UL_THIS win_dc_fill(uint8_t *w, int32_t x, int32_t y, int32_t width, int32_t height, uint32_t colour, uint32_t unused) {
+    (void)unused;
+    if (!inline_get_dc()) return;
+    sync_palette(w);
+    const uint8_t *pal = PTR(U32(game_at(0x9b8180), 0)) + 4 * colour;
+    uint32_t brush = (*(uint32_t(STD **)(uint32_t))game_at(0x6690cc))(pal[0] | pal[1] << 8 | pal[2] << 16);
+    if (!brush) return;
+    int32_t rect[4] = {x, y, x + width, y + height};
+    (*(uint32_t(STD **)(uint32_t, const int32_t *, uint32_t))game_at(0x669294))(WDC, rect, brush);
+    (*(uint32_t(STD **)(uint32_t))game_at(0x669058))(brush);
+    inline_release_dc();
+}
 
 // ---- Shadow mode: the game's calls run the original -----------------------------------------------------------------
 
@@ -956,6 +1755,81 @@ SHADOW_PASS_T(NULL, void, sfile_set_second, (uint8_t * o, const char *p), (o, p)
 SHADOW_PASS(NULL, uint32_t, sound_list_free_all, (void), ())
 SHADOW_PASS_T(NULL, int, netsetup_idle_method, (uint8_t * w), (w))
 SHADOW_PASS(NULL, void, version_warning, (const char *a, const char *b), (a, b))
+SHADOW_PASS_T(NULL, void, worldwin_show_map_2, (void *o), (o))
+SHADOW_PASS_T(NULL, void, worldwin_show_world_2, (void *o), (o))
+SHADOW_PASS(NULL, void, worldwin_video_rect, (void), ())
+SHADOW_PASS_T(NULL, void, worldwin_redraw_update_2, (void *o, int x, int y), (o, x, y))
+SHADOW_PASS_T(NULL, void *, item_ctor, (uint8_t * o), (o))
+SHADOW_PASS_T(NULL, uint32_t, item_dtor, (uint8_t * o), (o))
+SHADOW_PASS_T(NULL, uint32_t, item_append, (uint8_t * o), (o))
+SHADOW_PASS_T(NULL, uint32_t, item_remove, (uint8_t * o), (o))
+SHADOW_PASS_T(NULL, void, reportif_close_labs, (uint8_t * o), (o))
+SHADOW_PASS_T(NULL, void, reportif_close_energy, (uint8_t * o), (o))
+SHADOW_PASS_T(NULL, void, reportif_close_projects, (uint8_t * o), (o))
+SHADOW_PASS_T(NULL, void, reportif_close_security, (uint8_t * o), (o))
+SHADOW_PASS_T(NULL, void, reportif_close_intel, (uint8_t * o), (o))
+SHADOW_PASS_T(NULL, void, netsetup_close, (uint8_t * o), (o))
+SHADOW_PASS(NULL, void, net_notice, (void), ())
+SHADOW_PASS(NULL, void, sound_lib_free, (void), ())
+SHADOW_PASS_T(NULL, uint32_t, wave_chain_end, (uint8_t * o, uint32_t a), (o, a))
+SHADOW_PASS_T(NULL, void *, sound_base_ctor, (uint8_t * o), (o))
+SHADOW_PASS_T(NULL, void, sound_base_dtor, (uint8_t * o), (o))
+SHADOW_PASS_T(NULL, uint32_t, sound_list_remove, (uint8_t * o), (o))
+// zlib's allocators (zlib.c writes them): the game's calls run the original in shadow mode, where zlib's sweep chains
+// its pool in front of them.
+void *zl_zcalloc(void *opaque, unsigned items, unsigned size);
+void zl_zcfree(void *opaque, void *ptr);
+SHADOW_PASS(NULL, void *, zl_zcalloc, (void *o, unsigned items, unsigned size), (o, items, size))
+SHADOW_PASS(NULL, void, zl_zcfree, (void *o, void *p), (o, p))
+// Lane DA's toolkit functions (0x5c0000-0x5effff).
+SHADOW_PASS_T(NULL, uint32_t, gw_pic_a, (uint8_t * w, uint32_t a, uint32_t b, uint32_t c, uint32_t d), (w, a, b, c, d))
+SHADOW_PASS_T(NULL, uint32_t, gw_pic_b, (uint8_t * w, uint32_t a, uint32_t b, uint32_t c, uint32_t d), (w, a, b, c, d))
+SHADOW_PASS_T(NULL, uint32_t, gw_pic_c, (uint8_t * w, uint32_t a, uint32_t b, uint32_t c, uint32_t d), (w, a, b, c, d))
+SHADOW_PASS_T(NULL, uint32_t, gw_thunk_5b80, (uint8_t * w), (w))
+SHADOW_PASS(NULL, uint32_t, gw_hwnd_40, (uint32_t h, uint32_t a, uint32_t b, uint32_t c), (h, a, b, c))
+SHADOW_PASS(NULL, uint32_t, gw_hwnd_154, (uint32_t h, uint32_t a, uint32_t b, uint32_t c), (h, a, b, c))
+SHADOW_PASS(NULL, uint32_t, gw_hwnd_11c, (uint32_t h, uint32_t a, uint32_t b, uint32_t c), (h, a, b, c))
+SHADOW_PASS_T(NULL, uint32_t, gw_fit_screen, (uint8_t * w), (w))
+static uint32_t(STD *orig_gw_child_proc)(uint32_t, uint32_t, uint32_t, uint32_t);
+static struct hook_stats stats_gw_child_proc = {"gw_child_proc"};
+static uint32_t STD shadow_gw_child_proc(uint32_t h, uint32_t m, uint32_t w, uint32_t l) {
+    if (!hooks_nested && !shadow_bypass()) stats_gw_child_proc.calls++;
+    return orig_gw_child_proc(h, m, w, l);
+}
+SHADOW_PASS_T(NULL, void, gw_default_frame, (uint8_t * w), (w))
+SHADOW_PASS_T(NULL, void, gw_set_frame, (uint8_t * w, const uint8_t *s), (w, s))
+SHADOW_PASS(NULL, void, clear_9b3a54, (void), ())
+SHADOW_PASS_T(NULL, void *, nine_ctor, (uint8_t * o), (o))
+SHADOW_PASS_T(NULL, uint32_t, nine_dtor, (uint8_t * o), (o))
+SHADOW_PASS_T(NULL, uint32_t, win_init_rect, (uint8_t * w, const int32_t *r, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e),
+              (w, r, a, b, c, d, e))
+SHADOW_PASS_T(NULL, uint32_t, win_set_cursor_2, (uint8_t * w, uint32_t *c), (w, c))
+SHADOW_PASS_T(NULL, uint32_t, win_center_owner, (uint8_t * w), (w))
+SHADOW_PASS_T(NULL, uint32_t, win_rect_dropped, (uint8_t * w, int32_t a, int32_t b, int32_t c, int32_t d), (w, a, b, c, d))
+SHADOW_PASS_T(NULL, void, win_event_460, (uint8_t * w), (w))
+SHADOW_PASS_T(NULL, uint32_t, win_event_4a0, (uint8_t * w, uint32_t a, uint32_t b), (w, a, b))
+SHADOW_PASS_T(NULL, void, win_button_4d0, (uint8_t * w, uint32_t x, uint32_t y, uint32_t d), (w, x, y, d))
+SHADOW_PASS_T(NULL, void, win_button_570, (uint8_t * w, uint32_t x, uint32_t y, uint32_t d), (w, x, y, d))
+SHADOW_PASS_T(NULL, void, win_button_610, (uint8_t * w, uint32_t x, uint32_t y, uint32_t d), (w, x, y, d))
+SHADOW_PASS_T(NULL, void, win_button_6b0, (uint8_t * w, uint32_t x, uint32_t y, uint32_t d), (w, x, y, d))
+SHADOW_PASS_T(NULL, void, gw_dissolve, (uint8_t * w), (w))
+SHADOW_PASS_T(NULL, uint32_t, gw_init_9,
+              (uint8_t * w, uint32_t a1, uint32_t a2, int32_t a3, int32_t a4, uint32_t a5, uint32_t f, uint32_t a7, uint32_t a8, uint32_t a9),
+              (w, a1, a2, a3, a4, a5, f, a7, a8, a9))
+SHADOW_PASS_T(NULL, uint32_t, gw_pcx_probe, (uint8_t * w, uint32_t a, uint32_t b, uint32_t c, uint32_t d), (w, a, b, c, d))
+SHADOW_PASS_T(NULL, void, buffer_text_colour, (uint8_t * b, uint32_t c), (b, c))
+SHADOW_PASS_T(NULL, uint32_t, buffer_write_with_font, (uint8_t * b, uint8_t *f, uint32_t x, uint32_t y), (b, f, x, y))
+SHADOW_PASS_T(NULL, void, buffer_line_5e07a0, (uint8_t * b, int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint32_t c), (b, x1, y1, x2, y2, c))
+SHADOW_PASS_T(NULL, void, win_child_add_5ec9a0, (uint8_t * w, uint8_t *p), (w, p))
+SHADOW_PASS_T(NULL, void, win_child_remove_5ecb60, (uint8_t * w), (w))
+SHADOW_PASS_T(NULL, void, win_dc_line, (uint8_t * w, int32_t a, int32_t b, int32_t c, int32_t d, uint32_t p, uint32_t u), (w, a, b, c, d, p, u))
+SHADOW_PASS_T(NULL, void, win_dc_frame,
+              (uint8_t * w, int32_t a, int32_t b, int32_t c, int32_t d, uint32_t p, uint32_t q, uint32_t u), (w, a, b, c, d, p, q, u))
+SHADOW_PASS_T(NULL, void, win_dc_frame_rect, (uint8_t * w, const int32_t *r, uint32_t p, uint32_t q, uint32_t u), (w, r, p, q, u))
+SHADOW_PASS_T(NULL, void, win_dc_tile,
+              (uint8_t * w, uint8_t *t, int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t f, uint32_t u),
+              (w, t, a, b, c, d, e, f, u))
+SHADOW_PASS_T(NULL, void, win_dc_fill, (uint8_t * w, int32_t a, int32_t b, int32_t c, int32_t d, uint32_t e, uint32_t u), (w, a, b, c, d, e, u))
 // The layout initializers run ours in both modes: they run before any game state exists.
 #define LAYOUT_DECL(addr, ...)                                \
     static void (*orig_layout_##addr)(void);                  \
@@ -996,7 +1870,7 @@ struct hcase {
     const void *orig, *ours;
     uint32_t ecx;  // SCR_ARG + offset, or a game address / value
     int n;
-    uint32_t args[4];
+    uint32_t args[10];
     void (*setup)(uint8_t *scr, uint32_t seed);
     uint32_t scr_size;
     const struct region *regions;
@@ -1015,8 +1889,9 @@ static void load_regions(const struct region *r, const uint8_t *from) {
 
 static void one_run(const struct hcase *c, const void *fn, uint32_t seed, struct run *out, uint8_t *mem_out) {
     memset(scratch, (int)(seed & 0xff) | 1, c->scr_size);
+    spy_mask_on = 0, spy_zero_mask = 0;
     if (c->setup) c->setup(scratch, seed);
-    uint32_t args[4];
+    uint32_t args[10];
     for (int i = 0; i < c->n; i++) args[i] = resolve(c->args[i]);
     spy_n = 0;
     spy_rel_base = 0;
@@ -1293,6 +2168,396 @@ static void fake_pop_ctor(uint32_t obj) {
     U32(o, 0x21ac) = 0x21ac21ac, U32(o, 0x217c) = 0x217c217c;
 }
 
+// ---- Lane DA's set-ups ----------------------------------------------------------------------------------------------
+
+// A vtable whose slots record their calls (as the spy of an address 0x10000 + the slot's offset) and answer 0x5100 + the
+// offset; vrec_vt holds them at their offsets.
+#define VREC0(off) static uint32_t UL_THIS vrec_##off(void *o) { ul2_spy_rec(0x10000 + off, (uint32_t)(uintptr_t)o, (const uint32_t[5]){0}, 0); return 0x5100 + off; }
+#define VREC1(off) static uint32_t UL_THIS vrec_##off(void *o, uint32_t a) { ul2_spy_rec(0x10000 + off, (uint32_t)(uintptr_t)o, (const uint32_t[5]){0, a}, 1); return 0x5100 + off; }
+VREC1(0x4) VREC0(0x8) VREC0(0x10) VREC0(0x30) VREC0(0x168)
+static void *vrec_vt[0x60];
+static uint32_t vrec_table(void) {
+    vrec_vt[0x4 / 4] = (void *)vrec_0x4, vrec_vt[0x8 / 4] = (void *)vrec_0x8, vrec_vt[0x10 / 4] = (void *)vrec_0x10;
+    vrec_vt[0x30 / 4] = (void *)vrec_0x30, vrec_vt[0x168 / 4] = (void *)vrec_0x168;
+    return (uint32_t)(uintptr_t)vrec_vt;
+}
+
+// The spare map window (game_map_wins[1], 0x7d3c40) made a scratch object whose window part has the recorder vtable: the
+// MapWin at 0x100, its virtual-base table at 0x200 (the window 0x40 further on).
+static const struct region ww_regions[] = {{0x7d3c40, 4}, {0, 0}};
+static void setup_ww(uint8_t *s, uint32_t seed) {
+    (void)seed;
+    U32(game_at(0x7d3c40), 0) = (uint32_t)(uintptr_t)(s + 0x100);
+    U32(s, 0x100) = (uint32_t)(uintptr_t)(s + 0x200);
+    U32(s, 0x204) = 0x40;
+    U32(s, 0x140) = vrec_table();
+    U32(s, 0) = vrec_table();  // `this` for the redraw's twin
+}
+static const struct region vrect_regions[] = {{0x939ed8, 4}, {0x939f08, 0x10}, {0x7af51c, 0x10}, {0, 0}};
+static void setup_vrect(uint8_t *s, uint32_t seed) {
+    (void)s;
+    for (int i = 0; i < 4; i++) U32(game_at(0x7af51c), 4 * i) = seeded(&seed) % 2000;
+    U32(game_at(0x939ed8), 0) = seeded(&seed);
+}
+// The list: up to eight items 0x40 apart, some linked (forward from 0x90d944), the one passed (at 0) linked or not, with
+// random flags; a destructor's object at +0x14 has the recorder vtable.
+static const struct region item_regions[] = {{0x90d944, 8}, {0, 0}};
+static void setup_items(uint8_t *s, uint32_t seed) {
+    uint32_t n = seeded(&seed) % 6, prev = 0, first = 0;
+    for (uint32_t i = 0; i < 8; i++) {
+        uint8_t *o = s + 0x40 * i;
+        U32(o, 4) = seeded(&seed) & ~2u, U32(o, 0x18) = 0, U32(o, 0x1c) = 0;
+    }
+    uint32_t start = seeded(&seed) & 1;  // the passed item (0) on the list or not
+    for (uint32_t i = start ? 0 : 1; i <= n; i++) {
+        uint8_t *o = s + 0x40 * i;
+        U32(o, 4) |= 2, U32(o, 0x18) = prev;
+        if (prev) U32(PTR(prev), 0x1c) = (uint32_t)(uintptr_t)o;
+        else first = (uint32_t)(uintptr_t)o;
+        prev = (uint32_t)(uintptr_t)o;
+    }
+    if (seeded(&seed) % 4 == 0 && !start) U32(s, 0x18) = (uint32_t)(uintptr_t)(s + 0x40);  // a stray neighbour
+    U32(game_at(ITEM_FIRST), 0) = first;
+    U32(game_at(ITEM_LAST), 0) = prev;
+    U32(s, 0x14) = seeded(&seed) & 1 ? (uint32_t)(uintptr_t)(s + 0x300) : 0;
+    U32(s, 0x300) = vrec_table();
+}
+// ReportIf's windows given the recorder vtable; the panel word +8 from 3 to 6; the two global windows' vtables swapped.
+static const struct region close_regions[] = {{0x7b39e8, 4}, {0x7b4534, 4}, {0, 0}};
+static void setup_close(uint8_t *s, uint32_t seed) {
+    static const uint32_t at[] = {0xba0c, 0xc558, 0x1bf9c, 0x1d634, 0x1cae8};
+    for (int i = 0; i < 5; i++) U32(s, at[i]) = vrec_table();
+    I32(s, 8) = 3 + (int32_t)(seeded(&seed) % 4);
+    U32(game_at(0x7b39e8), 0) = vrec_table();
+    U32(game_at(0x7b4534), 0) = vrec_table();
+}
+// The network set-up window's two blocks set or not, its window at 0x4f7c given the recorder vtable.
+static void setup_ns_close(uint8_t *s, uint32_t seed) {
+    U32(s, 0x772c) = seeded(&seed) & 1 ? 0x1234500 : 0;
+    U32(s, 0x7730) = seeded(&seed) & 1 ? 0x1234600 : 0;
+    U32(s, 0x4f7c) = vrec_table();
+}
+static const struct region net_regions[] = {{0x93f660, 4}, {0, 0}};
+static void setup_net(uint8_t *s, uint32_t seed) {
+    (void)s;
+    U32(game_at(0x93f660), 0) = seeded(&seed) & 1;
+}
+// FreeLibrary's import slot: a recorder on the sweep's thread.
+static void *free_lib_saved;
+static int STD fake_free_lib(uint32_t h) {
+    if (!on_sweep()) return ((int(STD *)(uint32_t))free_lib_saved)(h);
+    ul2_spy_rec(0x669128, 0, (const uint32_t[5]){0, h}, 1);
+    return 1;
+}
+static void setup_lib_free(uint8_t *s, uint32_t seed) {
+    setup_lib(s, seed);
+    U32(game_at(0x90db78), 0) = seeded(&seed) & 1 ? 0x10000000 + (seeded(&seed) & 0xfff0) : 0;
+    U32(game_at(0x90db7c), 0) = seeded(&seed);
+}
+// A chain of +0x3c links, 0 to 5 long.
+static void setup_chain(uint8_t *s, uint32_t seed) {
+    uint32_t n = seeded(&seed) % 6;
+    for (uint32_t i = 0; i < 6; i++) U32(s, 0x40 * i + 0x3c) = i < n ? (uint32_t)(uintptr_t)(s + 0x40 * (i + 1)) : 0;
+}
+
+
+// The loaded sounds' list: as setup_items, 0x60 apart, with the links at +0x40.. and the ends 0x90db20/0x90db1c.
+static const struct region sound_list_regions[] = {{0x90db1c, 8}, {0, 0}};
+static void setup_sound_list(uint8_t *s, uint32_t seed) {
+    uint32_t n = seeded(&seed) % 6, prev = 0, first = 0;
+    for (uint32_t i = 0; i < 8; i++) U32(s + 0x60 * i, 0x40) = seeded(&seed) & ~2u, U32(s + 0x60 * i, 0x44) = 0, U32(s + 0x60 * i, 0x48) = 0;
+    uint32_t start = seeded(&seed) & 1;
+    for (uint32_t i = start ? 0 : 1; i <= n; i++) {
+        uint8_t *o = s + 0x60 * i;
+        U32(o, 0x40) |= 2, U32(o, 0x44) = prev;
+        if (prev) U32(PTR(prev), 0x48) = (uint32_t)(uintptr_t)o;
+        else first = (uint32_t)(uintptr_t)o;
+        prev = (uint32_t)(uintptr_t)o;
+    }
+    if (seeded(&seed) % 4 == 0 && !start) U32(s, 0x40) |= 2, U32(s, 0x44) = (uint32_t)(uintptr_t)(s + 0x60);  // a stray
+    U32(game_at(0x90db20), 0) = first;
+    U32(game_at(0x90db1c), 0) = prev;
+}
+
+// ---- Lane DA's set-ups for the toolkit's code nothing calls (0x5c0000-0x5effff) ------------------------------------
+
+// Import slots swapped for recorders on the sweep's thread (elsewhere the call goes on to what was there). Each records
+// its function as the slot's address and answers ul2_spy_answer; a rectangle passed in is recorded by its contents.
+enum { IMP_BITBLT, IMP_GWL, IMP_CWP, IMP_ISEMPTY, IMP_SETRECT, IMP_GETDC, IMP_RELDC, IMP_SELECT, IMP_MOVETO, IMP_LINETO,
+       IMP_RGN, IMP_CLIP, IMP_BRUSH, IMP_FILL, IMP_DELETE, IMP_TEXTCOL, IMP_COUNT };
+static const uint32_t imp_slot[IMP_COUNT] = {0x669054, 0x66934c, 0x6692ac, 0x66933c, 0x669274, 0x66927c, 0x669280, 0x669060,
+                                             0x669048, 0x6690c4, 0x669078, 0x669074, 0x6690cc, 0x669294, 0x669058, 0x6690b0};
+static void *imp_was[IMP_COUNT];
+#define WAS(i, type) ((type)imp_was[i])
+static uint32_t rec_imp(int i, int n, const uint32_t *a) {
+    uint32_t w[10] = {0};
+    memcpy(w + 1, a, 4 * (size_t)(n < 9 ? n : 9));
+    ul2_spy_rec(imp_slot[i], 0, w, (uint32_t)(n < 8 ? n : 8));
+    return ul2_spy_answer;
+}
+static uint32_t STD fake_bitblt(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g, uint32_t h,
+                                uint32_t k) {
+    if (!on_sweep())
+        return WAS(IMP_BITBLT, uint32_t(STD *)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+                                               uint32_t))(a, b, c, d, e, f, g, h, k);
+    return rec_imp(IMP_BITBLT, 9, (const uint32_t[]){a, b, c, d, e, f, g, h, k});
+}
+static uint32_t gwl_answer;  // the object a window handle keeps
+static uint32_t STD fake_gwl(uint32_t h, int32_t i) {
+    if (!on_sweep()) return WAS(IMP_GWL, uint32_t(STD *)(uint32_t, int32_t))(h, i);
+    rec_imp(IMP_GWL, 2, (const uint32_t[]){h, (uint32_t)i});
+    return gwl_answer;
+}
+static uint32_t STD fake_cwp(uint32_t p, uint32_t h, uint32_t m, uint32_t w, uint32_t l) {
+    if (!on_sweep()) return WAS(IMP_CWP, uint32_t(STD *)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t))(p, h, m, w, l);
+    return rec_imp(IMP_CWP, 5, (const uint32_t[]){p, h, m, w, l});
+}
+static uint32_t STD fake_isempty(const int32_t *r) {
+    if (!on_sweep()) return WAS(IMP_ISEMPTY, uint32_t(STD *)(const int32_t *))(r);
+    return rec_imp(IMP_ISEMPTY, 4, (const uint32_t *)r);
+}
+static uint32_t STD fake_setrect(int32_t *r, int32_t a, int32_t b, int32_t c, int32_t d) {
+    if (!on_sweep()) return WAS(IMP_SETRECT, uint32_t(STD *)(int32_t *, int32_t, int32_t, int32_t, int32_t))(r, a, b, c, d);
+    r[0] = a, r[1] = b, r[2] = c, r[3] = d;
+    return rec_imp(IMP_SETRECT, 4, (const uint32_t[]){(uint32_t)a, (uint32_t)b, (uint32_t)c, (uint32_t)d});
+}
+static uint32_t STD fake_getdc(uint32_t h) {
+    if (!on_sweep()) return WAS(IMP_GETDC, uint32_t(STD *)(uint32_t))(h);
+    return rec_imp(IMP_GETDC, 1, &h);
+}
+#define FAKE2(name, i)                                                                                           \
+    static uint32_t STD name(uint32_t a, uint32_t b) {                                                         \
+        if (!on_sweep()) return WAS(i, uint32_t(STD *)(uint32_t, uint32_t))(a, b);                              \
+        return rec_imp(i, 2, (const uint32_t[]){a, b});                                                          \
+    }
+FAKE2(fake_reldc, IMP_RELDC)
+FAKE2(fake_select, IMP_SELECT)
+FAKE2(fake_clip, IMP_CLIP)
+FAKE2(fake_textcol, IMP_TEXTCOL)
+static uint32_t STD fake_moveto(uint32_t dc, uint32_t x, uint32_t y, void *old) {
+    if (!on_sweep()) return WAS(IMP_MOVETO, uint32_t(STD *)(uint32_t, uint32_t, uint32_t, void *))(dc, x, y, old);
+    return rec_imp(IMP_MOVETO, 4, (const uint32_t[]){dc, x, y, (uint32_t)(uintptr_t)old});
+}
+static uint32_t STD fake_lineto(uint32_t dc, uint32_t x, uint32_t y) {
+    if (!on_sweep()) return WAS(IMP_LINETO, uint32_t(STD *)(uint32_t, uint32_t, uint32_t))(dc, x, y);
+    return rec_imp(IMP_LINETO, 3, (const uint32_t[]){dc, x, y});
+}
+static uint32_t STD fake_rgn(const int32_t *r) {
+    if (!on_sweep()) return WAS(IMP_RGN, uint32_t(STD *)(const int32_t *))(r);
+    return rec_imp(IMP_RGN, 4, (const uint32_t *)r);
+}
+static uint32_t STD fake_brush(uint32_t c) {
+    if (!on_sweep()) return WAS(IMP_BRUSH, uint32_t(STD *)(uint32_t))(c);
+    return rec_imp(IMP_BRUSH, 1, &c);
+}
+static uint32_t STD fake_fill(uint32_t dc, const int32_t *r, uint32_t br) {
+    if (!on_sweep()) return WAS(IMP_FILL, uint32_t(STD *)(uint32_t, const int32_t *, uint32_t))(dc, r, br);
+    return rec_imp(IMP_FILL, 6, (const uint32_t[]){dc, (uint32_t)r[0], (uint32_t)r[1], (uint32_t)r[2], (uint32_t)r[3], br});
+}
+static uint32_t STD fake_delete(uint32_t o) {
+    if (!on_sweep()) return WAS(IMP_DELETE, uint32_t(STD *)(uint32_t))(o);
+    return rec_imp(IMP_DELETE, 1, &o);
+}
+static void *const imp_fake[IMP_COUNT] = {
+    (void *)fake_bitblt, (void *)fake_gwl,    (void *)fake_cwp,    (void *)fake_isempty, (void *)fake_setrect, (void *)fake_getdc,
+    (void *)fake_reldc,  (void *)fake_select, (void *)fake_moveto, (void *)fake_lineto,  (void *)fake_rgn,     (void *)fake_clip,
+    (void *)fake_brush,  (void *)fake_fill,   (void *)fake_delete, (void *)fake_textcol};
+static void gdi_swap(int on) {
+    for (int i = 0; i < IMP_COUNT; i++) {
+        void **slot = game_at(imp_slot[i]);
+        if (on) imp_was[i] = *slot, *slot = imp_fake[i];
+        else *slot = imp_was[i];
+    }
+}
+
+// A DirectDraw surface whose methods (stdcall, `this` first) record their calls as 0x20000 + the slot: GetDC (0x44) gives
+// ul2_spy_answer as the DC, Lock (0x64) the scratch's pixel block and pitch; each answers dd_hr.
+static uint32_t dd_hr, lock_pitch, lock_bits;
+static uint32_t dd_rec(uint32_t off, const uint32_t *a, int n) {
+    uint32_t w[10] = {0};
+    memcpy(w + 1, a, 4 * (size_t)n);
+    ul2_spy_rec(0x20000 + off, 0, w, (uint32_t)n);
+    return ul2_spy_answer;
+}
+static uint32_t STD dd_getdc(void *s, uint32_t *dc) {
+    *dc = dd_rec(0x44, (const uint32_t[]){(uint32_t)(uintptr_t)s}, 1);
+    return dd_hr;
+}
+static uint32_t STD dd_releasedc(void *s, uint32_t dc) {
+    dd_rec(0x68, (const uint32_t[]){(uint32_t)(uintptr_t)s, dc}, 2);
+    return dd_hr;
+}
+static uint32_t STD dd_lock(void *s, uint32_t rect, uint32_t *desc, uint32_t flags, uint32_t ev) {
+    dd_rec(0x64, (const uint32_t[]){(uint32_t)(uintptr_t)s, rect, desc[0], flags, ev}, 5);
+    if (!dd_hr) desc[4] = lock_pitch, desc[9] = lock_bits;
+    return dd_hr;
+}
+static uint32_t STD dd_unlock(void *s, uint32_t p) {
+    dd_rec(0x80, (const uint32_t[]){(uint32_t)(uintptr_t)s, p}, 2);
+    return dd_hr;
+}
+static void *dd_vt[0x30];
+static uint32_t dd_table(void) {
+    dd_vt[0x44 / 4] = (void *)dd_getdc, dd_vt[0x68 / 4] = (void *)dd_releasedc;
+    dd_vt[0x64 / 4] = (void *)dd_lock, dd_vt[0x80 / 4] = (void *)dd_unlock;
+    return (uint32_t)(uintptr_t)dd_vt;
+}
+
+// More recorder slots for the window's table, and the window's callbacks (cdecl).
+#define VREC2(off) static uint32_t UL_THIS vrec_##off(void *o, uint32_t a, uint32_t b) { ul2_spy_rec(0x10000 + off, (uint32_t)(uintptr_t)o, (const uint32_t[5]){0, a, b}, 2); return 0x5100 + off; }
+#define VREC3(off) static uint32_t UL_THIS vrec_##off(void *o, uint32_t a, uint32_t b, uint32_t c) { ul2_spy_rec(0x10000 + off, (uint32_t)(uintptr_t)o, (const uint32_t[5]){0, a, b, c}, 3); return 0x5100 + off; }
+VREC0(0x1c) VREC0(0x38) VREC0(0xf8) VREC1(0x3c) VREC1(0x78) VREC2(0x44) VREC2(0x70) VREC2(0x74) VREC2(0x4c) VREC2(0x7c)
+VREC2(0x98) VREC2(0x9c) VREC2(0x80) VREC3(0x11c) VREC3(0x154)
+static uint32_t UL_THIS vrec_0x40(void *o, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    ul2_spy_rec(0x10040, (uint32_t)(uintptr_t)o, (const uint32_t[5]){0, a, b, c, d}, 4);
+    return 0x5140;
+}
+static uint32_t UL_THIS vrec_0xc(void *o, uint32_t a, uint32_t b, uint32_t c) {
+    ul2_spy_rec(0x1000c, (uint32_t)(uintptr_t)o, (const uint32_t[5]){0, a, b, c}, 3);
+    return ul2_spy_answer;
+}
+static uint32_t vrec_5c_ans;
+static uint32_t UL_THIS vrec_0x5c(void *o) {
+    ul2_spy_rec(0x1005c, (uint32_t)(uintptr_t)o, (const uint32_t[5]){0}, 0);
+    return vrec_5c_ans;
+}
+static void cb_rec0(void) { ul2_spy_rec(0x30404, 0, (const uint32_t[5]){0}, 0); }
+static void cb_rec2(uint32_t x, uint32_t y) { ul2_spy_rec(0x30408, 0, (const uint32_t[5]){0, x, y}, 2); }
+// A Buffer's table: slot 4 takes no argument.
+static void *bvt[0x10];
+static uint32_t buf_table(void) {
+    bvt[1] = (void *)vrec_0x8;  // (records as slot 8, answers 0x5108)
+    return (uint32_t)(uintptr_t)bvt;
+}
+static uint32_t win_table(void) {
+    vrec_table();
+    static const struct {
+        uint16_t off;
+        void *fn;
+    } more[] = {{0x1c, (void *)vrec_0x1c},   {0x38, (void *)vrec_0x38}, {0xf8, (void *)vrec_0xf8}, {0x3c, (void *)vrec_0x3c},
+                {0x78, (void *)vrec_0x78},   {0x44, (void *)vrec_0x44}, {0x70, (void *)vrec_0x70}, {0x74, (void *)vrec_0x74},
+                {0x4c, (void *)vrec_0x4c},   {0x7c, (void *)vrec_0x7c}, {0x98, (void *)vrec_0x98}, {0x9c, (void *)vrec_0x9c},
+                {0x80, (void *)vrec_0x80},   {0x11c, (void *)vrec_0x11c}, {0x154, (void *)vrec_0x154},
+                {0x40, (void *)vrec_0x40},   {0x5c, (void *)vrec_0x5c}, {0xc, (void *)vrec_0xc}};
+    for (size_t i = 0; i < sizeof more / sizeof more[0]; i++) vrec_vt[more[i].off / 4] = more[i].fn;
+    return (uint32_t)(uintptr_t)vrec_vt;
+}
+
+// A window in the scratch with the recorder table, random flags (closed, hidden, 0x10 and the frame bits), its palette
+// word matching the current palette's or not, the callbacks set or not and two neighbours at 0x18.. with the table.
+static void setup_win(uint8_t *s, uint32_t seed) {
+    U32(s, 0) = win_table();
+    uint32_t r = seeded(&seed);
+    U32(s, 0x98) = (r & 1 ? 0x200000 : 0) | (r & 0x3c) | (r & 0x40 ? 0x30000000 : 0) | (r & 0x80 ? 0x1000 : 0) | (r & 0x100 ? 0x800 : 0);
+    if (seeded(&seed) % 3) U32(s, 0x98) &= ~0x200000u;
+    s[0x9c] = seeded(&seed) % 4 == 0 ? 8 : 0;
+    vrec_5c_ans = seeded(&seed) & 1;
+    // a palette of its own at 0x1b00 (the sweep's first run comes before the game has made one)
+    uint8_t *pal = s + 0x1b00;
+    for (int i = 0; i < 0x404; i += 4) U32(pal, i) = seeded(&seed);
+    U32(game_at(0x9b8180), 0) = (uint32_t)(uintptr_t)pal;
+    // the default frame sprites (none yet at the first run)
+    for (int i = 0; i < 11; i++) U32(game_at(0x9b3394), 4 * i) = seeded(&seed) | 1;
+    U32(s, 0x184) = seeded(&seed) & 1 ? U32(pal, 0x400) : seeded(&seed);
+    static const uint16_t cbs[] = {0x404, 0x408, 0x40c, 0x410, 0x414};
+    for (int i = 0; i < 5; i++) U32(s, cbs[i]) = seeded(&seed) & 1 ? (uint32_t)(uintptr_t)(i ? (void *)cb_rec2 : (void *)cb_rec0) : 0;
+    static const uint16_t kids[] = {0x18, 0x1c, 0x20, 0x44, 0x48, 0x4c, 0x50, 0x68, 0x6c};
+    for (int i = 0; i < 9; i++) U32(s, kids[i]) = seeded(&seed) & 1 ? (uint32_t)(uintptr_t)(s + 0x1000 + 0x10 * i) : 0;
+    for (int i = 0; i < 9; i++) U32(s, 0x1000 + 0x10 * i) = win_table();
+    // the owner at 0xc4, with its rectangle; the window's own
+    U32(s, 0xc4) = seeded(&seed) % 4 ? (uint32_t)(uintptr_t)(s + 0x1200) : 0;
+    for (int i = 0; i < 4; i++) I32(s, 0x1200 + 0x14c + 4 * i) = (int32_t)(seeded(&seed) % 900), I32(s, 0x14c + 4 * i) = (int32_t)(seeded(&seed) % 900);
+    // the window's size and DIB height for the dissolve, a sprite array at 0x1400 (some null), sprites with sizes
+    I32(s, 0x4c4) = 1 + (int32_t)(seeded(&seed) % 800);
+    I32(s, 0x4c8) = -(1 + (int32_t)(seeded(&seed) % 300));
+    for (int i = 0; i < 11; i++) {
+        U32(s, 0x1400 + 4 * i) = seeded(&seed) % 6 ? (uint32_t)(uintptr_t)(s + 0x1500 + 0x40 * i) : 0;
+        I32(s, 0x1500 + 0x40 * i + 0x18) = (int32_t)(seeded(&seed) % 60), I32(s, 0x1500 + 0x40 * i + 0x1c) = (int32_t)(seeded(&seed) % 60);
+    }
+    // a rectangle and a cursor at 0x1800; the default frame sprites are the game's
+    for (int i = 0; i < 4; i++) I32(s, 0x1800 + 4 * i) = (int32_t)(seeded(&seed) % 1000) - 50;
+    U32(s, 0x1810) = seeded(&seed) & 1;
+    gwl_answer = seeded(&seed) % 4 ? (uint32_t)(uintptr_t)s : 0;
+    spy_mask_on = 1, spy_ans_base = 0x6700, spy_ans_step = 1;
+    spy_zero_mask = seeded(&seed) & seeded(&seed);  // about a quarter of the answers 0
+    dd_hr = seeded(&seed) % 4 == 0;
+    U32(game_at(0x9b3ab0), 0) = seeded(&seed) % 3;
+    U32(game_at(0x9b7b2c), 0) = seeded(&seed) & 1 ? 0x7dc0 : 0;
+    U32(game_at(0x9bc498), 0) = seeded(&seed) & 1 ? (uint32_t)(uintptr_t)(s + 0x1900) : 0;
+    U32(s, 0x1900) = dd_table();
+    U32(game_at(0x9b7ab8), 0) = 0;
+    U32(game_at(0x9b3a54), 0) = seeded(&seed);
+    // a tile Buffer at 0x1a00 (width and negative height, never 0)
+    I32(s, 0x1a00 + 0x80) = 20 + (int32_t)(seeded(&seed) % 70);
+    I32(s, 0x1a00 + 0x84) = -(20 + (int32_t)(seeded(&seed) % 70));
+}
+static const struct region win_regions[] = {{0x9b8180, 4}, {0x9b3394, 0x2c}, {0x9b3ab0, 4}, {0x9b7b2c, 4}, {0x9bc498, 4}, {0x9b7ab8, 4}, {0x9b3a54, 4}, {0, 0}};
+
+// A Buffer for the text colour and the line: its own table, a DirectDraw surface or not, a DC or not, the count, a
+// pixel block of 64 rows of 0x80 bytes at 0x2000 as the DIB's and the lock's, and a clip rectangle inside it.
+static void setup_buf(uint8_t *s, uint32_t seed) {
+    U32(s, 0) = buf_table();
+    U32(s, 0x50) = seeded(&seed) % 3 == 0 ? (uint32_t)(uintptr_t)(s + 0x2000) : 0;
+    U32(s, 0x54) = seeded(&seed) % 4 ? (uint32_t)(uintptr_t)(s + 0x2000) : 0;
+    U32(s, 0x58) = seeded(&seed) & 1 ? (uint32_t)(uintptr_t)(s + 0x1900) : 0;
+    U32(s, 0x1900) = dd_table();
+    U32(s, 0x60) = seeded(&seed) & 1 ? 0x7dc1 : 0;
+    U32(s, 0x64) = seeded(&seed) & 1 ? 0x7dc2 : 0;
+    I32(s, 0x68) = (int32_t)(seeded(&seed) % 3);
+    I32(s, 0x6c) = (int32_t)(seeded(&seed) % 3);
+    U32(s, 0x50c) = seeded(&seed) % 4;
+    U32(s, 0x4a8) = 0x80;
+    lock_pitch = 0x80, lock_bits = (uint32_t)(uintptr_t)(s + 0x2000);
+    I32(s, 0x20) = (int32_t)(seeded(&seed) % 40), I32(s, 0x24) = (int32_t)(seeded(&seed) % 20);
+    I32(s, 0x28) = 60 + (int32_t)(seeded(&seed) % 60), I32(s, 0x2c) = 30 + (int32_t)(seeded(&seed) % 30);
+    U32(s, 0x52c) = seeded(&seed), U32(s, 0x530) = seeded(&seed), U32(s, 0x534) = seeded(&seed);
+    U32(s, 0x100) = seeded(&seed), U32(s, 0x104) = seeded(&seed), U32(s, 0x108) = seeded(&seed) & 1;  // a font
+    spy_mask_on = 1, spy_ans_base = 0x6700, spy_ans_step = 1;
+    spy_zero_mask = seeded(&seed) & seeded(&seed);
+    dd_hr = seeded(&seed) % 4 == 0;
+}
+// A line inside the 0x80 × 64 block whatever the clipping (a flat line's runs drift right of it by up to 0x141 bytes,
+// still inside the scratch compared): from the seed, never flat with dy 0 (the original divides by zero there).
+static int32_t line_args[4];
+static void pick_line(uint32_t seed) {
+    do {
+        line_args[0] = (int32_t)(seeded(&seed) % 0x80), line_args[1] = (int32_t)(seeded(&seed) % 64);
+        line_args[2] = (int32_t)(seeded(&seed) % 0x80), line_args[3] = (int32_t)(seeded(&seed) % 64);
+    } while (line_args[1] == line_args[3] && line_args[0] != line_args[2]);
+}
+// The children's list: the parent at 0x3000 with 0 to 5 children's nodes in a ring at 0x3100 (0x20 apart), the
+// cursor somewhere on it, an arena (0x3800) or not; the window itself maybe among the children. The allocators answer
+// blocks at 0x4000 on (the mask makes some fail).
+static void setup_children(uint8_t *s, uint32_t seed) {
+    uint8_t *par = s + 0x3000;
+    U32(s, 0x98) = seeded(&seed) % 4 == 0 ? (seeded(&seed) & 1 ? 0x200000 : 0x1000) : 0;
+    s[0x9c] = seeded(&seed) % 6 == 0 ? 8 : 0;
+    U32(par, 0x98) = seeded(&seed) % 5 == 0 ? 0x1000 : 0;
+    uint32_t n = seeded(&seed) % 6;
+    I32(par, 0xd4) = (int32_t)n;
+    U32(par, 0xdc) = seeded(&seed) & 1 ? (uint32_t)(uintptr_t)(s + 0x3800) : 0;
+    uint32_t mine = seeded(&seed) % (n + 2);  // which child is the window (none when past the end)
+    for (uint32_t i = 0; i < n; i++) {
+        uint8_t *node = s + 0x3100 + 0x20 * i;
+        U32(node, 4) = i == mine ? (uint32_t)(uintptr_t)s : (uint32_t)(uintptr_t)(s + 0x3600 + 4 * i);
+        U32(node, 8) = seeded(&seed) & 1 ? (uint32_t)(uintptr_t)(s + 0x3700 + 4 * i) : 0;
+        U32(node, 0xc) = (uint32_t)(uintptr_t)(s + 0x3100 + 0x20 * ((i + 1) % n));
+        U32(node, 0x10) = (uint32_t)(uintptr_t)(s + 0x3100 + 0x20 * ((i + n - 1) % n));
+    }
+    U32(par, 0xcc) = n ? (uint32_t)(uintptr_t)(s + 0x3100) : 0;
+    U32(par, 0xd0) = n ? (uint32_t)(uintptr_t)(s + 0x3100 + 0x20 * (seeded(&seed) % n)) : 0;
+    I32(par, 0xd8) = (int32_t)(seeded(&seed) % 5) - 1;
+    U32(s, 0xc4) = seeded(&seed) % 5 ? (uint32_t)(uintptr_t)par : 0;
+    spy_mask_on = 1, spy_ans_base = (uint32_t)(uintptr_t)(s + 0x4000), spy_ans_step = 0x20;
+    spy_zero_mask = seeded(&seed) % 3 == 0 ? 1u << (seeded(&seed) % 3) : 0;
+}
+// The palette's colour for the fill, and the PCX probe's stack Buffer recorded by its offset.
+static void setup_pcx(uint8_t *s, uint32_t seed) {
+    (void)s;
+    spy_mask_on = 1, spy_ans_base = 0x6700, spy_ans_step = 1;
+    spy_zero_mask = seeded(&seed) & 2;
+}
+
 static void run_harness(void) {
     uint32_t s = rnd();
 #define H(name, ecx, n, a0, a1, a2, a3, setup, size, regions)                                                    \
@@ -1475,6 +2740,116 @@ static void run_harness(void) {
     for (int k = 0; k < 6; k++, s++)
         H(ea_letters_method, SCR_ARG, 4, SCR_ARG + 0x10, 20 + k, 30, (uint32_t)(k - 1), setup_letters, 0xe68, NULL);
     imports_swap(0);
+    // Lane DA: WorldWin's code nothing calls, the abstract list item, ReportIf's dead closings, the set-up window's close,
+    // the network notice, soundx.dll's release, the Wave's chain walk and the base sound's constructor and destructor.
+    ul2_spy_answer = 0x6789;
+    for (int k = 0; k < 4; k++, s++) {
+        HN(worldwin_show_map_2, 0x8e9f60, 0, 0, 0, 0, 0, setup_ww, 0x300, ww_regions);
+        HN(worldwin_show_world_2, 0x8e9f60, 0, 0, 0, 0, 0, setup_ww, 0x300, ww_regions);
+        HN(worldwin_video_rect, 0, 0, 0, 0, 0, 0, setup_vrect, 0, vrect_regions);
+        HN(worldwin_redraw_update_2, SCR_ARG, 2, 3 + k, 7, 0, 0, setup_ww, 0x300, ww_regions);
+    }
+    for (int k = 0; k < 16; k++, s++) {
+        H(item_ctor, SCR_ARG, 0, 0, 0, 0, 0, NULL, 0x40, NULL);
+        HN(item_dtor, SCR_ARG, 0, 0, 0, 0, 0, setup_items, 0x340, item_regions);
+        H(item_append, SCR_ARG, 0, 0, 0, 0, 0, setup_items, 0x340, item_regions);
+        H(item_remove, SCR_ARG, 0, 0, 0, 0, 0, setup_items, 0x340, item_regions);
+        H(item_remove, SCR_ARG + 0x80, 0, 0, 0, 0, 0, setup_items, 0x340, item_regions);
+        H(wave_chain_end, SCR_ARG, 1, 0x77, 0, 0, 0, setup_chain, 0x180, NULL);
+        H(sound_list_remove, SCR_ARG, 0, 0, 0, 0, 0, setup_sound_list, 0x300, sound_list_regions);
+        H(sound_list_remove, SCR_ARG + 0x60, 0, 0, 0, 0, 0, setup_sound_list, 0x300, sound_list_regions);
+    }
+    for (int k = 0; k < 4; k++, s++) {
+        HN(reportif_close_labs, SCR_ARG, 0, 0, 0, 0, 0, setup_close, 0x1d640, close_regions);
+        HN(reportif_close_energy, SCR_ARG, 0, 0, 0, 0, 0, setup_close, 0x1d640, close_regions);
+        HN(reportif_close_projects, SCR_ARG, 0, 0, 0, 0, 0, setup_close, 0x1d640, close_regions);
+        HN(reportif_close_security, SCR_ARG, 0, 0, 0, 0, 0, setup_close, 0x1d640, close_regions);
+        HN(reportif_close_intel, SCR_ARG, 0, 0, 0, 0, 0, setup_close, 0x1d640, close_regions);
+        HN(netsetup_close, SCR_ARG, 0, 0, 0, 0, 0, setup_ns_close, 0x7734, NULL);
+        HN(net_notice, 0, 0, 0, 0, 0, 0, setup_net, 0, net_regions);
+        H(sound_base_ctor, SCR_ARG, 0, 0, 0, 0, 0, NULL, 0x40, NULL);
+        HN(sound_base_dtor, SCR_ARG, 0, 0, 0, 0, 0, NULL, 0x40, NULL);
+    }
+    {
+        void **slot = game_at(0x669128);
+        free_lib_saved = *slot, *slot = (void *)fake_free_lib;
+        for (int k = 0; k < 4; k++, s++) HN(sound_lib_free, 0, 0, 0, 0, 0, 0, setup_lib_free, 0, lib_regions);
+        *slot = free_lib_saved;
+    }
+    ul2_spy_answer = 0;
+    // Lane DA: the toolkit's code nothing calls (0x5c0000-0x5effff), with the GDI imports given recorders.
+#define HX(name, ecx, noans, setup, size, regions, n, ...)                                                       \
+    do {                                                                                                         \
+        struct hcase c = {&stats_##name, (const void *)orig_##name, (const void *)name, ecx, n, {__VA_ARGS__}, setup, size, \
+                          regions, noans};                                                                       \
+        harness(&c, s);                                                                                          \
+    } while (0)
+    ul2_spy_answer = 0x6789;
+    gdi_swap(1);
+    for (int k = 0; k < 16; k++, s++) {
+        uint32_t r = s * 2654435761u, q = r * 2246822519u;
+        HX(ul2_fwd_f8_98f0, SCR_ARG, 0, setup_win, 0x1b00, win_regions, 0, 0);
+        HX(ul2_eight_10_fb40, 0x99, 0, NULL, 0, NULL, 4, 1, 2, 3, 4);
+        HX(ul2_eight_14_2460, 0x99, 0, NULL, 0, NULL, 5, 1, 2, 3, 4, 5);
+        HX(ul2_eight_14_2470, 0x99, 0, NULL, 0, NULL, 5, 1, 2, 3, 4, 5);
+        HX(ul2_zero_8_d9c0, 0x99, 0, NULL, 0, NULL, 2, 1, 2);
+        HX(ul2_zero_4_dfe0, 0x99, 0, NULL, 0, NULL, 1, 1);
+        HX(gw_pic_a, SCR_ARG, 0, NULL, 0, NULL, 4, r, q, r >> 7, k);
+        HX(gw_pic_b, SCR_ARG, 0, NULL, 0, NULL, 4, r, q, r >> 7, k);
+        HX(gw_pic_c, SCR_ARG, 0, NULL, 0, NULL, 4, r, q, r >> 7, k);
+        HX(gw_thunk_5b80, SCR_ARG, 0, NULL, 0, NULL, 0, 0);
+        HX(gw_hwnd_40, 0, 0, setup_win, 0x1b00, win_regions, 4, 0x1234, r, q, k);
+        HX(gw_hwnd_154, 0, 0, setup_win, 0x1b00, win_regions, 4, 0x1234, r, q, k);
+        HX(gw_hwnd_11c, 0, 0, setup_win, 0x1b00, win_regions, 4, 0x1234, r, q, k);
+        HX(gw_fit_screen, SCR_ARG, 0, setup_win, 0x1b00, win_regions, 0, 0);
+        static const uint32_t msgs[] = {5, 0x20, 0x201, 0x0f};
+        HX(gw_child_proc, 0, 0, setup_win, 0x1b00, win_regions, 4, 0x1234, msgs[k & 3], r, q);
+        HX(gw_default_frame, SCR_ARG, 1, setup_win, 0x1b00, win_regions, 0, 0);
+        HX(gw_set_frame, SCR_ARG, 1, setup_win, 0x1b00, win_regions, 1, k % 5 ? SCR_ARG + 0x1400 : 0);
+        HX(clear_9b3a54, 0, 1, setup_win, 0, win_regions, 0, 0);
+        HX(nine_ctor, SCR_ARG, 0, NULL, 0x30, NULL, 0, 0);
+        HX(nine_dtor, SCR_ARG, 0, NULL, 0x30, NULL, 0, 0);
+        HX(win_init_rect, SCR_ARG, 0, setup_win, 0x1b00, win_regions, 6, k % 4 ? SCR_ARG + 0x1800 : 0, r, q, r >> 8, q >> 8, k);
+        HX(win_set_cursor_2, SCR_ARG, 0, setup_win, 0x1b00, win_regions, 1, k % 3 ? SCR_ARG + 0x1810 : 0);
+        HX(win_center_owner, SCR_ARG, 0, setup_win, 0x1b00, win_regions, 0, 0);
+        HX(win_rect_dropped, SCR_ARG, 0, NULL, 0, NULL, 4, r, q, r >> 9, q >> 13);
+        HX(zl_zcalloc, 0, 0, NULL, 0, NULL, 3, r, k + 1, q & 0xff);
+        HX(zl_zcfree, 0, 1, NULL, 0, NULL, 2, r, q);
+        HX(win_event_460, SCR_ARG, 1, setup_win, 0x1b00, win_regions, 0, 0);
+        HX(win_event_4a0, SCR_ARG, 1, setup_win, 0x1b00, win_regions, 2, r, k & 1);
+        HX(win_button_4d0, SCR_ARG, 1, setup_win, 0x1b00, win_regions, 3, r & 0x3ff, q & 0x3ff, k & 1);
+        HX(win_button_570, SCR_ARG, 1, setup_win, 0x1b00, win_regions, 3, r & 0x3ff, q & 0x3ff, k & 1);
+        HX(win_button_610, SCR_ARG, 1, setup_win, 0x1b00, win_regions, 3, r & 0x3ff, q & 0x3ff, k & 1);
+        HX(win_button_6b0, SCR_ARG, 1, setup_win, 0x1b00, win_regions, 3, r & 0x3ff, q & 0x3ff, k & 1);
+        HX(gw_dissolve, SCR_ARG, 1, setup_win, 0x1b00, win_regions, 0, 0);
+        HX(gw_init_9, SCR_ARG, 0, setup_win, 0x1b00, win_regions, 9, r & 0x3ff, q & 0x3ff, (r >> 10) & 0x3ff, (q >> 10) & 0x3ff,
+           k, (r & 0x3000000c) | (k & 1 ? 0x800 : 0), 7, 8, 9);
+        HX(win_dc_line, SCR_ARG, 1, setup_win, 0x1b00, win_regions, 6, r & 0x3ff, q & 0x3ff, (r >> 10) & 0x3ff, (q >> 10) & 0x3ff,
+           0x9e70 + k, 0);
+        HX(win_dc_frame, SCR_ARG, 1, setup_win, 0x1b00, win_regions, 7, r & 0x3ff, q & 0x3ff, (r >> 10) & 0x3ff, (q >> 10) & 0x3ff,
+           0x9e71, 0x9e72, 0);
+        HX(win_dc_frame_rect, SCR_ARG, 1, setup_win, 0x1b00, win_regions, 4, SCR_ARG + 0x1800, 0x9e71, 0x9e72, 0);
+        HX(win_dc_tile, SCR_ARG, 1, setup_win, 0x1b00, win_regions, 8, k % 5 ? SCR_ARG + 0x1a00 : 0, (r & 0xff) - 0x80,
+           (q & 0xff) - 0x80, (r >> 8) & 0x3ff, (q >> 8) & 0x3ff, (r >> 20) % 300, (q >> 20) % 300, 0);
+        HX(win_dc_fill, SCR_ARG, 1, setup_win, 0x1b00, win_regions, 6, r & 0x3ff, q & 0x3ff, (r >> 10) & 0x3ff, (q >> 10) & 0x3ff,
+           (r >> 24) & 0xff, 0);
+    }
+    for (int k = 0; k < 24; k++, s++) {
+        uint32_t r = s * 2654435761u;
+        HX(buffer_text_colour, SCR_ARG, 1, setup_buf, 0x600, NULL, 1, (uint32_t)k % 4);
+        HX(buffer_write_with_font, SCR_ARG, 0, setup_buf, 0x600, NULL, 3, k % 3 ? SCR_ARG + 0x100 : 0, r, r >> 7);
+        pick_line(s);
+        HX(buffer_line_5e07a0, SCR_ARG, 1, setup_buf, 0x4200, NULL, 5, (uint32_t)line_args[0], (uint32_t)line_args[1], (uint32_t)line_args[2],
+           (uint32_t)line_args[3], r >> 24);
+        HX(win_child_add_5ec9a0, SCR_ARG, 1, setup_children, 0x4100, NULL, 1, SCR_ARG + 0x3000);
+        HX(win_child_remove_5ecb60, SCR_ARG, 1, setup_children, 0x4100, NULL, 0, 0);
+    }
+    spy_rel_first = 0x5d7210;
+    for (int k = 0; k < 4; k++, s++) HX(gw_pcx_probe, SCR_ARG, 0, setup_pcx, 0, NULL, 4, s, s >> 3, k, 7);
+    spy_rel_first = 0;
+    gdi_swap(0);
+    ul2_spy_answer = 0;
+#undef HX
 #undef H
 #undef HN
     ul2_spy_answer = 0;
@@ -1651,6 +3026,73 @@ static const struct hook uilife2_hooks[] = {
     HOOK(0x4d5ff0, console_sort_bases, 0x55, 0x8b, 0xec, 0x51, 0xa1, 0xcc, 0x64, 0x9a, 0x00),  // ...; push ecx; mov eax, [0x9a64cc]
     HOOK(0x4bf390, ea_poll, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x1c),  // push ebp; mov ebp, esp; sub esp, 0x1c
     HOOK(0x4bedc0, ea_letters_method, 0x55, 0x8b, 0xec, 0x51, 0x53),  // push ebp; mov ebp, esp; push ecx; push ebx
+    HOOK(0x4c38e0, worldwin_show_map_2, 0x6a, 0x00, 0x68, 0xef, 0x03, 0x00, 0x00),  // push 0; push 0x3ef
+    HOOK(0x4c3910, worldwin_show_world_2, 0x6a, 0x00, 0x68, 0xee, 0x03, 0x00, 0x00),  // push 0; push 0x3ee
+    HOOK(0x4c3a70, worldwin_video_rect, 0xa1, 0x1c, 0xf5, 0x7a, 0x00),  // mov eax, [0x7af51c]
+    HOOK(0x4c4610, worldwin_redraw_update_2, 0x56, 0x8b, 0xf1, 0x8b, 0x06, 0xff, 0x50, 0x30),  // push esi; mov esi, ecx; mov eax, [esi]; call [eax+0x30]
+    HOOK(0x4c4d70, item_ctor, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),  // push esi; mov esi, ecx; push edi; xor edi, edi
+    HOOK(0x4c4db0, item_dtor, 0xc7, 0x01, B4(0x66e098)),  // mov [ecx], 0x66e098
+    HOOK(0x4c4cb0, item_append, 0x8b, 0x41, 0x1c, 0x33, 0xd2),  // mov eax, [ecx+0x1c]; xor edx, edx
+    HOOK_JCC8(0x4c4d10, item_remove, 0xf6, 0x41, 0x04, 0x02, 0x75, 0x03),
+    HOOK_JCC8(0x4c63d0, sound_list_remove, 0xf6, 0x41, 0x40, 0x02, 0x75, 0x03),  // test byte [ecx+0x40], 2; jne  // test byte [ecx+4], 2; jne
+    HOOK(0x4a8470, reportif_close_labs, 0x56, 0x8b, 0xf1, 0x8d, 0x8e, 0xd0, 0xa2, 0x00, 0x00),  // push esi; mov esi, ecx; lea ecx, [esi+0xa2d0]
+    HOOK(0x4a9020, reportif_close_energy, 0x56, 0x8b, 0xf1, 0xb9, 0x84, 0xbe, 0x87, 0x00),  // push esi; mov esi, ecx; mov ecx, 0x87be84
+    HOOK(0x4aa930, reportif_close_projects, 0x8b, 0x41, 0x08, 0x83, 0xf8, 0x04),  // mov eax, [ecx+8]; cmp eax, 4
+    HOOK(0x4abe30, reportif_close_security, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x9c, 0xbf, 0x01, 0x00),  // push esi; mov esi, ecx; mov eax, [esi+0x1bf9c]
+    HOOK(0x4ac980, reportif_close_intel, 0x56, 0x8b, 0xf1, 0x8d, 0x8e, 0xd0, 0xa2, 0x00, 0x00),
+    HOOK(0x481d10, netsetup_close, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x2c, 0x77, 0x00, 0x00),  // push esi; mov esi, ecx; mov eax, [esi+0x772c]
+    HOOK(0x4cd060, net_notice, 0xa1, 0x60, 0xf6, 0x93, 0x00),  // mov eax, [0x93f660]
+    HOOK(0x4c5f70, sound_lib_free, 0xa1, 0x78, 0xdb, 0x90, 0x00),  // mov eax, [0x90db78]
+    HOOK(0x4c7080, wave_chain_end, 0x8b, 0x41, 0x3c, 0x85, 0xc0),  // mov eax, [ecx+0x3c]; test eax, eax
+    HOOK(0x4c8410, sound_base_ctor, 0x56, 0x8b, 0xf1, 0x6a, 0x24),  // push esi; mov esi, ecx; push 0x24
+    HOOK(0x4c8450, sound_base_dtor, 0xc7, 0x01, B4(0x66e444)),  // mov [ecx], 0x66e444
+    // Lane DA: the toolkit's code nothing calls (0x5c0000-0x5effff).
+    HOOK(0x5c98f0, ul2_fwd_f8_98f0, 0x8b, 0x01, 0xff, 0xa0, 0xf8, 0x00, 0x00, 0x00),  // mov eax, [ecx]; jmp [eax+0xf8]
+    HOOK(0x5dfb40, ul2_eight_10_fb40, 0xb8, 0x08, 0x00, 0x00, 0x00),
+    HOOK(0x5e2460, ul2_eight_14_2460, 0xb8, 0x08, 0x00, 0x00, 0x00),
+    HOOK(0x5e2470, ul2_eight_14_2470, 0xb8, 0x08, 0x00, 0x00, 0x00),
+    HOOK(0x5ed9c0, ul2_zero_8_d9c0, 0x33, 0xc0, 0xc2, 0x08, 0x00),
+    HOOK(0x5edfe0, ul2_zero_4_dfe0, 0x33, 0xc0, 0xc2, 0x04, 0x00),
+#define GW_FWD 0x8b, 0x44, 0x24, 0x10, 0x8b, 0x54, 0x24, 0x0c  // mov eax, [esp+0x10]; mov edx, [esp+0xc]
+    HOOK(0x5d5470, gw_pic_a, GW_FWD),
+    HOOK(0x5d54a0, gw_pic_b, GW_FWD),
+    HOOK(0x5d54d0, gw_pic_c, GW_FWD),
+    HOOK_CALL(0x5d5b70, gw_thunk_5b80, 0xe9, B4(0xb)),  // jmp 0x5d5b80
+    HOOK(0x5d5b80, gw_dissolve, 0x83, 0xec, 0x0c, 0xa1, B4(0x9b8180)),  // sub esp, 0xc; mov eax, [0x9b8180]
+    HOOK(0x5d5c50, gw_child_proc, 0x8b, 0x44, 0x24, 0x08, 0x56, 0x83, 0xf8, 0x05),  // mov eax, [esp+8]; push esi; cmp eax, 5
+#define GW_HWND 0x8b, 0x44, 0x24, 0x04, 0x6a, 0xeb  // mov eax, [esp+4]; push -21
+    HOOK(0x5d6350, gw_hwnd_11c, GW_HWND),
+    HOOK(0x5d6380, gw_hwnd_40, GW_HWND),
+    HOOK(0x5d63b0, gw_hwnd_154, GW_HWND),
+    HOOK(0x5d5590, gw_fit_screen, 0x8b, 0x15, B4(0x9b7b1c)),  // mov edx, [0x9b7b1c]
+    HOOK(0x5d68c0, gw_set_frame, 0x8b, 0x44, 0x24, 0x04, 0x53),  // mov eax, [esp+4]; push ebx
+    HOOK(0x5d6ec0, gw_default_frame, 0xf7, 0x81, 0x98, 0x00, 0x00, 0x00, B4(0x30000000)),
+    HOOK_CALL(0x5d50f0, gw_init_9, 0x56, 0x57, 0x8b, 0xf1, 0xe8, B4(0x5d4e40 - 0x5d50f9)),  // ...; call 0x5d4e40
+    HOOK(0x5d7f20, gw_pcx_probe, 0x6a, 0xff, 0x68, B4(0x662bf2)),  // push -1; push 0x662bf2
+    HOOK(0x5d8360, clear_9b3a54, 0xc7, 0x05, B4(0x9b3a54), B4(0)),
+    HOOK(0x5dab90, buffer_text_colour, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x46, 0x50),
+    HOOK(0x5db400, buffer_write_with_font, 0x53, 0x55, 0x56, 0x8d, 0xb1, B4(0x52c)),
+    HOOK(0x5e07a0, buffer_line_5e07a0, 0x81, 0xec, B4(0x88)),  // sub esp, 0x88
+    HOOK(0x5e35d0, nine_ctor, 0x8b, 0xc1, 0x33, 0xc9, 0x89, 0x08),
+    HOOK(0x5e35f0, nine_dtor, 0x33, 0xc0, 0x89, 0x01, 0x89, 0x41, 0x04),
+    HOOK(0x5ec630, win_init_rect, 0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0),  // mov eax, [esp+4]; test eax, eax
+    HOOK(0x5ec780, win_set_cursor_2, 0x8b, 0x44, 0x24, 0x04, 0x33, 0xd2),
+    HOOK(0x5ec9a0, win_child_add_5ec9a0, 0x56, 0x57, 0x8b, 0xf9, 0x8b, 0x87, B4(0x98)),
+    HOOK(0x5ecb60, win_child_remove_5ecb60, 0x56, 0x8b, 0xb1, B4(0xc4)),
+    HOOK(0x5ed700, win_center_owner, 0x83, 0xec, 0x10, 0x53, 0x56),
+    HOOK(0x5edff0, win_rect_dropped, 0x8b, 0x44, 0x24, 0x08, 0x8b, 0x4c, 0x24, 0x10),
+    HOOK(0x5ee460, win_event_460, 0x56, 0x8b, 0xf1, 0x89, 0x35, B4(0x9b7ab8)),
+    HOOK(0x5ee4a0, win_event_4a0, 0xf7, 0x81, 0x98, 0x00, 0x00, 0x00, B4(0x200000)),
+#define WIN_BTN 0x56, 0x8b, 0xf1, 0xf7, 0x86, 0x98, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00  // ...; test [esi+0x98], 0x200000
+    HOOK(0x5ee4d0, win_button_4d0, WIN_BTN),
+    HOOK(0x5ee570, win_button_570, WIN_BTN),
+    HOOK(0x5ee610, win_button_610, WIN_BTN),
+    HOOK(0x5ee6b0, win_button_6b0, WIN_BTN),
+    HOOK(0x5ef1e0, win_dc_line, 0xa1, B4(0x9b3ab0)),
+    HOOK(0x5ef310, win_dc_frame, 0x51, 0xa1, B4(0x9b3ab0)),
+    HOOK(0x5ef640, win_dc_frame_rect, 0x83, 0xec, 0x0c, 0x8b, 0x44, 0x24, 0x10),
+    HOOK(0x5ef950, win_dc_tile, 0x83, 0xec, 0x18, 0x53, 0x55, 0x56, 0x57),
+    HOOK(0x5efba0, win_dc_fill, 0xa1, B4(0x9b3ab0)),
     HOOK(0x4c51a0, ul2_zero_4_51a0, 0x33, 0xc0, 0xc2, 0x04, 0x00),  // xor eax, eax; ret 4
     HOOK(0x4c5840, ul2_zero_4_5840, 0x33, 0xc0, 0xc2, 0x04, 0x00),
     HOOK(0x4c5850, ul2_zero_c_5850, 0x33, 0xc0, 0xc2, 0x0c, 0x00),
@@ -1704,6 +3146,9 @@ struct hook_module uilife2_module = {"uilife2", uilife2_hooks, HOOK_COUNT(uilife
 // (a hook installed after a shadow-only one at the same address would be skipped); uilife2's sweep checks it.
 static const struct hook uilife2_early_hooks[] = {
     HOOK(0x4c9080, version_warning, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // ...; mov eax, fs:0
+    // zlib's zcalloc and zcfree: here, before zlib's module, whose sweep's shadow-only pool must chain in front.
+    HOOK(0x640a50, zl_zcalloc, 0x8b, 0x44, 0x24, 0x0c, 0x8b, 0x4c, 0x24, 0x08),  // mov eax, [esp+0xc]; mov ecx, [esp+8]
+    HOOK(0x640a70, zl_zcfree, 0x8b, 0x44, 0x24, 0x08, 0x50),  // mov eax, [esp+8]; push eax
 };
 struct hook_module uilife2_early_module = {"uilife2_early", uilife2_early_hooks, HOOK_COUNT(uilife2_early_hooks), NULL, NULL, -1};
 
@@ -1748,5 +3193,24 @@ static const struct hook uilife2_spy_hooks[] = {
     SPY_HOOK(0x607da0, 0, 0x56, 0x8b, 0xf1, 0x57, 0x8d, 0x8e, 0x1c, 0x0a, 0x00, 0x00),
     SPY_HOOK(0x607040, 0, 0x6a, 0xff, 0x68, 0x94, 0x2e, 0x66, 0x00), SPY_HOOK(0x5d45b0, 0, 0x53, 0x56, 0x8b, 0xf1, 0x33, 0xdb),
     SPY_HOOK(0x645460, 0, 0x57, 0x8b, 0x7c, 0x24, 0x08),
+    SPY_HOOK(0x62b870, 0, 0x8b, 0x44, 0x24, 0x08, 0x56), SPY_HOOK(0x5edcd0, 0, 0x53, 0x8b, 0xd9, 0x56, 0x57),
+    SPY_HOOK(0x5ed9d0, 0, 0x83, 0xec, 0x14, 0x56, 0x8b, 0xf1), SPY_HOOK(0x5d5890, 0, 0x83, 0xec, 0x18, 0x56, 0x8b, 0xf1),
+    SPY_HOOK(0x609f20, 0, 0x56, 0x8b, 0xf1, 0x8b, 0x06), SPY_HOOK(0x4c3a40, 0, 0x6a, 0x00, 0x6a, 0xff, 0xb9, 0x2c, 0xd1, 0x7c, 0x00),
+    SPY_HOOK(0x47a890, 0, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00), SPY_HOOK(0x644ef2, 0, 0x56, 0x8b, 0x74, 0x24, 0x08),
+    SPY_HOOK(0x646ed0, 0, 0x53, 0x56, 0x8b, 0x74, 0x24, 0x0c),  // calloc: push ebx; push esi; mov esi, [esp+0xc]
+    SPY_HOOK(0x5fa830, 0, 0x56, 0x8b, 0xf1, 0x8b, 0x06), SPY_HOOK(0x629210, 0, 0x51, 0x53, 0x55, 0x8b, 0xd9),
+    SPY_HOOK(0x614f30, 0, 0x56, 0x8b, 0xf1, 0x33, 0xc0), SPY_HOOK(0x60e7c0, 0, 0x56, 0x8b, 0xf1, 0x33, 0xc0),    SPY_HOOK(0x5d7a10, 0, 0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0), SPY_HOOK(0x5d7a30, 0, 0x6a, 0xff, 0x68, B4(0x662b88)),
+    SPY_HOOK(0x5d7ae0, 0, 0x8b, 0x54, 0x24, 0x04, 0x85, 0xd2), SPY_HOOK(0x5d5b80, 0, 0x83, 0xec, 0x0c, 0xa1, B4(0x9b8180)),
+    SPY_HOOK(0x5ebd80, 0, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00), SPY_HOOK(0x5f1820, 0, 0x83, 0xec, 0x30, 0x53, 0x55, 0x56),
+    SPY_HOOK(0x5ed7d0, 0, 0x8a, 0x81, B4(0x9c), 0x56), SPY_HOOK(0x5de8f0, 0, 0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x54),
+    SPY_HOOK(0x5f2c60, 0, 0x56, 0x8b, 0xf1, 0x8b, 0x0d, B4(0x9b8180)), SPY_HOOK(0x5fe460, 0, 0xa1, B4(0x9bc494)),
+    SPY_HOOK(0x5ec690, 0, 0xa1, B4(0x9b3ab0)), SPY_HOOK(0x5e3503, 0, 0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x46, 0x50),
+    SPY_HOOK(0x5ec6f0, 0, 0xa1, B4(0x9b3ab0)), SPY_HOOK(0x5e3563, 0, 0x56, 0x8b, 0xf1, 0x57, 0x33, 0xff),
+    SPY_HOOK(0x5d9be0, 0, 0x83, 0xec, 0x20, 0x53, 0x55, 0x56), SPY_HOOK(0x5d4e40, 1, 0x56, 0x57, 0x8b, 0xf1, 0xe8, B4(0x5eb640 - 0x5d4e49)),
+    SPY_HOOK(0x5ec680, 0, 0x33, 0xc0, 0xc2, 0x24, 0x00), SPY_HOOK(0x5d7030, 0, 0x8a, 0x81, B4(0x98), 0x53),
+    SPY_HOOK(0x5eef60, 0, 0x8b, 0x44, 0x24, 0x04, 0x56), SPY_HOOK(0x5d7670, 0, 0x83, 0xec, 0x74, 0x8b, 0x84, 0x24, B4(0x80)),
+    SPY_HOOK(0x5d7de0, 0, 0x6a, 0xff, 0x68, B4(0x662bc7)), SPY_HOOK(0x5d7470, 0, 0x53, 0x55, 0x56, 0x8b, 0xf1, 0x57),
+    SPY_HOOK(0x5db450, 0, 0x83, 0xec, 0x14, 0x55, 0x56), SPY_HOOK(0x5d4680, 0, 0x83, 0xec, 0x50, 0x53, 0x56),
+    SPY_HOOK(0x5d4510, 0, 0x8b, 0x44, 0x24, 0x04, 0x50),
 };
 struct hook_module uilife2_spies_module = {"uilife2_spies", uilife2_spy_hooks, HOOK_COUNT(uilife2_spy_hooks), NULL, NULL, -1};
