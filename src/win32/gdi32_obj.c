@@ -425,6 +425,17 @@ static uint8_t nearest_index(const struct surface *s, uint32_t rgb) {
     return best;
 }
 
+// The nearest raw value, without the exact-match pass (for blended colours, which are rarely exact).
+uint32_t gdi_rgb_to_raw_near(struct surface *s, uint32_t rgb) {
+    if (s->bpp > 8 || !s->ncolors) return gdi_rgb_to_raw(s, rgb);
+    if (!s->inverse) {
+        s->inverse = malloc(32768);
+        for (int i = 0; i < 32768; i++)
+            s->inverse[i] = nearest_index(s, expand(i >> 10, 5) << 16 | expand(i >> 5 & 31, 5) << 8 | expand(i & 31, 5));
+    }
+    return s->inverse[(rgb >> 9 & 0x7c00) | (rgb >> 6 & 0x3e0) | (rgb >> 3 & 0x1f)];
+}
+
 uint32_t gdi_rgb_to_raw(struct surface *s, uint32_t rgb) {
     if (s->bpp <= 8) {
         // Exact colours are common (text and fills in palette colours), so

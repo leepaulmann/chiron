@@ -1,6 +1,8 @@
 // GDI32: fonts and text, rendered with FreeType from the TrueType files that
 // ship with the game. Glyphs are rendered without anti-aliasing, as Windows
-// did for these sizes, so text lands on exact palette colours.
+// did for these sizes, so text lands on exact palette colours. CHIRON_TEXT_AA=1
+// draws them smoothed instead (grey levels blended to the nearest colour), with
+// the same advances, so the game's measures and layout don't change.
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_TRUETYPE_TABLES_H
@@ -118,6 +120,11 @@ struct glyph {
     int loaded;
     int left, top, width, rows, pitch, advance;
     uint8_t *bits;  // 1 bpp, MSB first
+    // CHIRON_TEXT_AA: the same glyph with grey levels (light hinting), placed by its own offsets; the advance stays the
+    // monochrome one, so text measures and lays out exactly as without it.
+    int gloaded, gleft, gtop, gwidth, grows, gpitch;
+    long ladv;  // the glyph's unhinted advance, 16.16 pixels
+    uint8_t *gray;
 };
 
 struct rfont {
@@ -191,7 +198,7 @@ static struct rfont *realise(struct font *font) {
 void gdi_text_release_font(struct font *f) {
     struct rfont *rf = f->face;
     if (!rf) return;
-    for (int i = 0; i < 256; i++) free(rf->glyphs[i].bits);
+    for (int i = 0; i < 256; i++) free(rf->glyphs[i].bits), free(rf->glyphs[i].gray);
     free(rf);
     f->face = NULL;
 }
@@ -219,6 +226,27 @@ static struct glyph *get_glyph(struct rfont *rf, unsigned char c) {
     g->advance = (int)((s->advance.x + 32) >> 6) + rf->fake_bold;
     g->bits = malloc((size_t)g->pitch * g->rows + 1);
     memcpy(g->bits, s->bitmap.buffer, (size_t)g->pitch * g->rows);
+    return g;
+}
+
+static struct glyph *get_gray(struct rfont *rf, unsigned char c) {
+    struct glyph *g = get_glyph(rf, c);
+    if (g->gloaded) return g;
+    g->gloaded = 1;
+    FT_Face face = rf->file->face;
+    FT_Set_Pixel_Sizes(face, rf->em_x, rf->em_y);
+    unsigned cp = c >= 0x80 && c < 0xa0 && cp1252_high[c - 0x80] ? cp1252_high[c - 0x80] : c;
+    if (FT_Load_Char(face, cp, FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT)) return g;
+    FT_GlyphSlot s = face->glyph;
+    if (s->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY) return g;
+    g->ladv = s->linearHoriAdvance;
+    g->gleft = s->bitmap_left;
+    g->gtop = s->bitmap_top;
+    g->gwidth = s->bitmap.width;
+    g->grows = s->bitmap.rows;
+    g->gpitch = s->bitmap.pitch < 0 ? -s->bitmap.pitch : s->bitmap.pitch;
+    g->gray = malloc((size_t)g->gpitch * g->grows + 1);
+    memcpy(g->gray, s->bitmap.buffer, (size_t)g->gpitch * g->grows);
     return g;
 }
 
@@ -299,7 +327,45 @@ BOOL WINAPI TextOutA(HDC hdc, int x, int y, const char *str, int n) {
     }
     uint32_t fg = gdi_colorref_to_raw(dc, t.s, dc->text_color);
     int pen_x = x;
-    for (int i = 0; i < n; i++) {
+    static int aa = -1;
+    if (aa < 0) aa = getenv("CHIRON_TEXT_AA") && *getenv("CHIRON_TEXT_AA") && strcmp(getenv("CHIRON_TEXT_AA"), "0");
+    if (aa) {
+        // Smoothed text: each pixel's grey level mixes the text colour into what is under it, and the mix becomes the
+        // nearest colour the surface has (the palette's, for the game's 8-bit Buffers).
+        // The glyphs go where their unhinted advances put them, scaled so that the string ends where the monochrome
+        // advances end it (the width the game measured).
+        uint32_t frgb = gdi_raw_to_rgb(t.s, fg);
+        long long total = 0, cum = 0;
+        for (int i = 0; i < n; i++) total += get_gray(rf, s[i])->ladv;
+        for (int i = 0; i < n; i++) {
+            struct glyph *g = get_gray(rf, s[i]);
+            pen_x = x + (total > 0 ? (int)((cum * width + total / 2) / total) : 0);
+            cum += g->ladv;
+            if (!g->gray) continue;
+            for (int row = 0; row < g->grows; row++) {
+                int sy = baseline - g->gtop + row + t.oy;
+                if (sy < t.clip.top || sy >= t.clip.bottom) continue;
+                for (int col = 0; col < g->gwidth + rf->fake_bold; col++) {
+                    int a = 0;
+                    for (int k = 0; k <= rf->fake_bold; k++) {
+                        int cc = col - k;
+                        if (cc >= 0 && cc < g->gwidth && g->gray[row * g->gpitch + cc] > a) a = g->gray[row * g->gpitch + cc];
+                    }
+                    if (a < 0x18) continue;
+                    int sx = pen_x + g->gleft + col + t.ox;
+                    if (sx < t.clip.left || sx >= t.clip.right) continue;
+                    if (a >= 0xe8) { gdi_set_raw(t.s, sx, sy, fg); continue; }
+                    uint32_t brgb = gdi_raw_to_rgb(t.s, gdi_get_raw(t.s, sx, sy)), m = 0;
+                    for (int sh = 0; sh < 24; sh += 8) {
+                        int fc = frgb >> sh & 0xff, bc = brgb >> sh & 0xff;
+                        m |= (uint32_t)((fc * a + bc * (255 - a) + 127) / 255) << sh;
+                    }
+                    gdi_set_raw(t.s, sx, sy, gdi_rgb_to_raw_near(t.s, m));
+                }
+            }
+        }
+    }
+    for (int i = 0; !aa && i < n; i++) {
         struct glyph *g = get_glyph(rf, s[i]);
         for (int row = 0; row < g->rows; row++)
             for (int col = 0; col < g->width; col++)

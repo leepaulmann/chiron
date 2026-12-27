@@ -96,6 +96,7 @@ uint32_t gdi_get_raw(const struct surface *s, int x, int y);
 void gdi_set_raw(struct surface *s, int x, int y, uint32_t v);
 uint32_t gdi_raw_to_rgb(const struct surface *s, uint32_t raw);  // -> 0x00RRGGBB
 uint32_t gdi_rgb_to_raw(struct surface *s, uint32_t rgb);
+uint32_t gdi_rgb_to_raw_near(struct surface *s, uint32_t rgb);  // nearest, for blended colours
 // A COLORREF as a raw pixel value for the DC's target surface.
 uint32_t gdi_colorref_to_raw(struct dc *dc, struct surface *s, COLORREF c);
 void gdi_fill_span(struct target *t, int x0, int x1, int y, uint32_t raw);  // [x0, x1) in DC coords
