@@ -25,9 +25,7 @@
 // holds and the journal stay in front of them as they were for the original's calls. Checked with tests/scenes/filebox.scene,
 // tests/scenes/filewidget.scene and the save dialogs' scenes; each hooked function's plant is listed in the hook table.
 //
-// Written but left with the original, since no plant in them changed a snap: the destructor (0x613900; a plant that left
-// the hidden Windows list box undestroyed changed nothing, as the next box makes a window of its own and the rest frees
-// the members and the icons, which nothing sees). The class set-up and close (0x614d90, 0x614e30), which keep a copy of
+// The destructor (0x613900) is smallfn.c's, checked by its sweep against recorder mocks of its member destructors. The class set-up and close (0x614d90, 0x614e30), which keep a copy of
 // jackal.txt's FILEWIN line at 0x9b90a8 that nothing reads, are hooked and checked by class_life.scene, whose host step
 // closes the class, sets it up again and hashes the copy's text.
 //

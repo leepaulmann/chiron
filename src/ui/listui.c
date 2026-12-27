@@ -38,7 +38,10 @@
 // init, redraw (datalink_keys), add_fixup, clear (listui), add, clip_ids (listui's ticker), add_special (newtechwin); and
 // StringList's load (datalink_keys).
 //
-// Written but NOT hooked, since no plant in them showed in any scene:
+// Hooked in smallfn.c instead and checked by its sweep: the scroll bar width's static initializer (0x6051c0),
+// init_horz_nc (0x605960), the rectangle inflate (0x606f00), the thunks 0x60ced0, 0x60cf10, 0x60cf60, 0x60cfd0,
+// 0x60d050, the deleting destructor's entries (0x60ce40, 0x60ce50, 0x60d010, 0x60d030) and StringBox's on_scrolling
+// (0x629d40). Written here but NOT hooked, since no plant in them showed in any scene:
 // - the static initializer of the scroll bar width (0x6051c0): the game sets the word again (0x5883c4, 0x588454,
 //   0x5887d8) before any bar is made, so a wrong value there never shows;
 // - init_horz_nc (0x605960): no scene has a window with a horizontal non-client bar (a list of several columns that

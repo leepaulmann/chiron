@@ -9,8 +9,8 @@
 // initializer 0x48ae00 passes its constructor an argument and its handler unmakes a virtual base too, so uilife2.c checks
 // those two. Left to the original: the initializers of other shapes (0x462080, 0x47a770 and 0x47a7a0 pass the constructor arguments; 0x50e9b0 builds
 // several objects; 0x52db40 fills a table inline; 0x590500 is a lone jump; 0x59a1b0 only registers a handler;
-// 0x6051c0 reads GetSystemMetrics), and 0x6168a0, whose handler's destructor (0x6169c0) is a lone jump that a mock's
-// trampoline could not carry if strings.c were skipped. Reimplemented from terranx.exe 2.0's disassembly.
+// 0x6051c0 reads GetSystemMetrics, and 0x6168a0, whose handler's destructor 0x6169c0 is a lone jump: both are
+// smallfn.c's, as are the text and name initializers 0x5fd400 and 0x625f20). Reimplemented from terranx.exe 2.0's disassembly.
 //
 // Each comes in one of four shapes, written below as one line of the table per initializer:
 //   SI_ONE(init, handler, object, ctor, dtor)

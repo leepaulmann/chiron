@@ -223,6 +223,11 @@ add_executable(chiron
 
   src/engine/jackdd.c
   src/engine/jackdd_life.c
+  src/engine/jacksess.c
+  src/engine/jacksess_life.c
+  src/engine/smallfn.c
+  src/engine/jackvideo.c
+  src/engine/jackvideo_life.c
   src/engine/cvrstate.c)
 target_include_directories(chiron PRIVATE src/win32)
 target_link_libraries(chiron PRIVATE Threads::Threads PkgConfig::SDL2 PkgConfig::FREETYPE PkgConfig::FONTCONFIG m)

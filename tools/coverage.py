@@ -92,7 +92,7 @@ def hooked():
         src = open(path).read()
         # Tables of written-but-unhooked entries (`struct hook X_unhooked[]`) are never installed.
         src = re.sub(r'struct hook \w*(?:unhooked|unproven)\w*\[\][^=]*=\s*\{.*?\n\};', '', src, flags=re.S)
-        for m in re.finditer(r'^\s*(?:UI_|PREFS_|TF_)?(?:HOOK|PLAIN)(?:_CALL|_JCC8)?\((0x[0-9a-fA-F]+)', src, re.M):
+        for m in re.finditer(r'^\s*(?:UI_|PREFS_|TF_|SF_)?(?:HOOK|PLAIN|THUNK)(?:_CALL|_JCC8)?\((0x[0-9a-fA-F]+)', src, re.M):
             replaced.add(int(m.group(1), 16))
         # statinit.c's table (statinit_list.h): an initializer and its atexit handler on each line.
         for m in re.finditer(r'^\s*SI_\w+\((0x[0-9a-fA-F]+),\s*(0x[0-9a-fA-F]+)', src, re.M):

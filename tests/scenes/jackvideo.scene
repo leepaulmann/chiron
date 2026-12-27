@@ -1,0 +1,32 @@
+# The Jackal video player (src/engine/jackvideo.c, 0x636300..0x6381ef), which nothing in a game reaches: the host's
+# `vp_life V` step (src/engine/jackvideo_life.c) runs it by the game's addresses on a scratch stream, the mmio, codec,
+# blit and time calls answered by recorders over an AVI made in memory. Each variant is a slot of the state region `vp`:
+# 0 lifetime, 1 the list, 2 start, 3 open errors, 4 each mmio call failing, 5 bad files and codec refusals, 6 the flags,
+# 7 playing by the clock, 8 playing by the sound, 9 decoding, 10 reading, 11 seeking and key frames, 12 show and resize.
+18 host vp_life 0
+20 snap vp0
+21 host vp_life 1
+23 snap vp1
+24 host vp_life 2
+26 snap vp2
+27 host vp_life 3
+29 snap vp3
+30 host vp_life 4
+32 snap vp4
+33 host vp_life 5
+35 snap vp5
+36 host vp_life 6
+38 snap vp6
+39 host vp_life 7
+41 snap vp7
+42 host vp_life 8
+44 snap vp8
+45 host vp_life 9
+47 snap vp9
+48 host vp_life 10
+50 snap vp10
+51 host vp_life 11
+53 snap vp11
+54 host vp_life 12
+56 snap vp12
+59 close

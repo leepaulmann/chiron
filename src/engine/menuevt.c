@@ -19,8 +19,8 @@
 // them here goes through the game's address.
 //
 // Left with the original, with the reason:
-//   PullDown_operator_delete (0x5fa790) and the Menu's twin (the Buffer-side thunks to the scalar
-//   deleters): only a delete through the Buffer base would reach them, and the game never makes one.
+//   (PullDown_operator_delete (0x5fa790) and the Menu's twin 0x5fc6f0, the Buffer-side thunks to the scalar
+//   deleters, are smallfn.c's.)
 //   The dead code between the functions (0x5fae70, Menu's title clearing: no caller).
 //   The Menu class's own init (0x5fadd0), layout (Menu_compute 0x5fb9c0, reached only through the Menu class's own
 //   vtable, while the game's one Menu, the AlphaMenu, has its own init and layout) and Menu_set_def_font (0x5faee0,

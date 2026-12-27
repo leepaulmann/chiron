@@ -43,13 +43,7 @@
 //   amovie_project_2's stack, but what they do leaves no trace a scene sees, and only the original's amovie_project_2
 //   calls them by address. The deleting destructor is reached only through the vtable; the playing test only past a
 //   good open.
-// - do_video (0x636300), the Jackal video player's step, which the task loop (0x5fcbb0) calls on every pass: it walks the
-//   list of open video streams (0x9be640, ten slots, the count at 0x9be68c) and steps each one that is playing. Nothing
-//   ever opens a stream: the stream class's constructor (0x636400) has no caller, call or pointer, and the only code that
-//   puts a stream in the list (0x636740) is reached only from itself. So the count is always 0 and do_video returns at
-//   once: no plant can show. Its callees (0x6365b0 to 0x638130: close, decode, read and play a frame, advance the audio)
-//   and the rest of the class stay the original's, since none of it can run, and so does 0x6381e0; its frame queue
-//   (0x63e540 to 0x63e85f, called only from 0x636300..0x637fff) is jackdd.c's, checked on a scratch queue.
+// - do_video (0x636300), the Jackal video player's step, and the rest of the player are jackvideo.c's.
 // - The EA player's DirectDraw branch of the release (the preference DirectDraw set: the game's own display mode put back,
 //   0x5f2c40) is written but walked by no scene: the preferences have DirectDraw off.
 //
@@ -824,35 +818,11 @@ static void UI_CDECL amovie_project(int project) {
     amovie_project_2(text_item());
 }
 
-// ---- The Jackal video player's step (written, not hooked: see the header) --------------------------------------
-
-static void UI_CDECL do_video(void) {
-    for (int i = 0; i < *word(STREAM_COUNT); i++) {
-        uint8_t *s = *(uint8_t **)game_at(STREAMS + 4 * i);
-        uint32_t flags = *(uint32_t *)(s + 0x4ac);
-        if (!(flags & 0x8000)) continue;
-        if (!(flags & 0x10)) {
-            if (stream_play(s)) continue;
-            jackal_log(text(0x69887c), text(0x698870), timeGetTime_(), 0, 0);
-            if (!(s[0x4ac] & 0x10)) {
-                stream_play(s);
-                if (stream_decode(s, 0)) continue;
-            }
-        }
-        jackal_log(text(0x6988a0), text(0x698894), timeGetTime_(), 0, 0);
-        if (!(s[0x4ac] & 0x10) && stream_play(s))
-            while (stream_decode(s, 0) && stream_play(s)) {
-            }
-        stream_read(s);
-    }
-}
-
 // ---- Hooks ---------------------------------------------------------------------------------------------------
 
 // Referenced so the compiler keeps the written-but-unhooked functions (see the header for why each is not hooked).
 void *const movie_unhooked[] = {(void *)mci_wndproc, (void *)mci_open,          (void *)mci_play,
-                                (void *)mci_stop,    (void *)mciwin_scalar_dtor, (void *)mciwin_playing,
-                                (void *)do_video};
+                                (void *)mci_stop,    (void *)mciwin_scalar_dtor, (void *)mciwin_playing};
 
 // 0x5d44fc: the game's thunk for DirectDrawCreate, a jump through its import (0x669018), which the EA player's set-up
 // calls (as does the Jackal video player, which nothing opens). Hooked by its bytes; movie.scene sees a plant in it.

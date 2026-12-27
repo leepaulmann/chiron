@@ -39,7 +39,10 @@
 // are hooked and checked by the host steps of class_life.scene and widget_life.scene (src/engine/lifestate.c), which close
 // the class and set it up again and hash the texts, fonts and popups in between.
 //
-// Written but not hooked, since no planted wrong value changed a snap or a state region of any of those scenes:
+// write_check (0x601bb0), EditGroup_set_default (0x6120d0), the widget's set-up with an arena (0x6136b0), pops_close
+// (0x6272f0) and the thunks 0x612700..0x612820 are hooked in smallfn.c (its sweep checks them against recorder mocks);
+// the bodies below are what this file calls. Written but not hooked, since no planted wrong value changed a snap or a
+// state region of any of those scenes:
 // write_check (0x601bb0: the check boxes' word it sets is set again when exec_3 attaches the boxes), EditGroup_set_default (0x6120d0: the default it keeps is not what the box shows), the sprite
 // box's right-button and double-click slots 0x5c, 0x58, 0x60, 0x74 and its left-button-up slot 0x54 (they do nothing a
 // snap sees), the list's slots 0xc4 and 0x3c (the wheel: the script's wheel step reaches the game with a different notch

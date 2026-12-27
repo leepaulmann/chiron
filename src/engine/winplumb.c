@@ -17,14 +17,11 @@
 // a function nothing in the executable calls, and drags its caption, edges and corners.
 //
 // Left with the original, with the reason:
-//   Win_close_class (0x5f04e0, with its EnumThreadWindows walk 0x5f0510 and callback 0x5f0540) and Win_set_display_mode
-//   (0x5f2c40): run once at exit (or start, before any scene step).
-//   The default WM_SETCURSOR answer (0x5f2670) and the Win vtable's on_set_cursor (slot 0x154, 0x5f6a30, `mov eax, 1`):
-//   Chiron's host sends no WM_SETCURSOR, so only GraphicWin's on_set_cursor and the child window procedure, which
-//   nothing reaches, call them. The WM_SYSCOMMAND handler after it (0x5f2680) has no reference at all.
-//   The Win's small helpers its rebuilt callers have in line: the rectangle offset (0x5f8670, from win_hide), let_go
-//   (0x5f86a0, from the window procedure) and the rectangle set (0x5f86c0); the list clear after it (0x5f86f0) is
-//   reached only from an unwind funclet (0x662c71).
+//   Win_close_class's EnumThreadWindows walk 0x5f0510 and callback 0x5f0540, and Win_set_display_mode (0x5f2c40): run
+//   once at exit (or start, before any scene step). Win_close_class itself (0x5f04e0), the default WM_SETCURSOR answer
+//   (0x5f2670), the Win vtable's on_set_cursor (0x5f6a30), the unreferenced WM_SYSCOMMAND handler (0x5f2680), the
+//   rectangle helpers (0x5f8670, 0x5f86c0), let_go (0x5f86a0) and the window list's clears (0x5f86f0, 0x5f8770) are
+//   smallfn.c's, checked by its sweep.
 //   The two coordinate recursions (0x5ed360, 0x5ed490): rebuilt in win.c (win_client_to_screen_2 and friends),
 //   whose hooked callers were their only callers, so the game no longer reaches them. get_mouse_window_recurse
 //   (0x5f6ab0) is win.c's hit_window, hooked and checked by win.c's mouse sweep.
