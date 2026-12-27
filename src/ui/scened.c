@@ -44,7 +44,8 @@
 // 0x4e09e0) opens the Windows file dialog (save_map, 0x5abb90, always uses it, and Chiron does not provide it); it is
 // rebuilt and left unhooked. editor_build_world (9, 0xa31, 0x4e0fd0), editor_build_world_hidden (0, 0xa32, 0x4e10c0) and
 // editor_world (0xa50, 0x4e1290) build a new world, which is not repeatable between two runs, so no scene compares them:
-// they are hooked by uncalled.c, whose sweep checks them with world_build and their other callees recorded. editor_map_load (0xa01, 0x4e0a00) is hooked: its file box is the game's own now (src/ui/savedlg.c),
+// they are hooked by uncalled.c, whose sweep checks them with world_build and their other callees recorded.
+// editor_map_load (0xa01, 0x4e0a00) is hooked: its file box is the game's own now (src/ui/savedlg.c),
 // and tests/scenes/savedlg_map.scene loads two maps through it; the world map's flag 4 left unset and the maps not drawn
 // again each changed "map-loaded" and later snaps (the counts it clears, the loader has cleared already).
 #include "scened.h"
