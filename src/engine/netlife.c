@@ -594,4 +594,5 @@ static const struct hook netlife_hooks[] = {
     HOOK(0x538b60, daemon_dtor, SEH_ENTRY(0xfb, 0xdf)),
     HOOK(0x538d10, daemon_dtor_2, SEH_ENTRY(0x9b, 0xe0)),
 };
-struct hook_module netlife_module = {"netlife", netlife_hooks, HOOK_COUNT(netlife_hooks), netlife_sweep, NULL, -1};
+extern struct hook_module uncalled_module;
+struct hook_module netlife_module = {"netlife", netlife_hooks, HOOK_COUNT(netlife_hooks), netlife_sweep, &uncalled_module, -1};

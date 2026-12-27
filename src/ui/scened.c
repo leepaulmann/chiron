@@ -41,10 +41,10 @@
 //
 // Not hooked: 0x4da760 (a two-sided treaty switch by check box, the twin of 0x4da7e0 for the treaty word) has no caller in
 // the game; it is rebuilt and left unhooked, since no scene can reach it. Of the map commands, editor_map_save (0xa00,
-// 0x4e09e0) opens the Windows file dialog (save_map, 0x5abb90, always uses it, and Chiron does not provide it), and
-// editor_build_world (9, 0xa31, 0x4e0fd0), editor_build_world_hidden (0, 0xa32, 0x4e10c0) and editor_world (0xa50,
-// 0x4e1290) build a new world, which is not repeatable between two runs, so no scene compares them; these four are rebuilt
-// and left unhooked. editor_map_load (0xa01, 0x4e0a00) is hooked: its file box is the game's own now (src/ui/savedlg.c),
+// 0x4e09e0) opens the Windows file dialog (save_map, 0x5abb90, always uses it, and Chiron does not provide it); it is
+// rebuilt and left unhooked. editor_build_world (9, 0xa31, 0x4e0fd0), editor_build_world_hidden (0, 0xa32, 0x4e10c0) and
+// editor_world (0xa50, 0x4e1290) build a new world, which is not repeatable between two runs, so no scene compares them:
+// they are hooked by uncalled.c, whose sweep checks them with world_build and their other callees recorded. editor_map_load (0xa01, 0x4e0a00) is hooked: its file box is the game's own now (src/ui/savedlg.c),
 // and tests/scenes/savedlg_map.scene loads two maps through it; the world map's flag 4 left unset and the maps not drawn
 // again each changed "map-loaded" and later snaps (the counts it clears, the loader has cleared already).
 #include "scened.h"
@@ -2196,7 +2196,7 @@ static void pane_by_view(void) { pane_show((*byte(VIEW) & 0x80) && (*byte(VIEW) 
 // Console's 0x9392a8 cleared, the world map's flag 4 set, the main map drawn again from its top (-14), the world built
 // (world_build, 0x5c86e0) with everything shown, the maps drawn (twice when the view didn't show everything before, the
 // second time with it hidden again), and the editor's pane shown or hidden by the view.
-static void UI_THIS editor_build_world(void *console) {
+void UI_THIS editor_build_world(void *console) {
     (void)console;
     undo_save();
     clear_counts();
@@ -2220,7 +2220,7 @@ static void UI_THIS editor_build_world(void *console) {
 // editor_build_world_hidden (0x4e10c0, 0 and 0xa32): as editor_build_world without the main map's redraw and the
 // 0x9392a8 word: the world built with everything hidden, the view's 0x80 put back, the pane shown or hidden, the maps
 // drawn.
-static void UI_THIS editor_build_world_hidden(void *console) {
+void UI_THIS editor_build_world_hidden(void *console) {
     (void)console;
     undo_save();
     int32_t v = *word(VIEW) | 4;
@@ -2277,7 +2277,7 @@ static void UI_THIS editor_seed(void *console) {
 
 // editor_world (0xa50, 0x4e1290): a new world: no units or bases, the world map's flag 4 set, the map made again
 // (0x591040, 0x58ced0(2), 0x590e90, 0x590ed0, the regions 0x59a220, 0x591040 again), the maps and the world map drawn.
-static void UI_THIS editor_world(void *console) {
+void UI_THIS editor_world(void *console) {
     (void)console;
     undo_save();
     int32_t v = *word(VIEW);
@@ -2531,11 +2531,8 @@ static const struct hook scened_hooks[] = {
     UI_HOOK_CALL(0x4e0f30, editor_map_flat, 0xe8, 0xeb, 0xaf, 0x0c, 0x00),                      // call 0x5abf20
     UI_HOOK_CALL(0x4e0f80, editor_climate, 0xe8, 0x9b, 0xaf, 0x0c, 0x00),
     UI_HOOK_CALL(0x4e0fa0, editor_generate, 0xe8, 0x7b, 0xaf, 0x0c, 0x00),
-    // UI_HOOK_CALL(0x4e0fd0, editor_build_world, 0x56, 0x57, 0xe8, 0x49, 0xaf, 0x0c, 0x00),          // push esi; push edi; call 0x5abf20
-    // UI_HOOK_CALL(0x4e10c0, editor_build_world_hidden, 0x56, 0xe8, 0x5a, 0xae, 0x0c, 0x00),            // push esi; call 0x5abf20
     UI_HOOK_CALL(0x4e1190, editor_seed_all, 0x56, 0xe8, 0x8a, 0xad, 0x0c, 0x00),
     UI_HOOK_CALL(0x4e1200, editor_seed, 0x56, 0xe8, 0x1a, 0xad, 0x0c, 0x00),
-    // UI_HOOK_CALL(0x4e1290, editor_world, 0xe8, 0x8b, 0xac, 0x0c, 0x00),
     UI_HOOK_CALL(0x4e1300, editor_clear_owners, 0x56, 0xe8, 0x1a, 0xac, 0x0c, 0x00),
     UI_HOOK_CALL(0x4e1380, editor_strip, 0x56, 0xe8, 0x9a, 0xab, 0x0c, 0x00),
     UI_HOOK_CALL(0x4e13e0, editor_fungus, 0x56, 0x57, 0x8b, 0xf1, 0xe8, 0x37, 0xab, 0x0c, 0x00),  // push esi; push edi; mov esi, ecx; call
@@ -2552,5 +2549,4 @@ struct hook_module scened_module = {"scened", scened_hooks, UI_HOOK_COUNT(scened
 
 // Kept for reading: the unhooked functions (see the header).
 void *scened_unhooked_treaty_pair = (void *)diplo_treaty_pair;
-void *scened_unhooked_map[] = {(void *)editor_map_save, (void *)editor_build_world,
-                               (void *)editor_build_world_hidden, (void *)editor_world};
+void *scened_unhooked_map[] = {(void *)editor_map_save};

@@ -215,7 +215,8 @@ add_executable(chiron
   src/engine/zlib.c
   src/ui/uilife.c
   src/engine/helpers.c
-  src/engine/netlife.c)
+  src/engine/netlife.c
+  src/engine/uncalled.c)
 target_include_directories(chiron PRIVATE src/win32)
 target_link_libraries(chiron PRIVATE Threads::Threads PkgConfig::SDL2 PkgConfig::FREETYPE PkgConfig::FONTCONFIG m)
 
