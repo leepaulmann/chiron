@@ -3773,10 +3773,11 @@ int zl_inflate_fast(uInt bl, uInt bd, inflate_huft *tl, inflate_huft *td, inflat
 
 
 
-// ==== zutil.c's allocators (written, not hooked) ====
+// ==== zutil.c's allocators ====
 
-// 0x640a50 and 0x640a70: the CRT's calloc and free (0x646ed0, 0x644ef2). Left unhooked: what they do is the game's
-// heap, which no check can compare; the sweep puts its pool in front of them instead (see below).
+// 0x640a50 and 0x640a70: the CRT's calloc and free (0x646ed0, 0x644ef2). Hooked in uilife2.c's early module (listed
+// before this one, so the sweep's pool chains in front of them) and checked there against spies on calloc and free;
+// the game's calls run the original in shadow mode.
 void *zl_zcalloc(void *opaque, unsigned items, unsigned size) {
   return ((void *(*)(size_t, size_t))game_at(0x646ed0))(items, size);
 }

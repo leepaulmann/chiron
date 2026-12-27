@@ -44,9 +44,10 @@
 //
 // Left with the original: the constant stubs (`xor eax, eax; ret`, `ret 4`, `mov eax, 0xb; ret`, 0x4c6b00's
 // getter: under 5 bytes or nothing to plant), the static initializers and their atexit stubs (0x4c5c50-0x4c5cd0,
-// now statinit.c's, checked by its sweep), the list's remove 0x4c63d0 (its first instruction is 4 bytes
-// and the next a short jump, so no hook fits; unlink_sound is its body, inlined where the original inlines it), the
-// base sound's vtable-reset destructor 0x4c8450 (reached only by exception unwinding). The code nothing calls (a byte
+// now statinit.c's, checked by its sweep). Hooked in uilife2.c and checked there: the list's remove 0x4c63d0 (HOOK_JCC8:
+// its first instruction is 4 bytes and the next a short jump; unlink_sound is its body, inlined where the original
+// inlines it), the base sound's vtable-reset destructor 0x4c8450 (reached only by exception unwinding) and constructor
+// 0x4c8410, the Wave's chain walk 0x4c7080 and soundx.dll's release 0x4c5f70. The other code nothing calls (a byte
 // scan finds no reference: the library's forwards and clear 0x4c5fb0-0x4c6060, the sound class's constructors, names
 // and open 0x4c6080/0x4c75b0/0x4c6b60/0x4c7cf0/0x4c6bb0, the path table 0x4c7270-0x4c75a0, the file set
 // 0x4c8070-0x4c8410) and the version warning dialog 0x4c9080 (only a soundx.dll of another version reaches it) are

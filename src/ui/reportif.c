@@ -18,7 +18,8 @@
 // close_sat 0x4ab550 (0xb0), close_security 0x4abe30, close_intel 0x4ac980 (0x2b0)), merge_sort 0x4acc30 (0x170), dtor
 // 0x4acda0 (0x3d0), ctor 0x4ad170 (0x240). Of the closings only close_ops and close_sat are called (by report); report has
 // its own inline copies of the others, and nothing in the executable refers to close_labs, close_energy, close_projects,
-// close_security or close_intel (dead code: rebuilding them can't be checked by a scene). Of the redraw, only the satellite
+// close_security or close_intel (dead code no scene reaches: they are rebuilt and hooked in uilife2.c, whose sweep
+// checks them against spies and recorder vtables). Of the redraw, only the satellite
 // attack (0x4cf480) calls ReportIf's on_redraw. Outside this class, three globals the game names by address are this
 // object's fields: 0x8a4160 (report_a), 0x8a4168 (big, which the other screens read as "the screen is not 800 wide") and the
 // fonts from 0x8a40b8 (font[], which the other screens use, 0x8a40bc above all).
@@ -1314,7 +1315,7 @@ static void UI_THIS reportif_close_sat(struct game_reportif *ri) {
 // the font; the second area's heading is written in whatever font the fourth area's heading left (the fourth font); the
 // tech list's first-area box is the same box as the heading's (the original's variable), as in the military and energy
 // panels; the sizes are written as an unsigned byte (a negative size would print as 255 less its magnitude).
-// The original's dead sibling close_intel (0x4ac980) is not rebuilt.
+// The original's dead sibling close_intel (0x4ac980) is rebuilt in uilife2.c with the other dead closes.
 
 enum {
     I_T_TECHS = 0x6873d8, I_T_TECHS_END = 0x6873dc,   // "[" and "]"

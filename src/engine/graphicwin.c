@@ -17,8 +17,9 @@
 // Left with the original, with the reason:
 //   The two static initializers (0x5d7170, 0x5d71d0): they construct the globals of other classes (ten
 //   objects at 0x9b37e0 and one at 0x9b3a50) and register their atexit handlers; not GraphicWin's.
-//   The functions between these that nothing calls (0x5d50f0, 0x5d5470..0x5d54d0, 0x5d5590,
-//   0x5d5b70..0x5d5c47, 0x5d6350..0x5d63b0, 0x5d6ec0) and the child window procedure 0x5d5c50 (a pointer
+// Hooked in uilife2.c instead and checked by its sweep against spies, recorder vtables and import recorders: the
+//   functions between these that nothing calls (0x5d50f0, 0x5d5470..0x5d54d0, 0x5d5590, 0x5d5b70..0x5d5c47,
+//   0x5d6350..0x5d63b0, 0x5d68c0, 0x5d6ec0, 0x5d7f20, 0x5d8360) and the child window procedure 0x5d5c50 (a pointer
 //   stored by code Chiron's host never runs: it makes no child HWNDs).
 //   load_pcx (0x5d5500), on_size (0x5d6210), on_set_cursor (0x5d6330), set_rects (0x5d63e0), overlay_nonclient
 //   (0x5d6ac0) and load_all_nc_sprites_from_defs (0x5d6f50) are hooked, though no game scene shows them (no caller
