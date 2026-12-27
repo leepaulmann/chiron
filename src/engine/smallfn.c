@@ -6,7 +6,8 @@
 // 0x616ac0/0x616b00, the word setters and clears, the group destructor 0x5f8630, the sprite list's close 0x6116c0,
 // the generator's state 0x625800, the CD letter 0x6003a0, the jump 0x608c00, the look clear and copy 0x62bd40/0x62bdd0,
 // the list's widest text 0x604ea0, the reparenting callback 0x5f4d50, the owner setter 0x5f4d90, six of the old
-// window procedure's message crackers (0x5f1230..0x5f1420), its palette handlers 0x5f1070/0x5f1150
+// window procedure's message crackers (0x5f1230..0x5f1420), its palette handlers 0x5f1070/0x5f1150, its paint
+// handlers 0x5f1340/0x5f13b0, WM_ACTIVATE 0x5f1480, the minimize and restore 0x5f2830 and the mouse move 0x5f2290
 // and the constant stubs of five bytes).
 // Copyright (C) 2026 Chiron contributors. GPL-3.0-or-later.
 //
@@ -868,6 +869,86 @@ int sf_palette_changed(int32_t hwnd, int32_t from) {
     if (hwnd == from || G32(0x9bc494)) return 0;
     return palette_realize(palette_dc_take());
 }
+// 0x5f1480 (no caller; the old WM_ACTIVATE): the game window is invalidated; losing the focus clears the mouse
+// press words (0x9b7acc, 0x9b7ad0), gaining it unminimized realizes the palette as above (unless 0x9bc494 is set);
+// then DefWindowProc gets the message with (minimized, active) packed back into its first parameter.
+int sf_activate(int32_t h, int active, int lp, int minimized) {
+    ((int(STD *)(int32_t, int32_t, int))(intptr_t)G32(0x669304))(G32(0x9b7b28), 0, 0);
+    if (!active) G32(0x9b7acc) = 0, G32(0x9b7ad0) = 0;
+    else if (!minimized && !G32(0x9bc494)) palette_realize(palette_dc_take());
+    return def_proc(h, 6, (int)(((uint32_t)minimized & 0xffff) << 16 | ((uint32_t)active & 0xffff)), lp);
+}
+// 0x5f1340 (no caller; the old WM_PAINT of the game window): the painted rectangle is copied to the screen
+// (0x5f7320 with flag 0) and flipped (0x5efd20); answers EndPaint's answer, or 0 when BeginPaint gives no DC.
+int sf_paint_main(int32_t h) {
+    int32_t ps[16], rect[4];
+    int r = ((int(STD *)(int32_t, int32_t *))(intptr_t)G32(0x6692b8))(h, ps);
+    if (!r) return 0;
+    memcpy(rect, ps + 2, sizeof rect);
+    ((void (*)(int32_t *, int))game_at(0x5f7320))(rect, 0);
+    ((void (*)(int32_t *))game_at(0x5efd20))(rect);
+    return ((int(STD *)(int32_t, int32_t *))(intptr_t)G32(0x6692b4))(h, ps);
+}
+// 0x5f13b0 (no caller; the old WM_PAINT of the other windows): ours redraw the painted rectangle through slot 0x128
+// (rectangle, -1); answers EndPaint's answer, or 0.
+int sf_paint_win(int32_t h) {
+    int32_t ps[16], rect[4];
+    uint8_t *w = win_of(h);
+    if (!w) return 0;
+    int r = ((int(STD *)(int32_t, int32_t *))(intptr_t)G32(0x6692b8))(h, ps);
+    if (!r) return 0;
+    memcpy(rect, ps + 2, sizeof rect);
+    WIN_SLOT(w, 0x128, int(THISCALL *)(void *, int32_t *, int))(w, rect, -1);
+    return ((int(STD *)(int32_t, int32_t *))(intptr_t)G32(0x6692b4))(h, ps);
+}
+// 0x5f2830 (no caller; the old WM_SYSCOMMAND's minimize and restore): mode 0 (restore) and 1 (minimize) clear the
+// press words and the pressed (0x9b7abc, told through slot 0x10) and captured (0x9b7ac0) windows when they are the
+// active window (0x9b7ab8), then show the game window as 3 (maximized) or 6 (minimized); mode 0 asks IsZoomed first,
+// whose answer changes nothing. Mode 2 tells the active window (slot 0xd0), calls its callback at +0x438 if any, and
+// hides its owner (+0x8c, slot 0x1c) unless the owner's slot 0x5c says it is held.
+void sf_sys_size(int mode) {
+    uint8_t *w = (uint8_t *)(intptr_t)G32(0x9b7ab8);
+    if (mode == 2) {
+        WIN_SLOT(w, 0xd0, int(THISCALL *)(void *))(w);
+        void (*fn)(void) = (void (*)(void))(intptr_t)R32(w + 0x438);
+        if (fn) fn();
+        uint8_t *o = (uint8_t *)(intptr_t)R32(w + 0x8c);
+        if (o && !WIN_SLOT(o, 0x5c, int(THISCALL *)(void *))(o)) WIN_SLOT(o, 0x1c, int(THISCALL *)(void *))(o);
+        return;
+    }
+    if (mode != 0 && mode != 1) return;
+    if (mode == 0) ((int(STD *)(int32_t))(intptr_t)G32(0x669270))(G32(0x9b7b28));
+    G32(0x9b7acc) = 0, G32(0x9b7ad0) = 0;
+    if (G32(0x9b7abc) == (int32_t)(intptr_t)w) {
+        G32(0x9b7abc) = 0;
+        WIN_SLOT(w, 0x10, int(THISCALL *)(void *))(w);
+    }
+    if (G32(0x9b7ac0) == (int32_t)(intptr_t)w) G32(0x9b7ac0) = 0;
+    ((int(STD *)(int32_t, int))(intptr_t)G32(0x669320))(G32(0x9b7b28), mode == 0 ? 3 : 6);
+}
+// 0x5f2290 (no caller; the old WM_MOUSEMOVE): the "moved" word (0x9b7b3c) is cleared; while a window is tracked
+// (0x9b7aac) the move goes to its do_tracking. Otherwise the window under the mouse is found (0x5f6f10, which turns
+// the point into its client's), the cursor updated (0x5f1820 with 1), and if there is one: the window the mouse was
+// over (0x9b7a7c) is told it left (slot 0x48, the new point) when the mouse moved on to another or the cursor moved,
+// and nothing or it is pressed; then the new one becomes that window and gets the move (slot 0x40: x, y, keys, and
+// the word 0x9b7aa4).
+void sf_mouse_move(int32_t h, int x, int y, int keys) {
+    (void)h;
+    G32(0x9b7b3c) = 0;
+    uint8_t *t = (uint8_t *)(intptr_t)G32(0x9b7aac);
+    if (t) {
+        ((void(THISCALL *)(void *, int, int))game_at(0x5f7580))(t, x, y);
+        return;
+    }
+    int32_t w = ((int32_t(*)(int *, int *))game_at(0x5f6f10))(&x, &y);
+    ((void (*)(int32_t, int))game_at(0x5f1820))(w, 1);
+    if (!w) return;
+    int32_t c = G32(0x9b7a7c);
+    if (c && (G32(0x9b7b3c) || w != c) && (!G32(0x9b7abc) || G32(0x9b7abc) == c))
+        WIN_SLOT(c, 0x48, int(THISCALL *)(void *, int, int))((void *)(intptr_t)c, x, y);
+    G32(0x9b7a7c) = w;
+    WIN_SLOT(w, 0x40, int(THISCALL *)(void *, int, int, int, int))((void *)(intptr_t)w, x, y, keys, G32(0x9b7aa4));
+}
 int32_t THISCALL sf_look_default(uint8_t *s) {
     W32(s + 4, G32(0x9bc080)), W32(s + 8, G32(0x9bc08c)), W32(s + 0xc, G32(0x9bc084)), W32(s + 0x10, G32(0x9bc088));
     for (int k = 0; k < 33; k++) W32(s + 0x14 + 4 * k, G32(0x9bc090 + 4 * k));
@@ -907,8 +988,14 @@ static void rec(int32_t id, int32_t self, const int32_t *a, int n) {
 // The callee recorders: slot k logs `this` and its arguments and answers answer_of[k], popping slot_ret[k].
 static uint32_t slot_addr[NSLOT];
 int32_t sf_slot_ret[NSLOT];
-static int32_t slot_nargs[NSLOT], slot_cdecl[NSLOT];
+static int32_t slot_nargs[NSLOT], slot_cdecl[NSLOT], slot_deref[NSLOT];
 int32_t sf_record(int32_t *args, int32_t self, int k) {
+    if (slot_deref[k]) {
+        const int32_t *p = (const int32_t *)(intptr_t)args[0];
+        int32_t v[5] = {p[0], p[1], p[2], p[3], slot_nargs[k] > 1 ? args[1] : 0};
+        rec((int32_t)slot_addr[k], slot_cdecl[k] ? 0 : self, v, 5);
+        return answer_of[k];
+    }
     rec((int32_t)slot_addr[k], slot_cdecl[k] ? 0 : self, args, slot_nargs[k]);
     return answer_of[k];
 }
@@ -951,12 +1038,14 @@ static void (*const rec_stubs[NSLOT])(void) = {sf_rec_0, sf_rec_1, sf_rec_2, sf_
 struct callee {
     uint32_t addr;
     int ret, nargs, cdecl;  // (a cdecl callee's ecx is whatever its caller left there: not recorded)
+    int deref;              // the first argument points at four words (a rectangle on the caller's frame): log those
 };
 static uint8_t saved_code[NSLOT][5];
 static int n_patched;
 static void patch(const struct callee *c, int n) {
     for (int k = 0; k < n; k++) {
-        slot_addr[k] = c[k].addr, sf_slot_ret[k] = c[k].ret, slot_nargs[k] = c[k].nargs, slot_cdecl[k] = c[k].cdecl;
+        slot_addr[k] = c[k].addr, sf_slot_ret[k] = c[k].ret, slot_nargs[k] = c[k].nargs, slot_cdecl[k] = c[k].cdecl,
+        slot_deref[k] = c[k].deref;
         memcpy(saved_code[k], game_at(c[k].addr), 5);
         code_put_rel32(game_at(c[k].addr), 0xe9, (uint32_t)(uintptr_t)rec_stubs[k]);
     }
@@ -1012,7 +1101,7 @@ static void shadow_m_free(void *p) {
 // The imports the closes call, swapped in the import table for a run: DeleteObject, DestroyWindow, UnregisterClassA.
 static pthread_t sweep_thread;
 static int on_run(void) { return recording && pthread_equal(pthread_self(), sweep_thread); }
-enum { NIMP = 16 };
+enum { NIMP = 21 };
 static int32_t real_imp[NIMP];
 static int STD imp_delete_object(int32_t h) {
     if (!on_run()) return ((int(STD *)(int32_t))(intptr_t)real_imp[0])(h);
@@ -1110,14 +1199,50 @@ static int STD imp_release_dc(int32_t h, int32_t dc) {
     rec(0x669280, 0, v, 2);
     return answer_of[NSLOT - 10];
 }
-static const uint32_t imp_slots[NIMP] = {0x669058, 0x66930c, 0x6692a4, 0x66934c, 0x6692b0, 0x669358, 0x66935c, 0x669340,
-                                         0x669334, 0x6692c4, 0x6692c0, 0x6692bc, 0x66927c, 0x6690b8, 0x66909c, 0x669280};
+static int STD imp_invalidate(int32_t h, int32_t rect, int erase) {
+    if (!on_run()) return ((int(STD *)(int32_t, int32_t, int))(intptr_t)real_imp[16])(h, rect, erase);
+    int32_t v[3] = {h, rect, erase};
+    rec(0x669304, 0, v, 3);
+    return 1;
+}
+// BeginPaint fills the paint rectangle with made-up numbers (and the DC); its answer is the DC or none.
+static int32_t imp_paint_dc, imp_paint_rect[4];
+static int STD imp_begin_paint(int32_t h, int32_t *ps) {
+    if (!on_run()) return ((int(STD *)(int32_t, int32_t *))(intptr_t)real_imp[17])(h, ps);
+    rec(0x6692b8, 0, &h, 1);
+    if (!imp_paint_dc) return 0;
+    ps[0] = imp_paint_dc;
+    memcpy(ps + 2, imp_paint_rect, sizeof imp_paint_rect);
+    return imp_paint_dc;
+}
+static int STD imp_end_paint(int32_t h, int32_t *ps) {
+    if (!on_run()) return ((int(STD *)(int32_t, int32_t *))(intptr_t)real_imp[18])(h, ps);
+    int32_t v[5] = {h, ps[0], ps[2], ps[3], ps[5]};
+    rec(0x6692b4, 0, v, 5);
+    return answer_of[NSLOT - 11];
+}
+static int imp_zoomed;
+static int STD imp_is_zoomed(int32_t h) {
+    if (!on_run()) return ((int(STD *)(int32_t))(intptr_t)real_imp[19])(h);
+    rec(0x669270, 0, &h, 1);
+    return imp_zoomed;
+}
+static int STD imp_show_window(int32_t h, int cmd) {
+    if (!on_run()) return ((int(STD *)(int32_t, int))(intptr_t)real_imp[20])(h, cmd);
+    int32_t v[2] = {h, cmd};
+    rec(0x669320, 0, v, 2);
+    return answer_of[NSLOT - 12];
+}
+static const uint32_t imp_slots[NIMP] = {0x669058, 0x66930c, 0x6692a4, 0x66934c, 0x6692b0, 0x669358, 0x66935c,
+                                         0x669340, 0x669334, 0x6692c4, 0x6692c0, 0x6692bc, 0x66927c, 0x6690b8,
+                                         0x66909c, 0x669280, 0x669304, 0x6692b8, 0x6692b4, 0x669270, 0x669320};
 static void *const imp_mocks[NIMP] = {(void *)imp_delete_object, (void *)imp_destroy_window, (void *)imp_unregister_class,
                                       (void *)imp_get_window_long, (void *)imp_def_window_proc, (void *)imp_peek,
                                       (void *)imp_translate, (void *)imp_dispatch, (void *)imp_metrics,
                                       (void *)imp_get_parent, (void *)imp_set_parent, (void *)imp_equal_rect,
                                       (void *)imp_get_dc, (void *)imp_select_palette, (void *)imp_realize_palette,
-                                      (void *)imp_release_dc};
+                                      (void *)imp_release_dc, (void *)imp_invalidate, (void *)imp_begin_paint,
+                                      (void *)imp_end_paint, (void *)imp_is_zoomed, (void *)imp_show_window};
 static void imports_swap(int on) {
     for (int i = 0; i < NIMP; i++)
         if (on) real_imp[i] = G32(imp_slots[i]), G32(imp_slots[i]) = (int32_t)(intptr_t)imp_mocks[i];
@@ -1148,7 +1273,8 @@ static int shadow_m_fclose(void *f) {
 static const uint32_t words[] = {0x9b3374, 0x9b8178, 0x9b90d0, 0x9b90cc, 0x9b7ba0, 0x9b7cf0, 0x9b7cf4, 0x9b7cf8,
                                  0x9b7cfc, 0x9bbff8, 0x9b90f8, 0x9b90fc, 0x9b7b28, 0x9b7b14, 0x9bc4b0, 0x9b7ab8, 0x9b7b9c, 0x9b8dd4, 0x9b8e24,
                                  0x9bb568, 0x9b8198, 0x9b9104, 0x9b7b30, 0x9b7a78,
-                                 0x9b3ab0, 0x9b7b2c, 0x9bc494, 0x9bc498};
+                                 0x9b3ab0, 0x9b7b2c, 0x9bc494, 0x9bc498, 0x9b7acc, 0x9b7ad0,
+                                 0x9b7abc, 0x9b7ac0, 0x9b7a7c, 0x9b7b3c};
 enum { NWORDS = sizeof words / sizeof words[0] };
 
 static void compare(struct hook_stats *s, void *orig, void *ours, void *self, const int32_t *args, int cmp_answer,
@@ -1291,6 +1417,11 @@ SF_ENTRY(sf_msg_120)
 SF_ENTRY(sf_msg_hittest)
 SF_ENTRY(sf_query_palette)
 SF_ENTRY(sf_palette_changed)
+SF_ENTRY(sf_activate)
+SF_ENTRY(sf_paint_main)
+SF_ENTRY(sf_paint_win)
+SF_ENTRY(sf_sys_size)
+SF_ENTRY(sf_mouse_move)
 
 #define CHECK(name, self, a, cmp, ...)                                                                    \
     do {                                                                                                  \
@@ -1362,6 +1493,24 @@ static int STD fk_dd_release_dc(void *t, int32_t dc) {
     return 21;
 }
 static void *fk_vt_dd[0x80];
+// The hit test's stand-in (patched over 0x5f6f10 for the mouse-move case): moves the point and answers a window.
+static int THISCALL fk_a4(void *t, int a, int b, int c, int d) {
+    int32_t v[4] = {a, b, c, d};
+    rec(0x700d, (int32_t)(intptr_t)t, v, 4);
+    return 15;
+}
+static int32_t fk_hit_window;
+static int fk_hit(int *x, int *y) {
+    int32_t v[2] = {*x, *y};
+    rec(0x5f6f10, 0, v, 2);
+    *x -= 3, *y += 5;
+    return fk_hit_window;
+}
+static int THISCALL fk_redraw_rect(void *t, int32_t *rect, int flag) {
+    int32_t v[5] = {rect[0], rect[1], rect[2], rect[3], flag};
+    rec(0x700c, (int32_t)(intptr_t)t, v, 5);
+    return 14;
+}
 
 static void sweep_lists(void) {
     int32_t a[6] = {0};
@@ -1689,6 +1838,49 @@ static void sweep_rest(void) {
             if (rnd(3) == 0) a[1] = a[0];
             compare(&stats_sf_query_palette, orig_sf_query_palette, (void *)sf_query_palette, NULL, a, 1, NULL, 0, 1);
             compare(&stats_sf_palette_changed, orig_sf_palette_changed, (void *)sf_palette_changed, NULL, a, 0, NULL, 0, 1);
+            a[1] = rnd(3) ? rnd(3) : rnd(0x20000), a[3] = rnd(3) ? 0 : rnd(0x20000);
+            G32(0x9b7acc) = 5 + rnd(5), G32(0x9b7ad0) = 7 + rnd(5);
+            compare(&stats_sf_activate, orig_sf_activate, (void *)sf_activate, NULL, a, 1, NULL, 0, 1);
+            imp_paint_dc = rnd(4) ? 0x7000 + rnd(16) : 0;
+            for (int i = 0; i < 4; i++) imp_paint_rect[i] = rnd(1024);
+            static const struct callee pc[] = {{0x5f7320, 0, 2, 1, 1}, {0x5efd20, 0, 1, 1, 1}};
+            compare(&stats_sf_paint_main, orig_sf_paint_main, (void *)sf_paint_main, NULL, a, 1, pc, 2, 1);
+            fk_vt_msg[0x128 / 4] = (void *)fk_redraw_rect;
+            W32(sc + 0x300, (intptr_t)fk_vt_msg);
+            imp_window = rnd(4) ? at(0x300) : 0;
+            compare(&stats_sf_paint_win, orig_sf_paint_win, (void *)sf_paint_win, NULL, a, 1, NULL, 0, 1);
+        }
+        // Minimize and restore: the active window at 0x300 with its owner at 0x600 (or none) and callback (or none).
+        {
+            int32_t act = G32(0x9b7ab8), pr = G32(0x9b7abc), cap = G32(0x9b7ac0), over = G32(0x9b7a7c);
+            int32_t trk = G32(0x9b7aac);
+            fk_vt_msg[0x5c / 4] = (void *)fk_held_slot;
+            fk_vt_msg[0x48 / 4] = (void *)fk_a2, fk_vt_msg[0x40 / 4] = (void *)fk_a4;
+            W32(sc + 0x300, (intptr_t)fk_vt_msg), W32(sc + 0x600, (intptr_t)fk_vt_msg);
+            G32(0x9b7ab8) = at(0x300);
+            W32(sc + 0x300 + 0x438, rnd(2) ? (int32_t)(intptr_t)fk_callback : 0);
+            W32(sc + 0x300 + 0x8c, rnd(3) ? at(0x600) : 0);
+            fk_held = rnd(2);
+            G32(0x9b7abc) = rnd(2) ? at(0x300) : rnd(2) ? at(0x900) : 0;
+            G32(0x9b7ac0) = rnd(2) ? at(0x300) : at(0x900);
+            imp_zoomed = rnd(2);
+            a[0] = rnd(4);
+            compare(&stats_sf_sys_size, orig_sf_sys_size, (void *)sf_sys_size, NULL, a, 0, NULL, 0, 1);
+            // The mouse move: tracking or not; the window under the mouse 0x300, 0x600 or none; the old one either.
+            args6(a);
+            a[1] = rnd(800), a[2] = rnd(600);
+            G32(0x9b7aac) = rnd(4) ? 0 : at(0x900);
+            fk_hit_window = rnd(4) ? at(rnd(2) ? 0x300 : 0x600) : 0;
+            G32(0x9b7a7c) = rnd(4) ? at(rnd(2) ? 0x300 : 0x600) : 0;
+            G32(0x9b7abc) = rnd(2) ? 0 : rnd(2) ? G32(0x9b7a7c) : at(0x900);
+            G32(0x9b7aa4) = rnd(16);
+            uint8_t hit_code[5];
+            memcpy(hit_code, game_at(0x5f6f10), 5);
+            code_put_rel32(game_at(0x5f6f10), 0xe9, (uint32_t)(uintptr_t)fk_hit);
+            static const struct callee mc[] = {{0x5f7580, 8, 2}, {0x5f1820, 0, 2, 1}};
+            compare(&stats_sf_mouse_move, orig_sf_mouse_move, (void *)sf_mouse_move, NULL, a, 0, mc, 2, 1);
+            memcpy(game_at(0x5f6f10), hit_code, 5);
+            G32(0x9b7ab8) = act, G32(0x9b7abc) = pr, G32(0x9b7ac0) = cap, G32(0x9b7a7c) = over, G32(0x9b7aac) = trk;
         }
     }
 }
@@ -1799,6 +1991,11 @@ static const struct hook smallfn_hooks[] = {
     SF_HOOK(0x5f4d50, sf_reparent, 0, 0x56, 0x8b, 0x74, 0x24, 0x08),
     SF_HOOK(0x5f1070, sf_query_palette, 0, 0xa1, 0x94, 0xc4, 0x9b, 0x00),
     SF_HOOK(0x5f1150, sf_palette_changed, 0, 0x8b, 0x44, 0x24, 0x04, 0x8b, 0x4c, 0x24, 0x08),
+    SF_HOOK(0x5f1340, sf_paint_main, 0, 0x83, 0xec, 0x50, 0x8d, 0x44, 0x24, 0x10),
+    SF_HOOK(0x5f13b0, sf_paint_win, 0, 0x83, 0xec, 0x50, 0x56, 0x57),
+    SF_HOOK(0x5f1480, sf_activate, 0, 0xa1, 0x28, 0x7b, 0x9b, 0x00),
+    SF_HOOK(0x5f2830, sf_sys_size, 0, 0x8b, 0x44, 0x24, 0x04, 0x56),
+    SF_HOOK(0x5f2290, sf_mouse_move, 0, 0x8b, 0x0d, 0xac, 0x7a, 0x9b, 0x00),
     SF_HOOK(0x5f1230, sf_msg_poschanging, 0, 0x56, 0x8b, 0x74, 0x24, 0x08),
     SF_HOOK(0x5f1280, sf_msg_114, 0, 0x8b, 0x44, 0x24, 0x04, 0x6a, 0xeb),
     SF_HOOK(0x5f12b0, sf_msg_118, 0, 0x8b, 0x44, 0x24, 0x04, 0x6a, 0xeb),
