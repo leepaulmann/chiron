@@ -42,13 +42,14 @@
 //   menu bar's (0x51dc10, 0x51dc90), the replay's (0x5adf10, 0x5ae0b0) and an editor dialog's (0x4e2240, 0x4e23c0),
 //   on a scratch object with every member destructor, the vector destructor iterator and delete recorded; the
 //   Console's static initializer and exit (0x50e850, 0x50e870), its five Time objects' (0x50e9b0, 0x50e9f0), the pair
-//   clear 0x50ea30 and the auto-play timer 0x50e890 (PostMessageA and SetCursorPos swapped in the import table for
+//   clear 0x50ea30, the setter 0x589750 and the auto-play timer 0x50e890 (PostMessageA and SetCursorPos swapped in the import table for
 //   its check, so no key or click reaches the game).
 //
 // Left to the original in these blocks, and why: the lone `ret`/`ret 8` stubs (0x4e32c0..0x4e32f0, 0x58ee50,
 // 0x5ad3d0..0x5ad420: too short for a jump); the DirectPlay session dialogs (0x4e26e0, 0x4e2a30, 0x4e2e50 and their
 // driver 0x4e31e0: they enumerate services and sessions and join or create one through real DirectPlay); save_map
-// (0x5abb90: the Windows file dialog, as savedlg.c notes).
+// (0x5abb90: the Windows file dialog, as savedlg.c notes) and the editor's Save Map that calls it (0x4e09e0, scened.c's,
+// written but unhooked for the same reason).
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -1338,6 +1339,8 @@ static void console_times_init(void) {
 static void console_times_exit(void) {
     for (int k = 4; k >= 0; k--) CALL(0x616200, t0_fn)(game_at(console_times[k]));
 }
+// 0x589750: a setter of the word at +0xa34 (nothing calls it).
+static void THIS set_word_a34(uint8_t *p, int v) { *(int32_t *)(p + 0xa34) = v; }
 // 0x50ea30: two words cleared.
 static void THIS pair_clear(int32_t *p) { p[0] = 0, p[1] = 0; }
 // 0x50e890: a debugging timer callback (set by 0x517987): every 101st tick, with no modal window up and view flag 2,
@@ -2002,6 +2005,7 @@ HELPER_V(console_static_exit, (void), ())
 HELPER_V(console_times_init, (void), ())
 HELPER_V(console_times_exit, (void), ())
 HELPER_TV(pair_clear, (int32_t *p), (p))
+HELPER_TV(set_word_a34, (uint8_t *p, int v), (p, v))
 HELPER_V(monkey_tick, (void), ())
 HELPER_TV(replay_mark_add, (uint8_t *w, int x, int y, int f), (w, x, y, f))
 HELPER_TV(replay_mark_faction, (uint8_t *w, int x, int y, int f), (w, x, y, f))
@@ -2279,6 +2283,8 @@ static void dtor_sweep(void) {
         CHECK_VOID(editor_dialog_dtor, "%d", i, at);
         int off = 4 * rnd(0x40);
         CHECK_VOID(pair_clear, "%d", off, (int32_t *)(dt_obj + off));
+        int v = rnd(2000) - 1000;
+        CHECK_VOID(set_word_a34, "%d", v, dt_obj + off, v);
         inner_mocked = 1;
         int f = rnd(4);
         CHECK_INT(console_delete, "%d", f, dt_obj + 0x23d94, f);
@@ -2898,6 +2904,7 @@ static const struct hook helpers_hooks[] = {
     HOOK(0x50e9b0, console_times_init, 0xb9, 0x88, 0x56, 0x91, 0x00),
     HOOK(0x50e9f0, console_times_exit, 0xb9, 0x28, 0x56, 0x91, 0x00),
     HOOK(0x50ea30, pair_clear, 0xc7, 0x01, 0x00, 0x00, 0x00, 0x00),
+    HOOK(0x589750, set_word_a34, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
     HOOK(0x50e890, monkey_tick, 0xa1, 0xd0, 0x9f, 0x93, 0x00),
 };
 struct hook_module helpers_module = {"helpers", helpers_hooks, HOOK_COUNT(helpers_hooks), helpers_sweep, NULL, -1};
