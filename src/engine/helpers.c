@@ -1634,7 +1634,15 @@ static int sysclose_mocked;
         if (sysclose_mocked && recording()) return rec_add(addr, p, 0, NULL, NULL, NULL);               \
         return ((int(THIS *)(void *))tr_sm_##addr)(p);                                                 \
     }
-SMOCK(0x4c5d90) SMOCK(0x43c1a0) SMOCK(0x5c98e0) SMOCK(0x51d7d0) SMOCK(0x59a2d0) SMOCK(0x590e90)
+// 0x4c5d90 and 0x590e90 are cdecl: system_close calls them with whatever ecx the call before left (the original's
+// 0x59a2d0 mock's leftover), so their ecx is no part of the call and is not recorded.
+#define SMOCK_C(addr)                                                                                   \
+    static void *tr_sm_##addr;                                                                          \
+    static int CDECL sm_##addr(void) {                                                                  \
+        if (sysclose_mocked && recording()) return rec_add(addr, NULL, 0, NULL, NULL, NULL);            \
+        return ((int(CDECL *)(void))tr_sm_##addr)();                                                    \
+    }
+SMOCK_C(0x4c5d90) SMOCK(0x43c1a0) SMOCK(0x5c98e0) SMOCK(0x51d7d0) SMOCK(0x59a2d0) SMOCK_C(0x590e90)
 // The member destructors (and the inner destructors, while a deleting destructor is checked), recorded.
 static int dtor_mocked, inner_mocked;
 #define DMOCK(addr)                                                                                     \

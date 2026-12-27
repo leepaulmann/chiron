@@ -237,9 +237,15 @@ void hooks_apply(struct pe_image *exe, enum hook_mode mode) {
     // original keep working, but the game's calls aren't redirected.
     const char *skip = getenv("CHIRON_SKIP");
     int installed = 0, total = 0, skipped = 0;
+    // Two passes: every module's real hooks first, then the shadow-only ones in module order. A shadow-only hook goes
+    // in front of whatever real hook is at its address, but a real hook installed after a shadow-only one would find
+    // the shadow-only hook's jump instead of the original's bytes and be skipped, so the real ones must all be in place
+    // first, whatever the modules' order.
+    for (int pass = 0; pass < 2; pass++)
     for (size_t m = 0; m < N_MODULES; m++)
         for (int i = 0; i < modules[m]->count; i++) {
             const struct hook *h = &modules[m]->hooks[i];
+            if (!!h->shadow_only != pass) continue;
             if (h->shadow_only && mode != HOOKS_SHADOW) continue;
             if (!h->shadow_only) total++;
             char addr[16];
@@ -533,7 +539,7 @@ void hooks_summary(void) {
         const struct hook_module *mod = modules[m];
         for (int i = 0; i < mod->count; i++) {
             const struct hook_stats *s = mod->hooks[i].stats;
-            if (!s) continue;  // a hook without stats of its own (jacknet_lib's HOOK_LATE entries)
+            if (!s) continue;  // (a hook without stats has nothing to report)
             fprintf(stderr, "  %-16s %12llu %6llu %6u\n", s->name, s->calls, s->mismatches, mod->sweeps);
         }
         if (mod->sweeps)
