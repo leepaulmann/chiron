@@ -4,12 +4,12 @@
 // (0x639e60) with its extent pass (0x63a280) and the per-object splat set-up (0x63e950 for the model, 0x63f000
 // for its shadow, 0x63f5e0 for the extent), the bounds of a scene (0x63a6f0, 0x63a9d0), the fixed-point matrix
 // and step tables (0x63fa80, 0x6401b0, 0x6404f0), the light's shade index (0x63fca0, 0x63fe00, 0x63ffe0) and the
-// 16-bit row fill (0x63af60). Reimplemented from terranx.exe 2.0's disassembly.
+// 16-bit row fill (0x63af60) and the CPU check (0x63e860). Reimplemented from terranx.exe 2.0's disassembly.
 //
 // What stays the original's: the span drawers the splat set-up calls through the context (0x664000..0x668069,
 // hand-written assembly that draws the voxels into the work Buffers and the depth rows; the context's set-up
 // stores their addresses, as the original's does, and the render pass calls the context's per-frame set-up
-// through it), the CPU check the class set-up calls (0x63e860) and the C runtime's floor (0x647851), the
+// through it) and the C runtime's floor (0x647851), the
 // two-argument math call (0x650231, the shadow's lengths) and the one-argument intrinsic (0x647ab0, the light's
 // elevation), all called by address so that their results are bit for bit the original's.
 //
@@ -34,7 +34,8 @@
 // float; the bounds' third edge is scaled by a factor rounded to a float, the first two by unrounded ones; a
 // single-block object's screen rectangle is offset by the truncated position, not the position its voxels are
 // placed at. The morph chunk (0x4050002) reads its part index from a stack word that only an earlier index chunk
-// sets; here it starts at 0.
+// sets (here it starts at 0), and its shift is the head's second word; a part's colour chunk (0x4040301) reads a
+// byte a frame, whatever the chunk's size.
 //
 // Hooks. The game reaches the engine through a few entry points; five are hooked here as UI_HOOKs (no shadow
 // check: the same code runs in on and shadow mode): the loader (from the Model's CaviarData), the context set-up
@@ -47,15 +48,14 @@
 // splats call the block rectangle 0x6401b0 and the steps 0x6404f0 by their game addresses, so that their hooks
 // run, and datalink_parts' unit pictures show a plant in either), and
 // the span set-up 0x63ad60 that the game's CPU kind picks (Alpha Centauri.ini's ForceOldVoxelAlgorithm=1 makes the
-// kind 1 whatever the CPU check finds). Written but left unhooked: the part's extra chunk (0x638f30), the morph
-// chunk (0x639090) and the old palette (0x6391f0), which no model file has (a reader that fails changed nothing);
-// the two view normals (0x63fe00, 0x63ffe0), whose octant word a plant set wrong with no change in any scene, so no
-// model drawn has the per-voxel normal flags;
-// the other span set-up (0x63ae20, CPU kinds 3 and 5 only); the row tables (0x63f9b0), which the class set-up writes
-// over; the error text (0x639390, error paths only); the class set-up (0x6392e0, at start: it stores the six
-// callbacks, whose only use is the loader's calls, and checks the CPU; its failure path is an error dialog), the
-// model free (0x638430; the models are freed only when replaced or at exit, and model.c calls the original by
-// address), the context free (0x639630, at exit) and the class close (0x639380, a lone ret, too short to hook).
+// kind 1 whatever the CPU check finds). The rest, which no game model reaches (the part's extra chunk 0x638f30,
+// the morph chunk 0x639090 and the old palette 0x6391f0, which no model file has; the two view normals 0x63fe00 and
+// 0x63ffe0; the other span set-up 0x63ae20, CPU kinds 3 and 5 only; the row tables 0x63f9b0, which the class set-up
+// writes over; the error text 0x639390; the class set-up 0x6392e0 and the CPU check 0x63e860, at start; the model
+// free 0x638430 and the context free 0x639630), is hooked and checked by cvr_life.scene (`host cvr_life V`,
+// cvrstate.c), which runs them by the game's addresses with recorder callbacks and made-up model files; the class
+// set-up and the free are also reached by caviar_life.scene. The class close (0x639380) is a lone ret, too short
+// to hook.
 
 // Checks. The loader and the context set-up allocate and read files, and the render pass and the splats draw
 // through the span drawers into the work Buffers, so they have no shadow check and are compared by the scenes that
@@ -400,8 +400,8 @@ static int read_part_frames(int h, char *rec, int size, int frames) {
         if (next_chunk(h, &c, &left)) return -1;
         int n = c.size - 8;
         switch (c.id) {
-        case 0x4040301:
-            if (read_block(h, rec, n, n)) return -1;
+        case 0x4040301:  // a byte a frame, whatever the chunk's size
+            if (read_block(h, rec, frames, frames)) return -1;
             break;
         case 0x4040302:
             if (read_block(h, rec + 4, frames * 12, frames * 12)) return -1;
@@ -501,7 +501,7 @@ static int read_morph(int h, char *m, int size) {
             uint8_t head[0x2a];
             char *p = getp(getp(m, 0x2c), 8 * index + 4);
             if (read_all(h, head, 0x2a)) return -1;
-            int32_t shift = get32(head, 0), len = get32(p, 4);
+            int32_t shift = get32(head, 4), len = get32(p, 4);  // the head's second word
             int32_t total = shift + len;
             memmove(p + shift, p, (size_t)len);
             memcpy(p, head, 0x2a);
@@ -670,7 +670,7 @@ int caviar_init(const uint32_t *cb) {
             return 1;
         }
     memcpy(game_at(CB_ALLOC), cb, 24);
-    ((void (*)(void))game_at(CPU_CHECK))();
+    ((void (*)(void))game_at(CPU_CHECK))();  // by address: it is hooked
     uint8_t cpu = *(uint8_t *)game_at(CPU_KIND);
     if (cpu == 0 || cpu > 5) {
         set_error(text_at(TXT_CPU));
@@ -679,6 +679,72 @@ int caviar_init(const uint32_t *cb) {
     sg32(CHUNK_HOOK, 0);
     sg32(CB_UNUSED, 0);
     return 0;
+}
+
+// 0x63e860: the CPU check: kind 0 when the AC flag can't be toggled (a 386); else 1, and when the ID flag can be
+// toggled, CPUID's vendor (1 Intel, 2 AMD, into 0x9c0b70) and, given leaf 1, the family: 5 gives 2 (3 with MMX), 6
+// gives 4 (5 with MMX), any other 0. As in the original, the ID flag is left toggled. Every register is kept.
+static uint32_t eflags_toggle(uint32_t mask, int restore) {
+    uint32_t changed;
+    __asm__ volatile("pushfl\n\t"
+                     "popl %%eax\n\t"
+                     "movl %%eax, %%ecx\n\t"
+                     "xorl %1, %%eax\n\t"
+                     "pushl %%eax\n\t"
+                     "popfl\n\t"
+                     "pushfl\n\t"
+                     "popl %%eax\n\t"
+                     "xorl %%ecx, %%eax\n\t"
+                     "testl %2, %2\n\t"
+                     "jz 1f\n\t"
+                     "pushl %%ecx\n\t"
+                     "popfl\n"
+                     "1:"
+                     : "=&a"(changed)
+                     : "r"(mask), "r"(restore)
+                     : "ecx", "cc", "memory");
+    return changed;
+}
+static void cpuid_regs(uint32_t leaf, uint32_t *r) {
+    __asm__ volatile("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3]) : "a"(leaf));
+}
+__attribute__((used)) void UI_CDECL cpu_check(void);
+__attribute__((used)) void UI_CDECL cpu_check(void) {
+    uint8_t *kind = game_at(CPU_KIND), *vendor = game_at(0x9c0b70);
+    uint32_t ac = eflags_toggle(0x40000, 1);
+    *kind = 0, *vendor = 0;
+    if (!ac) return;
+    *kind = 1;
+    if (!eflags_toggle(0x200000, 0)) return;
+    uint32_t r[4];
+    cpuid_regs(0, r);
+    const uint32_t *intel = game_at(0x698dd8), *amd = game_at(0x698de4);
+    if (r[1] == intel[0] && r[3] == intel[1] && r[2] == intel[2]) *vendor = 1;
+    else if (r[1] == amd[0] && r[3] == amd[1] && r[2] == amd[2]) *vendor = 2;
+    if ((int32_t)r[0] < 1) return;
+    cpuid_regs(1, r);
+    uint32_t family = r[0] >> 8 & 0xf, mmx = r[3] & 0x800000;
+    if (family == 5) *kind = mmx ? 3 : 2;
+    else if (family == 6) *kind = mmx ? 5 : 4;
+    else *kind = 0;
+}
+
+// The check keeps every register, as the original does.
+__asm__(".globl cpu_check_entry\ncpu_check_entry:\n"
+        "    pushl %eax\n"
+        "    pushl %ecx\n"
+        "    pushl %edx\n"
+        "    call cpu_check\n"
+        "    popl %edx\n"
+        "    popl %ecx\n"
+        "    popl %eax\n"
+        "    ret\n");
+void cpu_check_entry(void);
+
+// 0x639390's entry: the error text copied, answering the bytes copied (the original leaves them in eax).
+static int UI_CDECL set_error_entry(const char *text) {
+    set_error(text);
+    return (int)strlen(text) + 1;
 }
 
 // 0x639380: nothing.
@@ -1612,6 +1678,18 @@ void caviar_render(void *cp, void *sp, void *view, int frame) {
 // ---- Hooks ----------------------------------------------------------------------------------------------------
 
 static const struct hook caviar_hooks[] = {
+    UI_HOOK(0x638430, caviar_free, 0x56, 0x8b, 0x74, 0x24, 0x08),                  // push esi; mov esi, [esp+8]
+    UI_HOOK(0x638f30, read_part_extra, 0x8b, 0x44, 0x24, 0x08, 0x83, 0xec, 0x08),  // mov eax, [esp+8]; sub esp, 8
+    UI_HOOK(0x639090, read_morph, 0x8b, 0x44, 0x24, 0x0c, 0x83, 0xec, 0x3c),       // mov eax, [esp+12]; sub esp, 0x3c
+    UI_HOOK(0x6391f0, read_old_palette, 0xb8, 0x00, 0x10, 0x00, 0x00),             // mov eax, 0x1000
+    UI_HOOK(0x6392e0, caviar_init, 0x56, 0x8b, 0x74, 0x24, 0x08),                  // push esi; mov esi, [esp+8]
+    UI_HOOK(0x639390, set_error_entry, 0x56, 0x57, 0x8b, 0x7c, 0x24, 0x0c),        // push esi; push edi; mov edi, [esp+12]
+    UI_HOOK(0x639630, caviar_context_free, 0x56, 0x8b, 0x74, 0x24, 0x08),          // push esi; mov esi, [esp+8]
+    UI_HOOK(0x63ae20, caviar_spans_b, 0x8b, 0x44, 0x24, 0x04, 0x33, 0xd2),         // mov eax, [esp+4]; xor edx, edx
+    UI_HOOK(0x63e860, cpu_check_entry, 0x55, 0x8b, 0xec, 0x50, 0x53),                    // push ebp; mov ebp, esp; push eax; push ebx
+    UI_HOOK(0x63f9b0, caviar_rows, 0x53, 0x55, 0x56, 0x8b, 0x74, 0x24, 0x10),      // push ebx..esi; mov esi, [esp+16]
+    UI_HOOK(0x63fe00, caviar_normal, 0x8b, 0x44, 0x24, 0x04, 0x83, 0xec, 0x20),    // mov eax, [esp+4]; sub esp, 0x20
+    UI_HOOK(0x63ffe0, caviar_normal_shadow, 0x83, 0xec, 0x20, 0x8b, 0x44, 0x24, 0x24),  // sub esp, 0x20; mov eax, [esp+0x24]
     UI_HOOK(0x6381f0, caviar_load, 0x83, 0xec, 0x08, 0x8d, 0x44, 0x24, 0x00),      // sub esp, 8; lea eax, [esp]
     UI_HOOK(0x6393c0, caviar_context, 0x53, 0x55, 0x56, 0x8b, 0x74, 0x24, 0x14),   // push ebx; push ebp; push esi; mov esi, [esp+20]
     UI_HOOK(0x639e60, caviar_render, 0xa0, 0xc4, 0xe6, 0x9b, 0x00),                // mov al, [0x9be6c4]

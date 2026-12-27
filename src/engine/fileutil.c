@@ -32,15 +32,10 @@
 // create one byte longer. In the game's own runs no plant showed (filewidget.scene, filebox.scene: Chiron's loaders read
 // the pictures and texts themselves, and the colour tables' caches are made again when they differ).
 //
-// Written but not hooked: the wrapper's two runs (0x634c30 save, 0x634cf0 load), which call GetSaveFileNameA and
-// GetOpenFileNameA, which Chiron does not provide, so no run reaches them; its destructor (0x634c20), a lone `ret` shorter
-// than a jump; and bodies nothing calls (the mfile constructors with a name, 0x6283a0 and 0x6283c0; the wrapper's folder
-// setter 0x634f20 and reset 0x634f70; 0x634fb0 to 0x635050, a list of names nothing makes).
-//
-// The rest of 0x635000..0x6362ff is not file code and stays the original's: two arena-list takes (0x635370, 0x6353c0)
-// reached only from the pool paths of sprite_extract_2 and texture_extract_2, which Chiron leaves to the original; and a
-// DirectDraw display wrapper (0x635410..0x6362ff: its vtable, the mode set reached from 0x5f2c40, the release reached
-// from the network library's start 0x62d3a0), used only with the DirectDraw preference, which switches the display mode.
+// Written but not hooked: the wrapper's destructor (0x634c20), a lone `ret` shorter than a jump, and the mfile
+// constructors with a name (0x6283a0, 0x6283c0), which nothing calls. The wrapper's two runs (0x634c30 save, 0x634cf0
+// load), its folder setter (0x634f20) and reset (0x634f70) are jackdd.c's, checked by a host step with the dialog
+// recorded, and so is the rest of 0x634fb0..0x6362ff (a page pool and the DirectDraw display wrapper).
 //
 // Quirks kept: the closes set the file handle to 0, not to the invalid handle, and close it only when it isn't the invalid
 // handle (so a second close closes handle 0); finish closes the handle only when it isn't 0; filefind_get closes the search

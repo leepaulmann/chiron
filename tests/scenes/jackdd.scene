@@ -1,0 +1,35 @@
+# The Jackal library's DirectDraw display wrapper, its error text and the DirectX set-up search (src/engine/jackdd.c),
+# which no game path reaches: the host's `ddw_life V` step (src/engine/jackdd_life.c) runs variant V by the game's
+# addresses against recorders of DirectDrawCreate, the COM objects, the window, class, metrics and file calls, the popup
+# and the set-up search; each variant is a slot of the state region `ddw`. Variants 9 and 10 put the Jackal logo in the
+# main Buffer and flip it; 23 and 24 run the Windows file dialog's save and load with the dialog recorded, 25 the
+# dialog wrapper's folder setter and reset.
+18 host ddw_life 0
+19 host ddw_life 1
+20 host ddw_life 2
+21 host ddw_life 3
+22 host ddw_life 4
+23 host ddw_life 5
+24 host ddw_life 6
+25 host ddw_life 7
+26 host ddw_life 8
+27 host ddw_life 9
+28 snap logo
+31 host ddw_life 10
+32 host ddw_life 11
+33 host ddw_life 12
+34 host ddw_life 13
+35 host ddw_life 14
+36 host ddw_life 15
+37 host ddw_life 16
+38 host ddw_life 17
+39 host ddw_life 18
+40 host ddw_life 19
+41 host ddw_life 20
+42 host ddw_life 21
+43 host ddw_life 22
+44 host ddw_life 23
+45 host ddw_life 24
+46 host ddw_life 25
+47 snap done
+50 close

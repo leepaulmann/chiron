@@ -1,0 +1,7 @@
+# The network library's voice list add (src/engine/jackdd.c, 0x633180), reached only from the player record add of a
+# network game: the host's `vl_life 0` step (src/engine/jackdd_life.c) runs it by its game address on a scratch list
+# with the arena take, mem_get, the voice receiver's constructor, the message box and exit recorded; each stage is a
+# slot of `vl`.
+18 host vl_life 0
+20 snap title
+23 close

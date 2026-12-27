@@ -1,0 +1,6 @@
+# The Jackal video player's chunk queue (src/engine/jackdd.c, 0x63e540..0x63e85f), which nothing in a game reaches: the
+# host's `jq_life 0` step (src/engine/jackdd_life.c) runs init, close, the two puts, peek and drop by the game's
+# addresses on a scratch queue, with mem_get and free patched to a pool of its own; each stage is a slot of `jq`.
+18 host jq_life 0
+20 snap title
+23 close

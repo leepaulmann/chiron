@@ -14,7 +14,8 @@
 // network thread 0x632740 with its DirectPlay receive 0x6327e0 (threads, events and the session's set-up), the library's close (0x62d500: the toolkit's tear-down at exit; the start,
 // 0x62d3a0, is winplumb.c's), the session dialogs (0x62c850, 0x630d70, 0x631050, 0x63bb20-0x63caa0: without
 // DirectPlay no scene opens them; the DirectDraw chooser and set-up 0x62c860..0x62d2c0 are src/ui/ddsetup.c's), the static constructors and
-// destructors and the address list (0x62d6a0, 0x633010-0x633740, owned by arena's list code), the 16-byte stubs
+// destructors and the session dialog window's destructors (0x62d6a0, 0x633010, 0x633160; the voice list's add 0x633180
+// is jackdd.c's, checked by a host step), the 16-byte stubs
 // 0x6339a0/0x6339b0 and the constant stubs (0x62d390, 0x62ed30, the lone rets 0x62ee80, 0x62ee90, 0x631a10).
 // DirectPlay (0x9be600) is never set in Chiron, so the DirectPlay paths are reached only by the sweep; the sweep swaps
 // WinExec and DirectPlayCreate too, so it starts no program and creates nothing.
