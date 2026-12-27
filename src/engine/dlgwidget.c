@@ -53,7 +53,7 @@
 // Since hooked in smallfn.c and checked by its sweep: the thunks, the deleting destructors and the sprite list's
 // (0x60fd90, 0x6117e0, 0x6116e0, 0x611730), SpriteBox_init and its overloads (0x610420..0x610510), BaseButton's right
 // click (0x607a00) and CheckBox_close (0x60e7c0); the notes below say why no scene caught them. EditBox_init_font
-// (0x615180), which no game code calls, is toolrec.c's, checked by its sweep.
+// (0x615180) is toolrec.c's, checked by its sweep.
 // Written here but not hooked, since no planted mistake in them showed in a scene (their table lines are commented
 // out; hook one again only with a scene that catches a plant in it):
 //  - BaseButton's right click (0x607a00): a vtable slot of four classes, reached in none of the scenes above (a right
