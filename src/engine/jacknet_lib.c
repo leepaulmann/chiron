@@ -2732,7 +2732,6 @@ static const struct hook jacknet_lib_hooks[] = {
     MOCK(0x62f390, send_2, 0x81, 0xec, 0xe4, 0x00, 0x00, 0x00),
     MOCK(0x632350, drop, 0x81, 0xec, 0x00, 0x01, 0x00, 0x00),
     MOCK(0x62d5f0, send_players, 0x83, 0xec, 0x08, 0x53, 0x55),
-    MOCK(0x633180, addr_add, 0x6a, 0xff, 0x68, 0x64, 0x38, 0x66, 0x00),
     MOCK(0x5d49d0, addr_sort, 0x83, 0xec, 0x0c, 0x53, 0x56),
     MOCK(0x625ec0, says, 0x8b, 0x54, 0x24, 0x08, 0x85, 0xd2),
     MOCK(0x627200, pop5, 0x8b, 0x44, 0x24, 0x14, 0x8b, 0x4c, 0x24, 0x10),
@@ -2755,8 +2754,8 @@ static const struct hook jacknet_lib_late_hooks[] = {
 struct hook_module jacknet_lib_late_module = {"jacknet_lib_late", jacknet_lib_late_hooks, HOOK_COUNT(jacknet_lib_late_hooks), NULL,
                                               NULL, -1};
 
-// The mocks on functions that other modules hook or may hook (the popups, the 0x400000 lists): listed late, after
-// netturn_mocks, so that they chain in front of every real hook at their addresses.
+// The mocks on functions that other modules hook or may hook (the popups, the 0x400000 lists, the voice list's add):
+// listed late, after netturn_mocks, so that they chain in front of every real hook at their addresses.
 static int (*orig_m_pop7)(const char *a, const char *b, int c, int d);
 static struct hook_stats stats_m_pop7 = {"(jacknet_lib mock popup_7)"};
 static int shadow_m_pop7(const char *a, const char *b, int c, int d) {
@@ -2787,6 +2786,7 @@ static const struct hook jacknet_lib_mocks_hooks[] = {
     MOCK(0x628f30, dx_setup, 0x81, 0xec, 0x48, 0x03, 0x00, 0x00),
     MOCK(0x401760, list_add, 0x55, 0x8b, 0xec, 0x51, 0x53),
     MOCK(0x401d80, session_add, 0x55, 0x8b, 0xec, 0x6a, 0xff),
+    MOCK(0x633180, addr_add, 0x6a, 0xff, 0x68, 0x64, 0x38, 0x66, 0x00),  // the voice list's add, jackdd.c's
 };
 struct hook_module jacknet_lib_mocks_module = {"jacknet_lib_mocks", jacknet_lib_mocks_hooks, HOOK_COUNT(jacknet_lib_mocks_hooks),
                                                NULL, NULL, -1};
