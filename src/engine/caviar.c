@@ -6,10 +6,10 @@
 // and step tables (0x63fa80, 0x6401b0, 0x6404f0), the light's shade index (0x63fca0, 0x63fe00, 0x63ffe0) and the
 // 16-bit row fill (0x63af60) and the CPU check (0x63e860). Reimplemented from terranx.exe 2.0's disassembly.
 //
-// What stays the original's: the span drawers the splat set-up calls through the context (0x664000..0x668069,
-// hand-written assembly that draws the voxels into the work Buffers and the depth rows; the context's set-up
-// stores their addresses, as the original's does, and the render pass calls the context's per-frame set-up
-// through it) and the C runtime's floor (0x647851), the
+// What stays the original's: the span drawers the splat set-up calls through the context (0x664000..0x668069, in the
+// self-modifying section _SELFMOD, hand-written assembly that draws the voxels into the work Buffers and the depth
+// rows; the context's set-up stores their addresses, as the original's does, and the render pass calls the
+// context's per-frame set-up through it) and the C runtime's floor (0x647851), the
 // two-argument math call (0x650231, the shadow's lengths) and the one-argument intrinsic (0x647ab0, the light's
 // elevation), all called by address so that their results are bit for bit the original's.
 //
@@ -52,7 +52,9 @@
 // the morph chunk 0x639090 and the old palette 0x6391f0, which no model file has; the two view normals 0x63fe00 and
 // 0x63ffe0; the other span set-up 0x63ae20, CPU kinds 3 and 5 only; the row tables 0x63f9b0, which the class set-up
 // writes over; the error text 0x639390; the class set-up 0x6392e0 and the CPU check 0x63e860, at start; the model
-// free 0x638430 and the context free 0x639630), is hooked and checked by cvr_life.scene (`host cvr_life V`,
+// free 0x638430 and the context free 0x639630; the per-frame set-ups 0x63aee0, 0x63af00, 0x63af20 and 0x63af40 that
+// the span set-up stores in the context, which write the engine's words into the span drawers' code, and of which
+// only 0x63aee0 is reached by the game's 16-bit models), is hooked and checked by cvr_life.scene (`host cvr_life V`,
 // cvrstate.c), which runs them by the game's addresses with recorder callbacks and made-up model files; the class
 // set-up and the free are also reached by caviar_life.scene. The class close (0x639380) is a lone ret, too short
 // to hook.
@@ -752,7 +754,9 @@ void caviar_close(void) {}
 
 // 0x63ad60 and 0x63ae20 (the same code, chosen by CPU kind): the span drawers for the target's pixel depth and
 // the context's flag 1, and the per-frame set-up that goes with them.
+static void frame_setups_bind(void);
 static void spans(char *ctx) {
+    frame_setups_bind();  // the per-frame set-ups' callees, before any render can call one
     static const uint32_t table[2][2][3] = {
         {{0x6647f0, 0x664000, 0x63af00}, {0x665640, 0x664e50, 0x63af40}},  // 1 byte a pixel, flag 1 clear / set
         {{0x666440, 0x665ca0, 0x63aee0}, {0x667b20, 0x667380, 0x63af20}},  // 2 bytes
@@ -768,6 +772,32 @@ static void spans(char *ctx) {
     set32(ctx, 0x78, 0x666a80);
 }
 void caviar_spans_a(void *ctx) { spans(ctx); }
+
+// 0x63aee0, 0x63af00, 0x63af20 and 0x63af40: the four per-frame set-ups the span set-up picks (2 bytes a pixel with
+// the context's flag 1 clear, 1 byte clear, 2 bytes set, 1 byte set). Each calls the set-ups of its pair of span
+// drawers and the shared tail in _SELFMOD, which write the engine's words (the target's pitches and offsets, the
+// depth rows) into the drawers' own instructions, then jumps to the last; none takes an argument or keeps a register
+// the drawers need, but the entries keep every register they don't touch, as the original's do.
+uint32_t frame_setup_calls[4][4] __attribute__((used));
+#define FRAME_SETUP(name, k)                                                                                        \
+    void name(void);                                                                                               \
+    __asm__(".text\n" #name ":\n"                                                                                  \
+            "    call *" "frame_setup_calls+" #k "*16\n"                                                            \
+            "    call *" "frame_setup_calls+" #k "*16+4\n"                                                          \
+            "    call *" "frame_setup_calls+" #k "*16+8\n"                                                          \
+            "    jmp *" "frame_setup_calls+" #k "*16+12\n");
+FRAME_SETUP(caviar_frame_w2, 0)
+FRAME_SETUP(caviar_frame_w1, 1)
+FRAME_SETUP(caviar_frame_w2_flag, 2)
+FRAME_SETUP(caviar_frame_w1_flag, 3)
+static void frame_setups_bind(void) {
+    static const uint32_t calls[4][4] = {{0x666989, 0x66638f, 0x666f68, 0x66731c},
+                                         {0x664d51, 0x6646fb, 0x666f68, 0x66731c},
+                                         {0x668069, 0x667a6f, 0x666f68, 0x66731c},
+                                         {0x665ba1, 0x66554b, 0x666f68, 0x66731c}};
+    for (int k = 0; k < 4; k++)
+        for (int j = 0; j < 4; j++) frame_setup_calls[k][j] = game_va(calls[k][j]);
+}
 void caviar_spans_b(void *ctx) { spans(ctx); }
 
 // 0x63f9b0: the target's row tables: each row's depth row (two bytes a pixel of the depth pitch) and pixel offset.
@@ -1694,6 +1724,10 @@ static const struct hook caviar_hooks[] = {
     UI_HOOK(0x6393c0, caviar_context, 0x53, 0x55, 0x56, 0x8b, 0x74, 0x24, 0x14),   // push ebx; push ebp; push esi; mov esi, [esp+20]
     UI_HOOK(0x639e60, caviar_render, 0xa0, 0xc4, 0xe6, 0x9b, 0x00),                // mov al, [0x9be6c4]
     UI_HOOK(0x63a6f0, caviar_bounds, 0x83, 0xec, 0x7c, 0x53, 0x57),                // sub esp, 0x7c; push ebx; push edi
+    UI_HOOK_CALL(0x63aee0, caviar_frame_w2, 0xe8, 0xa4, 0xba, 0x02, 0x00),            // call 0x666989
+    UI_HOOK_CALL(0x63af00, caviar_frame_w1, 0xe8, 0x4c, 0x9e, 0x02, 0x00),            // call 0x664d51
+    UI_HOOK_CALL(0x63af20, caviar_frame_w2_flag, 0xe8, 0x44, 0xd1, 0x02, 0x00),       // call 0x668069
+    UI_HOOK_CALL(0x63af40, caviar_frame_w1_flag, 0xe8, 0x5c, 0xac, 0x02, 0x00),       // call 0x665ba1
     UI_HOOK(0x63af60, caviar_fill16, 0x53, 0x66, 0x8b, 0x44, 0x24, 0x0c),          // push ebx; mov ax, [esp+12]
     // The pieces, reached only from the entry points above (whose callers are Chiron's), hooked so that the
     // original's bodies are Chiron's too; each has the original's cdecl arguments.

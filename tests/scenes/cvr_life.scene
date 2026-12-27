@@ -1,8 +1,8 @@
 # The Caviar engine's functions that no drawn model reaches (src/engine/caviar.c): the host's `cvr_life V` step
 # (src/engine/cvrstate.c) runs them by the game's addresses with the engine's callbacks set to recorders and made-up
 # .cvr files read from memory: 0 the class set-up and the CPU check, 1-4 made-up models loaded and freed, 5 contexts,
-# the row tables, the second span set-up and the context free, 6 the view normals, 7 the error text. Each variant is a
-# slot of the state region `cvr`.
+# the row tables, the second span set-up and the context free, 6 the view normals, 7 the error text, 8-11 the per-frame
+# set-ups that patch the span drawers' code. Each variant is a slot of the state region `cvr`.
 18 host cvr_life 0
 19 host cvr_life 1
 20 host cvr_life 2
@@ -11,5 +11,9 @@
 23 host cvr_life 5
 24 host cvr_life 6
 25 host cvr_life 7
-27 snap done
-30 close
+26 host cvr_life 8
+26.5 host cvr_life 9
+27 host cvr_life 10
+27.5 host cvr_life 11
+29 snap done
+32 close

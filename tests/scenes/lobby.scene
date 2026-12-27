@@ -1,0 +1,31 @@
+# The Jackal library's dead service chooser (0x630d70) and session lobby (0x631050) (src/engine/jacklobby.c): the host's
+# `lobby_life V` steps (src/engine/jacklobby_life.c) run them by the game's addresses with every callee recorded (the
+# popups' answers and typed texts made up), one path a case: 0-7 the chooser, 8-24 the lobby (16 cancels into exit,
+# which jumps back to the step). Each case is a slot of the state region `lobby`.
+18 host lobby_life 0
+19 host lobby_life 1
+20 host lobby_life 2
+21 host lobby_life 3
+22 host lobby_life 4
+23 host lobby_life 5
+24 host lobby_life 6
+25 host lobby_life 7
+26 host lobby_life 8
+27 host lobby_life 9
+28 host lobby_life 10
+29 host lobby_life 11
+30 host lobby_life 12
+31 host lobby_life 13
+32 host lobby_life 14
+33 host lobby_life 15
+34 host lobby_life 16
+35 host lobby_life 17
+36 host lobby_life 18
+37 host lobby_life 19
+38 host lobby_life 20
+39 host lobby_life 21
+40 host lobby_life 22
+41 host lobby_life 23
+42 host lobby_life 24
+44 snap done
+47 close

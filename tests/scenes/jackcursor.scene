@@ -1,0 +1,11 @@
+# The Jackal library's dead cursor-from-a-sprite (src/engine/jacklobby.c): the host's `cursor_life V` steps
+# (src/engine/jacklobby_life.c) run its constructor (0), the build's early answers (1), the build with each DC, DIB,
+# cursor or allocation refused in turn (2), hot spots on and off the cursor (3) and the close (4), with the Buffer,
+# sprite, heap and GDI callees recorded. Each variant is a slot of the state region `jcursor`.
+18 host cursor_life 0
+19 host cursor_life 1
+20 host cursor_life 2
+21 host cursor_life 3
+22 host cursor_life 4
+24 snap done
+27 close

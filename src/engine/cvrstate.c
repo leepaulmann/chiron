@@ -6,7 +6,8 @@
 // set-up's refusals and the CPU check, variants 1-4 load and free made-up models (one with the extra and morph chunks
 // and chunks to skip, one in the old format with the old palette, one that counts more parts than it has, one cut short),
 // variant 5 makes contexts (both pixel depths, with and without the shade table and rows) and runs the row tables, the
-// second span set-up and the context free on them, variant 6 the two view normals, variant 7 the error text. Each
+// second span set-up and the context free on them, variant 6 the two view normals, variant 7 the error text,
+// variants 8-11 the four per-frame set-ups that patch the span drawers' code (the drawers' code hashed). Each
 // variant's answers, the pool, the allocation and free logs and the engine's words go into slot V of a state region
 // `cvr`; the engine's words are put back afterwards.
 #include <stdint.h>
@@ -281,6 +282,26 @@ int scene_cvr_life(int v, int b, int c, int d) {
         note_block(game_at(ERROR_TEXT), 16);
         ((void (*)(const char *))fn(0x639390))("");
         note_block(game_at(ERROR_TEXT), 16);
+    } else if (v >= 8 && v <= 11) {
+        // The four per-frame set-ups (0x63aee0, 0x63af00, 0x63af20, 0x63af40, one a variant), which write the
+        // engine's words into the span drawers' instructions: each run on three patterns of those words, _SELFMOD
+        // hashed after each and put back at the end.
+        static const uint32_t words[] = {0x9be6a4, 0x9be6a8, 0x9be6ac, 0x9be6b0, 0x9be6b4, 0x9be6b8, 0x9be6bc,
+                                         0x9c082c, 0x9c09f8, 0x9c0a18};
+        enum { SELFMOD = 0x664000, SELFMOD_SIZE = 0x415d, NW = sizeof words / sizeof *words };
+        static uint8_t code[SELFMOD_SIZE];
+        uint32_t kept[NW];
+        memcpy(code, game_at(SELFMOD), SELFMOD_SIZE);
+        for (unsigned j = 0; j < NW; j++) kept[j] = *w32(words[j]);
+        static const uint32_t setups[] = {0x63aee0, 0x63af00, 0x63af20, 0x63af40};
+        for (int k = v - 8; k == v - 8; k++)
+            for (uint32_t p = 0; p < 3; p++) {
+                for (unsigned j = 0; j < NW; j++) *w32(words[j]) = 0x01000193u * (j + 1) * (p + 3 + (uint32_t)k);
+                ((void (*)(void))fn(setups[k]))();
+                note_block(game_at(SELFMOD), SELFMOD_SIZE);
+            }
+        memcpy(game_at(SELFMOD), code, SELFMOD_SIZE);
+        for (unsigned j = 0; j < NW; j++) *w32(words[j]) = kept[j];
     }
     note((uint32_t)answer);
     memcpy(game_at(ENGINE), saved, sizeof saved);
