@@ -1,0 +1,10 @@
+# WinMain's start-up (src/ui/winmain.c), watched by the start-up probe (src/engine/startprobe.c): its calls (the preference
+# reads and writes, the DirectX check, the Jackal start, the drawing set-up, Shift, the sound start, the start-up Font) with
+# their arguments and answers, and the words it writes itself (the command line kept, the start-up words, the window
+# procedure, the flags) as they stand at run_game's entry, compared in the state region `start_probe`. The preferences as
+# they are: DirectDraw off. The words on the command line reach the game's network open, which ignores them without a '/'.
+startprobe 1
+args scene probe
+18 host start_probe 0
+20 snap title
+23 close

@@ -21,7 +21,7 @@
 //   hold words 0x93f664/0x93f668.
 // - The constructor (0x47a590) only builds the members (all overwritten by `setup` before anything is drawn), and the destructor,
 //   its scalar form and the thunk from the Buffer part (0x47a430, 0x47a6c0, 0x47a760) run at exit: no snap can see a planted mistake.
-// - 0x479900 (a layout helper of the same shape as `setup`'s) has no callers.
+// - 0x479900 (a layout helper of the same shape as `setup`'s) has no callers; it is hooked in uirec.c, whose sweep checks it.
 //
 // The menu's two treaty choices, demand withdrawal (0x53e4c0) and renounce the pact (0x53e5c0), are free functions the game calls
 // only from the menu; they are here, in the same module, as the menu's actions (the network game's paths, again, the original's).

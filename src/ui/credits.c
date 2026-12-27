@@ -22,7 +22,8 @@
 //
 // Left with the original: three functions no code calls (a byte scan finds no call, jump or pointer): one that frees the
 // lines (0x428830; the show and the text reader do the same inline), one that stops the Time and closes the windows
-// (0x4289c0) and a second entry of the step (0x428dc0) that steps the scroll and jumps to it; the Buffer's deleting destructor
+// (0x4289c0) and a second entry of the step (0x428dc0) that steps the scroll and jumps to it (those two are hooked in uirec.c,
+// whose sweep checks them); the Buffer's deleting destructor
 // (0x428f80), which nothing calls (the object is freed through the window's vtable); and three whose plants no scene sees: the
 // destructor (0x428e90) and the deleting destructor (0x428e60), which show_credits calls after the show has closed everything
 // they close, and the empty handler of the window's slot 0xb0 (0x428db0, a key that stands for a button), which no key in a

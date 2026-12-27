@@ -10,6 +10,7 @@
 
 #include "engine/hooks.h"
 #include "engine/patches.h"
+#include "engine/startprobe.h"
 #include "install/install.h"
 #include "loader/modules.h"
 #include "loader/teb.h"
@@ -80,7 +81,9 @@ static void *game_thread(void *arg) {
         hooks_font_same = gdi_font_same;
         hooks_timer_mark = winmm_timer_mark;
         hooks_timers_kill_from = winmm_timers_kill_from;
+        startprobe_imports(exe);
         hooks_apply(exe, reimpl_mode);
+        startprobe_install(exe);
     }
     // The MSVC entry point (WinMainCRTStartup) never returns; it calls ExitProcess.
     ((void(WINAPI *)(void))(exe->base + exe->entry_rva))();

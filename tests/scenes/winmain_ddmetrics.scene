@@ -1,0 +1,6 @@
+# WinMain with DirectDraw and no video mode, on the 1024x768 screen: the screen's width picks the 1024x768 mode; Shift is
+# held, so the sound is not started (src/ui/winmain.c, src/engine/startprobe.c).
+startprobe 0x882
+18 host start_probe 0
+20 snap title
+23 close

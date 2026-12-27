@@ -27,10 +27,11 @@
 // it may poke globals it lists; it must give both runs the same values (a static counter in a setup makes the runs
 // differ: use the turn word 0x9a64d4 to vary a case between sweeps).
 //
-// Left out, with the reason: WinMain (0x45f950). winmain.c has it rebuilt, but winmain_module stays out of hooks.c: it
-// runs once, at start-up, so neither a sweep nor a scene can drive it again, and no plant in it showed in a scene (the
-// preferences have DirectDraw off, so its display-mode choice changes nothing visible). Everything else of
-// 0x400000-0x47ffff is hooked (here or in a screen's module) or listed in tools/coverage.py's NOT_STARTS.
+// WinMain (0x45f950) is winmain.c's, checked by the start-up probe (src/engine/startprobe.c, winmain*.scene). The code
+// that tools/coverage.py finds only by the padding in front of it (padding_starts: functions nothing calls and no table
+// points to, bare `ret`/`ret n` stubs, jump thunks, two atexit handlers and BattleWin's timer callbacks and destructor) has
+// its cases here too. Everything else of 0x400000-0x47ffff is hooked (here or in a screen's module) or listed in
+// tools/coverage.py's NOT_STARTS.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -978,6 +979,118 @@ typedef uint32_t(UR_THIS *th4)(void *, uint32_t, uint32_t, uint32_t, uint32_t);
 typedef uint32_t(UR_CDECL *cd0)(void);
 typedef uint32_t(UR_CDECL *cd1)(uint32_t);
 
+// ---- Code found after padding ---------------------------------------------------------------------------------------
+//
+// Starts that tools/coverage.py finds only by the padding in front of them (nothing calls them, no table holds their
+// address, or only a push or jump of another unreferenced or start-up function does), checked here like the rest.
+typedef uint32_t(UR_STD *st4)(uint32_t, uint32_t, uint32_t, uint32_t);
+typedef uint32_t(UR_CDECL *cd2)(uint32_t, uint32_t);
+// 0x4041e0 (the MCI window's close, never reached: its vtable slot holds 0x404310's caller instead): the device at 0xa14
+// closed (0x5ffdb0), then the window (0x5d4e40), whose answer is left in eax.
+static uint32_t UR_THIS mciwin_close_g(uint8_t *w) {
+    ((ur_th0)game_at(0x5ffdb0))(w + 0xa14);
+    return ((th0)game_at(0x5d4e40))(w);
+}
+// 0x408410 (basewin.c's unreferenced loader): the script section 0x682830 of the file named at 0x682824 opened
+// (0x5fd550; non-zero, left in eax, ends it), a line read (0x5fd570), the count read (0x5fd740) into 0x6eee60, then for
+// each entry (the count read again each time) a line read and its text (0x9b7d00) copied (0x645460) into the 32-byte
+// row at 0x6a7528; the section closed (0x5fd530), whose answer is left in eax.
+static uint32_t UR_CDECL invert_list_load(void) {
+    uint32_t r = ((cd2)game_at(0x5fd550))(game_va(0x682830), game_va(0x682824));
+    if (r) return r;
+    ((cd0)game_at(0x5fd570))();
+    int32_t *count = (int32_t *)game_at(0x6eee60);
+    *count = (int32_t)((cd0)game_at(0x5fd740))();
+    for (int32_t i = 0; i < *count; i++) {
+        ((cd0)game_at(0x5fd570))();
+        ((cd2)game_at(0x645460))(game_va(0x6a7528) + 0x20 * (uint32_t)i, *(uint32_t *)game_at(0x9b7d00));
+    }
+    return ((cd0)game_at(0x5fd530))();
+}
+// 0x4210f0 (a destructor's jump, reached from the unwind funclets 0x650f96...): on to 0x617020 with the same object.
+static uint32_t UR_THIS jump_617020(void *o) { return ((th0)game_at(0x617020))(o); }
+// 0x456100 (the art cache's element destructor, statinit_list.h's SI_VEC rows): on to 0x616c60.
+static uint32_t UR_THIS jump_616c60(void *o) { return ((th0)game_at(0x616c60))(o); }
+// 0x4219d0 (BattleWin's atexit handler): its destructor (0x422ed0) on the window 0x6eeed8.
+static uint32_t UR_CDECL battlewin_atexit_g(void) { return ((th0)game_at(0x422ed0))(game_at(0x6eeed8)); }
+// 0x422eb0 and 0x422ec0 (BattleWin's timer callbacks): the window's mode handed back (release_iface_mode, 0x45d380).
+static uint32_t UR_CDECL battlewin_timer_g(void) { return ((th0)game_at(0x45d380))(game_at(0x6eeed8)); }
+// 0x422ed0 (BattleWin's destructor): its Time at 8 taken down (0x616200).
+static uint32_t UR_THIS battlewin_dtor_g(uint8_t *bw) { return ((th0)game_at(0x616200))(bw + 8); }
+// 0x4289c0 (the credits' close, unreferenced): the Model at 0x2d44 closed (0x616780), the window closed (0x5d4e40), and
+// the Buffer part at 0x21f8 cleared by its slot 0x168, whose answer is left in eax.
+static uint32_t UR_THIS credits_close_g(uint8_t *w) {
+    ((ur_th0)game_at(0x616780))(w + 0x2d44);
+    ((ur_th0)game_at(0x5d4e40))(w);
+    return UI_VCALL(uint32_t(UR_THIS *)(void *), w + 0x21f8, 0x168);
+}
+// 0x428dc0 (the credits' step's second entry, unreferenced): the scroll at 0xa14 moved on by one, then the step (0x428c00).
+static uint32_t UR_THIS credits_step_2_g(uint8_t *w) {
+    U32(w, 0xa14)++;
+    return ((th0)game_at(0x428c00))(w);
+}
+// 0x43efe0 (DiploPop's atexit handler): its destructor (0x440d50) on the window 0x733990.
+static uint32_t UR_CDECL diplopop_atexit_g(void) { return ((th0)game_at(0x440d50))(game_at(0x733990)); }
+// 0x43f0f0 (DiploPop's reset, unreferenced): its two Times at 0xa98 and 0xac0 stopped (0x616730), its slot 8 called,
+// the window closed (0x5d4e40, its answer left in eax), the speaker 0xa94 set to -1, 0x20b0 to 0 and 0x2154 to 1.
+static uint32_t UR_THIS diplopop_reset_g(uint8_t *w) {
+    ((ur_th0)game_at(0x616730))(w + 0xa98);
+    ((ur_th0)game_at(0x616730))(w + 0xac0);
+    UI_VCALL(void(UR_THIS *)(void *), w, 8);
+    uint32_t r = ((th0)game_at(0x5d4e40))(w);
+    U32(w, 0xa94) = 0xffffffff, U32(w, 0x20b0) = 0, U32(w, 0x2154) = 1;
+    return r;
+}
+// 0x447d10 (a sound class's jump to its own slot 0x1c, unreferenced): `mov eax, [ecx]; jmp [eax+0x1c]`, every argument
+// passed on as it stands, so it is written as that jump (the slot's arguments are not known).
+void uirec_slot_1c(void);
+__asm__(".text\nuirec_slot_1c:\n  movl (%ecx), %eax\n  jmp *0x1c(%eax)\n");
+// 0x448290 (the bank's destructor, statinit_list.h's SI_ONE for 0x749cf8): its 0x61 records of 0x6c bytes taken down
+// by the vector destructor iterator (0x6456e4) with the record destructor 0x4482c0.
+static uint32_t UR_THIS bank_dtor_g(void *bank) {
+    return ((st4)game_at(0x6456e4))((uint32_t)(uintptr_t)bank, 0x6c, 0x61, game_va(0x4482c0));
+}
+// 0x4482d0 (the FxWave constructor, unreferenced but by the static initializer that never calls it): the base (0x4c66e0)
+// built and the vtable 0x66b7a4 set.
+static void *UR_THIS fxwave_ctor_g(uint8_t *o) {
+    ((ur_th0)game_at(0x4c66e0))(o);
+    U32(o, 0) = game_va(0x66b7a4);
+    return o;
+}
+// 0x453a20 (artload.c's faction-art pointer table, unreferenced): 0x76e590's 192 words, eight blocks of 0x65c bytes from
+// 0x78e978, each eight groups 0x84 apart of three pointers 0x2c apart; the word past the table left in eax.
+static uint32_t UR_CDECL art_table_g(void) {
+    uint32_t *p = (uint32_t *)game_at(0x76e590), *end = (uint32_t *)game_at(0x76e890);
+    for (uint32_t block = 0; p < end; block += 0x65c)
+        for (uint32_t group = 0; group < 0x420; group += 0x84)
+            for (int k = 0; k < 3; k++) *p++ = game_va(0x78e978) + block + group + 0x2c * (uint32_t)k;
+    return (uint32_t)(uintptr_t)p;
+}
+// 0x479900 (multiwin.c's unreferenced layout helper): the panel's rectangle at 0xa38 set to (0, 0, 0x8a, h), h being
+// seven lines (0x1158) plus the font's 0x1100 and the gap 0x11b4, and in a network game (0x93f660) the clock line's
+// 0x112c, the gap again and 14 more; the redraw flags 0x939ed8 given 0x40, and left in eax.
+static uint32_t UR_THIS multiwin_layout_g(uint8_t *w) {
+    uint32_t gap = U32(w, 0x11b4);
+    uint32_t h = U32(w, 0x1158) * 7 + U32(w, 0x1100) + gap;
+    if (*(uint32_t *)game_at(0x93f660)) h += U32(w, 0x112c) + gap + 0xe;
+    U32(w, 0xa38) = 0, U32(w, 0xa3c) = 0, U32(w, 0xa40) = 0x8a, U32(w, 0xa44) = h;
+    return *(uint32_t *)game_at(0x939ed8) |= 0x40;
+}
+// 0x46fb20 (MapWin's, unreferenced): the caption built in the string buffer 0x9b86a0 from the label set (0x9b90d8,
+// 0x6169a0) entry at the art table's 0x400 (window flag 0x40000000 at 0x1dd70) or 0x404, and set on the window's Win
+// part (0x5edf50), whose answer is left in eax.
+static uint32_t UR_THIS mapwin_caption_g(uint8_t *w) {
+    char *buf = (char *)game_at(0x9b86a0);
+    buf[0] = 0;
+    uint8_t *t = *(uint8_t **)game_at(0x9b90f8);
+    uint32_t which = U32(w, 0x1dd70) & 0x40000000 ? U32(t, 0x400) : U32(t, 0x404);
+    uint32_t label = ((th1)game_at(0x6169a0))(game_at(0x9b90d8), which);
+    ((cd2)game_at(0x645470))(game_va(0x9b86a0), label);
+    uint8_t *win = w + ((int32_t *)(uintptr_t)U32(w, 0))[1];
+    return ((th1)game_at(0x5edf50))(win, game_va(0x9b86a0));
+}
+static void UR_THIS nothing_20(void *t, int a, int b, int c, int d, int e) { (void)t, (void)a, (void)b, (void)c, (void)d, (void)e; }
+
 // ---- Slot stubs ---------------------------------------------------------------------------------------------------
 //
 // The screens' and the sound classes' virtual slots that do nothing (a bare `ret` or `ret n`, padded), answer a
@@ -1514,6 +1627,19 @@ static void su_il_close(struct ur_ctx *c) {
     U32(o, 0xa38) = 5;
 }
 // The spare windows: the scratch object in some slots, off (round 0 and 2) or on, or none at all (round 3).
+// The credits' Buffer part at 0x21f8 with the stand-in table.
+static void su_credits(struct ur_ctx *c) { U32(c->obj, 0x21f8) = (uint32_t)(uintptr_t)ur_vtable; }
+// 0x479900: the network flag on in the odd rounds.
+static void su_net_flag(struct ur_ctx *c) { *(uint32_t *)game_at(0x93f660) = (uint32_t)c->round & 1; }
+// 0x46fb20: the window's virtual base 0x40 + 8 * round in, through a table in the scratch object; the flag in the odd
+// rounds.
+static void su_mw_caption(struct ur_ctx *c) {
+    U32(c->obj, 0) = (uint32_t)(uintptr_t)(c->obj + 0x10);
+    U32(c->obj, 0x14) = 0x40 + (uint32_t)c->round * 8;
+    U32(c->obj, 0x1dd70) = c->round & 1 ? 0x40000000 : 0;
+    // the art table it reads two words of (not loaded yet when the sweep first runs): scratch words
+    *(uint32_t *)game_at(0x9b90f8) = (uint32_t)(uintptr_t)(c->obj + 0x2000);
+}
 static void su_map_win_open(struct ur_ctx *c) {
     uint8_t *o = c->obj;
     for (int i = 0; i < 8; i++) {
@@ -1675,6 +1801,29 @@ static const struct ur_case ur_cases[] = {
      {0x5d4dd0, 0, 0, 0, UR_RND}}},
     {0x4043a0, 0, 0, 0x2000, su_args, {{0x404310, 0, 0, 0, UR_RND}, {0x64557f, 0, 1, UR_CDECLK, UR_RND}}},
     {0x4043d0, 0, 0, 0x2000, NULL, {{0x4bf400, 0, 0, 0, UR_RND}, {0x5d7410, 0, 0, 0, UR_RND}}},
+    // code found after padding
+    {0x4041e0, 0, 0, 0x2000, NULL, {{0x5ffdb0, 0, 0, 0, UR_RND}, {0x5d4e40, 0, 0, 0, UR_RND}}},
+    {0x408410, UR_RAWECX, 0, 0, NULL, {{0x5fd550, 0, 2, UR_CDECLK, UR_RND}, {0x5fd570, 0, 0, UR_CDECLK, 0},
+     {0x5fd740, 0, 0, UR_CDECLK, 2}, {0x645460, 0, 2, UR_CDECLK, 0}, {0x5fd530, 0, 0, UR_CDECLK, UR_RND}}, {{0}},
+     {{0x6eee60, 4}}},
+    {0x4210f0, 0, 0, 0, NULL, {{0x617020, 0, 0, 0, UR_RND}}},
+    {0x456100, 0, 0, 0, NULL, {{0x616c60, 0, 0, 0, UR_RND}}},
+    {0x4219d0, UR_RAWECX, 0, 0, NULL, {{0x422ed0, 0, 0, 0, UR_RND}}},
+    {0x422eb0, UR_RAWECX, 0, 0, NULL, {{0x45d380, 0, 0, 0, UR_RND}}},
+    {0x422ec0, UR_RAWECX, 0, 0, NULL, {{0x45d380, 0, 0, 0, UR_RND}}},
+    {0x422ed0, 0, 0, 0, NULL, {{0x616200, 0, 0, 0, UR_RND}}},
+    {0x4289c0, 0, 0, 0x3000, su_credits, {{0x616780, 0, 0, 0, UR_RND}, {0x5d4e40, 0, 0, 0, UR_RND}},
+     {{0x168, 0, 0, UR_RND}}},
+    {0x428dc0, 0, 0, 0x2000, NULL, {{0x428c00, 0, 0, 0, UR_RND}}},
+    {0x43efe0, UR_RAWECX, 0, 0, NULL, {{0x440d50, 0, 0, 0, UR_RND}}},
+    {0x43f0f0, 0, 0, 0x3000, NULL, {{0x616730, 0, 0, 0, UR_RND}, {0x5d4e40, 0, 0, 0, UR_RND}}, {{0x8, 0, 0, UR_RND}}},
+    {0x447d10, 0, 0, 0, su_args, {{0}}, {{0x1c, 0, 0, UR_RND}}},
+    {0x448290, 0, 0, 0, NULL, {{0x6456e4, 16, 4, UR_CDECLK, UR_RND}}},
+    {0x4482d0, 0, 0, 0, NULL, {{0x4c66e0, 0, 0, 0, UR_RND}}},
+    {0x453a20, UR_RAWECX, 0, 0, NULL, {{0}}, {{0}}, {{0x76e590, 0x300}}},
+    {0x479900, 0, 0, 0x2000, su_net_flag, {{0}}, {{0}}, {{0x93f660, 4}, {0x939ed8, 4}}},
+    {0x46fb20, 0, 0, 0x1e000, su_mw_caption, {{0x6169a0, 4, 1, 0, UR_RND}, {0x645470, 0, 2, UR_CDECLK, 0},
+     {0x5edf50, 4, 1, 0, UR_RND}}, {{0}}, {{0x9b86a0, 0x100}, {0x9b90f8, 4}}},
     // the interlude's close and the spare map window's opening
     {0x45f640, UR_VOID, 0, 0x2000, su_il_close, {{0x5d4e40, 0, 0, 0, UR_RND}, {0x5d7470, 0, 0, 0, UR_RND}},
      {{4, 4, 1, UR_RND}}},
@@ -1837,6 +1986,44 @@ static const struct hook uirec_hooks[] = {
     UR_HOOK_CALL(0x47a790, thunk_47a790, 0xb9, 0x38, 0x53, 0x80, 0x00, 0xe9, 0x06, 0x06, 0x00, 0x00),
     UR_HOOK_CALL(0x47a7c0, thunk_47a7c0, 0xb9, 0x80, 0xff, 0x7f, 0x00, 0xe9, 0xd6, 0x05, 0x00, 0x00),
     UR_HOOK_CALL(0x47afe0, thunk_47afe0, 0x81, 0xe9, 0x44, 0x04, 0x00, 0x00, 0xe9, 0x85, 0xfd, 0xff, 0xff),
+    // code found after padding
+    UR_HOOK(0x4041e0, mciwin_close_g, 0x56, 0x8b, 0xf1, 0x8d, 0x8e, 0x14, 0x0a, 0x00, 0x00),
+    UR_HOOK(0x408410, invert_list_load, 0x68, 0x24, 0x28, 0x68, 0x00),
+    UR_HOOK_CALL(0x4210f0, jump_617020, 0xe9, 0x2b, 0x5f, 0x1f, 0x00),
+    UR_HOOK_CALL(0x456100, jump_616c60, 0xe9, 0x5b, 0x0b, 0x1c, 0x00),
+    UR_HOOK(0x4219d0, battlewin_atexit_g, 0xb9, 0xd8, 0xee, 0x6e, 0x00),
+    UR_HOOK(0x422eb0, battlewin_timer_g, 0xb9, 0xd8, 0xee, 0x6e, 0x00),
+    UR_HOOK(0x422ec0, battlewin_timer_g, 0xb9, 0xd8, 0xee, 0x6e, 0x00),
+    UR_HOOK_CALL(0x422ed0, battlewin_dtor_g, 0x83, 0xc1, 0x08, 0xe9, 0x28, 0x33, 0x1f, 0x00),
+    UR_HOOK(0x4289c0, credits_close_g, 0x56, 0x8b, 0xf1, 0x8d, 0x8e, 0x44, 0x2d, 0x00, 0x00),
+    UR_HOOK_CALL(0x428dc0, credits_step_2_g, 0xff, 0x81, 0x14, 0x0a, 0x00, 0x00, 0xe9, 0x35, 0xfe, 0xff, 0xff),
+    UR_HOOK(0x43efe0, diplopop_atexit_g, 0xb9, 0x90, 0x39, 0x73, 0x00),
+    UR_HOOK(0x43f0f0, diplopop_reset_g, 0x56, 0x8b, 0xf1, 0x8d, 0x8e, 0x98, 0x0a, 0x00, 0x00),
+    UR_HOOK(0x447d10, uirec_slot_1c, 0x8b, 0x01, 0xff, 0x60, 0x1c),
+    UR_HOOK(0x448290, bank_dtor_g, 0x68, 0xc0, 0x82, 0x44, 0x00),
+    UR_HOOK_CALL(0x4482d0, fxwave_ctor_g, 0x56, 0x8b, 0xf1, 0xe8, 0x08, 0xe4, 0x07, 0x00),
+    UR_HOOK(0x453a20, art_table_g, 0x53, 0x56, 0x57, 0x33, 0xdb),
+    UR_HOOK(0x479900, multiwin_layout_g, 0x8b, 0x91, 0x58, 0x11, 0x00, 0x00),
+    UR_HOOK(0x46fb20, mapwin_caption_g, 0x56, 0x8b, 0xf1, 0xc6, 0x05, 0xa0, 0x86, 0x9b, 0x00, 0x00),
+    UR_HOOK(0x416dd0, nothing_0, LONE_RET),
+    UR_HOOK(0x41a610, nothing_4, RET4),
+    UR_HOOK(0x41af20, nothing_0, LONE_RET),
+    UR_HOOK(0x41af30, nothing_0, LONE_RET),
+    UR_HOOK(0x41af40, nothing_0, LONE_RET),
+    UR_HOOK(0x442a00, nothing_0, LONE_RET),
+    UR_HOOK(0x44ca00, nothing_0, LONE_RET),
+    UR_HOOK(0x45c280, nothing_4, RET4),
+    UR_HOOK(0x45c5b0, nothing_0, LONE_RET),
+    UR_HOOK(0x45eb60, nothing_0, LONE_RET),
+    UR_HOOK(0x45eb70, nothing_0, LONE_RET),
+    UR_HOOK(0x471160, nothing_8, RET8),
+    UR_HOOK(0x471170, nothing_8, RET8),
+    UR_HOOK(0x471180, nothing_8, RET8),
+    UR_HOOK(0x471190, nothing_8, RET8),
+    UR_HOOK(0x4713a0, nothing_20, 0xc2, 0x14, 0x00, 0x90, 0x90),
+    UR_HOOK(0x471d40, nothing_4, RET4),
+    UR_HOOK(0x47f920, nothing_0, LONE_RET),
+    UR_HOOK(0x47f930, nothing_0, LONE_RET),
     UR_HOOK(0x404280, nothing_0, LONE_RET),
     UR_HOOK(0x408710, nothing_0, LONE_RET),
     UR_HOOK(0x42bea0, nothing_0, LONE_RET),
@@ -2035,7 +2222,7 @@ static void uirec_sweep(void) {
             if (!c) {
                 dflt.addr = h->addr, c = &dflt;
                 // (the bare `ret` stubs leave eax as it was, which no caller reads)
-                static void *const voids[] = {nothing_0,      nothing_4,         nothing_8,     nothing_12,
+                static void *const voids[] = {nothing_0,      nothing_4,         nothing_8,     nothing_12,    nothing_20,
                                               sound_set_6c,   sound_clear_6c,    sound_set_6d,  sound_clear_6d,
                                               sound_set_6c_once, sound_count_58};
                 for (unsigned v = 0; v < sizeof voids / sizeof voids[0]; v++)

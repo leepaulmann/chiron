@@ -223,7 +223,8 @@ add_executable(chiron
   src/engine/jackdd.c
   src/engine/jackdd_life.c
   src/engine/cvrstate.c
-  src/ui/uirec.c)
+  src/ui/uirec.c
+  src/engine/startprobe.c)
 target_include_directories(chiron PRIVATE src/win32)
 target_link_libraries(chiron PRIVATE Threads::Threads PkgConfig::SDL2 PkgConfig::FREETYPE PkgConfig::FONTCONFIG m)
 

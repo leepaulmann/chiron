@@ -150,8 +150,8 @@
 // number cleared first, since base_compute(0) does nothing for the base it last worked out) and gov_activate (0x415f00, which
 // only other screens call; nothing done: "gov", the worked squares).
 // UNK5 (0x41a610) is a bare ret 4. Four neighbours the survey
-// listed have no caller in the executable and are left alone: 0x408410 (reads the INVERTLIST and BASENAME lists into the table
-// at 0x6a7528), 0x408470 (a rectangle's centre), 0x4090c0 (a table lookup) and 0x40b120 (a thunk to garrison_click); 0x421640
+// listed have no caller in the executable: 0x408410 (reads the INVERTLIST and BASENAME lists into the table at 0x6a7528;
+// hooked in uirec.c and checked by its sweep), 0x408470 (a rectangle's centre), 0x4090c0 (a table lookup) and 0x40b120 (a thunk to garrison_click); 0x421640
 // is another class's scalar destructor, and 0x4216f0 is MapWin's in-view test (mapwin.c).
 // Hardening H2, paths the earlier rounds left unseen, each with the plant that changed a snap:
 // - The 800-pixel-wide layouts, in tests/scenes/basewin_800.scene (the whole game at 800x600, the scene's `screen 800 600`):

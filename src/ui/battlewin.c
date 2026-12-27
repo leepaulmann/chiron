@@ -20,13 +20,13 @@
 // modifiers' labels and the morale's plus sign ("modifiers"), the defender's weapon with flags 2 ("flags2") and a ship's
 // armour even then ("ship"), psi from a faction's psi weapon ("psi-weapon"), the triad's psi strengths ("native",
 // "psi-armour"), the native pictures ("isle-locusts", "sealurk-spore", "tower-worm") and the 800x600 layout ("narrow").
-// Written but NOT hooked:
-// - the timer's callback (both entries), on_iface_button_clicked and on_iface_group_clicked: each first hands the
+// Checked by uirec.c's sweep, not by a scene:
+// - the timer's callback (both entries, hooked in uirec.c), on_iface_button_clicked and on_iface_group_clicked: each first hands the
 //   main interface's sub interface back (release_iface_mode), but in the scenes the battle window's mode is never on
 //   the stack when they run (set_iface_mode does not push mode 10 over another mode), so the release does nothing,
 //   and a plant that left it out (or passed the button's id plus one) changed no snap, even with the stack's top and
 //   owner words in the state and the report opened again just before;
-// - the destructor and the atexit handler, which run as the game exits, after a scene's last snap.
+// - the destructor and the atexit handler (hooked in uirec.c), which run as the game exits, after a scene's last snap.
 //
 // The object keeps the original's layout. The Buffer that init builds and closes on its own stack is never
 // used; it is still built and closed, since both are calls with effects.
@@ -152,10 +152,8 @@ static void *UI_THIS battlewin_ctor(struct game_battlewin *bw) {
     return bw;
 }
 
-static void UI_THIS battlewin_dtor(struct game_battlewin *bw) { time_dtor(&bw->timer); }
-
-// The atexit handler (the original's is a jump to the destructor with the object in ecx).
-static __attribute__((unused)) void UI_CDECL battlewin_atexit(void) { battlewin_dtor(game_battle_win); }
+// The destructor (0x422ed0: its Time taken down), the atexit handler (0x4219d0: a jump to it with the object in ecx) and
+// the timer's two callbacks (0x422eb0, 0x422ec0: the screen handed back) are hooked in uirec.c, whose sweep checks them.
 
 // The static initializer: builds the object, then registers the handler that destroys it at exit.
 static void UI_CDECL battlewin_static_init(void) {
@@ -182,9 +180,6 @@ static void UI_THIS battlewin_init(struct game_battlewin *bw) {
 }
 
 // ---- The timer -----------------------------------------------------------------------------------------------
-
-// What the timer calls (the daemon and its twin both: hand the screen back).
-static __attribute__((unused)) void UI_CDECL battlewin_timer_callback(void) { game_release_iface_mode(game_battle_win); }
 
 static void UI_THIS battlewin_pulse_timer(struct game_battlewin *bw) {
     time_pulse(&bw->timer, game_at(0x422ec0), NULL, 0x1388, 5);
@@ -508,7 +503,7 @@ static void UI_THIS battlewin_battle_report(struct game_battlewin *bw, int veh_a
 
 static const struct hook battlewin_hooks[] = {
     UI_HOOK(0x4219b0, battlewin_static_init, 0xb9, 0xd8, 0xee, 0x6e, 0x00),  // mov ecx, BattleWin; call ctor
-    // NOT HOOKED (see the header): UI_HOOK(0x4219d0, battlewin_atexit, 0xb9, 0xd8, 0xee, 0x6e, 0x00),       // mov ecx, BattleWin; jmp dtor
+    // 0x4219d0 (the atexit handler) is hooked in uirec.c.
     UI_HOOK(0x4219e0, battlewin_init, 0x55, 0x8b, 0xec, 0x81, 0xec, 0x88, 0x05, 0x00, 0x00),  // sub esp, 0x588
     UI_HOOK(0x421b20, battlewin_pulse_timer, 0x6a, 0x05, 0x68, 0x88, 0x13, 0x00, 0x00),
     UI_HOOK_CALL(0x421b40, battlewin_stop_timer, 0x83, 0xc1, 0x08, 0xe9, 0xe8, 0x4b, 0x1f, 0x00),  // add ecx, 8; jmp Time_stop
@@ -524,9 +519,7 @@ static const struct hook battlewin_hooks[] = {
     UI_HOOK(0x422e80, battlewin_noop, 0xc2, 0x08, 0x00, 0x90, 0x90),  // on_iface_mouse_move
     UI_HOOK(0x422e90, battlewin_noop, 0xc2, 0x08, 0x00, 0x90, 0x90),  // on_iface_mouse_leave
     UI_HOOK(0x422ea0, battlewin_noop, 0xc2, 0x08, 0x00, 0x90, 0x90),  // on_iface_selected
-    // NOT HOOKED (see the header): UI_HOOK(0x422eb0, battlewin_timer_callback, 0xb9, 0xd8, 0xee, 0x6e, 0x00),  // the daemon: mov ecx, BattleWin; jmp
-    // NOT HOOKED (see the header): UI_HOOK(0x422ec0, battlewin_timer_callback, 0xb9, 0xd8, 0xee, 0x6e, 0x00),
-    // NOT HOOKED (see the header): UI_HOOK_CALL(0x422ed0, battlewin_dtor, 0x83, 0xc1, 0x08, 0xe9, 0x28, 0x33, 0x1f, 0x00),  // add ecx, 8; jmp Time_dtor
+    // 0x422eb0 and 0x422ec0 (the timer's callbacks) and 0x422ed0 (the destructor) are hooked in uirec.c.
     UI_HOOK(0x422ee0, battlewin_ctor, 0x56, 0x8b, 0xf1, 0x8d, 0x4e, 0x08),
     UI_HOOK(0x421b50, battlewin_battle_report, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0xc1, 0x2b, 0x65, 0x00),
 };

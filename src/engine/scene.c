@@ -2103,6 +2103,7 @@ static void eav_slot(uint32_t h) {
 }
 int scene_ea_codec(int seed, int rounds, int c, int d);  // codecstate.c
 int scene_mci_life(int a, int b, int c, int d);         // lifestate.c
+int scene_start_probe(int a, int b, int c, int d);      // startprobe.c
 int scene_text_life(int a, int b, int c, int d);        // lifestate.c
 int scene_widget_life(int a, int b, int c, int d);      // lifestate.c
 int scene_class_life(int a, int b, int c, int d);       // lifestate.c
@@ -3284,6 +3285,8 @@ static const struct {
     {"netmsg", host_netmsg}, {"netmsg_close", host_netmsg_close},
     // the network game's set-up window (netsetup.c)
     {"net_sends", host_net_sends},
+    // WinMain's start-up, recorded by startprobe.c
+    {"start_probe", scene_start_probe},
     {"net_call", host_net_call},
     // the trade window's and the Commlink panel's network paths (diplowin.c, multiwin.c)
     {"dw_call", host_dw_call}, {"dw_chat_state", host_dw_chat_state}, {"net_chat_state", host_net_chat_state}, {"mw_draw", host_mw_draw},
