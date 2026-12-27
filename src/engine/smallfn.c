@@ -4,7 +4,8 @@
 // the BasePop's write_check, the Palette class's close and a few stubs; and the small uncalled methods that only the
 // padding before them shows (the scroll-bar forwarders 0x5f8530..0x5f8590, the Model's work Buffers' atexit handlers
 // 0x616ac0/0x616b00, the word setters and clears, the group destructor 0x5f8630, the sprite list's close 0x6116c0,
-// the generator's state 0x625800, the CD letter 0x6003a0, the jump 0x608c00 and the constant stubs of five bytes).
+// the generator's state 0x625800, the CD letter 0x6003a0, the jump 0x608c00, the look clear and copy 0x62bd40/0x62bdd0
+// and the constant stubs of five bytes).
 // Copyright (C) 2026 Chiron contributors. GPL-3.0-or-later.
 //
 // None of these has a shadow check: the game's calls run ours in every mode, as a screen's do. They are checked by
@@ -693,6 +694,18 @@ int THISCALL sf_zero_3(void *s, int a, int b, int c) { (void)s, (void)a, (void)b
 int THISCALL sf_zero_4(void *s, int a, int b, int c, int d) { (void)s, (void)a, (void)b, (void)c, (void)d; return 0; }
 int THISCALL sf_zero_3b(void *s, int a, int b, int c) { (void)s, (void)a, (void)b, (void)c; return 0; }
 int THISCALL sf_zero_2(void *s, int a, int b) { (void)s, (void)a, (void)b; return 0; }
+// 0x62bd40: a look's 37 words from +4 cleared (answers 0). 0x62bdd0: the default look (0x9bc080..0x9bc110) copied in,
+// its first four words out of order (+4 from 0x9bc080, +8 from 0x9bc08c, +0xc from 0x9bc084, +0x10 from 0x9bc088),
+// then 0x9bc090 on in order; answers the last word.
+int THISCALL sf_look_clear(uint8_t *s) {
+    for (int k = 1; k <= 37; k++) W32(s + 4 * k, 0);
+    return 0;
+}
+int32_t THISCALL sf_look_default(uint8_t *s) {
+    W32(s + 4, G32(0x9bc080)), W32(s + 8, G32(0x9bc08c)), W32(s + 0xc, G32(0x9bc084)), W32(s + 0x10, G32(0x9bc088));
+    for (int k = 0; k < 33; k++) W32(s + 0x14 + 4 * k, G32(0x9bc090 + 4 * k));
+    return G32(0x9bc110);
+}
 
 // ---- The sweep ----
 
@@ -1051,6 +1064,8 @@ SF_ENTRY(sf_zero_3)
 SF_ENTRY(sf_zero_4)
 SF_ENTRY(sf_zero_3b)
 SF_ENTRY(sf_zero_2)
+SF_ENTRY(sf_look_clear)
+SF_ENTRY(sf_look_default)
 
 #define CHECK(name, self, a, cmp, ...)                                                                    \
     do {                                                                                                  \
@@ -1317,6 +1332,14 @@ static void sweep_rest(void) {
         CHECK0(sf_zero_4, sc + 0x100, a, 1);
         CHECK0(sf_zero_3b, sc + 0x100, a, 1);
         CHECK0(sf_zero_2, sc + 0x100, a, 1);
+        CHECK0(sf_look_clear, sc + 0x100, a, 1);
+        {
+            static int32_t look[37];
+            memcpy(look, game_at(0x9bc080), sizeof look);
+            for (int k = 0; k < 37; k++) G32(0x9bc080 + 4 * k) = rnd(0x10000) * 3 + k;
+            CHECK0(sf_look_default, sc + 0x100, a, 1);
+            memcpy(game_at(0x9bc080), look, sizeof look);
+        }
     }
 }
 
@@ -1421,6 +1444,8 @@ static const struct hook smallfn_hooks[] = {
     SF_HOOK(0x6176d0, sf_zero_4, 0, 0x33, 0xc0, 0xc2, 0x10, 0x00),
     SF_HOOK(0x616d80, sf_zero_3b, 0, 0x33, 0xc0, 0xc2, 0x0c, 0x00),
     SF_HOOK(0x616b30, sf_zero_2, 0, 0x33, 0xc0, 0xc2, 0x08, 0x00),
+    SF_HOOK(0x62bd40, sf_look_clear, 0, 0x33, 0xc0, 0x89, 0x41, 0x04),
+    SF_HOOK(0x62bdd0, sf_look_default, 0, 0xa1, 0x80, 0xc0, 0x9b, 0x00),
 };
 extern struct hook_module zlib_module;
 struct hook_module smallfn_module = {"smallfn", smallfn_hooks, HOOK_COUNT(smallfn_hooks), smallfn_sweep, &zlib_module, -1};
