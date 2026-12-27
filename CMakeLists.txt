@@ -231,7 +231,8 @@ add_executable(chiron
   src/engine/jacksess_life.c
   src/engine/smallfn.c
   src/engine/jackvideo.c
-  src/engine/jackvideo_life.c)
+  src/engine/jackvideo_life.c
+  src/engine/logicrec.c)
 target_include_directories(chiron PRIVATE src/win32)
 target_link_libraries(chiron PRIVATE Threads::Threads PkgConfig::SDL2 PkgConfig::FREETYPE PkgConfig::FONTCONFIG m)
 

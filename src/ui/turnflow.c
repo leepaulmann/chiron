@@ -954,7 +954,7 @@ static const struct hook turnflow_hooks[] = {
     UI_HOOK(0x511800, turnflow_turn_hints, PROLOGUE, 0x83, 0xec, 0x08),
     UI_HOOK(0x513b90, turnflow_veh_turn, PROLOGUE, 0x83, 0xec, 0x14),
     // Not hooked: nothing calls it (human_turn has its own copy inlined, which turnflow_human_turn calls as this).
-    // UI_HOOK(0x513fc0, turnflow_end_of_turn, 0x53, 0x56, 0x8b, 0xf1, 0x57),
+    // UI_HOOK(0x513fc0, turnflow_end_of_turn, 0x53, 0x56, 0x8b, 0xf1, 0x57),  // logicrec.c hooks its own copy
     UI_HOOK(0x514050, turnflow_human_turn, PROLOGUE, 0x83, 0xec, 0x08),
     UI_HOOK(0x5275b0, turnflow_control_turn, PROLOGUE, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
     UI_HOOK(0x52aa30, turnflow_run_game, PROLOGUE, 0x83, 0xec, 0x1c),

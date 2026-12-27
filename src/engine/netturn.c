@@ -77,7 +77,7 @@
 // on their own. The clock is a fake one in the timeGetTime import slot. Not walked: the hotseat wait's net_next_human
 // when no human is left to hand to (the upkeep's first-human loop would not end), and a refusal with real stack bytes.
 //
-// 0x529e70 (a hotseat wait like net_control_turn's, the panels blanked) has no caller and is not written.
+// 0x529e70 (a hotseat wait like net_control_turn's, the panels blanked) has no caller; logicrec.c has it.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
