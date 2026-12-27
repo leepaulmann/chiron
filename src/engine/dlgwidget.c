@@ -52,7 +52,8 @@
 //  - SpriteBox_init_2 and init_3 (0x610440, 0x610480): no caller in the game.
 // Since hooked in smallfn.c and checked by its sweep: the thunks, the deleting destructors and the sprite list's
 // (0x60fd90, 0x6117e0, 0x6116e0, 0x611730), SpriteBox_init and its overloads (0x610420..0x610510), BaseButton's right
-// click (0x607a00) and CheckBox_close (0x60e7c0); the notes below say why no scene caught them.
+// click (0x607a00) and CheckBox_close (0x60e7c0); the notes below say why no scene caught them. EditBox_init_font
+// (0x615180) is toolrec.c's, checked by its sweep.
 // Written here but not hooked, since no planted mistake in them showed in a scene (their table lines are commented
 // out; hook one again only with a scene that catches a plant in it):
 //  - BaseButton's right click (0x607a00): a vtable slot of four classes, reached in none of the scenes above (a right
@@ -61,7 +62,6 @@
 //    is drawn (skipping it, or setting a size and flags, changed nothing).
 //  - SpriteBox_init_4 (0x6104b0): its group set-up (0x6136b0) never ran in a scene; init_5 and init_6 (0x6104d0,
 //    0x610510): their only callers (0x613530, 0x613610) have none.
-//  - EditBox_init_font (0x615180): no caller in the game.
 //  - CheckBox_close (0x60e7c0): a popup group's set-up and the scenario editor's diplomacy window call it, but the
 //    window sets the pictures again at once and no scene shows the cursor it resets (a wrong picture or cursor changed
 //    nothing).
@@ -784,15 +784,6 @@ int DW_THIS edit_init(struct game_editbox *e, int x, int y, int w, int h, struct
     return 0;
 }
 
-// The same with a Font, the height a line of it and 2. The sixth argument is not used.
-int DW_THIS edit_init_font(struct game_editbox *e, void *font, int x, int y, int w, struct game_win *parent, int unused) {
-    (void)unused;
-    if (!font) return 3;
-    buffer_set_font(&e->buf, font, NULL, NULL, NULL);
-    int h = buffer_text_line_height(&e->buf) + 2;
-    return edit_init(e, x, y, w, h, parent, 0);
-}
-
 // ---- Hooks ------------------------------------------------------------------------------------------------------------
 
 // The classes' picture cutters as the game calls them.
@@ -836,7 +827,6 @@ static const struct hook dlgwidget_hooks[] = {
     UI_HOOK(0x611af0, editgroup_attach, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // mov eax, fs:0
     UI_HOOK(0x611f80, editgroup_edit, 0x55, 0x56, 0x8b, 0xf1, 0x57),
     UI_HOOK(0x614fe0, edit_init, 0x53, 0x55, 0x56, 0x8b, 0xf1),
-    // UI_HOOK(0x615180, edit_init_font, 0x8b, 0x44, 0x24, 0x04, 0x57, 0x85, 0xc0),
 };
 
 struct hook_module dlgwidget_module = {"dlgwidget", dlgwidget_hooks, UI_HOOK_COUNT(dlgwidget_hooks), NULL, NULL, -1};

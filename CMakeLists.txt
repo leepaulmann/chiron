@@ -230,6 +230,7 @@ add_executable(chiron
   src/engine/jacksess.c
   src/engine/jacksess_life.c
   src/engine/smallfn.c
+  src/engine/toolrec.c
   src/engine/jackvideo.c
   src/engine/jackvideo_life.c
   src/engine/logicrec.c

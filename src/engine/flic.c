@@ -23,9 +23,9 @@
 // opcode sets the changed rectangle's right edge to the movie's width, the transparent one does not; the transparent BYTE_RUN
 // takes a line buffer from the heap when the colour offset is set and never uses it.
 //
-// Functions no code calls are left to the original: a frame drawn with the transparent flag set for the one call (0x62a120),
-// a frame skipped (0x62a210), a seek to frame n (0x62a2c0), the background copied back (0x62b780), and the BLACK chunk on its
-// own (0x62ab10, 0x62b600; the dispatch has them inline).
+// Functions no code calls are toolrec.c's, checked by its sweep: a frame drawn with the transparent flag set for the one call
+// (0x62a120), a frame skipped (0x62a210), a seek to frame n (0x62a2c0), the background copied back (0x62b780), and the BLACK
+// chunk on its own (0x62ab10, 0x62b600; the dispatch has them inline).
 #include <stdlib.h>
 #include <string.h>
 

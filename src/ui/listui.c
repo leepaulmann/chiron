@@ -48,16 +48,17 @@
 //   overflows);
 // - the rectangle inflate (0x606f00): init calls it only for a bar with a border (0xa1c not -1), and no scene's bar has
 //   one; init here calls our copy directly;
-// - the two overrides for a box that uses its parent's bar (0x60cee0, 0x60cf20) and their thunks (0x60ced0, 0x60cf10):
-//   no scene has such a box (Win flag 0x40);
+// - the thunks of the two overrides for a box that uses its parent's bar (0x60ced0, 0x60cf10; the overrides 0x60cee0 and
+//   0x60cf20 are toolrec.c's): no scene has such a box (Win flag 0x40);
 // - the thunk for the wheel (0x60cf60): a wheel step in the Datalinks' list left the two modes at different rows, and
 //   a trimmed prodpicker_many (Page Down, End, Home, Up, then the wheel) differs the same way with this module
 //   skipped, so the difference is outside it and no scene of this module turns the wheel;
 // - the thunk for a right double click (0x60cfd0): no scene step makes one;
 // - the dialog part's redraw thunk (0x60d050): not reached in any scene;
 // - the deleting destructor's three entries (0x60ce40, 0x60d010, 0x60d030): a list box left undeleted shows nothing;
-// - StringBox's remove_id (0x6298b0) and keep_range (0x629980): nothing in the game calls them (no call, no pointer);
 // - StringBox's on_scrolling (0x629d40): no scene drags a string box's bar.
+// StringBox's remove_id (0x6298b0) and keep_range (0x629980), which nothing in the game calls, are toolrec.c's, checked by
+// its sweep.
 // The CRT initializers at 0x60d060 and 0x60d0a0 (two sprites built and their destructors registered with atexit) are in
 // statinit.c's table, checked by its sweep.
 //
@@ -691,19 +692,6 @@ void LUI_THIS listbox_on_mouse_move(void *w, int x, int y) {
 // The dialog's focus came: nothing.
 void LUI_THIS listbox_on_dialog_focus(void *w, int a) { (void)w, (void)a; }
 
-// The Win's slots 0x20 and 0x24 (a scroll bar set up and taken down): a box that uses its parent's bar (Win flag 0x40)
-// hands them to the parent; otherwise 0, or the argument.
-int LUI_THIS listbox_forward_20(void *w) {
-    struct game_win *win = lb_win(lb_of(w));
-    if ((win->flags & 0x40) && win->parent) return vcall0(win->parent, VT_PARENT_BAR);
-    return 0;
-}
-int LUI_THIS listbox_forward_24(void *w, int a) {
-    struct game_win *win = lb_win(lb_of(w));
-    if ((win->flags & 0x40) && win->parent) return vcall1(win->parent, VT_PARENT_BAR_2, a);
-    return a;
-}
-
 // ---- ListBox: the entries through the other parts --------------------------------------------------------------------
 //
 // A vtable of the Win part reaches the box's functions through thunks that take the Win part's pointer back by the word
@@ -910,43 +898,6 @@ void LUI_THIS stringbox_clear(uint8_t *b) {
     vcall0(sb_scroll(b), VT_HIDE);
     SB_F(b, SB_FIRST) = 0;
     if (win_is_visible((struct game_win *)b)) vcall0(b, VT_REDRAW);
-}
-
-// The first line with this id, looking on from the cursor, is removed from the own list (the index is not kept up while
-// looking, as in the original).
-void LUI_THIS stringbox_remove_id(uint8_t *b, int id) {
-    struct game_strlist *s = sb_own(b);
-    if (s->head) {
-        for (int i = 0; i < s->count; i++) {
-            if (s->cur->id == id) {
-                unlink_cur(s);
-                s->count--;
-                break;
-            }
-            s->cur = s->cur->next;
-        }
-        after_removals(s);
-    }
-    stringbox_add_fixup(b);
-}
-
-// Lines of the own list are kept only if their id is below `lo` and above `hi` (unsigned); the others are removed, the
-// count going down as the walk goes on.
-void LUI_THIS stringbox_keep_range(uint8_t *b, uint32_t lo, uint32_t hi) {
-    struct game_strlist *s = sb_own(b);
-    if (s->head) {
-        for (int i = 0; i < s->count; i++) {
-            uint32_t id = (uint32_t)s->cur->id;
-            if (id < lo && id > hi) {
-                s->cur = s->cur->next;
-            } else {
-                unlink_cur(s);
-                s->count--;
-            }
-        }
-        after_removals(s);
-    }
-    stringbox_add_fixup(b);
 }
 
 // The ids of the own list's lines go down by `n`; a line whose id is not above it is removed. Fixed up if any was.

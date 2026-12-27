@@ -48,7 +48,7 @@
 //    script file and the Font and Buffer in use; the entry points above call them, and a check of one keeps
 //    a log instead of calling them: those stand-ins are the module dialog_logs at the end of this file,
 //    chained in front of basepop's entries); pop_ask_number's three kin (0x6279c0, 0x627a90, 0x627b60) have
-//    no caller and stay the original's; the X_ functions that call the entry points, text_get and the other readers of the script's lines (they read a file with the C
+//    no caller and are toolrec.c's, checked by its sweep; the X_ functions that call the entry points, text_get and the other readers of the script's lines (they read a file with the C
 //    runtime's fgets), text_item_string (it adds the text to the string table, on the game's heap), and
 //    the make and close of the text indexes (they read the whole file and allocate);
 //  - set_width, BasePop_init and string, Dialogs_item and SpriteBox_sprite, which the quiet hooks

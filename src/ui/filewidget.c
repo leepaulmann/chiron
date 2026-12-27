@@ -29,8 +29,9 @@
 // jackal.txt's FILEWIN line at 0x9b90a8 that nothing reads, are hooked and checked by class_life.scene, whose host step
 // closes the class, sets it up again and hashes the copy's text.
 //
-// What stays with the original, and why: four bodies nothing calls (0x6142d0, which sets the folder alone; 0x614320, which
-// empties the names and the extensions; 0x614b60, a cancel; and the lone `ret 4` at 0x614350 and `ret` at 0x614b80). The
+// What stays with the original, and why: the lone `ret 4` at 0x614350 and `ret` at 0x614b80, shorter than a jump. Three
+// bodies nothing calls (0x6142d0, which sets the folder alone; 0x614320, which empties the names and the extensions;
+// 0x614b60, a cancel) are toolrec.c's, checked by its sweep. The
 // static initializers of the icon Sprites (0x613790, 0x6137d0 and 0x613810) are in statinit.c's table.
 //
 // Differences from the original that can't be seen: the exception frames (the constructor's and load_pics') are not

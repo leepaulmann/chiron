@@ -2005,8 +2005,8 @@ static const struct hook smallfn_hooks[] = {
     SF_HOOK(0x5f4d90, sf_set_owner, 0, 0x56, 0x8b, 0x74, 0x24, 0x08),
     SF_HOOK(0x604ea0, sf_list_widest, 0, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0xb0, 0x30, 0x00, 0x00),
 };
-extern struct hook_module zlib_module;
-struct hook_module smallfn_module = {"smallfn", smallfn_hooks, HOOK_COUNT(smallfn_hooks), smallfn_sweep, &zlib_module, -1};
+extern struct hook_module toolrec_module;
+struct hook_module smallfn_module = {"smallfn", smallfn_hooks, HOOK_COUNT(smallfn_hooks), smallfn_sweep, &toolrec_module, -1};
 
 // The free mock, listed last in hooks.c so that it chains in front of the other modules' free mocks and quiet's guard.
 #define SF_MOCK(addr, id, ...)                                                                                  \

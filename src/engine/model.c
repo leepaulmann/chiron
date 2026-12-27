@@ -18,9 +18,9 @@
 // set-up (0x6185a0, at start, which also hands the engine the colour-table callback and its memory and file
 // callbacks 0x618e10..0x618e90) and tear-down (0x618d20, at exit) are hooked too, checked by caviar_life.scene
 // (`host caviar_life 0` runs both again on the live engine); the set-up's error text (a failed CPU check) is walked
-// by no scene. The methods no code calls stay the original's (0x616b20..0x616bb5, 0x616c80, 0x616d40..0x616d90,
-// 0x617080, 0x617670..0x617800, 0x617c30, 0x617db0, 0x6181d0..0x618290, 0x618320, 0x618340, 0x6183a0, 0x6183d0,
-// 0x618520, 0x618560).
+// by no scene. The methods no code calls (0x616b40, 0x616c80, 0x616d40, 0x617080, 0x617670..0x617800, 0x617c30, 0x617db0,
+// 0x618340, 0x6183d0, 0x618520, 0x618560) and the callbacks 0x618e10..0x618e90 are toolrec.c's, checked by its sweep;
+// the stubs among them (0x616d70, 0x616d90, 0x618250..0x618290, 0x6183a0) are shorter than a jump.
 //
 // The Model object (0x13d0 bytes; the fields this file names are listed in the enum below, many unaligned) has no
 // vtable. Its part slots are 200 entries of three heap blocks (1, 12 and 36 bytes: a colour index, an offset and a

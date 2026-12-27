@@ -32,8 +32,8 @@
 // create one byte longer. In the game's own runs no plant showed (filewidget.scene, filebox.scene: Chiron's loaders read
 // the pictures and texts themselves, and the colour tables' caches are made again when they differ).
 //
-// Written but not hooked: the wrapper's destructor (0x634c20), a lone `ret` shorter than a jump, and the mfile
-// constructors with a name (0x6283a0, 0x6283c0), which nothing calls. The wrapper's two runs (0x634c30 save, 0x634cf0
+// Left to the original: the wrapper's destructor (0x634c20), a lone `ret` shorter than a jump. The mfile constructors
+// with a name (0x6283a0, 0x6283c0), which nothing calls, are toolrec.c's, checked by its sweep. The wrapper's two runs (0x634c30 save, 0x634cf0
 // load), its folder setter (0x634f20) and reset (0x634f70) are jackdd.c's, checked by a host step with the dialog
 // recorded, and so is the rest of 0x634fb0..0x6362ff (a page pool and the DirectDraw display wrapper).
 //

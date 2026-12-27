@@ -22,9 +22,9 @@
 //
 // Left with the original, with the reason:
 //   do_sound (0x5fd2b0): `xor eax, eax; ret`, three bytes, shorter than a jump.
-//   The functions between these that nothing calls (0x5fc9e0, 0x5fcc20..0x5fcf90, 0x5fd050, 0x5fd0a0,
-//   0x5fd1c0, 0x5fd220, 0x5fd280..0x5fd2a0). 0x5fd2c0, 0x5fd310 and 0x5fd360 (also uncalled) are smallfn.c's,
-//   checked by its sweep.
+//   The stubs between these that nothing calls (0x5fc9e0 `xor eax, eax; ret`, 0x5fd280..0x5fd2a0 lone `ret`s),
+//   shorter than a jump. The uncalled pumps 0x5fcc20..0x5fcf90, 0x5fd050, 0x5fd0a0, 0x5fd1c0 and 0x5fd220 are
+//   toolrec.c's, and 0x5fd2c0, 0x5fd310 and 0x5fd360 smallfn.c's, checked by their sweeps.
 #include <stdint.h>
 #include <string.h>
 
