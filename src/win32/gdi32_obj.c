@@ -62,6 +62,7 @@ BOOL WINAPI DeleteObject(HGDIOBJ h) {
     if (o->stock) return TRUE;
     if (o->type == GDI_BITMAP) {
         struct bitmap *b = (struct bitmap *)o;
+        hires_surface_gone(&b->s);
         if (b->s.bits) free(b->s.bits - DIB_SLACK);  // (only CreateDIBSection's bitmaps get here; ddraw frees its own)
         free(b->s.inverse);
     }
@@ -619,6 +620,7 @@ HGDIOBJ WINAPI CreateDIBSection(HDC hdc, const BITMAPINFOHEADER *info, UINT usag
     }
     b->s.bits = block + DIB_SLACK;
     if (bits) *bits = b->s.bits;
+    hires_surface_new(&b->s);
     return b;
 }
 
@@ -745,6 +747,20 @@ static void blit(struct dc *ddc, int dx, int dy, int dw, int dh, struct dc *sdc,
             }
             gdi_set_raw(d, tx, ty, v);
         }
+    }
+    if (s && rop == SRCCOPY && unscaled && hires_on()) {
+        // The part that was really copied, for the strings on the source to follow.
+        int left = dx + dt.ox, top = dy + dt.oy, right = left + dw, bottom = top + dh;
+        int ox = sx + st.ox - left, oy = sy + st.oy - top;  // destination to source
+        if (left < dt.clip.left) left = dt.clip.left;
+        if (top < dt.clip.top) top = dt.clip.top;
+        if (right > dt.clip.right) right = dt.clip.right;
+        if (bottom > dt.clip.bottom) bottom = dt.clip.bottom;
+        if (left + ox < st.clip.left) left = st.clip.left - ox;
+        if (top + oy < st.clip.top) top = st.clip.top - oy;
+        if (right + ox > st.clip.right) right = st.clip.right - ox;
+        if (bottom + oy > st.clip.bottom) bottom = st.clip.bottom - oy;
+        hires_blit(s, left + ox, top + oy, d, left, top, right - left, bottom - top);
     }
     if (ddc->is_window && gdi_window_drawn) {
         int x0 = dx + dt.ox, x1 = dx + dw + dt.ox, y0 = dy + dt.oy, y1 = dy + dh + dt.oy;

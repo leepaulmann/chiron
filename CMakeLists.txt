@@ -39,6 +39,8 @@ endfunction()
 set(KERNEL32_SOURCES src/win32/kernel32_proc.c src/win32/kernel32_file.c src/win32/seh.c)
 set(USER32_SOURCES src/win32/user32_window.c src/win32/user32_msg.c src/win32/user32_misc.c src/win32/user32_listbox.c)
 set(GDI32_SOURCES src/win32/gdi32_obj.c src/win32/gdi32_draw.c src/win32/gdi32_text.c)
+# Not a shim: no exports of its own.
+set(GDI32_HOST_SOURCES src/win32/gdi32_hires.c)
 shim_exports(kernel32_exports KERNEL32.dll ${KERNEL32_SOURCES})
 shim_exports(user32_exports USER32.dll ${USER32_SOURCES})
 shim_exports(gdi32_exports GDI32.dll ${GDI32_SOURCES})
@@ -187,6 +189,7 @@ add_executable(chiron
   ${KERNEL32_SOURCES}
   ${USER32_SOURCES}
   ${GDI32_SOURCES}
+  ${GDI32_HOST_SOURCES}
   ${SHIM_EXPORT_SOURCES}
   src/engine/vecmath.c
   src/engine/model.c

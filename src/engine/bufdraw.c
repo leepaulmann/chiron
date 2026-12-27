@@ -99,6 +99,25 @@ DECLARE(buffer_draw_multi_table_dest_2, (buffer_t * b, buffer_t *d, int key, int
 DECLARE(buffer_draw_multi_table_dest, (buffer_t * b, buffer_t *d, int key, int x, int y, int num, int den, const uint8_t *table))
 SHADOW_DECLARE_T(void, buffer_setup_buff_sprite, (buffer_t * b, int key))
 
+extern void (*buffer_pixels_copied)(const uint8_t *src, const uint8_t *dst, int w, int h, int over);  // buffer.c
+
+// An unscaled draw of this Buffer at (x, y) of `d` moves its pixels there, but for the key colour: tell whoever
+// follows pixels about the part inside `d`'s clip rectangle.
+static void tell_drawn(const buffer_t *b, const buffer_t *d, int x, int y) {
+    if (!buffer_pixels_copied || !b->bits || !d->bits) return;
+    int l = x, t = y, r = x + b->width, bt = y - b->neg_height;
+    if (l < d->clip[0]) l = d->clip[0];
+    if (t < d->clip[1]) t = d->clip[1];
+    if (r > d->clip[2]) r = d->clip[2];
+    if (bt > d->clip[3]) bt = d->clip[3];
+    if (l < 0) l = 0;
+    if (t < 0) t = 0;
+    if (r > d->width) r = d->width;
+    if (bt > -d->neg_height) bt = -d->neg_height;
+    if (r > l && bt > t)
+        buffer_pixels_copied(b->bits + (intptr_t)b->pitch * (t - y) + l - x, d->bits + (intptr_t)d->pitch * t + l, r - l, bt - t, 1);
+}
+
 // Draws this Buffer on `d`. The original returns 0x10, doing nothing, for no destination.
 int THISCALL buffer_draw(buffer_t *b, buffer_t *d, int key, int x, int y) {
     if (!d) return 0x10;
@@ -106,6 +125,7 @@ int THISCALL buffer_draw(buffer_t *b, buffer_t *d, int key, int x, int y) {
     point_sprite(b, key_of(key));
     int r = sprite_draw_3(game_buffer_sprite, d, key, x, y);
     let_go();
+    tell_drawn(b, d, x, y);
     return r;
 }
 // The same, scaled by num / den.
@@ -114,6 +134,7 @@ int THISCALL buffer_draw_2(buffer_t *b, buffer_t *d, int key, int x, int y, int 
     point_sprite(b, key_of(key));
     int r = sprite_draw_2(game_buffer_sprite, d, key, x, y, num, den);
     let_go();
+    if (d && num == den) tell_drawn(b, d, x, y);
     return r;
 }
 int THISCALL buffer_draw_stub(buffer_t *b, buffer_t *d, int key, int x, int y, const uint8_t *table) {

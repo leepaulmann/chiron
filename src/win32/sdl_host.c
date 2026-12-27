@@ -1,5 +1,13 @@
 // The one real window: an SDL window showing the game's main framebuffer,
-// scaled to whatever size the player gives it.
+// scaled to whatever size the player gives it. With CHIRON_TEXT_HIRES=1 the
+// strings gdi32_hires.c can vouch for are painted out of the frame before it
+// is scaled and drawn again over it at the window's resolution.
+//
+// Debugging aids for what only the scaled picture shows: CHIRON_OUTPUT_SNAPSHOT
+// =file.bmp keeps that file showing the latest output as composited (at most
+// four writes a second), and CHIRON_OUTPUT_SIZE=WxH composites into an
+// off-screen picture of that size instead of the window's, so that a run can
+// be judged as on a screen of that size (the window then shows it shrunk).
 #include <SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +35,12 @@ enum { SCALE_SHARP, SCALE_CRISP, SCALE_NEAREST, SCALE_SMOOTH };
 static int scale_mode = SCALE_CRISP;
 static SDL_Texture *scaled;  // sharp and crisp: the frame at a whole-number scale
 static int scaled_k;
+static SDL_Texture *overlay;  // the high-resolution text, one texel per output pixel
+static int overlay_w, overlay_h;
+static uint32_t *frame;  // the frame with that text painted out
+static int frame_size;
+static SDL_Texture *offscreen;  // CHIRON_OUTPUT_SIZE
+static int forced_w, forced_h;
 static Uint32 wake_event;
 
 void sdl_host_init(void) {
@@ -67,6 +81,12 @@ static Uint32 last_snapshot;
 
 static int keep_frames = -1;
 
+static const char *output_snapshot;
+static SDL_Surface *out_snap;
+static int out_pending;
+static Uint32 last_out_snapshot;
+static const struct surface *last_fb;
+
 static void snapshot_frame(const struct surface *fb) {
     if (!snapshot) snapshot = getenv("CHIRON_SNAPSHOT") ? getenv("CHIRON_SNAPSHOT") : "";
     // A script's "snap" steps save the frame on screen, so it is kept too.
@@ -89,7 +109,32 @@ void sdl_host_save_frame(const char *path) {
     if (!snap || SDL_SaveBMP(snap, path)) fprintf(stderr, "chiron: snap %s: no frame\n", path);
 }
 
+static void output_tick(void) {
+    if (!out_pending || (last_out_snapshot && SDL_GetTicks() - last_out_snapshot < 250)) return;
+    last_out_snapshot = SDL_GetTicks();
+    out_pending = 0;
+    SDL_SaveBMP(out_snap, output_snapshot);
+    if (last_fb) hires_report(last_fb);
+}
+
+// Read back what has just been drawn, before it is presented.
+static void read_output(int ow, int oh) {
+    if (!out_snap || out_snap->w != ow || out_snap->h != oh) {
+        SDL_FreeSurface(out_snap);
+        out_snap = SDL_CreateRGBSurfaceWithFormat(0, ow, oh, 32, SDL_PIXELFORMAT_XRGB8888);
+    }
+    if (!offscreen) {
+        SDL_RenderSetLogicalSize(renderer, 0, 0);  // so that the whole output is read, borders and all
+        SDL_RenderSetViewport(renderer, NULL);
+    }
+    if (out_snap && !SDL_RenderReadPixels(renderer, NULL, SDL_PIXELFORMAT_XRGB8888, out_snap->pixels, out_snap->pitch))
+        out_pending = 1;
+    if (!offscreen) SDL_RenderSetLogicalSize(renderer, tex_w, tex_h);
+    output_tick();
+}
+
 void sdl_host_snapshot_tick(void) {
+    output_tick();
     if (!snap_pending || (last_snapshot && SDL_GetTicks() - last_snapshot < 250)) return;
     last_snapshot = SDL_GetTicks();
     snap_pending = 0;
@@ -103,10 +148,8 @@ void sdl_host_snapshot_tick(void) {
 // reaches the window instead, and the caller shrinks `scaled` to fit. Returns
 // 0 to draw the frame directly instead: at 1x, or if the renderer has no
 // target textures.
-static int sharp_scale(void) {
+static int sharp_scale(int ow, int oh) {
     if (scale_mode != SCALE_SHARP && scale_mode != SCALE_CRISP) return 0;
-    int ow, oh;
-    if (SDL_GetRendererOutputSize(renderer, &ow, &oh)) return 0;
     int k = ow / tex_w < oh / tex_h ? ow / tex_w : oh / tex_h;
     // The fitting scale, rounded up unless the frame already fills the window
     // at a whole number.
@@ -131,7 +174,7 @@ static int sharp_scale(void) {
     SDL_SetTextureScaleMode(texture, SDL_ScaleModeNearest);
     SDL_SetRenderTarget(renderer, scaled);
     SDL_RenderCopy(renderer, texture, NULL, NULL);
-    SDL_SetRenderTarget(renderer, NULL);
+    SDL_SetRenderTarget(renderer, offscreen);
     return 1;
 }
 
@@ -165,10 +208,63 @@ void sdl_host_present(struct surface *fb, const char *title) {
         SDL_SetTextureScaleMode(texture, scale_mode == SCALE_SMOOTH ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
     }
     snapshot_frame(fb);
-    SDL_UpdateTexture(texture, NULL, fb->bits, fb->stride);
+    last_fb = fb;
+
+    if (!output_snapshot) {
+        output_snapshot = getenv("CHIRON_OUTPUT_SNAPSHOT") ? getenv("CHIRON_OUTPUT_SNAPSHOT") : "";
+        const char *size = getenv("CHIRON_OUTPUT_SIZE");
+        if (size && sscanf(size, "%dx%d", &forced_w, &forced_h) != 2) forced_w = forced_h = 0;
+    }
+    int ow = forced_w, oh = forced_h;
+    if (ow > 0 && oh > 0) {
+        if (!offscreen)
+            offscreen = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, ow, oh);
+    } else if (SDL_GetRendererOutputSize(renderer, &ow, &oh)) {
+        ow = fb->width, oh = fb->height;
+    }
+
+    // The part of the output the frame fills, which is the size the text is drawn for.
+    double scale = (double)ow / fb->width < (double)oh / fb->height ? (double)ow / fb->width : (double)oh / fb->height;
+    int w = (int)(fb->width * scale + 0.5), h = (int)(fb->height * scale + 0.5);
+    int strings = 0;
+    if (hires_on() && fb->bpp == 32) {
+        if (frame_size != fb->width * fb->height) {
+            frame_size = fb->width * fb->height;
+            frame = realloc(frame, (size_t)frame_size * 4);
+        }
+        uint32_t *text = NULL;
+        RECT dirty;
+        strings = hires_compose(fb, frame, w, h, &text, &dirty);
+        if (!overlay || overlay_w != w || overlay_h != h) {
+            if (overlay) SDL_DestroyTexture(overlay);
+            overlay = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
+            overlay_w = w, overlay_h = h;
+            if (overlay) SDL_SetTextureBlendMode(overlay, SDL_BLENDMODE_BLEND);
+            if (overlay && text) SDL_UpdateTexture(overlay, NULL, text, w * 4);
+        } else if (text && dirty.right > dirty.left && dirty.bottom > dirty.top) {
+            SDL_Rect r = {dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top};
+            SDL_UpdateTexture(overlay, &r, text + r.y * w + r.x, w * 4);
+        }
+        if (!overlay) strings = 0;
+    }
+    if (strings) SDL_UpdateTexture(texture, NULL, frame, fb->width * 4);
+    else SDL_UpdateTexture(texture, NULL, fb->bits, fb->stride);
+
+    // Into the window the logical size places the frame; an off-screen picture has none, so say where.
+    SDL_Rect place = {(ow - w) / 2, (oh - h) / 2, w, h};
+    const SDL_Rect *to = offscreen ? &place : NULL;
+    if (offscreen) SDL_SetRenderTarget(renderer, offscreen);
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
-    SDL_RenderCopy(renderer, sharp_scale() ? scaled : texture, NULL, NULL);
+    SDL_RenderCopy(renderer, sharp_scale(ow, oh) ? scaled : texture, NULL, to);
+    if (strings) SDL_RenderCopy(renderer, overlay, NULL, to);
+    if (*output_snapshot) read_output(ow, oh);
+    if (offscreen) {
+        SDL_SetRenderTarget(renderer, NULL);
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        SDL_RenderCopy(renderer, offscreen, NULL, NULL);
+    }
     SDL_RenderPresent(renderer);
 }
 

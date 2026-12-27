@@ -77,6 +77,22 @@ int ddraw_owns_screen(void);
 void ddraw_present_pending(void);
 int user32_on_sdl_thread(void);
 
+// ---- The high-resolution text layer (gdi32_hires.c) ------------------------
+
+int hires_on(void);
+void hires_surface_new(struct surface *s);
+void hires_surface_gone(struct surface *s);
+// A rectangle has been copied between surfaces (inside both).
+void hires_blit(const struct surface *src, int sx, int sy, struct surface *dst, int dx, int dy, int w, int h);
+// The game's own Buffer copies, which write DIB pixels directly: rows of w bytes from src to dst; with `over` only
+// some pixels were written (a colour key). (buffer.c's buffer_pixels_copied.)
+void hires_engine_copy(const uint8_t *src, const uint8_t *dst, int w, int h, int over);
+// Before presenting: if any recorded string stands on `fb`, fills `frame` (width * height) with the frame without
+// them and `*overlay` (ow * oh ARGB) with them drawn at that size, and returns their number; `*dirty` is the part of
+// the overlay that changed.
+int hires_compose(const struct surface *fb, uint32_t *frame, int ow, int oh, uint32_t **overlay, RECT *dirty);
+void hires_report(const struct surface *fb);
+
 // ---- SDL host (sdl_host.c) -------------------------------------------------
 
 void sdl_host_init(void);

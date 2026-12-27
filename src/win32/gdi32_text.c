@@ -14,6 +14,7 @@
 #include <strings.h>
 
 #include "gdi32.h"
+#include "gdi32_hires.h"
 
 struct font_file {
     char path[4096];
@@ -303,6 +304,35 @@ BOOL WINAPI GetTextMetricsA(HDC hdc, TEXTMETRICA *tm) {
     return TRUE;
 }
 
+// For the high-resolution layer: a span as gdi_fill_span clips it, in surface coordinates.
+static void record_span(const struct target *t, int x0, int x1, int y) {
+    x0 += t->ox, x1 += t->ox, y += t->oy;
+    if (y < t->clip.top || y >= t->clip.bottom) return;
+    if (x0 < t->clip.left) x0 = t->clip.left;
+    if (x1 > t->clip.right) x1 = t->clip.right;
+    hires_text_span(x0, x1, y);
+}
+
+static void record_string(struct dc *dc, struct rfont *rf, const struct target *t, const unsigned char *s, int n, int x,
+                          int baseline, int width, uint32_t fg) {
+    static struct hires_string h;
+    h.face = rf->file->face;
+    h.em_x = rf->em_x, h.em_y = rf->em_y, h.fake_bold = rf->fake_bold;
+    h.x = x + t->ox, h.baseline = baseline + t->oy, h.width = width;
+    h.n = n;
+    h.missing = 0;
+    h.underline = dc->font->lf.underline ? 1 : INT32_MIN;
+    h.strikeout = dc->font->lf.strikeout ? -(rf->ascent / 3) : INT32_MIN;
+    for (int i = 0; i < n; i++) {
+        h.cp[i] = s[i] >= 0x80 && s[i] < 0xa0 && cp1252_high[s[i] - 0x80] ? cp1252_high[s[i] - 0x80] : s[i];
+        h.advance[i] = get_gray(rf, s[i])->ladv;
+        h.text[i] = s[i];
+        h.missing |= !FT_Get_Char_Index(h.face, h.cp[i]);
+    }
+    h.text[n] = 0;
+    hires_text_end(t->s, &h, &t->clip, fg);
+}
+
 BOOL WINAPI TextOutA(HDC hdc, int x, int y, const char *str, int n) {
     struct dc *dc = gdi_dc(hdc);
     if (!dc) return FALSE;
@@ -365,6 +395,8 @@ BOOL WINAPI TextOutA(HDC hdc, int x, int y, const char *str, int n) {
             }
         }
     }
+    int hires = !aa && hires_on() && n <= HIRES_MAX_GLYPHS;
+    if (hires) hires_text_begin();
     for (int i = 0; !aa && i < n; i++) {
         struct glyph *g = get_glyph(rf, s[i]);
         for (int row = 0; row < g->rows; row++)
@@ -372,11 +404,17 @@ BOOL WINAPI TextOutA(HDC hdc, int x, int y, const char *str, int n) {
                 if (g->bits[row * g->pitch + (col >> 3)] & (0x80 >> (col & 7))) {
                     int px = pen_x + g->left + col, py = baseline - g->top + row;
                     gdi_fill_span(&t, px, px + 1 + rf->fake_bold, py, fg);
+                    if (hires) record_span(&t, px, px + 1 + rf->fake_bold, py);
                 }
         pen_x += g->advance;
     }
     if (dc->font->lf.underline) gdi_fill_span(&t, x, x + width, baseline + 1, fg);
     if (dc->font->lf.strikeout) gdi_fill_span(&t, x, x + width, baseline - rf->ascent / 3, fg);
+    if (hires) {
+        if (dc->font->lf.underline) record_span(&t, x, x + width, baseline + 1);
+        if (dc->font->lf.strikeout) record_span(&t, x, x + width, baseline - rf->ascent / 3);
+        record_string(dc, rf, &t, s, n, x, baseline, width, fg);
+    }
     gdi_target_done(dc);
     return TRUE;
 }

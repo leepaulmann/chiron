@@ -21,6 +21,8 @@
 
 #define GAME_STACK_SIZE (16u << 20)
 
+extern void (*buffer_pixels_copied)(const uint8_t *src, const uint8_t *dst, int w, int h, int over);  // engine/buffer.c
+
 static struct pe_image *exe;
 static int known_build;
 static enum hook_mode reimpl_mode;
@@ -83,6 +85,7 @@ static void *game_thread(void *arg) {
         hooks_timers_kill_from = winmm_timers_kill_from;
         startprobe_imports(exe);
         hooks_apply(exe, reimpl_mode);
+        if (hires_on()) buffer_pixels_copied = hires_engine_copy;
         startprobe_install(exe);
     }
     // The MSVC entry point (WinMainCRTStartup) never returns; it calls ExitProcess.

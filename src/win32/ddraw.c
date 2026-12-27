@@ -517,6 +517,7 @@ static DWORD WINAPI surf_GetDC(struct ddsurface *s, HDC *out) {
 static DWORD WINAPI surf_ReleaseDC(struct ddsurface *s, HDC dc) {
     if (!s->dc || dc != s->dc) return DDERR_INVALIDPARAMS;
     DeleteDC(s->dc);
+    hires_surface_gone(&s->dc_bitmap->s);
     free(s->dc_bitmap->s.inverse);
     free(s->dc_bitmap);
     s->dc = NULL, s->dc_bitmap = NULL;

@@ -24,6 +24,9 @@ extern struct hook_module buffer_module;
 
 typedef struct game_buffer buffer_t;
 
+// Set by the host when something wants to know what the copies below move (the high-resolution text layer).
+void (*buffer_pixels_copied)(const uint8_t *src, const uint8_t *dst, int w, int h, int over);
+
 // The pixels are drawn on while `locks` counts the calls in progress.
 static inline void lock_dib(buffer_t *b) {
     b->base = b->bits;
@@ -464,6 +467,7 @@ int __attribute__((thiscall)) buffer_copy_full(buffer_t *d, buffer_t *s, int x, 
     }
     *game_copy_rem = w & 3;
     for (int row = 0; row < h; row++) memcpy(sp + (intptr_t)s->pitch * row, dp + (intptr_t)d->pitch * row, (size_t)w);
+    if (buffer_pixels_copied) buffer_pixels_copied(dp, sp, w, h, 0);
     unlock_dib(d);
     unlock_dib(s);
     return 0;
@@ -509,6 +513,7 @@ int __attribute__((thiscall)) buffer_copy_mask(buffer_t *d, buffer_t *s, int x, 
     for (int row = 0; row < h; row++, wp += s->pitch, rp += d->pitch)
         for (int i = 0; i < w; i++)
             if (wp[i] == (uint8_t)key) wp[i] = rp[i];
+    if (buffer_pixels_copied) buffer_pixels_copied(d->bits + d->pitch * y + x, s->bits + s->pitch * r[1] + r[0], w, h, 1);
     unlock_dib(d);
     unlock_dib(s);
     return 0;

@@ -93,6 +93,17 @@ and each edge pixel takes the nearest palette colour to the blend, in the
 same place and width as the plain text (which is what Windows drew in the
 game's 256-colour mode).
 
+`CHIRON_TEXT_HIRES=1` (experimental) draws the game's text again at the
+window's own resolution, over the enlarged picture: the bottom panels, popups
+and tutorial notes, the base screen, buttons and map labels. It changes only
+what the window shows, not what the game draws or what snapshots capture. Text
+that Chiron cannot be sure of (something drawn across it, or copied in a way
+it does not follow) keeps its usual look. `CHIRON_TEXT_HIRES_STATS=1` prints
+what it costs. To look at the enlarged picture itself,
+`CHIRON_OUTPUT_SNAPSHOT=file.bmp` saves the composited output, and
+`CHIRON_OUTPUT_SIZE=2880x2160` composites it at that size whatever the
+window's.
+
 For debugging, `--trace` logs Windows calls, `CHIRON_SNAPSHOT=file.bmp`
 saves the screen as it is presented (`tools/bmp2png.py` converts it),
 `CHIRON_AUDIO_DUMP=file` records the audio mix as raw 44.1 kHz stereo, and
