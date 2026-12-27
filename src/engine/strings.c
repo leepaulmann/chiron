@@ -654,7 +654,7 @@ static void *strlist_new(struct game_strlist *l, int size, uint32_t vtable, int 
     if (arena) {
         p = game_string_alloc(arena, size);
         if (!p) {
-            game_message_box_a(NULL, (const char *)game_at(0x682724), (const char *)game_at(0x682700), 0);
+            game_message_box_a(NULL, (const char *)game_at(0x682700), (const char *)game_at(0x682724), 0);
             game_exit(3);
         }
         saved = (uint32_t)(uintptr_t)arena;
