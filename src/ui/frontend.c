@@ -18,10 +18,10 @@
 //  - front_end (0x58e360): the title screen and its menu (TOPMENU, or HOTSEAT for a hotseat or e-mail game) and what each line
 //    leads to, until a game is set up or the player quits.
 //  - desktop_init (0x58ee60) and interface_close (0x58eff0): the main screen's windows set up for a game, and closed after one.
-//  - system_init (0x58f040) and system_close (0x58f250): the folders, language, strings, art, fonts and the main screen's
-//    objects made at start-up, and freed at the end.
-//  - game_init (0x58f2f0), strings_close (0x58f430) and game_reload (0x58f450): the random seeds, strings and art (re)loaded
-//    and the game's data read; game_reload closes the interface first (a change of screen size, a new game from the main
+//  - system_init (0x58f040): the folders, language, strings, art, fonts and the main screen's objects made at start-up
+//    (system_close, 0x58f250, which frees them at the end, is helpers.c's).
+//  - game_init (0x58f2f0) and game_reload (0x58f450): the random seeds, strings and art (re)loaded and the game's data read
+//    (strings_close, 0x58f430, is helpers.c's); game_reload closes the interface first (a change of screen size, a new game from the main
 //    loop) and sets the desktop up again.
 //
 // Not a screen class but free functions, kept together as one module (see "Rebuilding a screen" in CLAUDE.md), so
@@ -36,7 +36,8 @@
 // the disassembly alone.
 //
 // Written but SWITCHED OFF (left out of the hook table, so the original runs), since no scene reaches them: 0x588800 and
-// 0x588a30 (nothing in the game calls them), system_close and strings_close (called only as the program ends).
+// 0x588a30 (nothing in the game calls them). system_close (0x58f250) and strings_close (0x58f430), called only as the
+// program ends, are helpers.c's, checked by its sweep with their callees mocked.
 // splash_close (called when the title window cannot be made, and at the end) is hooked since tests/scenes/splash.scene
 // calls it by hand at the title (open entry splash_close), with the title window's word (0x945824) and the input window
 // (0x9b8dd0) as state: input left with the title window changed `active_win`, and the window not deleted `splash_words`.
@@ -514,7 +515,7 @@ static int desktop_init(int fresh) {
     return 0;
 }
 
-// ---- system_init (0x58f040), system_close (0x58f250) ----------------------------------------------------------------------
+// ---- system_init (0x58f040) ----------------------------------------------------------------------
 
 static int game_init(int strings, int data);
 
@@ -566,26 +567,7 @@ static int system_init(void) {
     return 0;
 }
 
-static void system_close(void) {
-    CDECL_FN(void, 0x4c5d90, void)();
-    splash_close();
-    THIS_FN(void, 0x43c1a0, void *)(game_at(0x71f2b0));
-    THIS_FN(void, 0x5c98e0, void *)(game_at(0x9b22f0));
-    THIS_FN(void, 0x51d7d0, void *)(game_at(CONSOLE));
-    THIS_FN(void, 0x59a2d0, void *)(game_at(0x945b00));
-    CDECL_FN(void, 0x590e90, void)();
-    for (uint32_t p = MAPWINS; p < MAPWINS_END; p += 4) {
-        uint8_t *m = ptr(p);
-        if (!m) continue;
-        // The MapWin's deleting destructor, through its virtual base's vtable.
-        int32_t off = (*(int32_t **)m)[1];
-        uint8_t *base = m + off;
-        UI_VCALL(void(UI_THIS *)(void *, int), base, 0, 1);
-        *word(p) = 0;
-    }
-}
-
-// ---- game_init (0x58f2f0), strings_close (0x58f430), game_reload (0x58f450) ------------------------------------------------
+// ---- game_init (0x58f2f0), game_reload (0x58f450) ------------------------------------------------
 
 // The clock reading the random seeds take: the timer, or 0 when patches.c has put "xor eax, eax" over the original's calls
 // (CHIRON_FIXED_TIME).
@@ -614,7 +596,6 @@ static int game_init(int strings, int data) {
     return 0;
 }
 
-static void strings_close(void) { strings_close_inline(); }
 
 static int game_reload(int rebuild, int data) {
     if (rebuild) interface_close();
@@ -1055,6 +1036,6 @@ static const struct hook frontend_hooks[] = {
 };
 
 // Written, not hooked (see the header): kept so the compiler checks them.
-void (*const frontend_unhooked[])(void) = {pop_style_small_12, pop_fonts_interlude, system_close, strings_close};
+void (*const frontend_unhooked[])(void) = {pop_style_small_12, pop_fonts_interlude};
 
 struct hook_module frontend_module = {"frontend", frontend_hooks, UI_HOOK_COUNT(frontend_hooks), NULL, NULL, -1};

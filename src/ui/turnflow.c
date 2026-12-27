@@ -19,9 +19,8 @@
 // passes (100 for a go-to). turn_hints (0x511800) puts up the tutorial's notes about the turn: the first base on turn
 // 1, more colony pods by turn 20, more bases every 24 turns, and a pact's first contact.
 //
-// wait_loop (0x51f200) and pump (0x51f2c0) are one pass of the message pump for the turn's waits and the modal base
-// screen: do_all_tasks outside a network game, the network daemon's pump (and, for wait_loop, the AI's pending talks)
-// in one.
+// wait_loop (0x51f200) is one pass of the message pump for the turn's waits: do_all_tasks outside a network game, the
+// network daemon's pump and the AI's pending talks in one. (pump, 0x51f2c0, the modal base screen's pass, is helpers.c's.)
 //
 // All of it is the game's own flow: popups, the message pump, windows and the heap. The functions are hooked as a
 // screen is (UI_HOOK, no shadow check: the same code runs in on and shadow mode), and checked by soaks (an AI soak
@@ -46,10 +45,8 @@
 //   Console's ready unit (0x23be0) set to 0 in place of -1 changed nothing.
 // - wait_loop (0x51f200, the turn's waits' pump pass): the pump left out outside a network game (first_turn.scene: the game
 //   hangs at the first wait and no snap is taken).
-// Written but NOT hooked: pump (0x51f2c0, the modal base screen's pump): leaving the pump out changed nothing in
-// basewin.scene nor popups_front.scene, and a trace of 18 scenes saw no call. Its one caller is basewin_zoom's modal
-// loop, reached when a base is founded (basewin.scene's `b`) or upkeep zooms to a base, but the base screen's show
-// makes the window modal and runs the modal loop itself, so by the time zoom gets to its loop the screen has closed.
+// pump (0x51f2c0) is hooked in helpers.c and checked by its sweep: no scene calls it (its one caller, basewin_zoom's modal
+// loop, is never entered, since the base screen's show runs the modal loop itself).
 // Not walked by a scene or a soak: the network game's paths (net_control_turn, the network words in veh_turn, the network
 // branches of wait_loop and pump, written from the disassembly), the
 // e-mail game, the hand-over's password checks (a scene presses Return with no password), its save and exit, its
@@ -949,12 +946,6 @@ static void UI_CDECL turnflow_wait_loop(void) {
     }
 }
 
-// pump (0x51f2c0): the daemon's pump in a network game, else do_all_tasks.
-static void UI_CDECL __attribute__((unused)) turnflow_pump(void) {
-    if (*word(NET_GAME)) method(0x530360, game_at(NET_STATE));
-    else call(0x5fc700);
-}
-
 // ---- Hooks ------------------------------------------------------------------------------------------------------
 
 #define PROLOGUE 0x55, 0x8b, 0xec
@@ -968,9 +959,6 @@ static const struct hook turnflow_hooks[] = {
     UI_HOOK(0x5275b0, turnflow_control_turn, PROLOGUE, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
     UI_HOOK(0x52aa30, turnflow_run_game, PROLOGUE, 0x83, 0xec, 0x1c),
     UI_HOOK(0x51f200, turnflow_wait_loop, 0xa1, 0x60, 0xf6, 0x93, 0x00),  // mov eax, [net_game]
-    // Not hooked: no plant showed (the pump left out changed nothing in basewin.scene nor popups_front.scene, whose base
-    // screens never wait in the modal loop that calls it).
-    // UI_HOOK(0x51f2c0, turnflow_pump, 0xa1, 0x60, 0xf6, 0x93, 0x00),
 };
 
 struct hook_module turnflow_module = {"turnflow", turnflow_hooks, UI_HOOK_COUNT(turnflow_hooks), NULL, NULL, -1};

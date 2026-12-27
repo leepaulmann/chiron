@@ -170,14 +170,13 @@
 // and the mouse move (0x51de70; y 40 lower: mapwin_mouse.scene's hover and goto-drag) are hooked too (see "The virtual-table
 // thunks").
 // Not written yet: chat (0x515770), time_controls (0x515900) and use_time_bonus (0x517060) act only in a network game
-// (in a single game they return at once, so no scene can see them); governor_directives (0x516da0) has no caller and
-// needs the network turn's words; quit_game (0x514990, no caller: on_key_click's quit question is inlined) and new_game;
-// the auto-play timer (0x50e890, Ctrl+Shift+F11); the static initializers and
-// destructors around the Console (0x50e850, 0x50e870, 0x50e9b0..0x50ea30: the CRT's thunks to the hooked constructor and
-// their atexit records, which change nothing a scene sees; 0x50e980 and its handler are statinit.c's); the frame handlers (nc_hittest 0x50f680, the post-redraw
-// 0x50f960, nc_left_down 0x50fb10, nc_left_up 0x50fe70, nc_mouse_move 0x510110: Chiron's user32 sends no WM_NCHITTEST or
-// WM_NC* mouse messages, so only scene.c's direct calls reach the map's own, mapwin.c); the scenario editor's commands
-// (C8; on_key_click calls them at their addresses).
+// (in a single game they return at once, so no scene can see them); quit_game (0x514990, no caller: on_key_click's quit question is inlined) and new_game;
+// the scenario editor's commands (C8; on_key_click calls them at their addresses). governor_directives (0x516da0, no caller) and the
+// frame handlers (nc_hittest 0x50f680, the post-redraw 0x50f960, nc_left_down 0x50fb10, nc_left_up 0x50fe70,
+// nc_mouse_move 0x510110: Chiron's user32 sends no WM_NCHITTEST or WM_NC* mouse messages) are helpers.c's, checked by
+// its sweep, and so are the auto-play timer (0x50e890, Ctrl+Shift+F11), the static initializers and destructors around
+// the Console (0x50e850, 0x50e870, 0x50e9b0, 0x50e9f0, 0x50ea30; 0x50e980 and its handler are statinit.c's) and the
+// Console's and its menu bar's destructors (0x51d9f0, 0x51ddf0, 0x51dc10, 0x51dc90).
 //
 // Differences from OpenSMACX/Thinker: neither has these bodies; the field names are Thinker's where it has one (cOwner,
 // InVehMode, VehID, the cursor ring), our own elsewhere.
@@ -6239,9 +6238,8 @@ static void UI_THIS console_give_hints(struct game_console *c) {
 // The Console's Win part (0x939444) has its own vtable (0x66ec18), whose slots for the Win's handlers are thunks: each
 // takes the Console back from the Win part by the displacement word before it, and, for a MapWin method, on to the
 // MapWin part by 0x2328 less, then jumps to the method. Ours call the method at its game address, so its hook applies.
-// The frame handlers' thunks (0x51def0, 0x51df00, 0x51df10, 0x51df30, 0x51df40) are left with the handlers they reach
-// (see the header), the deleting destructors' (0x51dde0, 0x51df50, 0x51df70) with the destructor, and on_sys_close's
-// (0x51de60, slot 0x38) with on_sys_close: a scene's `close` ends the process in DefWindowProc, so nothing sees it.
+// The other thunks (the frame handlers', the deleting destructors' and on_sys_close's, and the slots below that no scene
+// reaches) are helpers.c's, checked by its sweep with their targets mocked.
 typedef int(UI_THIS *th2_fn)(void *, int, int);
 static uint8_t *th_console(void *p) { return (uint8_t *)p - *(int32_t *)((uint8_t *)p - 4); }
 #define TH2(name, target, adj) \
@@ -6250,11 +6248,8 @@ TH2(con_th_mouse_move, 0x46f000, 0x2328)     // 0x51de70, slot 0x44
 TH2(con_th_key_click, 0x5178c0, 0)           // 0x51ded0, slot 0x64: on_key_click (ch, key)
 #define CON_TH() 0x2b, 0x49, 0xfc, 0x81, 0xe9, 0x28, 0x23, 0x00, 0x00  // sub ecx, [ecx-4]; sub ecx, 0x2328
 #define CON_TH0(rel0) 0x2b, 0x49, 0xfc, 0xe9, rel0                         // sub ecx, [ecx-4]; jmp (rel32's first byte)
-// Left to the original: the thunks whose plants no scene could show, or that no scene reaches: slot 0x10 (0x51de30, to
-// MapWin's forward to go_reset), on_redraw (0x51de40), on_resize (0x51de50), left click (0x51de80), left up (0x51dea0, to a
-// lone `ret 8`), right click (0x51deb0), right down (0x51dec0), left down (0x51de90: its y moved by 40 changed no snap of
-// mapwin_mouse.scene), left double click (0x51dee0, to a lone `ret 8`) and
-// on_button_clicked (0x51df20: the Console reaches its map's buttons only through its frame handlers, which nothing sends).
+// The rest (slot 0x10, on_redraw, on_resize, left click, left down, left up, right click, right down, left double click
+// and on_button_clicked: no scene showed their plants) are helpers.c's.
 
 // ---- Hooks ----------------------------------------------------------------------------------------------------
 
