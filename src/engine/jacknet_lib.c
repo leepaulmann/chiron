@@ -3325,9 +3325,11 @@ static void vt_init(void) {
 #define MOCK(addr, id, ...)                                                                                  \
     {addr, (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}), (void *)shadow_m_##id, \
      (void *)shadow_m_##id, (void **)&orig_m_##id, &stats_m_##id, 1}
-// An uncalled function's hook: ours in every mode, the trampoline kept for the sweep.
+// An uncalled function's hook: ours in every mode, the trampoline kept for the sweep. It has stats of its own, since
+// hooks.c names every hook by them (the shadow summary at exit, CHIRON_SKIP, "not replaced").
 #define HOOK_LATE(addr, name, k, ...) \
-    {addr, (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}), (void *)name, (void *)name, &jl_late_orig[k]}
+    {addr, (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}), (void *)name, (void *)name, &jl_late_orig[k], \
+     &(struct hook_stats){#name}}
 static const struct hook jacknet_lib_hooks[] = {
     HOOK(0x6339c0, jq_init, 0x56, 0x8b, 0xf1, 0x33, 0xc0),
     HOOK(0x6339e0, jq_close, 0x53, 0x55, 0x56, 0x8b, 0xf1),
