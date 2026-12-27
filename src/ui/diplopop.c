@@ -278,23 +278,25 @@ static __attribute__((unused)) void UI_THIS diplopop_reset(struct game_diplopop 
 // ---- Showing --------------------------------------------------------------------------------------------------
 
 // Win's show (slot 4): only for a faction, and only when hidden.
-static __attribute__((unused)) void UI_THIS diplopop_show(struct game_diplopop *dp, int arg) {
+// (By the game's address, as the original calls it, so that uirec.c's recorder sees the call.)
+static int visible(struct game_diplopop *dp) { return ((int(UI_THIS *)(void *))game_at(0x5f7e90))(&dp->win); }
+static void UI_THIS diplopop_show(struct game_diplopop *dp, int arg) {
     (void)arg;
-    if (!win_is_visible(&dp->win) && dp->faction != -1) game_win_show(dp, 0);
+    if (!visible(dp) && dp->faction != -1) game_win_show(dp, 0);
 }
 
-static __attribute__((unused)) void UI_THIS diplopop_hide(struct game_diplopop *dp) {
-    if (win_is_visible(&dp->win)) game_win_hide(dp);
+static void UI_THIS diplopop_hide(struct game_diplopop *dp) {
+    if (visible(dp)) game_win_hide(dp);
 }
 
 // Win's button click (slot 0xb0): handed on to the window that has the modal focus.
-static __attribute__((unused)) void UI_THIS diplopop_on_button_clicked(struct game_diplopop *dp, int id) {
+static void UI_THIS diplopop_on_button_clicked(struct game_diplopop *dp, int id) {
     (void)dp;
     struct game_win *w = *game_win_modal_focus;
     if (w) UI_VCALL(void(UI_THIS *)(void *, int), w, VT_FORWARD, id);
 }
 
-static __attribute__((unused)) void UI_THIS diplopop_set_modal(struct game_diplopop *dp, int flags, int aux, int unused) {
+static void UI_THIS diplopop_set_modal(struct game_diplopop *dp, int flags, int aux, int unused) {
     (void)unused;
     game_win_set_modal(dp, flags | 1, aux, iface_win());
 }
@@ -320,14 +322,18 @@ static void UI_CDECL diplopop_leader_timer(void *arg, struct game_diplopop *dp) 
 }
 
 // The same, with the window as `this`; nothing calls them.
-static __attribute__((unused)) void UI_THIS diplopop_leader_frame(struct game_diplopop *dp) {
-    flic_frame(dp->flic_leader);
-    flic_show(dp->flic_leader);
+// A Flic's frame drawn at its place (0x62a070 with its words 0x5ac and 0x5b0) and its rectangle (0x1074 or 0x1b58
+// into the window) updated on the main interface's window (0x5d5930), by the game's addresses as the original calls
+// them.
+static void flic_step(struct game_diplopop *dp, uint32_t flic, uint32_t rect) {
+    uint8_t *f = (uint8_t *)dp + flic;
+    ((void(UI_THIS *)(void *, int, int))game_at(0x62a070))(f, *(int32_t *)(f + 0x5ac), *(int32_t *)(f + 0x5b0));
+    ((void(UI_THIS *)(void *, void *))game_at(0x5d5930))(game_at(0x7ae820), (uint8_t *)dp + rect);
 }
-static __attribute__((unused)) void UI_THIS diplopop_anim_frame(struct game_diplopop *dp) {
+static void UI_THIS diplopop_leader_frame(struct game_diplopop *dp) { flic_step(dp, 0xae8, 0x1074); }
+static void UI_THIS diplopop_anim_frame(struct game_diplopop *dp) {
     dp->anim_frames++;
-    flic_frame(dp->flic_anim);
-    flic_show(dp->flic_anim);
+    flic_step(dp, 0x15cc, 0x1b58);
 }
 
 // ---- Drawing --------------------------------------------------------------------------------------------------
@@ -722,11 +728,12 @@ static void UI_THIS diplopop_on_iface_group(void *iface, int a, int b, int code)
 static const struct hook diplopop_hooks[] = {
     UI_HOOK(0x43efc0, diplopop_static_init, 0xb9, 0x90, 0x39, 0x73, 0x00),  // mov ecx, DiploPop; call ctor
     UI_HOOK(0x43eff0, diplopop_ctor, PROLOGUE, 0x6a, 0xff, 0x68, 0xea, 0x48, 0x65, 0x00),
-    // NOT HOOKED (see the header): UI_HOOK_CALL(0x43f140, diplopop_show, 0x56, 0x8b, 0xf1, 0xe8, 0x48, 0x8d, 0x1b, 0x00),  // call win_is_visible
-    // NOT HOOKED (see the header): UI_HOOK_CALL(0x43f170, diplopop_hide, 0x56, 0x8b, 0xf1, 0xe8, 0x18, 0x8d, 0x1b, 0x00),
+    // uirec.c's sweep checks show, hide, on_button_clicked, set_modal, leader_frame and anim_frame against recorders.
+    UI_HOOK_CALL(0x43f140, diplopop_show, 0x56, 0x8b, 0xf1, 0xe8, 0x48, 0x8d, 0x1b, 0x00),  // call win_is_visible
+    UI_HOOK_CALL(0x43f170, diplopop_hide, 0x56, 0x8b, 0xf1, 0xe8, 0x18, 0x8d, 0x1b, 0x00),
     UI_HOOK(0x43f200, diplopop_anim_timer, PROLOGUE, 0x56, 0x8b, 0x75, 0x0c),
     UI_HOOK(0x43f250, diplopop_leader_timer, PROLOGUE, 0x56, 0x8b, 0x75, 0x0c),
-    // NOT HOOKED (see the header): UI_HOOK(0x43f290, diplopop_on_button_clicked, PROLOGUE, 0x8b, 0x0d, 0x7c, 0x8d, 0x9b, 0x00),
+    UI_HOOK(0x43f290, diplopop_on_button_clicked, PROLOGUE, 0x8b, 0x0d, 0x7c, 0x8d, 0x9b, 0x00),
     UI_HOOK(0x43f2b0, diplopop_start, PROLOGUE, 0x83, 0xec, 0x50),
     UI_HOOK(0x43f5c0, diplopop_stop, 0x56, 0x8b, 0xf1, 0x8d, 0x8e, 0x14, 0x0a, 0x00, 0x00),
     UI_HOOK(0x43f5f0, diplopop_draw_title, PROLOGUE, 0x83, 0xec, 0x10),
@@ -747,12 +754,14 @@ static const struct hook diplopop_hooks[] = {
     UI_HOOK(0x440550, diplopop_on_iface_button, PROLOGUE, 0x8b, 0x45, 0x08),
     UI_HOOK(0x440610, diplopop_iface_stub, 0xc2, 0x08, 0x00, 0x90, 0x90),
     UI_HOOK(0x440620, diplopop_on_iface_group, PROLOGUE, 0x8b, 0x45, 0x10),
-    // NOT HOOKED (see the header): UI_HOOK(0x4406d0, diplopop_set_modal, PROLOGUE, 0x8b, 0x55, 0x08),
+    UI_HOOK(0x4406d0, diplopop_set_modal, PROLOGUE, 0x8b, 0x55, 0x08),
     // NOT HOOKED (see the header): UI_HOOK_CALL(0x4406f0, diplopop_release_modal, 0xe9, 0x8b, 0xdb, 0x1a, 0x00),  // jmp win_release_modal
     UI_HOOK(0x440700, diplopop_init, PROLOGUE, 0x6a, 0xff, 0x68, 0x15, 0x49, 0x65, 0x00),
     // UI_HOOK(0x43efe0, diplopop_atexit, 0xb9, 0x90, 0x39, 0x73, 0x00),
     // (the destructors 0x440d50, 0x440ec0 and 0x440ef0: hooked in uilife.c, checked on twins)
-    // NOT HOOKED (nothing calls them): reset 0x43f0f0, leader_frame 0x43f190, anim_frame 0x43f1c0.
+    // NOT HOOKED (nothing calls it): reset 0x43f0f0.
+    UI_HOOK(0x43f190, diplopop_leader_frame, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x98, 0x10, 0x00, 0x00),
+    UI_HOOK(0x43f1c0, diplopop_anim_frame, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0xb0, 0x20, 0x00, 0x00),
 };
 
 struct hook_module diplopop_module = {"diplopop", diplopop_hooks, UI_HOOK_COUNT(diplopop_hooks), NULL, NULL, -1};

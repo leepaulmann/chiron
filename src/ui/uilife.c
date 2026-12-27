@@ -1203,6 +1203,7 @@ static const struct hook uilife_hooks[] = {
     HOOK(0x406a90, radio_parts_dtor, 0x8b, 0xc1, 0x56, 0x8b, 0x50, 0xe8),  // mov eax, ecx; push esi; mov edx, [eax-0x18]
     HOOK(0x47ad70, netmsg_scalar_dtor, SCALAR_ENTRY),
 };
+// The recorder checks (uirec.c) run after uilife2.c's, once a turn (uilife2 chains uirec).
 // The twin machinery, for uilife2.c.
 int uilife_twins_room(uint32_t size) { return twins_room(size); }
 void uilife_twin_build(const struct twin_class *c, uint8_t fill) { twin_build(c, fill); }

@@ -108,7 +108,7 @@
 // (0x93a938) and network-lock (0x93f660) paths; the console's edit lock; a right click while the press word +0x1dd7c is
 // over 1; Shift+right with option 0x100 off; right_menu's End turn, find unit, help, DISCOVER and CONQUER, name and erase landmark, the editor's unit
 // lines, the air unit's home, the bombing run, network go-to and artillery lines and the terraform menu (0x66..0x6a).
-// The editor's UNK4 (0x46c020) is still the original's.
+// The editor's UNK4 (0x46c020) is uirec.c's (see below).
 // clear_terrain (0x46fd90) and get_relative_alt (0x46fe00) are hooked: the cells left zero changed "editor-ctrl" and
 // "editor-mode" of mapwin_click.scene (the map editor's climate pass calls clear_terrain); the corner heights 3 higher
 // changed the snaps that draw the cursor's square from "road-to" on. clear_alt (0x46fb90) is hooked: it is called only by
@@ -136,8 +136,12 @@
 // light bytes of a new cache (forgotten when the zoom changes). Shut-down is reached only through 0x58f450 (a change of
 // screen size, a new game from the main loop) and 0x58db30/0x58eff0 (the main loop): Load Game calls it only when 0x9b2074 is
 // set, which the load itself overwrites.
-// Not hooked: 0x470fa0 (a spare window opened again: nothing in the executable references it), 0x4712d0 (the cdecl
-// gen_terrain_poly wrapper: only the original's gen_radius calls it, and gen_radius is hooked here), the `ret 8` slots at
+// uirec.c writes and checks against recorders the methods nothing references: 0x4712d0 (the cdecl gen_terrain_poly
+// wrapper: only the original's gen_radius calls it, and gen_radius is hooked here), the editor's UNK4 0x46c020, 0x468c20,
+// the cache clearers 0x46fc30, 0x46fc80, 0x46fce0 and 0x46fd20, and the spare windows' rectangles 0x46fa20 (MAPWIN_UNK5,
+// which init_2 calls by its game address).
+// 0x470fa0 (a spare window opened again: nothing in the executable references it; wintrack.scene's `map_win_open`) is
+// uirec.c's too. Not hooked: the `ret 8` slots at
 // 0x471160..0x471190 (empty virtual-table entries) and the static initializer thunks (CRT; skipped as planwin.c did).
 // In shadow mode quiet.c keeps its hooks on the cdecl wrappers, set_center and focus: hooks_apply puts them in front of the
 // functions here, so drawing stays idle (and the centring held) inside a check as it did for the original's.

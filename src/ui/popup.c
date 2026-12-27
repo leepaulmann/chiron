@@ -30,9 +30,10 @@
 // (0x178), the route (0x17c), draw_frame (0x180), the list item's back (0x2c), the picture's default drawing function,
 // popup_start, pop2 and pop3.
 //
-// Written but NOT hooked: the scroll bar's set-up and taking down (slots 0x20 and 0x24: no popup a scene opens has the
-// list kind that takes the Popup's own scroll bar, not even the unit list over a stack of fourteen) and the link handler
-// (slot 0x160: no scene clicks a link in a popup, and its home link opens a browser). Left to the original: the
+// Hooked and checked by uirec.c's sweep against recorders, since no scene reaches them: the scroll bar's set-up and taking
+// down (slots 0x20 and 0x24: no popup a scene opens has the list kind that takes the Popup's own scroll bar, not even the
+// unit list over a stack of fourteen) and the link handler (slot 0x160: no scene clicks a link in a popup, and its home link
+// opens a browser; the recorder stands in for ShowWindow and ShellExecuteA). Left to the original: the
 // destructor (0x406c00), its scalar form (0x406bd0) and the close it starts with (0x404900): a plant that left out the
 // scroll bar's destructor, or the whole destructor, changed no snap, so pop2 and pop3 here take their popups apart with
 // the original's; the trivial overrides that only answer or forward (0x404b00, a jump to the BasePop's redraw; 0x404f80
@@ -563,32 +564,36 @@ static void UI_CDECL popup_draw_picture(struct game_sprite *s, struct game_win *
 }
 
 // ---- The scroll bar (slots 0x20 and 0x24) and links (slot 0x160) ---------------------------------------------------
+// No scene reaches these (see the header); they call the visibility test and the window's ShowWindow import by their game
+// addresses, so that uirec.c's recorder, which checks them, sees every call.
 
-__attribute__((unused)) static void *UI_THIS popup_scroll_make(struct game_popup *p) {
+static int visible_by_address(void *w) { return ((int(UI_THIS *)(void *))game_at(0x5f7e90))(w); }
+
+static void *UI_THIS popup_scroll_make(struct game_popup *p) {
     if (style_of(p) == 1000) return NULL;
     game_scroll_look_default();
     int h = popup_scroll_height(p->buf.full[1], p->buf.full[3], word(SCROLL_LOOK_A), word(SCROLL_LOOK_B), word(SCROLL_LOOK_STEP));
     game_scroll_init(p->scroll, p->buf.width - 0x2b, 0x15, 0x18, h, p, (void *)-1, 1);
     UI_VCALL(void(UI_THIS *)(void *), p->scroll, 0x8);
-    if (win_is_visible(&p->win)) game_scroll_show(p, p->scroll);
+    if (visible_by_address(&p->win)) game_scroll_show(p, p->scroll);
     return p->scroll;
 }
 
-__attribute__((unused)) static void *UI_THIS popup_scroll_drop(struct game_popup *p, void *scroll) {
+static void *UI_THIS popup_scroll_drop(struct game_popup *p, void *scroll) {
     if (style_of(p) == 1000) return scroll;
-    if (win_is_visible(&p->win)) game_scroll_hide(p, scroll);
+    if (visible_by_address(&p->win)) game_scroll_hide(p, scroll);
     return NULL;
 }
 
 // A link in the text clicked: the home link opens the publisher's page (the game minimised); any other is a Datalinks
 // topic, kept for the help to open once the popup has gone. Answers 1 for none or the home link.
-__attribute__((unused)) static int UI_THIS popup_link(struct game_popup *p, int unused, const char *link) {
+static int UI_THIS popup_link(struct game_popup *p, int unused, const char *link) {
     (void)p, (void)unused;
     if (!link) return 1;
     if (!game_stricmp(link, text(S_HOMELINK))) {
         *(int32_t *)game_at(HOME_LINK) = 1;
-        pop_fallout();
-        game_show_window((uint32_t)word(HWND), 0);
+        ((void(UI_CDECL *)(void))game_at(0x604a90))();
+        ((int(__attribute__((stdcall)) *)(uint32_t, int)) * (void **)game_at(0x669320))((uint32_t)word(HWND), 0);
         ((int(__attribute__((stdcall)) *)(void *, const char *, const char *, const char *, const char *, int)) *
          (void **)game_at(0x669268))(NULL, text(S_OPEN), text(S_HOME_URL), NULL, NULL, 1);
         return 1;
@@ -596,7 +601,7 @@ __attribute__((unused)) static int UI_THIS popup_link(struct game_popup *p, int 
     text(LINK_TOPIC)[0] = 0;
     crt_strcat(text(LINK_TOPIC), link);
     *(int32_t *)game_at(LINK_PENDING) = 1;
-    pop_fallout();
+    ((void(UI_CDECL *)(void))game_at(0x604a90))();
     return 0;
 }
 
@@ -697,6 +702,9 @@ static int popup_pop3(char *label, int unused, int faction, int x, int y) {
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 static const struct hook popup_hooks[] = {
+    UI_HOOK(0x406260, popup_scroll_make, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),
+    UI_HOOK(0x406330, popup_scroll_drop, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0xf1),
+    UI_HOOK(0x4050a0, popup_link, 0x55, 0x8b, 0xec, 0x56, 0x8b, 0x75, 0x0c),
     UI_HOOK(0x404860, popup_draw_picture, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x14),  // push ebp; mov ebp, esp; mov ecx, [ebp+0x14]
     UI_HOOK(0x4048a0, popup_ctor, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x68, 0x07, 0x65, 0x00),  // push -1; push handler
     UI_HOOK(0x404920, popup_show, 0x55, 0x8b, 0xec, 0x56, 0x57, 0x8b, 0xf1),

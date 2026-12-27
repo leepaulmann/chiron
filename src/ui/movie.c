@@ -39,10 +39,10 @@
 //
 // Written but not hooked (they are used by the hooked functions, or kept for the class's sake):
 // - The MCI device's destructor (0x4042c0), the MCI window's destructor (0x404310), deleting destructor (0x4043a0) and
-//   playing test (0x4041c0, a vtable slot of its modal loop). The two destructors run on every movie, on objects of
-//   amovie_project_2's stack, but what they do leaves no trace a scene sees, and only the original's amovie_project_2
-//   calls them by address. The deleting destructor is reached only through the vtable; the playing test only past a
-//   good open.
+//   playing test (0x4041c0, a vtable slot of its modal loop), with the MCI window's constructor (0x404010) and the EA
+//   player's destructor (0x4043d0), are uirec.c's: it hooks their game-address forms and checks them against recorders,
+//   while amovie_project_2 here keeps calling these. The two destructors run on every movie, on objects of
+//   amovie_project_2's stack, but what they do leaves no trace a scene sees.
 // - do_video (0x636300), the Jackal video player's step, which the task loop (0x5fcbb0) calls on every pass: it walks the
 //   list of open video streams (0x9be640, ten slots, the count at 0x9be68c) and steps each one that is playing. Nothing
 //   ever opens a stream: the stream class's constructor (0x636400) has no caller, call or pointer, and the only code that
@@ -53,8 +53,8 @@
 // - The EA player's DirectDraw branch of the release (the preference DirectDraw set: the game's own display mode put back,
 //   0x5f2c40) is written but walked by no scene: the preferences have DirectDraw off.
 //
-// Left with the original: the functions nothing calls (a byte scan finds no call, jump or pointer): the MCI window's
-// constructor (0x404010, which amovie_project_2 inlines), the EA player's destructor (0x4043d0, likewise);
+// Left with the original: the functions nothing calls (a byte scan finds no call, jump or pointer; the MCI window's
+// constructor 0x404010 and the EA player's destructor 0x4043d0, which amovie_project_2 inlines, are uirec.c's):
 // the MCI window's one-line vtable stubs (0x4041e0 to 0x4042b0); the EA player's
 // constructor (0x4bea30, outside the range: a Buffer's constructor and one word cleared) is called by address.
 //

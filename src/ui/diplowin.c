@@ -25,7 +25,8 @@
 //  - the dead functions (0x441040, 0x4411f0, the bare `ret`s 0x4429f0 and 0x442a00), and the interface part's stubs that do
 //    nothing (0x443d80..0x443e40): a function that does nothing can have no plant that changes a snap.
 //
-// Written but not hooked: iface_item_back (0x443e50, the interface part's slot 0x48, the back of the interface's children while
+// Hooked since and checked by uirec.c's sweep against recorders, as are the dead 0x441040 and 0x4411f0 and key_forward
+// 0x442560 (written there): iface_item_back (0x443e50, the interface part's slot 0x48, the back of the interface's children while
 // the window's mode is on). The chat box and the line typed are children of the interface, but in a scene they never draw (lines
 // added to the box show nothing, even with the panels' word 0x7d3930 poked), and a print in the function showed it is never
 // called, so no plant can be seen.
@@ -1198,26 +1199,28 @@ static void UI_CDECL diplowin_chat_replay(int a, int b) {
 // iface_item_back (0x443e50, the interface part's slot 0x48): the back of a child of the interface (the chat box, the line typed)
 // while the window's mode is on: the child's Buffer unclipped and given look k's colours (the tables at 0x8c6c9c, 8 bytes a look,
 // counted downwards), then with look 0 the rectangle filled with colour 0, else framed with look k's frame. 0 with no window or
-// rectangle, else 1. Written but not hooked (see the header).
-int UI_THIS graphic_win_fill_rect(struct game_win *w, const int32_t *rect, int color);  // graphicwin.c
-__attribute__((unused)) static int UI_THIS diplowin_iface_item_back(void *iface, struct game_win *win, int unused, int look, const int32_t *r) {
+// rectangle, else 1. No scene reaches it (see the header); uirec.c's sweep checks it against recorders, so its callees
+// go by the game's addresses.
+static int UI_THIS diplowin_iface_item_back(void *iface, struct game_win *win, int unused, int look, const int32_t *r) {
     (void)iface, (void)unused;
     if (!win || !r) return 0;
-    struct game_buffer *b = (struct game_buffer *)((uint8_t *)win + 0x444);
-    buffer_set_clip(b, (const int32_t *)((uint8_t *)b + 0x30));
+    uint8_t *b = (uint8_t *)win + 0x444;
+    ((void(UI_THIS *)(void *, const void *))game_at(0x5d8000))(b, b + 0x30);
     int32_t rect[4] = {r[0], r[1], r[2], r[3]};
-    buffer_set_text_color(b, word(0x8c6c9c - 8 * (uint32_t)look), word(0x8c6ca0 - 8 * (uint32_t)look), 1, 1);
+    ((void(UI_THIS *)(void *, int, int, int, int))game_at(0x5dacb0))(b, word(0x8c6c9c - 8 * (uint32_t)look),
+                                                                    word(0x8c6ca0 - 8 * (uint32_t)look), 1, 1);
     if (look == 0) {
-        graphic_win_fill_rect(win, r, 0);
+        ((void(UI_THIS *)(void *, const int32_t *, int))game_at(0x5d5350))(win, r, 0);
         return 1;
     }
-    buffer_box_sprite(b, rect, frame_at(0x78d960 + 40 * (uint32_t)look));
+    ((void(UI_THIS *)(void *, int32_t *, void *))game_at(0x5e2dd3))(b, rect, game_at(0x78d960 + 40 * (uint32_t)look));
     return 1;
 }
 
 // ---- Hooks -------------------------------------------------------------------------------------------------
 
 static const struct hook diplowin_hooks[] = {
+    UI_HOOK(0x443e50, diplowin_iface_item_back, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),  // uirec.c checks it
     UI_HOOK(0x4415c0, diplowin_on_button_clicked, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),
     UI_HOOK(0x4413f0, diplowin_remove_offer, 0x55, 0x8b, 0xec, 0x53, 0x8b, 0x5d, 0x0c),
     UI_HOOK(0x441490, diplowin_add_offer, 0x55, 0x8b, 0xec, 0x53, 0x56, 0x8b, 0xf1),

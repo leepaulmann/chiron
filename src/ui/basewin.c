@@ -62,8 +62,8 @@
 // trading partners and the progenitor factions' branches: Hardening H2, below).
 // Later, in tests/scenes/basewin_psych.scene (the PSYCH tab): draw_psych (its labels a pixel lower) and psych_row (the faces
 // moved right, out of the mask over their random looks); in tests/scenes/prodpicker_slot_ok.scene: add_queue (prototype 1 queued
-// in the place of the item chosen by a double click). delete_queue is written but stays the original's: nothing in the game
-// calls it directly (no call of 0x416fb0 in the executable), so no scene reaches it.
+// in the place of the item chosen by a double click). delete_queue: nothing in the game calls it (no call of 0x416fb0 in the
+// executable), so no scene reaches it; it is hooked and checked by uirec.c's sweep against a recorder.
 // Round 4: draw_energy_alloc (0x411980 .. 0x412aa0; its heading 4 pixels lower, and a row's energy one more, in
 // tests/scenes/basewin.scene) and draw_expenses (0x412aa0 .. 0x414b40; the numbers a pixel to the right, the empty boxes in
 // another colour, the line below 4 pixels to the right, in tests/scenes/basewin_expenses.scene, which sets the base's numbers to
@@ -109,10 +109,13 @@
 // Plants in click's right-click bubbles (every bubble's text replaced, or moved 20 pixels) changed no snap: the bubbles the
 // scenes' right clicks bring up come by another path, so that half of click is written from the disassembly but unseen (shown
 // since: Hardening H2, below).
-// Written but not hooked: bubble_me_elmo2 and _2 (nothing in the executable calls them), on_iface_mouse_leave
+// Written but not hooked then: bubble_me_elmo2 and _2 (nothing in the executable calls them; hooked since and checked by
+// uirec.c's sweep, with on_key_click, on_left_double_click, on_mouse_leave, on_scrolled, on_scrolling, the sub interface's
+// scrolled, scrolling, double clicks, button_clicked and button_toggled, and hide), on_iface_mouse_leave
 // (then: with the queue empty there was no mark to take away; hooked in round 6 J, below), on_iface_left_up (a citizen dragged
-// onto the resource map and let go: the plant, the drop not passed to the window, changed nothing a snap shows). Not written: UNK3
-// (0x415e60, no caller in the executable) and the base editor.
+// onto the resource map and let go: the plant, the drop not passed to the window, changed nothing a snap shows; hooked since and
+// checked by uirec.c's sweep against a recorder). UNK3 (0x415e60, no caller in
+// the executable) is written in uirec.c and checked there; the base editor is scened.c's.
 // Round 6 J, the panels' click handlers (tests/scenes/basewin_clicks_fac.scene, _fac_all, _farm, _pop, _queue, _garrison and
 // _leave; iface_click and click still call them through game_at, which reaches these once hooked). Hooked, each with the plant
 // that changed a snap: facilities_click (0x40c070; the recycling value five times the cost made six: the question's number, the
@@ -834,7 +837,7 @@ static void UI_THIS basewin_show(struct game_basewin *bw, int unused) {
 }
 
 static void UI_THIS basewin_hide(struct game_basewin *bw) {
-    if (win_is_visible(&bw->win)) game_release_iface_mode(&bw->iface_vtable);
+    if (((int(UI_THIS *)(void *))game_at(0x5f7e90))(&bw->win)) game_release_iface_mode(&bw->iface_vtable);
 }
 
 // The sub interface is shown: the world's windows hidden, the screen drawn, its 22 buttons shown (an alien faction's base shows its
@@ -2261,6 +2264,7 @@ static void UI_THIS basewin_add_queue(struct game_basewin *bw, int item, int ins
 
 // Takes line `k` out of the queue (the lines below moving up) and keeps the mark within it; for a line past the queue's end only
 // the mark moves up one (to 1 at least) and nothing is drawn.
+// The queue is drawn by its game address, so that uirec.c's recorder sees the call (nothing in the game calls this).
 static void UI_THIS basewin_delete_queue(struct game_basewin *bw, int k) {
     struct base *b = *game_current_base;
     if (k > b->queue_size) {
@@ -2270,7 +2274,7 @@ static void UI_THIS basewin_delete_queue(struct game_basewin *bw, int k) {
     queue_pull(b, k);
     b->queue_size--;
     if (bw->words_40b18[5] > b->queue_size) bw->words_40b18[5] = at_least_one(b->queue_size);
-    basewin_draw_queue(bw, 1);
+    ((void(UI_THIS *)(void *, int))game_at(0x415080))(bw, 1);
 }
 
 // ---- Hurry --------------------------------------------------------------------
@@ -3569,7 +3573,7 @@ static void release_capture(struct game_basewin *bw) {
 // A help bubble from the labels at a point of window `w` (in its own coordinates).
 static void bubble_at(void *w, const char *s, int x, int y) {
     int32_t px = x, py = y;
-    win_client_to_screen_2(w, &px, &py);
+    ((void(UI_THIS *)(void *, int32_t *, int32_t *))game_at(0x5ed240))(w, &px, &py);
     int32_t r[4] = {px, py, px, py};
     game_win_set_bubble_text(w, s, r);
 }
@@ -3724,20 +3728,31 @@ static void UI_THIS basewin_on_left_up(struct game_basewin *bw, int x, int y) {
 
 // The same for a press on the main screen's panel. The first test is against the window's client rectangle, with the point in
 // the panel's coordinates, as the original does.
+// Nothing in the game reaches it (a drop on the panel is passed to the window's own handler), so its callees are called by their
+// game addresses for uirec.c's recorder; as the original, the second half converts the point into the global base screen's
+// coordinates and tests that window's client rectangle, whichever window the panel belongs to.
 static void UI_THIS basewin_iface_left_up(void *iface, int x, int y) {
+    typedef int(UI_CDECL * in_box_fn)(int, int, const int32_t *);
+    typedef void(UI_THIS * convert_fn)(void *, int32_t *, int32_t *);
     struct game_basewin *bw = from_iface(iface);
     int32_t r[4];
     memcpy(r, client_rect(bw), sizeof r);
     if (bw->hover > 0) {
-        if (in_box_2(x, y, r)) {
+        if (((in_box_fn)game_at(0x5fa7e0))(x, y, r)) {
             UI_VCALL(void(UI_THIS *)(void *, int, int), iface, 0xc, x, y);
         } else {
             int32_t px = x, py = y;
-            win_client_to_screen_2(main_win(), &px, &py);
-            win_screen_to_client_2(&bw->win, &px, &py);
-            memcpy(r, client_rect(bw), sizeof r);
-            if (in_box_2(px, py, r)) UI_VCALL(void(UI_THIS *)(void *, int, int), bw, 0x4c, px, py);
-            else drag_cancel(bw);
+            ((convert_fn)game_at(0x5ed240))(main_win(), &px, &py);
+            ((convert_fn)game_at(0x5ed2d0))(game_at(BASEWIN_BASE), &px, &py);
+            memcpy(r, client_rect(game_at(BASEWIN_BASE)), sizeof r);
+            if (((in_box_fn)game_at(0x5fa7e0))(px, py, r)) {
+                UI_VCALL(void(UI_THIS *)(void *, int, int), bw, 0x4c, px, py);
+            } else {
+                ((void(UI_THIS *)(void *, int))game_at(0x5ec7c0))(bw, IDC_ARROW);
+                ((void(UI_THIS *)(void *, int))game_at(0x5ec7c0))(main_win(), IDC_ARROW);
+                int32_t *d = drag(bw);
+                bw->hover = d[W_PRESS_KIND] = d[W_PRESS_ID] = -1;
+            }
         }
     }
     release_capture(bw);
@@ -4346,7 +4361,11 @@ static int UI_THIS basewin_on_key_click(struct game_basewin *bw, int key, int au
 
 static void UI_THIS basewin_on_left_click(struct game_basewin *bw, int x, int y) { basewin_click(bw, x, y, 0, 0); }
 static void UI_THIS basewin_on_right_click(struct game_basewin *bw, int x, int y) { basewin_click(bw, x, y, 1, 0); }
-static void UI_THIS basewin_on_left_double_click(struct game_basewin *bw, int x, int y) { basewin_click(bw, x, y, 0, 1); }
+// (The handlers below that uirec.c's sweep checks call their callees by the game's addresses, as the originals do, so
+// that its recorders see the calls; the hooks there lead to the same functions.)
+static void UI_THIS basewin_on_left_double_click(struct game_basewin *bw, int x, int y) {
+    ((void(UI_THIS *)(void *, int, int, int, int))game_at(0x4165d0))(bw, x, y, 0, 1);
+}
 
 // The mouse left the window: the help bubble taken away (twice, as the original does).
 static void UI_THIS basewin_on_mouse_leave(struct game_basewin *bw, int x, int y) {
@@ -4359,7 +4378,7 @@ static void UI_THIS basewin_on_mouse_leave(struct game_basewin *bw, int x, int y
 static void UI_THIS basewin_on_scrolled(struct game_basewin *bw, int id, int pos) {
     if (id != 1) return;
     bw->facility_scroll = pos;
-    basewin_draw_facilities(bw, 1);
+    ((void(UI_THIS *)(void *, int))game_at(0x40fcc0))(bw, 1);
 }
 
 static void UI_THIS basewin_on_scrolling(struct game_basewin *bw, int id, int pos) {
@@ -4375,7 +4394,7 @@ static void UI_THIS basewin_iface_scrolled(void *iface, int id, int pos) {
     if (id != 2) return;
     struct game_basewin *bw = from_iface(iface);
     bw->support_scroll = pos;
-    basewin_draw_supported(bw, 1);
+    ((void(UI_THIS *)(void *, int))game_at(0x40c850))(bw, 1);
 }
 
 // Passed to the sub interface's own scrolled (its slot 4).
@@ -4383,8 +4402,12 @@ static void UI_THIS basewin_iface_scrolling(void *iface, int id, int pos) { UI_V
 
 static void UI_THIS basewin_iface_left_click(void *iface, int x, int y) { basewin_iface_click(from_iface(iface), x, y, 0, 0); }
 static void UI_THIS basewin_iface_right_click(void *iface, int x, int y) { basewin_iface_click(from_iface(iface), x, y, 1, 0); }
-static void UI_THIS basewin_iface_left_double_click(void *iface, int x, int y) { basewin_iface_click(from_iface(iface), x, y, 0, 1); }
-static void UI_THIS basewin_iface_right_double_click(void *iface, int x, int y) { basewin_iface_click(from_iface(iface), x, y, 1, 1); }
+static void UI_THIS basewin_iface_left_double_click(void *iface, int x, int y) {
+    ((void(UI_THIS *)(void *, int, int, int, int))game_at(0x4160f0))(from_iface(iface), x, y, 0, 1);
+}
+static void UI_THIS basewin_iface_right_double_click(void *iface, int x, int y) {
+    ((void(UI_THIS *)(void *, int, int, int, int))game_at(0x4160f0))(from_iface(iface), x, y, 1, 1);
+}
 static void UI_THIS basewin_iface_nothing_2(void *iface, int a, int b) { (void)iface, (void)a, (void)b; }
 
 // A button on the main screen's panel was clicked or toggled: the window's own handlers take it.
@@ -5235,13 +5258,13 @@ static const struct hook basewin_hooks[] = {
     // UI_HOOK(0x408710, basewin_close, LONE_RET),
     // UI_HOOK(0x41a610, basewin_unk5, RET4),
     // UI_HOOK(0x41af40, basewin_timer_callback, LONE_RET),
-    // UI_HOOK(0x41af50, basewin_on_key_click, PROLOGUE, 0x8b, 0x45, 0x0c, 0x8b, 0x4d, 0x08),
+    UI_HOOK(0x41af50, basewin_on_key_click, PROLOGUE, 0x8b, 0x45, 0x0c, 0x8b, 0x4d, 0x08),
     UI_HOOK(0x41af70, basewin_on_left_click, PROLOGUE, CLICK_ARGS, 0x6a, 0x00, 0x6a, 0x00),
     UI_HOOK(0x41af90, basewin_on_right_click, PROLOGUE, CLICK_ARGS, 0x6a, 0x00, 0x6a, 0x01),
-    // UI_HOOK(0x41afb0, basewin_on_left_double_click, PROLOGUE, CLICK_ARGS, 0x6a, 0x01, 0x6a, 0x00),
-    // UI_HOOK_CALL(0x41b1e0, basewin_on_mouse_leave, 0xe8, 0x1b, 0xd3, 0x1d, 0x00),  // call Win_clear_bubble_text
-    // UI_HOOK(0x41b4a0, basewin_on_scrolled, PROLOGUE, 0x8b, 0x45, 0x08, 0x48, 0x75, 0x10),
-    // UI_HOOK(0x41b4c0, basewin_on_scrolling, PROLOGUE, 0x8b, 0x55, 0x0c, 0x8b, 0x01),
+    UI_HOOK(0x41afb0, basewin_on_left_double_click, PROLOGUE, CLICK_ARGS, 0x6a, 0x01, 0x6a, 0x00),
+    UI_HOOK_CALL(0x41b1e0, basewin_on_mouse_leave, 0xe8, 0x1b, 0xd3, 0x1d, 0x00),  // call Win_clear_bubble_text
+    UI_HOOK(0x41b4a0, basewin_on_scrolled, PROLOGUE, 0x8b, 0x45, 0x08, 0x48),  // (not the jne after: a trampoline cannot move it)
+    UI_HOOK(0x41b4c0, basewin_on_scrolling, PROLOGUE, 0x8b, 0x55, 0x0c, 0x8b, 0x01),
     // UI_HOOK(0x41b4e0, basewin_on_button_toggled, RET8),
     UI_HOOK(0x40a1d0, basewin_farm_click, PROLOGUE, 0x83, 0xec, 0x30),  // ...; sub esp, 0x30
     UI_HOOK(0x40c070, basewin_facilities_click, PROLOGUE, 0x83, 0xec, 0x28),  // ...; sub esp, 0x28
@@ -5271,23 +5294,23 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x41afd0, basewin_on_left_up, PROLOGUE, 0x83, 0xec, 0x10),
     UI_HOOK(0x41b1f0, basewin_on_mouse_move, PROLOGUE, 0x83, 0xec, 0x08),
     UI_HOOK(0x41de60, basewin_iface_left_down, PROLOGUE, 0x83, 0xec, 0x08),
-    // UI_HOOK(0x41dd10, basewin_iface_left_up, PROLOGUE, 0x83, 0xec, 0x10),
+    UI_HOOK(0x41dd10, basewin_iface_left_up, PROLOGUE, 0x83, 0xec, 0x10),
     UI_HOOK(0x41df50, basewin_iface_mouse_move, PROLOGUE, 0x83, 0xec, 0x10),
     UI_HOOK_CALL(0x41e3e0, basewin_iface_mouse_leave, 0x56, 0x8b, 0xf1, 0xe8, 0x18, 0xa1, 0x1d, 0x00),  // push esi; mov esi, ecx; call Win_clear_bubble_text
     UI_HOOK(0x41d500, basewin_on_button_clicked, PROLOGUE, 0x53, 0x56, 0x8b, 0xf1),  // ...; push ebx; push esi; mov esi, ecx
-    // UI_HOOK(0x416540, basewin_bubble_me_elmo2, PROLOGUE, 0x83, 0xec, 0x10),
-    // UI_HOOK(0x416580, basewin_bubble_me_elmo2_2, PROLOGUE, 0x83, 0xec, 0x10),
+    UI_HOOK(0x416540, basewin_bubble_me_elmo2, PROLOGUE, 0x83, 0xec, 0x10),
+    UI_HOOK(0x416580, basewin_bubble_me_elmo2_2, PROLOGUE, 0x83, 0xec, 0x10),
     UI_HOOK(0x41dad0, basewin_on_status, PROLOGUE, 0x8b, 0x45, 0x08, 0x56, 0x57),
-    // UI_HOOK(0x41dc80, basewin_iface_scrolled, PROLOGUE, 0x8b, 0x45, 0x08, 0x83, 0xe8, 0x02),
-    // UI_HOOK(0x41dcb0, basewin_iface_scrolling, PROLOGUE, 0x8b, 0x55, 0x0c, 0x8b, 0x01),
+    UI_HOOK(0x41dc80, basewin_iface_scrolled, PROLOGUE, 0x8b, 0x45, 0x08, 0x83, 0xe8, 0x02),
+    UI_HOOK(0x41dcb0, basewin_iface_scrolling, PROLOGUE, 0x8b, 0x55, 0x0c, 0x8b, 0x01),
     UI_HOOK(0x41dcd0, basewin_iface_left_click, PROLOGUE, CLICK_ARGS, 0x6a, 0x00, 0x6a, 0x00),
     UI_HOOK(0x41dcf0, basewin_iface_right_click, PROLOGUE, CLICK_ARGS, 0x6a, 0x00, 0x6a, 0x01),
     // UI_HOOK(0x41df40, basewin_iface_nothing_2, RET8),  // right down
     // UI_HOOK(0x41e4c0, basewin_iface_nothing_2, RET8),  // selected
-    // UI_HOOK(0x41e4d0, basewin_iface_left_double_click, PROLOGUE, CLICK_ARGS, 0x6a, 0x01, 0x6a, 0x00),
-    // UI_HOOK(0x41e4f0, basewin_iface_right_double_click, PROLOGUE, CLICK_ARGS, 0x6a, 0x01, 0x6a, 0x01),
-    // UI_HOOK(0x41e510, basewin_iface_button_clicked, PROLOGUE, 0x8b, 0x55, 0x08, 0x8b, 0x81, 0xec, 0xf5, 0xff, 0xff),
-    // UI_HOOK(0x41e530, basewin_iface_button_toggled, PROLOGUE, 0x8b, 0x55, 0x0c, 0x8b, 0x81, 0xec, 0xf5, 0xff, 0xff),
+    UI_HOOK(0x41e4d0, basewin_iface_left_double_click, PROLOGUE, CLICK_ARGS, 0x6a, 0x01, 0x6a, 0x00),
+    UI_HOOK(0x41e4f0, basewin_iface_right_double_click, PROLOGUE, CLICK_ARGS, 0x6a, 0x01, 0x6a, 0x01),
+    UI_HOOK(0x41e510, basewin_iface_button_clicked, PROLOGUE, 0x8b, 0x55, 0x08, 0x8b, 0x81, 0xec, 0xf5, 0xff, 0xff),
+    UI_HOOK(0x41e530, basewin_iface_button_toggled, PROLOGUE, 0x8b, 0x55, 0x0c, 0x8b, 0x81, 0xec, 0xf5, 0xff, 0xff),
     UI_HOOK(0x41e560, basewin_update_gov_buttons, PROLOGUE, 0x51, 0xa1, 0x30, 0xea, 0x90, 0x00),  // ...; push ecx; mov eax, [base]
     UI_HOOK(0x41e8d0, basewin_init, SEH_PROLOGUE, 0x9f, 0x2a, 0x65, 0x00),
     UI_HOOK(0x420a40, basewin_on_nc_hittest, PROLOGUE, 0x8b, 0x45, 0x08),
@@ -5298,7 +5321,7 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x416de0, basewin_add_queue, PROLOGUE, 0x53, 0x56, 0x8b, 0xf1),  // ...; push ebx; push esi; mov esi, ecx
     UI_HOOK(0x418df0, basewin_hurry, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // push ebp; mov ebp, esp; mov eax, fs:[0]
     UI_HOOK(0x417040, basewin_production, 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00),  // the same prologue as hurry's
-    // UI_HOOK(0x416fb0, basewin_delete_queue, PROLOGUE, 0x8b, 0x15, 0x30, 0xea, 0x90, 0x00),  // no caller reaches it (see STATUS)
+    UI_HOOK(0x416fb0, basewin_delete_queue, PROLOGUE, 0x8b, 0x15, 0x30, 0xea, 0x90, 0x00),  // checked by uirec.c (see STATUS)
     UI_HOOK(0x40f0f0, basewin_draw_farm, PROLOGUE, 0x83, 0xec, 0x6c),  // ...; sub esp, 0x6c
     UI_HOOK(0x408eb0, basewin_draw_view, PROLOGUE, 0x83, 0xec, 0x3c),  // ...; sub esp, 0x3c
     UI_HOOK(0x408720, basewin_psych_row, SEH_PROLOGUE, 0x6f, 0x15, 0x65, 0x00),
@@ -5314,7 +5337,7 @@ static const struct hook basewin_hooks[] = {
     UI_HOOK(0x415b20, basewin_draw_info, PROLOGUE, 0x83, 0xec, 0x30),
     UI_HOOK(0x41e790, basewin_on_redraw, 0xa1, 0x2c, 0x39, 0x7d, 0x00, 0x56, 0x8b, 0xf1),  // mov eax, [0x7d392c]; push esi; mov esi, ecx
     UI_HOOK_CALL(0x41e890, basewin_show, 0x56, 0x8b, 0xf1, 0xe8, 0xf8, 0x95, 0x1d, 0x00),  // push esi; mov esi, ecx; call Win_is_visible
-    // UI_HOOK_CALL(0x41e8b0, basewin_hide, 0x56, 0x8b, 0xf1, 0xe8, 0xd8, 0x95, 0x1d, 0x00),
+    UI_HOOK_CALL(0x41e8b0, basewin_hide, 0x56, 0x8b, 0xf1, 0xe8, 0xd8, 0x95, 0x1d, 0x00),
     // The destructor (0x420a70), the deleting destructor (0x4213d0) and the Buffer's thunk (0x421810) are hooked in uilife.c,
     // which checks them on twins.
 };

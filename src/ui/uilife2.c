@@ -1697,7 +1697,8 @@ static const struct hook uilife2_hooks[] = {
     HOOK(0x48d810, layout_0x48d810, 0xa1, 0xbc, 0x78, 0x85, 0x00),
     HOOK(0x48d820, layout_0x48d820, 0xa1, 0x74, 0x6b, 0x68, 0x00),
 };
-struct hook_module uilife2_module = {"uilife2", uilife2_hooks, HOOK_COUNT(uilife2_hooks), uilife2_sweep, NULL, -1};
+extern struct hook_module uirec_module;
+struct hook_module uilife2_module = {"uilife2", uilife2_hooks, HOOK_COUNT(uilife2_hooks), uilife2_sweep, &uirec_module, -1};
 
 // The version warning, in a module of its own listed before soundeng's, whose sweep puts a shadow-only recorder on it
 // (a hook installed after a shadow-only one at the same address would be skipped); uilife2's sweep checks it.

@@ -232,12 +232,12 @@ static void UI_THIS battlewin_on_status(struct game_battlewin *bw, int open) {
 
 // ---- The interface handlers ----------------------------------------------------------------------------------
 
-static __attribute__((unused)) void UI_THIS battlewin_on_iface_button_clicked(struct game_battlewin *bw, int id) {
+static void UI_THIS battlewin_on_iface_button_clicked(struct game_battlewin *bw, int id) {
     game_release_iface_mode(bw);
     game_main_interface_on_iface_button_clicked(obj(BASE_INFC), id);
 }
 
-static __attribute__((unused)) void UI_THIS battlewin_on_iface_group_clicked(struct game_battlewin *bw, int group, int a, int b) {
+static void UI_THIS battlewin_on_iface_group_clicked(struct game_battlewin *bw, int group, int a, int b) {
     if (group != 1) return;
     game_release_iface_mode(bw);
     game_main_interface_on_iface_group_clicked(obj(BASE_INFC), 1, a, b);
@@ -514,8 +514,9 @@ static const struct hook battlewin_hooks[] = {
     UI_HOOK_CALL(0x421b40, battlewin_stop_timer, 0x83, 0xc1, 0x08, 0xe9, 0xe8, 0x4b, 0x1f, 0x00),  // add ecx, 8; jmp Time_stop
     UI_HOOK(0x422c50, battlewin_clear, 0x56, 0x8b, 0xf1, 0x68, 0x28, 0xd5, 0x78, 0x00),
     UI_HOOK(0x422cc0, battlewin_on_status, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),
-    // NOT HOOKED (see the header): UI_HOOK(0x422dc0, battlewin_on_iface_button_clicked, 0x55, 0x8b, 0xec, 0xe8, 0xb8, 0xa5, 0x03, 0x00),
-    // NOT HOOKED (see the header): UI_HOOK(0x422de0, battlewin_on_iface_group_clicked, 0x55, 0x8b, 0xec, 0x83, 0x7d, 0x08, 0x01),
+    // No scene reaches these two (see the header); uirec.c's sweep checks them against recorders.
+    UI_HOOK_CALL(0x422dc0, battlewin_on_iface_button_clicked, 0x55, 0x8b, 0xec, 0xe8, 0xb8, 0xa5, 0x03, 0x00),
+    UI_HOOK(0x422de0, battlewin_on_iface_group_clicked, 0x55, 0x8b, 0xec, 0x83, 0x7d, 0x08, 0x01),
     UI_HOOK(0x422e10, battlewin_noop, 0xc2, 0x08, 0x00, 0x90, 0x90),  // on_iface_left_click: ret 8
     UI_HOOK(0x422e20, battlewin_noop, 0xc2, 0x08, 0x00, 0x90, 0x90),  // on_iface_right_click
     UI_HOOK(0x422e30, battlewin_on_iface_left_down, 0x55, 0x8b, 0xec, 0x8b, 0x4d, 0x0c),

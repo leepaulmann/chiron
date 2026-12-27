@@ -14,9 +14,10 @@
 // is the scene artload.scene, whose `host art_hash` step hashes everything the loaders fill through the pixel
 // pointers (src/engine/artstate.c), and the screens' scenes, which draw with it.
 //
-// Left with the original's code: the caption callback 0x4554c0 (0x455610 stores it at 0x9b33c0, but only windows
-// built after that copy it, at +0xa0c, and none of the scenes tried, the Start Game dialogs, help, the New Tech window
-// and the first turn, ever calls it, so nothing proves a rebuild; its translation stays here, unused); 0x453a20, the
+// The caption callback 0x4554c0 (0x455610 stores it at 0x9b33c0, but only windows built after that copy it, at +0xa0c,
+// and none of the scenes tried, the Start Game dialogs, help, the New Tech window and the first turn, ever calls it) is
+// hooked and checked by uirec.c's sweep against recorders of its Buffer calls.
+// Left with the original's code: 0x453a20, the
 // faction-art pointer table on its own, which nothing calls (0x455eb0 builds the table inline); 0x455e50, which makes
 // and unmakes a Buffer and nothing else, so no plant can show; and 0x455f10 and 0x456280 (help window, not ours).
 // load_iface's loop over the windows that are up (0x7d3c40) is translated but never runs: the first driver is called
@@ -417,7 +418,8 @@ static void UI_CDECL load_text_config(void) {
 // Draws a window's caption on its frame, in the window's title colours and font, left, right or centred by its style
 // (0x10000 left, 0x40000 right), inside the frame less the corner sprites' margins. The world map's window has none.
 // 0x455610 stores it at 0x9b33c0, where the windows' frame drawing calls it.
-static void UI_CDECL __attribute__((unused)) draw_caption(uint8_t *win, const char *text, struct game_buffer *b) {
+// (The Buffer calls go by the game's addresses, as the original makes them, so that uirec.c's recorders see them.)
+static void UI_CDECL draw_caption(uint8_t *win, const char *text, struct game_buffer *b) {
     if (win == game_at(0x8e9f60) || !text) return;
     int32_t r[4] = {b->full[0], b->full[1], b->full[2], b->full[3]};
     r[2] -= 0x28;
@@ -425,17 +427,14 @@ static void UI_CDECL __attribute__((unused)) draw_caption(uint8_t *win, const ch
     r[1] = r[1] + (*(struct game_sprite **)(win + 0x9e8))->top + 0xb;
     r[3] -= 0xc;
     int32_t *color = (int32_t *)(win + 0x104);
-    buffer_set_text_color(b, color[0], color[1], color[2], color[3]);
-    buffer_set_font(b, *(struct font **)(win + 0xf8), NULL, NULL, NULL);
-    buffer_set_clip(b, r);
+    ((void(UI_THIS *)(void *, int, int, int, int))game_at(0x5dacb0))(b, color[0], color[1], color[2], color[3]);
+    ((void(UI_THIS *)(void *, void *, void *, void *, void *))game_at(0x5dac70))(b, *(void **)(win + 0xf8), NULL, NULL, NULL);
+    ((void(UI_THIS *)(void *, int32_t *))game_at(0x5d8000))(b, r);
     uint32_t style = *(uint32_t *)(win + 0x98);
-    if (style & 0x10000)
-        buffer_write_l_4(b, text, r, (int)strlen(text));
-    else if (style & 0x40000)
-        buffer_write_right_l_6(b, text, r, (int)strlen(text));
-    else
-        buffer_write_cent_l_7(b, text, r, (int)strlen(text));
-    buffer_set_clip(b, b->full);
+    int n = ((int(UI_CDECL *)(const char *))game_at(0x6453e0))(text);
+    uint32_t write = style & 0x10000 ? 0x5dcf40 : style & 0x40000 ? 0x5dd450 : 0x5dd130;
+    ((void(UI_THIS *)(void *, const char *, int32_t *, int))game_at(write))(b, text, r, n);
+    ((void(UI_THIS *)(void *, int32_t *))game_at(0x5d8000))(b, b->full);
 }
 
 static void UI_CDECL load_interface(void);
@@ -876,6 +875,8 @@ static const struct hook artload_hooks[] = {
     UI_HOOK(0x454fc0, load_cursors, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),
     UI_HOOK(0x455400, load_text_config, 0x55, 0x8b, 0xec, 0x51, 0x56),
     UI_HOOK(0x455610, load_iface, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x30),
+    // No scene reaches the caption callback (see the header); uirec.c's sweep checks it against recorders.
+    UI_HOOK(0x4554c0, draw_caption, 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10),
     UI_HOOK_CALL(0x455e80, load_art_1, 0xe8, 0x8b, 0xbb, 0xff, 0xff),                      // call gamma
     UI_HOOK_CALL(0x455eb0, load_art_2, 0x53, 0x56, 0x57, 0xe8, 0xb8, 0xe3, 0xff, 0xff),    // push ebx; push esi; push edi; call units
 };

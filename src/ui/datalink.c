@@ -22,7 +22,8 @@
 // unit previews are drawn once when the page is drawn (the window's Model, or the game's unit renderer for a unit): nothing
 // turns them afterwards, so the scenes need no mask.
 //
-// Left off (datalink_unproven): make_id, parse_text_id, close, hide, remember, back and the debug viewer (0x42beb0).
+// make_id, parse_text_id, close, hide, remember, back and the debug viewer (0x42beb0), which no scene reaches, are hooked
+// and checked by uirec.c's sweep against recorders (back and hide call their callees by the game's addresses for it).
 // Differences from the original that can't be seen: the exception frames are not reproduced; the concept pages do not build (and take apart again) the large scratch object the original makes and never uses; the identification numbers are
 // written with snprintf, not _itoa; the project list's "The " is cut with a local copy, not by the original's two strcpy calls; the reader is closed by one call sequence in every page (the original's pages close its two string lists
 // inline or by the virtual call, in slightly different orders, with the same effect); the stack list of the part and unit pages
@@ -257,8 +258,9 @@ static void UI_THIS datalink_show(struct game_datalink *d, int unused) {
     if (!win_is_visible(&d->win)) game_set_iface_mode(&d->sub_vtable);
 }
 
+// (By the game's address, as the original calls it, so that uirec.c's recorder sees the call.)
 static void UI_THIS datalink_hide(struct game_datalink *d) {
-    if (win_is_visible(&d->win)) game_release_iface_mode(&d->sub_vtable);
+    if (((int(UI_THIS *)(void *))game_at(0x5f7e90))(&d->win)) game_release_iface_mode(&d->sub_vtable);
 }
 
 static void UI_THIS datalink_on_selected(struct game_datalink *d, int unused) {
@@ -335,8 +337,18 @@ static void go_back(struct game_datalink *d) {
     draw_entry(d);
 }
 
+// go_back's steps, with the callees called by their game addresses as the original calls them, so that uirec.c's
+// recorder sees each call.
 static void UI_THIS datalink_back(struct game_datalink *d) {
-    if (d->history_count > 1) go_back(d);
+    if (d->history_count <= 1) return;
+    d->history_count--;
+    int cat, entry;
+    datalink_split_id(d->history[d->history_count - 1], &cat, &entry);
+    ((void(UI_THIS *)(void *, int, int))game_at(0x42a2c0))(d, cat, 0);
+    d->entry = entry;
+    ((void(UI_THIS *)(void *, int))game_at(0x609fa0))(d->list, datalink_make_id(d->category, entry));
+    redraw_list(d);
+    ((void(UI_THIS *)(void *))game_at(0x42bf10))(d);
 }
 
 // A link of a page: the text is an entry number; one too big (past 1000) is ignored.
@@ -1936,17 +1948,10 @@ static const struct hook datalink_hooks[] = {
     UI_HOOK(0x42def0, datalink_draw_reactor, 0x55, 0x8b, 0xec, 0x6a, 0xff),
     UI_HOOK(0x42e2e0, datalink_draw_weapon, 0x55, 0x8b, 0xec, 0x6a, 0xff),
     UI_HOOK(0x42e8e0, datalink_draw_defense, 0x55, 0x8b, 0xec, 0x6a, 0xff),
-};
-
-// Nothing in the original's image calls make_id, parse_text_id, close, remember, back or the debug viewer (no call site, no data
-// word holds their address: the caller's bodies inline the same logic — the history push in draw_entry, the
-// going back in on_button_clicked, the closing in the window's own paths, and the id arithmetic at each use), so
-// no scene can reach them. hide sits in the window's vtable, but every path that hides the window calls the base
-// Win::hide directly and never dispatches the override — a plant that skips its body changes no snap in any
-// close, reopen or other-window flow — so it stays off too. (A trace saw its only calls at start-up, from win_close
-// while the window is hidden; an interface rebuild with the Datalinks open did not show the plant either.) They are kept here as the written-out copies of what
-// those places do.
-static const struct hook datalink_unproven[] __attribute__((unused)) = {
+    // Nothing in the original's image calls make_id, parse_text_id, close, remember, back or the debug viewer (no
+    // call site, no data word holds their address: the callers' bodies inline the same logic), and hide sits in the
+    // vtable but every path that hides the window calls the base Win::hide directly; no scene can reach them.
+    // uirec.c's sweep checks each against recorders of the calls it makes.
     UI_HOOK(0x42a020, datalink_make_id_fn, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push; mov; mov
     UI_HOOK(0x42a0b0, datalink_parse_text_id, 0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08),  // push; mov; mov
     UI_HOOK(0x42bd20, datalink_close, 0x33, 0xc0, 0x89, 0x81, 0xe0, 0x29, 0x00, 0x00),  // xor; mov
@@ -1955,5 +1960,6 @@ static const struct hook datalink_unproven[] __attribute__((unused)) = {
     UI_HOOK(0x42be00, datalink_back, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x34, 0x2a, 0x00, 0x00),  // push; mov; mov
     UI_HOOK(0x42beb0, datalink_debug_text, 0x55, 0x8b, 0xec, 0xa1, 0x30, 0x39, 0x7d, 0x00),  // push; mov; mov eax, [debug]
 };
+
 
 struct hook_module datalink_module = {"datalink", datalink_hooks, UI_HOOK_COUNT(datalink_hooks), NULL, NULL, -1};
