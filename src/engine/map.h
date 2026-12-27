@@ -44,7 +44,6 @@ int zoc_veh(int x, int y, int faction);
 
 // Regions, coasts and ports.
 // A pause that keeps the game drawing (0x50dd90; see map.c).
-void clock_wait(int ms);
 int sea_coast(int region, int from);
 int sea_coasts(int region);
 int base_on_sea(int base, int sea);

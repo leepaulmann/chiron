@@ -19,7 +19,8 @@
 // What stays with the original, and why (each is written below but not hooked):
 // - save_map (0x5abb90, the scenario editor's Save Map): it always uses the Windows dialog (GetSaveFileNameA), which Chiron
 //   does not provide; no scene can reach past it.
-// - the removal of the newest autosave (0x5abd10): reached only from the Console's quit path, which ends the game.
+// The removal of the newest autosave (0x5abd10), reached only from the Console's quit path, is helpers.c's, checked by its
+// sweep with the CRT's remove mocked.
 //
 // Differences from the original that can't be seen: the exception frames are not reproduced; the year written into a save
 // name is formatted with snprintf (the original's itoa writes the same digits); digits are told by '0'..'9' (the original's
@@ -378,9 +379,6 @@ static void UI_CDECL savedlg_auto_save(void) {
     save_daemon(TEXT(0x691354));                // 1
 }
 
-// The newest autosave removed (0x5abd10, the quit path's; not hooked, see the header).
-__attribute__((unused)) static void UI_CDECL savedlg_remove_autosave(void) { game_remove(TEXT(0x690f64)); }
-
 // save_map (0x5abb90, the editor's Save Map; not hooked, see the header): the Windows dialog asks for a name (the map's, in the
 // map extension); "?" means the game's text buffer. The name without its extension becomes the map's name and the latest map in
 // the preferences, and the map is written.
@@ -648,8 +646,6 @@ static const struct hook savedlg_hooks[] = {
     UI_HOOK(0x5ab600, savedlg_load_map, SEH_START),
     // Not hooked (see the header): the Windows dialog only.
     // UI_HOOK(0x5abb90, savedlg_save_map, PROLOGUE, 0x6a, 0xff, 0x68, 0x2a, 0x22, 0x66, 0x00),
-    // Not hooked (see the header): the quit path only.
-    // UI_HOOK(0x5abd10, savedlg_remove_autosave, 0x68, 0x64, 0x0f, 0x69, 0x00),
     // The tenth turn's copy skipped: autosave 10 read from the game's folder (savedlg_auto, auto-10 and on).
     UI_HOOK(0x5abd20, savedlg_auto_save, 0xa1, 0x5c, 0xa9, 0x93, 0x00),  // mov eax, [0x93a95c]
     // Undo 2 read whatever the count (savedlg_undo, undo-3 and on).

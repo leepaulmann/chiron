@@ -1277,6 +1277,10 @@ static void shadow_say_tech(char *out, int tech, int category) {
         orig_say_tech(out, tech, category);
         return;
     }
+    if (shadow_bypass()) {  // inside a check or a sweep: ours alone, as the module's other entries do
+        say_tech(out, tech, category);
+        return;
+    }
     stats_say_tech.calls++;
     hooks_shadow_tick(TECH);
     check_say_tech(out, tech, category);
@@ -1300,6 +1304,7 @@ static char *check_tech_name(int tech, int category) {
 }
 static char *shadow_tech_name(int tech, int category) {
     if (hooks_nested) return orig_tech_name(tech, category);
+    if (shadow_bypass()) return tech_name(tech, category);
     stats_tech_name.calls++;
     hooks_shadow_tick(TECH);
     return check_tech_name(tech, category);

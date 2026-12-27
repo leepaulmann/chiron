@@ -17,15 +17,14 @@
 // tests/scenes/replay.scene; each hooked function's plant is listed in the hook table.
 //
 // What stays with the original, and why (each is written below but not hooked):
-// - the marker's faction set by square (0x5ad4c0), with its neighbours 0x5ad470 (a marker added) and 0x5ad500 (one removed):
-//   nothing calls them (the timer's step inlines all three).
 // - the destructor (0x5adf10) and the scalar destructor (0x5ae0b0) with its thunk: show_replay inlines the destructor's body, so
 //   these are reached only when an exception unwinds its frame or through the vtable's slot 0 (nothing deletes the window on
 //   the stack). show_replay calls the game's out-of-line destructor (0x5adf10), which does the inlined body's steps.
 // - the input slots that are a lone `ret 8` (0x5ad3d0..0x5ad420): too short to hook, and nothing to plant.
-// - the left click (0x5ad3b0, slot 0x4c), right click (0x5ad3c0, 0x58) and key (0x5ad440, 0x64) handlers, each the stop
-//   (slot 0xe8): a scene's click, right click and Space over the replay end it without reaching them (a plant that left
-//   them doing nothing changed no snap), so they stay the original's.
+// The marker's faction set by square (0x5ad4c0) and its neighbours 0x5ad470 (a marker added) and 0x5ad500 (one removed),
+// which nothing calls (the timer's step inlines all three), and the left click (0x5ad3b0, slot 0x4c), right click (0x5ad3c0,
+// 0x58) and key (0x5ad440, 0x64) handlers, each the stop (slot 0xe8; a scene's click, right click and Space over the replay
+// end it without reaching them), are helpers.c's, checked by its sweep.
 //
 // Differences from the original that can't be seen: the exception frames are not reproduced. The window is made on this
 // function's stack, as the original makes it on its own.
@@ -117,12 +116,6 @@ static struct replay_marker *marker_at(struct game_replaywin *w, int x, int y) {
     for (int i = 0; i < MARKERS; i++)
         if (w->markers[i].x == x && w->markers[i].y == y) return &w->markers[i];
     return NULL;
-}
-
-// The faction of the marker on the square changed (0x5ad4c0; not hooked, see the header).
-__attribute__((unused)) static void UI_THIS replay_marker_faction(struct game_replaywin *w, int x, int y, int faction) {
-    struct replay_marker *m = marker_at(w, x, y);
-    if (m) m->faction = faction;
 }
 
 // The markers written into the game's base table, the first free one's slot at a time: each a base of size 1 of its faction on
@@ -318,8 +311,6 @@ static void UI_THIS replay_on_button(struct game_replaywin *w, int id) {
 static const struct hook replay_hooks[] = {
     // The window not stopped (closed: the replay still up, the game not loaded back).
     UI_HOOK(0x5ad430, replay_on_button, 0x8b, 0x01, 0xff, 0x90, 0xe8, 0x00, 0x00, 0x00),  // mov eax, [ecx]; call [eax+0xe8]
-    // Not hooked (see the header): nothing calls it.
-    // UI_HOOK(0x5ad4c0, replay_marker_faction, PROLOGUE, 0x56, 0x8b, 0x75, 0x0c),
     // The markers written with the next faction (replay and on: the map's colours, the base table).
     UI_HOOK(0x5ad560, replay_bases, 0xa1, 0x0c, 0xa3, 0x94, 0x00),  // mov eax, [0x94a30c]
     // The caption not drawn (replay).

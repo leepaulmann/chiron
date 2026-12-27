@@ -13,7 +13,7 @@
 // a small box zoomed far out; veh_draw_pick (0x5593e0), the unit of a stack the map shows; base_draw (0x55af20), a base's
 // picture and population label; and the method of the two label font caches (0x93fb88 for units, 0x93fae8 for bases) that
 // both call, fontcache_get (0x5592d0), which keeps three fonts by size and sets up the least recently used slot anew
-// (font_init) on a miss. The caches' constructor and destructor (0x559290, 0x55b740) stay the original's. veh_draw_pick
+// (font_init) on a miss. The caches' constructor (0x559290) is helpers.c's; their destructor (0x55b740) stays the original's. veh_draw_pick
 // reads only and has a shadow check, swept over every unit; the rest draw (and font_init makes GDI fonts), so they have no
 // check and are compared by tests/scenes/mapdraw.scene, whose md_ steps hash many draws each into a state region.
 // Where the original differs from what one might expect, kept here: a unit's picture is drawn at (x, y) but its flag and
