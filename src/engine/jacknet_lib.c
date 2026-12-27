@@ -16,8 +16,9 @@
 // the Font calls, parse_num, the sound engine's version bits and the player add mocked, and SetEvent and
 // PostThreadMessageA swapped in the import table. Elsewhere: the start 0x62d8e0 is netopen.c's, the library's close
 // 0x62d500 and the thunk 0x62c850 smallfn.c's, the session window (0x63bb20-0x63cef0, 0x633010, 0x633160) jacksess.c's,
-// the DirectDraw chooser and set-up 0x62c860..0x62d2c0 src/ui/ddsetup.c's, the voice list's add 0x633180 jackdd.c's.
-// Left to the original: the session window's users 0x630d70 and 0x631050 (no reference: dead), the static
+// the DirectDraw chooser and set-up 0x62c860..0x62d2c0 src/ui/ddsetup.c's, the voice list's add 0x633180 jackdd.c's,
+// the session window's users 0x630d70 (a service chooser) and 0x631050 (a session lobby) jacklobby.c's.
+// Left to the original: the static
 // constructors and destructors (0x62d6a0), the 16-byte stubs 0x6339a0/0x6339b0 and the constant stubs (0x62ed30, the
 // lone rets 0x62ee80, 0x62ee90, 0x631a10), all shorter than a jump.
 // DirectPlay (0x9be600) is never set in Chiron, so the DirectPlay paths are reached only by the sweep; the sweep swaps
