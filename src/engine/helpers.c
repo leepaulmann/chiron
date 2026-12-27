@@ -930,4 +930,5 @@ static const struct hook helpers_hooks[] = {
     HOOK(0x5bfd30, xp_d30, ARG(0x10)),
     HOOK(0x5bfd50, xp_d50, ARG(0x0c)),
 };
-struct hook_module helpers_module = {"helpers", helpers_hooks, HOOK_COUNT(helpers_hooks), helpers_sweep, NULL, -1};
+extern struct hook_module netlife_module;
+struct hook_module helpers_module = {"helpers", helpers_hooks, HOOK_COUNT(helpers_hooks), helpers_sweep, &netlife_module, -1};
