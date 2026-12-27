@@ -17,8 +17,8 @@
 // The caption callback 0x4554c0 (0x455610 stores it at 0x9b33c0, but only windows built after that copy it, at +0xa0c,
 // and none of the scenes tried, the Start Game dialogs, help, the New Tech window and the first turn, ever calls it) is
 // hooked and checked by uirec.c's sweep against recorders of its Buffer calls.
-// Left with the original's code: 0x453a20, the
-// faction-art pointer table on its own, which nothing calls (0x455eb0 builds the table inline); 0x455e50, which makes
+// 0x453a20, the faction-art pointer table on its own, which nothing calls (0x455eb0 builds the table inline), is hooked in
+// uirec.c and checked by its sweep. Left with the original's code: 0x455e50, which makes
 // and unmakes a Buffer and nothing else, so no plant can show; and 0x455f10 and 0x456280 (help window, not ours).
 // load_iface's loop over the windows that are up (0x7d3c40) is translated but never runs: the first driver is called
 // only at the start (0x52aa39), before any of them exists.
@@ -834,7 +834,7 @@ static void UI_CDECL load_gamma(void) {
 
 // ---- The drivers ----------------------------------------------------------------------------------------------------
 
-// The faction-art pointer table (0x76e590). 0x453a20 builds it alone and is never called (left unhooked); 0x455eb0
+// The faction-art pointer table (0x76e590). 0x453a20 builds it alone and is never called (uirec.c's); 0x455eb0
 // builds it inline.
 static void faction_ptrs(void) { artload_ptr_table(game_at(FACTION_PTRS), va(FACTION_SHEET)); }
 

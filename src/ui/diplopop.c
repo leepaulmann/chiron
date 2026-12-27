@@ -31,9 +31,9 @@
 // - on_button_clicked (Win slot 0xb0): the interface's buttons are its children and send their clicks to it, and a call made by
 //   hand found no window with the modal focus to hand the id to, so a plant changed nothing;
 // - set_modal and release_modal (slots 0xe4 and 0xe8): the window is never made modal, and plants changed nothing;
-// - reset (0x43f0f0), leader_frame (0x43f190) and anim_frame (0x43f1c0): nothing in the game calls them (no call and no address
-//   of them anywhere in the image), so no plant can show;
-// - the atexit handler (statinit.c's). The destructor, the scalar destructor and the Buffer's deleting destructor run as the
+// - reset (0x43f0f0, hooked in uirec.c), leader_frame (0x43f190) and anim_frame (0x43f1c0): nothing in the game calls them (no
+//   call and no address of them anywhere in the image), so no plant can show; uirec.c's sweep checks them;
+// - the atexit handler (0x43efe0, hooked in uirec.c). The destructor, the scalar destructor and the Buffer's deleting destructor run as the
 //   game exits, after a scene's last snap; they are hooked in uilife.c, which checks them on twins.
 // What the scenes cannot reach: the 800-wide screen's branches (the fonts, the window's height, the portraits drawn in one
 // colour, the talking flic's place), the expansion's alien factions' talking flic, and a flic that fails to load.
@@ -757,9 +757,9 @@ static const struct hook diplopop_hooks[] = {
     UI_HOOK(0x4406d0, diplopop_set_modal, PROLOGUE, 0x8b, 0x55, 0x08),
     // NOT HOOKED (see the header): UI_HOOK_CALL(0x4406f0, diplopop_release_modal, 0xe9, 0x8b, 0xdb, 0x1a, 0x00),  // jmp win_release_modal
     UI_HOOK(0x440700, diplopop_init, PROLOGUE, 0x6a, 0xff, 0x68, 0x15, 0x49, 0x65, 0x00),
-    // UI_HOOK(0x43efe0, diplopop_atexit, 0xb9, 0x90, 0x39, 0x73, 0x00),
+    // (the atexit handler 0x43efe0: hooked in uirec.c)
     // (the destructors 0x440d50, 0x440ec0 and 0x440ef0: hooked in uilife.c, checked on twins)
-    // NOT HOOKED (nothing calls it): reset 0x43f0f0.
+    // (reset 0x43f0f0, which nothing calls: hooked in uirec.c)
     UI_HOOK(0x43f190, diplopop_leader_frame, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x98, 0x10, 0x00, 0x00),
     UI_HOOK(0x43f1c0, diplopop_anim_frame, 0x56, 0x8b, 0xf1, 0x8b, 0x86, 0xb0, 0x20, 0x00, 0x00),
 };

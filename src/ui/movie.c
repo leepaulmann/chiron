@@ -55,7 +55,7 @@
 //
 // Left with the original: the functions nothing calls (a byte scan finds no call, jump or pointer; the MCI window's
 // constructor 0x404010 and the EA player's destructor 0x4043d0, which amovie_project_2 inlines, are uirec.c's):
-// the MCI window's one-line vtable stubs (0x4041e0 to 0x4042b0); the EA player's
+// the MCI window's one-line vtable stubs and its close (0x4041e0 to 0x4042b0, uirec.c's); the EA player's
 // constructor (0x4bea30, outside the range: a Buffer's constructor and one word cleared) is called by address.
 //
 // Odd things the original does that are kept: the play's message loop takes messages with PeekMessage and GetMessage and

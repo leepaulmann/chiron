@@ -6,8 +6,9 @@ the hook tables in src/*/*.c, and prints, for each 64 KB block of the code, how
 many bytes the hooked functions cover. A function runs from its address to the
 next function start, so the totals are estimates. Starts are hook table
 addresses and, after padding or a `ret`: the usual `push ebp; mov ebp, esp` on
-a 16-byte boundary, the targets of direct calls, and 16-byte-aligned code
-addresses in the data sections (vtables, the CRT's tables).
+a 16-byte boundary, the targets of direct calls, 16-byte-aligned code
+addresses in the data sections (vtables, the CRT's tables), and any 16-byte
+boundary after padding that follows a ret or jmp (code nothing refers to).
 
 Written-but-unhooked tables, winmain.c and shadow-only hooks (QUIET_HOOK, entries with no replacement, REC_HOOK) leave the
 game's code in place, so they mark a start but don't count as hooked.
@@ -129,12 +130,39 @@ def function_starts(base, text, others):
     return prologues, calls, tables
 
 
+def padding_starts(base, text):
+    """16-byte boundaries after padding that follows a ret or jmp: code nothing refers to."""
+    # Code nothing refers to (dead functions, and those reached only through a pointer built at run time) shows only by
+    # the padding before it: a 16-byte boundary after nop or int3 padding that follows an instruction that doesn't fall
+    # through (ret, ret n, a jmp into .text), where the code starts at once and the first word isn't an address in .text
+    # (a switch's jump table, which the compiler also puts after padding).
+    def flow_ends(k):
+        if text[k] == 0xC3:
+            return True
+        if text[k - 2] == 0xC2 and text[k] == 0 and text[k - 1] % 4 == 0 and text[k - 1] < 0x40:
+            return True
+        if text[k - 4] == 0xE9:
+            return 0 <= k + 1 + struct.unpack_from('<i', text, k - 3)[0] < len(text)
+        return False
+    padding = set()
+    for off in range(16, len(text) - 4, 16):
+        if text[off] in (0x90, 0xCC) or text[off - 1] not in (0x90, 0xCC):
+            continue
+        k = off - 1
+        while k > 0 and text[k] in (0x90, 0xCC):
+            k -= 1
+        if flow_ends(k) and not 0 <= struct.unpack_from('<I', text, off)[0] - base < len(text):
+            padding.add(base + off)
+    return padding
+
+
 def main():
     start, text, others = sections(find_exe())
     end = start + len(text)
     prologues, calls, tables = function_starts(start, text, others)
+    padding = padding_starts(start, text)
     hooks, shadow_only = hooked()
-    bounds = sorted((prologues | calls | tables | hooks | shadow_only | {LIBRARY}) - NOT_STARTS)
+    bounds = sorted((prologues | calls | tables | padding | hooks | shadow_only | {LIBRARY}) - NOT_STARTS)
 
     def size(a):
         i = bisect.bisect_right(bounds, a)
@@ -155,8 +183,9 @@ def main():
     by_prologue = game & prologues
     by_call = game & calls - by_prologue
     by_table = game & tables - by_prologue - by_call
-    print('starts: %d by prologue, %d more by direct call, %d by data table, %d only from hook tables'
-          % (len(by_prologue), len(by_call), len(by_table), len(game - prologues - calls - tables)))
+    by_padding = game & padding - by_prologue - by_call - by_table
+    print('starts: %d by prologue, %d more by direct call, %d by data table, %d by padding, %d only from hook tables'
+          % (len(by_prologue), len(by_call), len(by_table), len(by_padding), len(game - prologues - calls - tables - padding)))
     print('block      functions   KB   hooked   KB  share')
     totals = {'logic': [0, 0, 0, 0], 'all': [0, 0, 0, 0]}
     for k in sorted(blocks):

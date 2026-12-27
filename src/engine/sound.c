@@ -37,7 +37,8 @@
 // Left with the original: the trivial slot methods (the `ret` stubs, the byte setters 0x447270-0x4472a0,
 // 0x447ab0, 0x447be0, 0x447bf0, the counters 0x4476e0 and 0x448280, the getters 0x448310-0x448380), the
 // static initializers and atexit stubs of the banks (0x445450-0x4455e0), the jump thunks (0x4482c0, 0x4483c0,
-// 0x447d10), the FxWave constructor 0x4482d0, and the unreferenced square test 0x4468f0.
+// 0x447d10), the FxWave constructor 0x4482d0, the bank's destructor 0x448290 and the unreferenced square test 0x4468f0;
+// those not hooked elsewhere are hooked in uirec.c and checked by its sweep.
 #include "sound.h"
 
 #include <pthread.h>
