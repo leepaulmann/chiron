@@ -1997,7 +1997,8 @@ static int md_bases(int pass, int base, int second, int d) {
 // its fields (the file pointer only as set or not, the Palette without its serial number). NAME is the game's address of a file
 // name, 1 to 7 that faction's leader portrait (its file name and ".flc", as the comm window builds it), or 0 for none. MODE bit 0
 // loads it transparent; KEY and OFFSET go into the player after the load (which clears them). The target is filled with one
-// pattern before the load (the background the player saves) and another after, so that a pixel taken from the background shows.
+// pattern before the load (the background the player saves) and another after, so that a pixel taken from the background shows
+// (and a third before the step's first record, since what the game left there differs between runs).
 // The step plays the movie's frames and three more (past the ring frame), rewinding half-way, and asks a frame of a player that
 // is not loaded before and after.
 enum { FL_X = 120, FL_Y = 120, FL_MAX_W = 400, FL_MAX_H = 400, FL_SLOTS = 1024, FL_SIZE = 0xae4 };
@@ -2039,6 +2040,9 @@ static int flic_play(int name, int mode, int key, int offset) {
     typedef void(__attribute__((thiscall)) * fn0)(void *);
     typedef int(__attribute__((thiscall)) * fn_frame)(void *, int, int);
     typedef int(__attribute__((thiscall)) * fn_load)(void *, void *, const char *, int, int, int);
+    // The target holds whatever the game last drew there (the map, the unit cursor's blink), which differs from run to run,
+    // so it gets a pattern of its own before anything is recorded.
+    fl_fill(0x33);
     if (!fl_built) ((fn0)game_at(0x629d60))(fl_obj), fl_built = 1, fl_record(0);  // the new player as built
     int start = fl_n;
     char file[64];
