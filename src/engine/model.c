@@ -55,6 +55,7 @@
 #include "model.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "bufdraw.h"
@@ -64,6 +65,7 @@
 #include "game.h"
 #include "hooks.h"
 #include "shadow.h"
+#include "texlayer.h"
 #include "vecmath.h"
 #include "../ui/ui.h"
 
@@ -327,7 +329,7 @@ void MODEL_THIS model_flush(void *m, int keep) {
 // the target first (unless flag 2), then the model (unless flag 8), then flushed (flag 1: keep). Flag 4 centres
 // the model on its bounds first (flag 0x10: measured without the light's turn). 7 for a Model not reset or no
 // Buffer; 0 otherwise, also for a Model with no parts, which draws nothing.
-int MODEL_THIS model_draw(void *m, struct game_buffer *buf, int x, int y, int flags) {
+static int model_draw_body(void *m, struct game_buffer *buf, int x, int y, int flags) {
     if (!(*i32(m, M_FLAGS) & 1)) return 7;
     if (!buf) return 7;
     int count = *i32(m, M_COUNT);
@@ -407,6 +409,94 @@ int MODEL_THIS model_draw(void *m, struct game_buffer *buf, int x, int y, int fl
     buffer_free_data(buf, 1);
     model_flush(m, flags & 1);
     return 0;
+}
+
+// With the high-resolution layer on (CHIRON_TERRAIN_HIRES, win32/gdi32_terrain.c), a draw onto a Buffer the layer
+// follows is made a second time onto the layer's plane, at the plane's scale: the Model as it was before the draw, its
+// scale multiplied, drawn at (x, y) multiplied, so the voxels' finer detail shows. Everything that second draw writes
+// (the Model, the work Buffers and depth rows, their rectangles, the engine's context) is put back as the first draw
+// left it, so nothing the game sees changes. A draw that only renders into the work Buffer (flag 8, the colour-mapped
+// draws) is not made again: its pixels keep the frame's own look.
+static int layer_depth;
+
+static void save_buffer(struct game_buffer *b, uint8_t *to, int restore) {
+    int rows = -b->neg_height;
+    for (int y = 0; y < rows; y++) {
+        uint8_t *row = b->bits + (intptr_t)b->pitch * y;
+        if (restore) memcpy(row, to + (size_t)y * b->width, (size_t)b->width);
+        else memcpy(to + (size_t)y * b->width, row, (size_t)b->width);
+    }
+}
+
+struct work_state {
+    uint8_t model[M_SIZE], ctx[0x80], dirty[16], shadow_dirty[16];
+    uint8_t *pix, *shadow_pix, *depth;
+    size_t pix_size, shadow_size;
+};
+
+static int work_state(struct work_state *w, void *m, int restore) {
+    struct game_buffer *mb = gbuf(MODEL_BUF), *sb = gbuf(SHADOW_BUF);
+    uint16_t *depth = *(uint16_t **)game_at(DEPTH_BUF);
+    if (!mb->bits || !sb->bits || !depth || mb->width <= 0 || sb->width <= 0) return 0;
+    size_t ps = (size_t)mb->width * -mb->neg_height, ss = (size_t)sb->width * -sb->neg_height;
+    if (!restore) {
+        if (ps > w->pix_size) w->pix = realloc(w->pix, ps), w->pix_size = ps;
+        if (ss > w->shadow_size) w->shadow_pix = realloc(w->shadow_pix, ss), w->shadow_size = ss;
+        if (!w->depth) w->depth = malloc(0x200 * 0x100);
+        if (!w->pix || !w->shadow_pix || !w->depth) return 0;
+    }
+#define KEEP(dst, src, n) (restore ? memcpy((src), (dst), (n)) : memcpy((dst), (src), (n)))
+    KEEP(w->model, m, M_SIZE);
+    KEEP(w->ctx, caviar(), 0x80);
+    KEEP(w->dirty, g32(DIRTY), 16);
+    KEEP(w->shadow_dirty, g32(SHADOW_DIRTY), 16);
+    KEEP(w->depth, depth, 0x200 * 0x100);
+#undef KEEP
+    save_buffer(mb, w->pix, restore);
+    save_buffer(sb, w->shadow_pix, restore);
+    return 1;
+}
+
+int MODEL_THIS model_draw(void *m, struct game_buffer *buf, int x, int y, int flags) {
+    if (!texture_layer || layer_depth || (flags & 8) || !buf || buf->dd || !buf->bits || !(*i32(m, M_FLAGS) & 1) ||
+        !*i32(m, M_COUNT) || !caviar())
+        return model_draw_body(m, buf, x, y, flags);
+    int32_t r[4] = {x - 0x80, y - 0x80, x + 0x80, y + 0x80};
+    game_intersect_rect(r, r, buf->clip);
+    if (r[0] >= r[2] || r[1] >= r[3] || !texture_layer->begin(buf->bits, buf->pitch, buf->width, -buf->neg_height, r))
+        return model_draw_body(m, buf, x, y, flags);
+    static struct work_state before, after;
+    int saved = work_state(&before, m, 0);
+    layer_depth++;
+    int ret = model_draw_body(m, buf, x, y, flags);
+    int pitch, sc;
+    int32_t clip[4];
+    uint8_t *plane = saved && ret == 0 ? texture_layer->again(1, &pitch, &sc, clip) : NULL;
+    if (plane && work_state(&after, m, 0)) {
+        memcpy(m, before.model, M_SIZE);
+        setf(m, M_SCALE, rf((ld)getf(m, M_SCALE) * sc));
+        buffer_fill_all(gbuf(MODEL_BUF), 9);
+        buffer_fill_all(gbuf(SHADOW_BUF), 0);
+        uint16_t *depth = *(uint16_t **)game_at(DEPTH_BUF);
+        for (int row = 0; row < 0x100; row++) caviar_fill16(depth + (row << 8), 0xffff, 0x100);
+        memset(g32(DIRTY), 0, 16);
+        memset(g32(SHADOW_DIRTY), 0, 16);
+        struct game_buffer hb = *buf;
+        hb.bits = plane;
+        hb.base = NULL;
+        hb.dd = NULL;
+        hb.locks = 0;
+        hb.pitch = pitch;
+        hb.width = buf->width * sc;
+        hb.neg_height = buf->neg_height * sc;
+        memcpy(hb.clip, clip, sizeof(clip));
+        for (int i = 0; i < 4; i++) hb.full[i] = buf->full[i] * sc;
+        model_draw_body(m, &hb, x * sc, y * sc, flags & ~1);
+        work_state(&after, m, 1);
+    }
+    layer_depth--;
+    texture_layer->end();
+    return ret;
 }
 
 // The model with its colours remapped by `table` (and `colour` as the key): the work Buffer is filled with

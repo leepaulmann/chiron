@@ -2,7 +2,8 @@
 // Texture class's polygon fills (engine/texture.c) at 1024x768, but its textures hold more detail than that shows: the
 // game's own largest zoom brings out finer rock, river and ground. With the layer on, each fill is made a second time
 // on a plane N times the surface's size (the same fill, its corners multiplied by N), so every surface a fill draws on
-// gets a picture of its terrain at N times the resolution, and the picture follows the pixels as they are copied, the
+// gets a picture of its terrain at N times the resolution (and the units' 3D models, which model.c renders a second time
+// at N times their scale the same way), and the picture follows the pixels as they are copied, the
 // way the text layer's strings do (gdi32_hires.c): through unscaled SRCCOPY blits and Chiron's Buffer copies. At the
 // window, terrain_compose builds the frame at N times its size: each pixel that still has the value the layer has for
 // it, with no neighbour that has lost its value, is drawn from the plane, and every other pixel (units, bases, text,
@@ -56,7 +57,8 @@ struct entry {
 };
 
 static struct entry *entries;
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+// Recursive: a fill's own copies (a model's onto its Buffer) come back here while the fill holds it.
+static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
 static int N;
 
 int terrain_hires_scale(void) {
@@ -156,7 +158,7 @@ static void block_fill(struct layer *l, int x, int y, uint32_t v) {
 static struct {
     struct layer *l;
     int x0, y0, x1, y1;  // the part the fill could touch
-    uint8_t *before;
+    uint8_t *before, *good_before;  // the surface's pixels and the layer's good flags there, before the fill
     size_t before_cap;
 } pass;
 
@@ -169,7 +171,10 @@ static struct surface *surface_at(const uint8_t *bits) {
 
 static int fill_begin(const uint8_t *bits, int pitch, int w, int h, const int32_t *rect) {
     pthread_mutex_lock(&lock);
-    pass.l = NULL;
+    if (pass.l) {  // one pass at a time
+        pthread_mutex_unlock(&lock);
+        return 0;
+    }
     struct surface *s = surface_at(bits);
     int x0 = rect[0] < 0 ? 0 : rect[0], y0 = rect[1] < 0 ? 0 : rect[1];
     int x1 = rect[2], y1 = rect[3];
@@ -184,8 +189,14 @@ static int fill_begin(const uint8_t *bits, int pitch, int w, int h, const int32_
     }
     pass.x0 = x0, pass.y0 = y0, pass.x1 = x1, pass.y1 = y1;
     size_t need = (size_t)(x1 - x0) * (y1 - y0);
-    if (need > pass.before_cap) pass.before = realloc(pass.before, need), pass.before_cap = need;
-    for (int y = y0; y < y1; y++) memcpy(pass.before + (size_t)(y - y0) * (x1 - x0), surface_row(s, y) + x0, (size_t)(x1 - x0));
+    if (need > pass.before_cap) {
+        pass.before = realloc(pass.before, need), pass.good_before = realloc(pass.good_before, need);
+        pass.before_cap = need;
+    }
+    for (int y = y0; y < y1; y++) {
+        memcpy(pass.before + (size_t)(y - y0) * (x1 - x0), surface_row(s, y) + x0, (size_t)(x1 - x0));
+        memcpy(pass.good_before + (size_t)(y - y0) * (x1 - x0), pass.l->good + (size_t)y * pass.l->w + x0, (size_t)(x1 - x0));
+    }
     return 1;  // the lock is held until fill_end
 }
 
@@ -200,7 +211,7 @@ static uint8_t *fill_again(int reads_dest, int *pitch, int *scale, int32_t *clip
             if (v == old) continue;
             size_t i = (size_t)y * l->w + x;
             if (!reads_dest) block_fill(l, x, y, v);
-            else if (!l->good[i] || l->expect[i] != old) block_fill(l, x, y, old);
+            else if (!pass.good_before[(size_t)(y - pass.y0) * w + x - pass.x0] || l->expect[i] != old) block_fill(l, x, y, old);
             l->good[i] = 1, l->expect[i] = v;
             if (x < cx0) cx0 = x;
             if (x >= cx1) cx1 = x + 1;

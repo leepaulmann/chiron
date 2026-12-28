@@ -118,7 +118,10 @@ redrawn and what was not, and why; `3` also draws the redrawn text in magenta.
 twice the game's resolution: each terrain polygon is drawn a second time onto
 a copy of its picture at that size, so the textures' finer detail shows
 (water, coastlines, rivers, ground), much as the game's own largest zoom shows
-it. Units, bases, labels and everything else keep their own pixels. Like the
+it. The units' 3D models are rendered a second time at that size too (on the
+map, and in the design workshop and other screens that show them), so they
+come out with their full detail. Bases, labels and everything else keep their
+own pixels. Like the
 text it changes only what the window shows. `CHIRON_TERRAIN_HIRES_STATS=1`
 prints what it costs (about 1 ms a frame); `3` tints everything not taken
 from the terrain layer magenta.
