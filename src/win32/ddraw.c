@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gdi32_terrain.h"
 #include "../loader/modules.h"
 #include "../loader/thunks.h"
 #include "gdi32.h"
@@ -518,6 +519,7 @@ static DWORD WINAPI surf_ReleaseDC(struct ddsurface *s, HDC dc) {
     if (!s->dc || dc != s->dc) return DDERR_INVALIDPARAMS;
     DeleteDC(s->dc);
     hires_surface_gone(&s->dc_bitmap->s);
+    terrain_surface_gone(&s->dc_bitmap->s);
     free(s->dc_bitmap->s.inverse);
     free(s->dc_bitmap);
     s->dc = NULL, s->dc_bitmap = NULL;

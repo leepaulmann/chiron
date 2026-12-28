@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "gdi.h"
+#include "gdi32_terrain.h"
 #include "resample.h"
 
 static SDL_Window *window;
@@ -51,6 +52,9 @@ static double sharpen = 0.5;
 static SDL_Texture *offscreen;  // CHIRON_OUTPUT_SIZE
 static int forced_w, forced_h;
 static Uint32 wake_event;
+static uint32_t *hi_frame;  // CHIRON_TERRAIN_HIRES: the frame at N times its size
+static size_t hi_size;
+static int logical_w, logical_h;
 
 void sdl_host_init(void) {
     static int done;
@@ -152,7 +156,7 @@ static void read_output(int ow, int oh) {
     }
     if (out_snap && !SDL_RenderReadPixels(renderer, NULL, SDL_PIXELFORMAT_XRGB8888, out_snap->pixels, out_snap->pitch))
         out_pending = 1;
-    if (!offscreen) SDL_RenderSetLogicalSize(renderer, tex_w, tex_h);
+    if (!offscreen) SDL_RenderSetLogicalSize(renderer, logical_w, logical_h);
     output_tick();
 }
 
@@ -239,21 +243,11 @@ void sdl_host_present(struct surface *fb, const char *title) {
         renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
         if (!renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
     }
-    if (!texture || tex_w != fb->width || tex_h != fb->height) {
-        if (texture) SDL_DestroyTexture(texture);
-        if (scaled) SDL_DestroyTexture(scaled);
-        scaled = NULL;
-        texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING,
-                                    fb->width, fb->height);
-        tex_w = fb->width;
-        tex_h = fb->height;
+    if (logical_w != fb->width || logical_h != fb->height) {
         // Letterbox and scale; SDL also maps mouse events back to these
         // logical coordinates.
         SDL_RenderSetLogicalSize(renderer, fb->width, fb->height);
-        // Lanczos scaling leaves a window smaller than the frame to the plain smooth shrink.
-        SDL_SetTextureScaleMode(texture, scale_mode == SCALE_SMOOTH || scale_mode == SCALE_LANCZOS
-                                             ? SDL_ScaleModeLinear
-                                             : SDL_ScaleModeNearest);
+        logical_w = fb->width, logical_h = fb->height;
     }
     snapshot_frame(fb);
     last_fb = fb;
@@ -297,8 +291,31 @@ void sdl_host_present(struct surface *fb, const char *title) {
     }
     const uint32_t *pixels = strings ? frame : (const uint32_t *)fb->bits;
     int stride = strings ? fb->width * 4 : fb->stride;
+    // The terrain layer gives the frame at N times its size, its terrain drawn at that size.
+    int pw = fb->width, ph = fb->height, n = terrain_hires_scale();
+    if (n && fb->bpp == 32 && scale > 1.0) {
+        size_t need = (size_t)fb->width * n * fb->height * n;
+        if (need > hi_size) {
+            free(hi_frame);
+            hi_frame = malloc(need * 4);
+            hi_size = hi_frame ? need : 0;
+        }
+        if (hi_frame && terrain_compose(fb, pixels, stride, hi_frame, scale_mode == SCALE_LANCZOS || scale_mode == SCALE_SMOOTH))
+            pixels = hi_frame, pw *= n, ph *= n, stride = pw * 4;
+    }
+    if (!texture || tex_w != pw || tex_h != ph) {
+        if (texture) SDL_DestroyTexture(texture);
+        if (scaled) SDL_DestroyTexture(scaled);
+        scaled = NULL;
+        texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, pw, ph);
+        tex_w = pw, tex_h = ph;
+        // Lanczos scaling leaves a window smaller than the frame to the plain smooth shrink.
+        SDL_SetTextureScaleMode(texture, scale_mode == SCALE_SMOOTH || scale_mode == SCALE_LANCZOS
+                                             ? SDL_ScaleModeLinear
+                                             : SDL_ScaleModeNearest);
+    }
     int filtered = scale_mode == SCALE_LANCZOS && fb->bpp == 32 && scale > 1.0 &&
-                   lanczos_scale(pixels, fb->width, fb->height, stride, w, h);
+                   lanczos_scale(pixels, pw, ph, stride, w, h);
     if (!filtered) SDL_UpdateTexture(texture, NULL, pixels, stride);
 
     // Into the window the logical size places the frame; an off-screen picture has none, so say where.

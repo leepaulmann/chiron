@@ -55,6 +55,7 @@
 #include <string.h>
 
 #include "shadow.h"
+#include "texlayer.h"
 #include "texture.h"
 
 extern struct hook_module texture_module;
@@ -640,11 +641,91 @@ static void clamp_z(int32_t *z, int n) {
     }
 }
 
+// ---- The high-resolution terrain layer --------------------------------------------
+
+// With CHIRON_TERRAIN_HIRES the layer (win32/gdi32_terrain.c) is told about each fill on a Buffer it follows, and the
+// fill is made again on the layer's plane, a copy of the Buffer at a few times its size: the same polygon with its
+// corners multiplied, the same texture coordinates and shading, so the texture's finer detail shows. The scratch the
+// second fill leaves is put back as the first left it, so nothing the game sees changes.
+const struct texture_layer *texture_layer;
+static int layer_depth;
+
+struct lpass {
+    buf_t hb;
+    int32_t pts[16];
+    uint8_t scratch[0x9bb570 - 0x9bb490];
+    int32_t tbl[4];
+};
+
+static int layer_begin(buf_t *b, const int32_t *pts, int n) {
+    if (!texture_layer || layer_depth || !pts || n <= 0 || n > 8) return 0;
+    int32_t x0 = 0x7fffffff, y0 = 0x7fffffff, x1 = -0x7fffffff, y1 = -0x7fffffff;
+    for (int i = 0; i < n; i++) {
+        int32_t x = pts[2 * i], y = pts[2 * i + 1];
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+    }
+    // The wrapping fills draw a pixel more on the right, which can be one past the clip.
+    int32_t r[4] = {x0, y0, x1 + 2, y1 + 1};
+    if (r[0] < b->clip[0]) r[0] = b->clip[0];
+    if (r[1] < b->clip[1]) r[1] = b->clip[1];
+    if (r[2] > b->clip[2] + 1) r[2] = b->clip[2] + 1;
+    if (r[3] > b->clip[3]) r[3] = b->clip[3];
+    return texture_layer->begin(b->bits, b->pitch, b->width, -b->neg_height, r);
+}
+
+static buf_t *layer_again(struct lpass *p, buf_t *b, const int32_t *pts, int n, int reads_dest) {
+    int pitch, sc;
+    int32_t clip[4];
+    uint8_t *plane = texture_layer->again(reads_dest, &pitch, &sc, clip);
+    if (!plane) return NULL;
+    p->hb = *b;
+    p->hb.bits = plane;
+    p->hb.base = NULL;
+    p->hb.dd = NULL;
+    p->hb.locks = 0;
+    p->hb.pitch = pitch;
+    p->hb.width = b->width * sc;
+    p->hb.neg_height = b->neg_height * sc;
+    memcpy(p->hb.clip, clip, sizeof(clip));
+    for (int i = 0; i < 4; i++) p->hb.full[i] = b->full[i] * sc;
+    for (int i = 0; i < 2 * n; i++) p->pts[i] = pts[i] * sc;
+    memcpy(p->scratch, S8, sizeof(p->scratch));
+    memcpy(p->tbl, game_tex_tbl, sizeof(p->tbl));
+    return &p->hb;
+}
+
+static void layer_restore(const struct lpass *p) {
+    memcpy(S8, p->scratch, sizeof(p->scratch));
+    memcpy(game_tex_tbl, p->tbl, sizeof(p->tbl));
+}
+
+// At the top of a fill: if the layer follows its Buffer, make the fill (CALL, on LB and LP), then again on the plane.
+#define LAYERED(B, PTS, N, READS, CALL)                       \
+    if (layer_begin(B, PTS, N)) {                             \
+        struct lpass lp_;                                     \
+        buf_t *LB = B;                                        \
+        const int32_t *LP = PTS;                              \
+        layer_depth++;                                        \
+        CALL;                                                 \
+        if ((LB = layer_again(&lp_, B, PTS, N, READS))) {     \
+            LP = lp_.pts;                                     \
+            CALL;                                             \
+            layer_restore(&lp_);                              \
+        }                                                     \
+        layer_depth--;                                        \
+        texture_layer->end();                                 \
+        return;                                               \
+    }
+
 void TEX_THIS texture_draw_trans(tex_t *t, buf_t *b, const int32_t *pts, int n, const int32_t *uv) {
     if (NEEDS_ORIG(b)) {
         orig_texture_draw_trans(t, b, pts, n, uv);
         return;
     }
+    LAYERED(b, pts, n, 0, texture_draw_trans(t, LB, LP, n, uv));
     begin(b, pts);
     T(0x9bb4f4) = P32(pts);
     T(0x9bb544) = P32(t->data);
@@ -680,6 +761,7 @@ void TEX_THIS texture_draw_trans_2(tex_t *t, buf_t *b, const int32_t *pts, int b
         orig_texture_draw_trans_2(t, b, pts, big);
         return;
     }
+    LAYERED(b, pts, big ? 8 : 4, 0, texture_draw_trans_2(t, LB, LP, big));
     trans_2_3(&V_TRANS, t, b, pts, big, 0);
 }
 void TEX_THIS texture_draw_trans_3(tex_t *t, buf_t *b, const int32_t *pts, int big) {
@@ -687,6 +769,7 @@ void TEX_THIS texture_draw_trans_3(tex_t *t, buf_t *b, const int32_t *pts, int b
         orig_texture_draw_trans_3(t, b, pts, big);
         return;
     }
+    LAYERED(b, pts, big ? 8 : 4, 0, texture_draw_trans_3(t, LB, LP, big));
     trans_2_3(&V_TRANS_3, t, b, pts, big, 1);
 }
 
@@ -711,6 +794,7 @@ void TEX_THIS texture_draw_upper_threshold_trans(tex_t *t, buf_t *b, const int32
         orig_texture_draw_upper_threshold_trans(t, b, pts, n, uv);
         return;
     }
+    LAYERED(b, pts, n, 0, texture_draw_upper_threshold_trans(t, LB, LP, n, uv));
     static const struct variant v = {0, 0, 0, LP_KEY, 0, EV_NONE};
     utt(&v, t, b, pts, n, uv, 0, 0);
 }
@@ -719,6 +803,7 @@ void TEX_THIS texture_draw_upper_threshold_trans_2(tex_t *t, buf_t *b, const int
         orig_texture_draw_upper_threshold_trans_2(t, b, pts, n, uv, color);
         return;
     }
+    LAYERED(b, pts, n, 0, texture_draw_upper_threshold_trans_2(t, LB, LP, n, uv, color));
     if (color == -1) return texture_draw_upper_threshold_trans(t, b, pts, n, uv);
     utt(&V_UTT_2, t, b, pts, n, uv, color, 1);
 }
@@ -727,6 +812,7 @@ void TEX_THIS texture_draw_trans_6(tex_t *t, buf_t *b, const int32_t *pts, int n
         orig_texture_draw_trans_6(t, b, pts, n, uv, color);
         return;
     }
+    LAYERED(b, pts, n, 0, texture_draw_trans_6(t, LB, LP, n, uv, color));
     if (color == -1) texture_draw_trans(t, b, pts, n, uv);
 }
 
@@ -763,6 +849,7 @@ void TEX_THIS texture_draw(tex_t *t, buf_t *b, const int32_t *pts, int32_t *z, i
         orig_texture_draw(t, b, pts, z, n, uv, thr);
         return;
     }
+    LAYERED(b, pts, n, 0, texture_draw(t, LB, LP, z, n, uv, thr));
     shaded(&V_DRAW, t, b, pts, z, n, uv, thr, 1, 0, 0);
 }
 void TEX_THIS texture_draw_2(tex_t *t, buf_t *b, const int32_t *pts, int32_t *z, int n, const int32_t *uv) {
@@ -770,6 +857,7 @@ void TEX_THIS texture_draw_2(tex_t *t, buf_t *b, const int32_t *pts, int32_t *z,
         orig_texture_draw_2(t, b, pts, z, n, uv);
         return;
     }
+    LAYERED(b, pts, n, 0, texture_draw_2(t, LB, LP, z, n, uv));
     shaded(&V_DRAW_2, t, b, pts, z, n, uv, 0, 0, 0, 0);
 }
 void TEX_THIS texture_draw_trans_4(tex_t *t, buf_t *b, const int32_t *pts, int32_t *z, int n, const int32_t *uv) {
@@ -777,6 +865,7 @@ void TEX_THIS texture_draw_trans_4(tex_t *t, buf_t *b, const int32_t *pts, int32
         orig_texture_draw_trans_4(t, b, pts, z, n, uv);
         return;
     }
+    LAYERED(b, pts, n, 0, texture_draw_trans_4(t, LB, LP, z, n, uv));
     shaded(&V_TRANS_4, t, b, pts, z, n, uv, 0, 0, 0, 0);
 }
 void TEX_THIS texture_draw_trans_5(tex_t *t, buf_t *b, const int32_t *pts, int32_t *z, int n, const int32_t *uv, int color) {
@@ -784,6 +873,7 @@ void TEX_THIS texture_draw_trans_5(tex_t *t, buf_t *b, const int32_t *pts, int32
         orig_texture_draw_trans_5(t, b, pts, z, n, uv, color);
         return;
     }
+    LAYERED(b, pts, n, 0, texture_draw_trans_5(t, LB, LP, z, n, uv, color));
     if (color == -1) return texture_draw_trans_4(t, b, pts, z, n, uv);
     shaded(&V_TRANS_5, t, b, pts, z, n, uv, 0, 0, color, 1);
 }
@@ -792,6 +882,7 @@ void TEX_THIS texture_draw_3(tex_t *t, buf_t *b, const int32_t *pts, int32_t *z,
         orig_texture_draw_3(t, b, pts, z, n, uv, color);
         return;
     }
+    LAYERED(b, pts, n, 0, texture_draw_3(t, LB, LP, z, n, uv, color));
     if (color == -1) return texture_draw_2(t, b, pts, z, n, uv);
     shaded(&V_DRAW_3, t, b, pts, z, n, uv, 0, 0, color, 1);
 }
@@ -800,6 +891,7 @@ void TEX_THIS texture_draw_4(tex_t *t, buf_t *b, const int32_t *pts, int32_t *z,
         orig_texture_draw_4(t, b, pts, z, n, uv, thr, color);
         return;
     }
+    LAYERED(b, pts, n, 0, texture_draw_4(t, LB, LP, z, n, uv, thr, color));
     if (color == -1) return texture_draw(t, b, pts, z, n, uv, thr);
     shaded(&V_DRAW_4, t, b, pts, z, n, uv, thr, 1, color, 1);
 }
@@ -816,6 +908,7 @@ void TEX_THIS texture_draw_mask_dest(tex_t *t, buf_t *b, const int32_t *pts, con
         orig_texture_draw_mask_dest(t, b, pts, mask, table, n, uv);
         return;
     }
+    LAYERED(b, pts, n, 1, texture_draw_mask_dest(t, LB, LP, mask, table, n, uv));
     if (!pts) return unlock_unlocked(b);
     if (!t->data || !mask) return unlock_unlocked(b);
     begin(b, pts);
@@ -860,6 +953,7 @@ void TEX_THIS texture_draw_coast(tex_t *t, buf_t *b, const int32_t *pts, const i
         orig_texture_draw_coast(t, b, pts, z, over, table, n, uv);
         return;
     }
+    LAYERED(b, pts, n, 0, texture_draw_coast(t, LB, LP, z, over, table, n, uv));
     coast(&V_COAST, t, b, pts, z, over, table, n, uv, 0, 0);
 }
 void TEX_THIS texture_draw_coast_2(tex_t *t, buf_t *b, const int32_t *pts, const int32_t *z, const tex_t *over, const uint8_t *table,
@@ -868,6 +962,7 @@ void TEX_THIS texture_draw_coast_2(tex_t *t, buf_t *b, const int32_t *pts, const
         orig_texture_draw_coast_2(t, b, pts, z, over, table, n, uv, color);
         return;
     }
+    LAYERED(b, pts, n, 0, texture_draw_coast_2(t, LB, LP, z, over, table, n, uv, color));
     if (color == -1) return texture_draw_coast(t, b, pts, z, over, table, n, uv);
     coast(&V_COAST_2, t, b, pts, z, over, table, n, uv, color, 1);
 }

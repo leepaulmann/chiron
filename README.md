@@ -113,6 +113,15 @@ selected name in the load and save box), and the scrolling credits, whose
 letters are a tint of the picture behind them rather than a colour.
 `CHIRON_TEXT_HIRES_STATS=1` prints what it costs; `2` also lists what was
 redrawn and what was not, and why; `3` also draws the redrawn text in magenta.
+
+`CHIRON_TERRAIN_HIRES=2` (off by default; 2 to 4) draws the map's terrain at
+twice the game's resolution: each terrain polygon is drawn a second time onto
+a copy of its picture at that size, so the textures' finer detail shows
+(water, coastlines, rivers, ground), much as the game's own largest zoom shows
+it. Units, bases, labels and everything else keep their own pixels. Like the
+text it changes only what the window shows. `CHIRON_TERRAIN_HIRES_STATS=1`
+prints what it costs (about 1 ms a frame); `3` tints everything not taken
+from the terrain layer magenta.
 To look at the enlarged picture itself, `CHIRON_OUTPUT_SNAPSHOT=file.bmp`
 saves the composited output (and a script's `snap NAME` steps save it beside
 the frame as `NAME.out.bmp`), and `CHIRON_OUTPUT_SIZE=2880x2160` composites it

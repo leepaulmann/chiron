@@ -16,12 +16,19 @@
 #include "loader/teb.h"
 #include "loader/thunks.h"
 #include "win32/gdi.h"
+#include "win32/gdi32_terrain.h"
 #include "win32/kernel32.h"
 #include "win32/win32.h"
 
 #define GAME_STACK_SIZE (16u << 20)
 
 extern void (*buffer_pixels_copied)(const uint8_t *src, const uint8_t *dst, int w, int h, int over);  // engine/buffer.c
+
+// The display layers that follow the Buffers' pixels as they are copied: the text's and the terrain's.
+static void pixels_copied(const uint8_t *src, const uint8_t *dst, int w, int h, int over) {
+    if (hires_on()) hires_engine_copy(src, dst, w, h, over);
+    if (terrain_hires_scale()) terrain_engine_copy(src, dst, w, h, over);
+}
 
 static struct pe_image *exe;
 static int known_build;
@@ -85,7 +92,8 @@ static void *game_thread(void *arg) {
         hooks_timers_kill_from = winmm_timers_kill_from;
         startprobe_imports(exe);
         hooks_apply(exe, reimpl_mode);
-        if (hires_on()) buffer_pixels_copied = hires_engine_copy;
+        if (hires_on() || terrain_hires_scale()) buffer_pixels_copied = pixels_copied;
+        if (terrain_hires_scale() && reimpl_mode == HOOKS_ON) texture_layer = &terrain_texture_layer;
         startprobe_install(exe);
     }
     // The MSVC entry point (WinMainCRTStartup) never returns; it calls ExitProcess.
