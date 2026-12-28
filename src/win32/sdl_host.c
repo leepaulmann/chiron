@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "gdi.h"
+#include "resample.h"
 
 static SDL_Window *window;
 static SDL_Renderer *renderer;
@@ -33,7 +34,9 @@ static int tex_w, tex_h;
 //     rather than 2x and stretched by 1.41).
 //   nearest: hard edges all the way (uneven pixel sizes at fractional scales).
 //   smooth: one smooth stretch (soft at large scales).
-enum { SCALE_SHARP, SCALE_CRISP, SCALE_NEAREST, SCALE_SMOOTH };
+//   lanczos: a Lanczos-3 filter with a little sharpening (resample.c, on the CPU), which smooths the steps between
+//     the game's pixels without going soft. CHIRON_SHARPEN sets the sharpening (0 none to 2, default 0.5).
+enum { SCALE_SHARP, SCALE_CRISP, SCALE_NEAREST, SCALE_SMOOTH, SCALE_LANCZOS };
 static int scale_mode = SCALE_CRISP;
 static SDL_Texture *scaled;  // sharp and crisp: the frame at a whole-number scale
 static int scaled_k;
@@ -41,6 +44,10 @@ static SDL_Texture *overlay;  // the high-resolution text, one texel per output 
 static int overlay_w, overlay_h;
 static uint32_t *frame;  // the frame with that text painted out
 static int frame_size;
+static SDL_Texture *big;  // lanczos: the frame filtered to its size in the window
+static uint32_t *big_pixels;
+static int big_w, big_h;
+static double sharpen = 0.5;
 static SDL_Texture *offscreen;  // CHIRON_OUTPUT_SIZE
 static int forced_w, forced_h;
 static Uint32 wake_event;
@@ -53,8 +60,12 @@ void sdl_host_init(void) {
     if (mode && !strcmp(mode, "nearest")) scale_mode = SCALE_NEAREST;
     else if (mode && !strcmp(mode, "sharp")) scale_mode = SCALE_SHARP;
     else if (mode && !strcmp(mode, "smooth")) scale_mode = SCALE_SMOOTH;
+    else if (mode && !strcmp(mode, "lanczos")) scale_mode = SCALE_LANCZOS;
     else if (mode && *mode && strcmp(mode, "crisp"))
-        fprintf(stderr, "chiron: CHIRON_SCALE=%s: expected crisp, sharp, nearest or smooth; using crisp\n", mode);
+        fprintf(stderr, "chiron: CHIRON_SCALE=%s: expected crisp, sharp, nearest, smooth or lanczos; using crisp\n",
+                mode);
+    const char *amount = getenv("CHIRON_SHARPEN");
+    if (amount && *amount) sharpen = atof(amount) < 0 ? 0 : atof(amount) > 2 ? 2 : atof(amount);
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");  // let SIGINT/SIGTERM end the process
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
@@ -190,6 +201,28 @@ static int sharp_scale(int ow, int oh) {
     return 1;
 }
 
+// For lanczos scaling, filter the frame to the w x h pixels it fills in the window and bring `big` up to date where
+// it changed. Returns 0 to draw the frame the usual way instead (no texture).
+static int lanczos_scale(const uint32_t *pixels, int pw, int ph, int stride, int w, int h) {
+    if (!big || big_w != w || big_h != h) {
+        if (big) SDL_DestroyTexture(big);
+        big = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+        free(big_pixels);
+        big_pixels = big ? malloc((size_t)w * h * 4) : NULL;
+        if (!big_pixels && big) SDL_DestroyTexture(big), big = NULL;
+        big_w = w, big_h = h;
+        if (big) SDL_SetTextureScaleMode(big, SDL_ScaleModeNearest);
+    }
+    if (!big) return 0;
+    struct resample_rect r;
+    resample_frame(pixels, pw, ph, stride, big_pixels, w, h, sharpen, &r);
+    if (r.w > 0 && r.h > 0) {
+        SDL_Rect sr = {r.x, r.y, r.w, r.h};
+        SDL_UpdateTexture(big, &sr, big_pixels + (size_t)r.y * w + r.x, w * 4);
+    }
+    return 1;
+}
+
 void sdl_host_present(struct surface *fb, const char *title) {
     sdl_host_init();
     if (!window) {
@@ -217,7 +250,10 @@ void sdl_host_present(struct surface *fb, const char *title) {
         // Letterbox and scale; SDL also maps mouse events back to these
         // logical coordinates.
         SDL_RenderSetLogicalSize(renderer, fb->width, fb->height);
-        SDL_SetTextureScaleMode(texture, scale_mode == SCALE_SMOOTH ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+        // Lanczos scaling leaves a window smaller than the frame to the plain smooth shrink.
+        SDL_SetTextureScaleMode(texture, scale_mode == SCALE_SMOOTH || scale_mode == SCALE_LANCZOS
+                                             ? SDL_ScaleModeLinear
+                                             : SDL_ScaleModeNearest);
     }
     snapshot_frame(fb);
     last_fb = fb;
@@ -259,8 +295,11 @@ void sdl_host_present(struct surface *fb, const char *title) {
         }
         if (!overlay) strings = 0;
     }
-    if (strings) SDL_UpdateTexture(texture, NULL, frame, fb->width * 4);
-    else SDL_UpdateTexture(texture, NULL, fb->bits, fb->stride);
+    const uint32_t *pixels = strings ? frame : (const uint32_t *)fb->bits;
+    int stride = strings ? fb->width * 4 : fb->stride;
+    int filtered = scale_mode == SCALE_LANCZOS && fb->bpp == 32 && scale > 1.0 &&
+                   lanczos_scale(pixels, fb->width, fb->height, stride, w, h);
+    if (!filtered) SDL_UpdateTexture(texture, NULL, pixels, stride);
 
     // Into the window the logical size places the frame; an off-screen picture has none, so say where.
     SDL_Rect place = {(ow - w) / 2, (oh - h) / 2, w, h};
@@ -268,7 +307,7 @@ void sdl_host_present(struct surface *fb, const char *title) {
     if (offscreen) SDL_SetRenderTarget(renderer, offscreen);
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
-    SDL_RenderCopy(renderer, sharp_scale(ow, oh) ? scaled : texture, NULL, to);
+    SDL_RenderCopy(renderer, filtered ? big : sharp_scale(ow, oh) ? scaled : texture, NULL, to);
     if (strings) SDL_RenderCopy(renderer, overlay, NULL, to);
     if (*output_snapshot) read_output(ow, oh);
     if (offscreen) {

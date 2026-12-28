@@ -15,6 +15,10 @@ add_executable(host_hires host_hires.c ${CMAKE_SOURCE_DIR}/src/win32/gdi32_hires
 target_include_directories(host_hires PRIVATE ${CMAKE_SOURCE_DIR}/src/win32)
 target_link_libraries(host_hires PkgConfig::FREETYPE m pthread)
 add_test(NAME host_hires COMMAND host_hires)
+add_executable(host_resample host_resample.c ${CMAKE_SOURCE_DIR}/src/win32/resample.c)
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/win32/resample.c PROPERTIES COMPILE_OPTIONS "-O3;-msse2;-mfpmath=sse")
+target_link_libraries(host_resample m pthread)
+add_test(NAME host_resample COMMAND host_resample)
 
 # Loader tests use a small Win32 program built with mingw, so they run without
 # any game files.

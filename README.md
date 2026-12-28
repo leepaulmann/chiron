@@ -86,8 +86,12 @@ shrinks it to fit (shrinking a little blurs less than stretching, so edges
 stay crisp at sizes such as 1024x768 on a 4K screen), `sharp` enlarges it by
 the largest whole number that fits and then smoothly stretches the rest of
 the way, `nearest` keeps hard pixel edges throughout (at fractional sizes
-some pixels come out wider than others), and `smooth` is a single smooth
-stretch.
+some pixels come out wider than others), `smooth` is a single smooth
+stretch, and `lanczos` enlarges it with a Lanczos filter and a little
+sharpening, which smooths away the steps between the game's pixels on the
+map and its units without going soft (`CHIRON_SHARPEN`, 0 to 2, sets the
+sharpening; the default is 0.5). Lanczos runs on the CPU over a few threads,
+redrawing only what changed: about 4 ms for a whole new 4K frame.
 `CHIRON_TEXT_AA=1` smooths the game's text: glyphs are drawn with grey levels
 and each edge pixel takes the nearest palette colour to the blend, in the
 same place and width as the plain text (which is what Windows drew in the

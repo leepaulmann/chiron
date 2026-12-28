@@ -17,6 +17,9 @@ add_compile_options(-Wall -Wno-unused-parameter -mincoming-stack-boundary=2 -fno
                     -fno-omit-frame-pointer -fwrapv)
 add_link_options(-no-pie)
 
+# The window's lanczos scaling runs per frame on the CPU, so it is optimised whatever the build type.
+set_source_files_properties(src/win32/resample.c PROPERTIES COMPILE_OPTIONS "-O3;-msse2;-mfpmath=sse")
+
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
@@ -180,6 +183,7 @@ add_executable(chiron
   src/win32/path.c
   src/win32/handles.c
   src/win32/sdl_host.c
+  src/win32/resample.c
   src/win32/advapi32.c
   src/win32/winmm.c
   src/win32/dsound.c
