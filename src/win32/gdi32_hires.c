@@ -1,4 +1,5 @@
-// A high-resolution text layer, on with CHIRON_TEXT_HIRES=1. The game draws its text into 8-bit Buffers at 1024x768,
+// A high-resolution text layer, on by default (CHIRON_TEXT_HIRES=0 turns it off, and so does CHIRON_TEXT_AA, whose
+// smoothed glyphs it cannot vouch for; the host skips it while the window shows the frame at its own size). The game draws its text into 8-bit Buffers at 1024x768,
 // which the window then blows up, so 10-pixel letters come out blocky. With the layer on, each string TextOutA draws is
 // also recorded (font, characters, colour, and the pixels it set) against the surface it was drawn on, and the record
 // follows the pixels as they are copied: through an unscaled SRCCOPY BitBlt or StretchBlt here, and through Chiron's
@@ -73,8 +74,8 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 int hires_on(void) {
     static int on = -1;
     if (on < 0) {
-        const char *v = getenv("CHIRON_TEXT_HIRES");
-        on = v && *v && strcmp(v, "0");
+        const char *v = getenv("CHIRON_TEXT_HIRES"), *aa = getenv("CHIRON_TEXT_AA");
+        on = !(v && !strcmp(v, "0")) && !(aa && *aa && strcmp(aa, "0"));
     }
     return on;
 }

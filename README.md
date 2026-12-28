@@ -91,10 +91,12 @@ stretch.
 `CHIRON_TEXT_AA=1` smooths the game's text: glyphs are drawn with grey levels
 and each edge pixel takes the nearest palette colour to the blend, in the
 same place and width as the plain text (which is what Windows drew in the
-game's 256-colour mode).
+game's 256-colour mode). It turns the high-resolution text below off.
 
-`CHIRON_TEXT_HIRES=1` (experimental) draws the game's text again at the
-window's own resolution, over the enlarged picture. It covers the bottom
+The game's text is drawn again at the window's own resolution, over the
+enlarged picture, whenever the window is larger than the game's screen
+(`CHIRON_TEXT_HIRES=0` turns this off and shows the game's own pixel text
+enlarged with the rest). It covers the bottom
 panels, popups and tutorial notes, the title menu and its dialogs, the base
 screen and production picker, map labels, menus, the message ticker and
 message list, the Datalinks, design workshop, social engineering, the

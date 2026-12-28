@@ -1,4 +1,4 @@
-// The high-resolution text layer (CHIRON_TEXT_HIRES=1): see gdi32_hires.c.
+// The high-resolution text layer (on unless CHIRON_TEXT_HIRES=0): see gdi32_hires.c.
 #pragma once
 
 #include <ft2build.h>

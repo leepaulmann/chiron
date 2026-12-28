@@ -1,7 +1,9 @@
 // The one real window: an SDL window showing the game's main framebuffer,
-// scaled to whatever size the player gives it. With CHIRON_TEXT_HIRES=1 the
+// scaled to whatever size the player gives it. Unless CHIRON_TEXT_HIRES=0, the
 // strings gdi32_hires.c can vouch for are painted out of the frame before it
-// is scaled and drawn again over it at the window's resolution.
+// is scaled and drawn again over it at the window's resolution, whenever the
+// window shows the frame larger than its own size (at its own size the game's
+// pixels are already exact, and redrawn text would only look different).
 //
 // Debugging aids for what only the scaled picture shows: CHIRON_OUTPUT_SNAPSHOT
 // =file.bmp keeps that file showing the latest output as composited (at most
@@ -237,7 +239,7 @@ void sdl_host_present(struct surface *fb, const char *title) {
     double scale = (double)ow / fb->width < (double)oh / fb->height ? (double)ow / fb->width : (double)oh / fb->height;
     int w = (int)(fb->width * scale + 0.5), h = (int)(fb->height * scale + 0.5);
     int strings = 0;
-    if (hires_on() && fb->bpp == 32) {
+    if (hires_on() && fb->bpp == 32 && scale > 1.0) {
         if (frame_size != fb->width * fb->height) {
             frame_size = fb->width * fb->height;
             frame = realloc(frame, (size_t)frame_size * 4);

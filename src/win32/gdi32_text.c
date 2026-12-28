@@ -2,7 +2,8 @@
 // ship with the game. Glyphs are rendered without anti-aliasing, as Windows
 // did for these sizes, so text lands on exact palette colours. CHIRON_TEXT_AA=1
 // draws them smoothed instead (grey levels blended to the nearest colour), with
-// the same advances, so the game's measures and layout don't change.
+// the same advances, so the game's measures and layout don't change (and the
+// high-resolution text layer, gdi32_hires.c, is off).
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_TRUETYPE_TABLES_H
