@@ -1,4 +1,4 @@
-// A high-resolution terrain layer (CHIRON_TERRAIN_HIRES=N, 2 to 4; off by default). The map's ground is drawn by the
+// A high-resolution terrain layer (CHIRON_TERRAIN_HIRES=N, 2 to 4; 2 by default, 0 turns it off). The map's ground is drawn by the
 // Texture class's polygon fills (engine/texture.c) at 1024x768, but its textures hold more detail than that shows: the
 // game's own largest zoom brings out finer rock, river and ground. With the layer on, each fill is made a second time
 // on a plane N times the surface's size (the same fill, its corners multiplied by N), so every surface a fill draws on
@@ -65,7 +65,7 @@ int terrain_hires_scale(void) {
     static int scale = -1;
     if (scale < 0) {
         const char *v = getenv("CHIRON_TERRAIN_HIRES");
-        scale = v ? atoi(v) : 0;
+        scale = v && *v ? atoi(v) : 2;
         if (scale == 1) scale = 2;
         if (scale < 0 || scale > 4) scale = 0;
         N = scale;

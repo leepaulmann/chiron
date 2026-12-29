@@ -114,7 +114,7 @@ letters are a tint of the picture behind them rather than a colour.
 `CHIRON_TEXT_HIRES_STATS=1` prints what it costs; `2` also lists what was
 redrawn and what was not, and why; `3` also draws the redrawn text in magenta.
 
-`CHIRON_TERRAIN_HIRES=2` (off by default; 2 to 4) draws the map's terrain at
+`CHIRON_TERRAIN_HIRES=2` (the default; 3 or 4 for more, 0 turns it off) draws the map's terrain at
 twice the game's resolution: each terrain polygon is drawn a second time onto
 a copy of its picture at that size, so the textures' finer detail shows
 (water, coastlines, rivers, ground), much as the game's own largest zoom shows

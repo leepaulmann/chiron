@@ -275,6 +275,7 @@ def run(mode, steps, out, binary, timeout, save=None, files=()):
     # The high-resolution text layer changes only the window, never a snap's frames, but its cost shifts the
     # info panel's typing against the steps; leave it off unless the caller asks for it.
     env.setdefault("CHIRON_TEXT_HIRES", "0")
+    env.setdefault("CHIRON_TERRAIN_HIRES", "0")
     args =[binary] + (["--original"] if mode.startswith(("original", "prepare")) else [])
     if SCREEN != (1024, 768) and not mode.startswith("prepare"):
         args += ["--screen", "%dx%d" % SCREEN]
