@@ -126,6 +126,7 @@ enum {
     S_PICTURE = 0x6832b0,
     S_PICTURE_2 = 0x6832bc,
 };
+enum { PICTURE_W = 1024, PICTURE_H = 768 };  // the larger picture
 enum { GW_TABLE_B = 0xa4, TEXT_FLAGS = 0x1000020, TEXT_X = 0x1e, TEXT_SIZE = 0x190, FACE_SIZE = 0xe, BACK = 9, DELAY = 0x1e };
 
 static char *text(uint32_t addr) { return game_at(addr); }
@@ -136,8 +137,19 @@ static void *wave(void) { return game_at(WAVE); }
 static char *next_line(void) { return ((char *(*)(void))game_text_get)(); }
 
 // GraphicWin's picture load (0x5d5500): into the window's Buffer, unless the window is kept from drawing (0x800000).
+// On a screen larger than the pictures (the original leaves the rest of the window unpainted) it is centred on black.
 static void load_picture(struct game_credits *cr, const char *name) {
     if (cr->win.flags & 0x800000) return;
+    if (word(SCREEN_W) > PICTURE_W || word(SCREEN_H) > PICTURE_H) {
+        struct game_buffer pic;
+        buffer_ctor(&pic);
+        graphic_win_fill(&cr->win, 0);
+        if (!buffer_load_pcx(&pic, name, NULL, 0xa, 0xec))
+            buffer_copy_full(&pic, &cr->buf, 0, 0, ui_centred(word(SCREEN_W), pic.width), ui_centred(word(SCREEN_H), -pic.neg_height),
+                             pic.width, -pic.neg_height);
+        buffer_dtor(&pic);
+        return;
+    }
     buffer_load_pcx(&cr->buf, name, NULL, 0xa, 0xec);
 }
 
@@ -244,7 +256,8 @@ static void UI_THIS credits_show(struct game_credits *cr) {
     strcat(name, text(word(SCREEN_W) == 800 ? S_PICTURE : S_PICTURE_2));
     load_picture(cr, name);
 
-    graphic_win_init(&cr->text, TEXT_X, word(SCREEN_W) == 800 ? 0x64 : 0xc8, TEXT_SIZE, TEXT_SIZE, NULL, TEXT_FLAGS, &cr->win, NULL,
+    graphic_win_init(&cr->text, TEXT_X + ui_centred(word(SCREEN_W), PICTURE_W),
+                     (word(SCREEN_W) == 800 ? 0x64 : 0xc8) + ui_centred(word(SCREEN_H), PICTURE_H), TEXT_SIZE, TEXT_SIZE, NULL, TEXT_FLAGS, &cr->win, NULL,
                      NULL);
     graphic_win_fill(&cr->text, BACK);
     *(uint32_t *)((uint8_t *)&cr->text + GW_TABLE_B) = game_va(COLOR_TABLE);

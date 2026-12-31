@@ -84,7 +84,7 @@ line; lines starting with `#` are comments. All are optional:
 | Key | Values | Default | For one run |
 |---|---|---|---|
 | `game` | the game's folder (`--setup` writes it) | found | `--game` |
-| `screen` | the screen size the game sees, such as `1280x960` | `1024x768` | `--screen` |
+| `screen` | the screen size the game sees, such as `1920x1080` | `1024x768` | `--screen` |
 | `fullscreen` | `yes` or `no` | as you left it | `--fullscreen`, `--windowed` |
 | `volume` | `0` to `100` | `100` | `--volume` |
 | `scale` | `crisp`, `sharp`, `nearest`, `smooth` or `lanczos` | `crisp` | `CHIRON_SCALE` |
@@ -109,8 +109,14 @@ data and the little that is left. Everything is drawn by Chiron's own GDI
 and DirectDraw into an SDL window.
 
 Not there yet: network multiplayer (Chiron has no DirectPlay, so only the
-game's hotseat and e-mail modes can be chosen, and those are little tested),
-and screen sizes other than 1024x768 and 800x600 are little tested.
+game's hotseat and e-mail modes can be chosen, and those are little tested).
+
+Wide screens work: with `screen = 1920x1080`, say, the map fills the screen
+round the control panel and shows more of the planet, and the game's other
+screens, which were drawn for 1024x768, open in the middle at their own size.
+The rules are the same at any size. The main screens have been looked through
+at 1920x1080, but only 1024x768 and 800x600 are compared with the original
+pixel by pixel.
 
 ## The picture
 

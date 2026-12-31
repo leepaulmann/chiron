@@ -159,7 +159,9 @@ void famewin_position(struct famewin_position *p, int big, int screen_w, int scr
         *p = (struct famewin_position){0, 0, 0x320, 0x258, 0, 0};
         return;
     }
-    *p = (struct famewin_position){(screen_w - 0x400) / 2, screen_h - 0x300, 0x400, 0x300, 0x77, 0x50};
+    // The original puts a screen taller than 768 pixels' window at the foot (y = screen_h - 0x300); here it is in the middle.
+    int y = screen_h > 0x300 ? ui_centred(screen_h, 0x300) : screen_h - 0x300;
+    *p = (struct famewin_position){(screen_w - 0x400) / 2, y, 0x400, 0x300, 0x77, 0x50};
 }
 
 void famewin_banner(int *left, int *width, int offset_x, int text_width) {

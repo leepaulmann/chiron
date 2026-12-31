@@ -163,11 +163,16 @@ static void UI_THIS interlude_show(struct game_interlude *il, char *label) {
 
     int32_t r[4];
     memcpy(r, b->full, sizeof r);
+    // The text stands on the picture: on a screen larger than the picture, where the original writes it from the window's left
+    // edge, its place is worked out as on a 1024x768 screen and moved with the picture.
+    int dx = ui_centred(r[2], 0x400), dy = ui_centred(r[3], 0x300);
+    if (dx) r[2] = 0x400;
+    if (dy) r[3] = 0x300;
     interlude_text_rect_1(r);
     int lower = !strcmp(label, text(S_LOWER_1)) || !strcmp(label, text(S_LOWER_2));
     int text_h = buffer_write_strings_height(b, (struct str_list *)l, r[2] - r[0], 0);
     interlude_text_rect_2(r, lower, text_h);
-    il->text_rect = (struct ui_rect){r[0], r[1], r[2], r[3]};
+    il->text_rect = (struct ui_rect){r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy};
 
     UI_VCALL(void(UI_THIS *)(void *, int, int, int), il, VT_SET_MODAL, 0, 0, 0);
     graphic_win_close(&il->win);

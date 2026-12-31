@@ -15,6 +15,11 @@ struct ui_rect {
     int32_t left, top, right, bottom;
 };
 
+// Where a screen made for `size` pixels starts on a screen of `screen` pixels: in the middle of a larger one, at the corner
+// otherwise. The original knows 800x600 and 1024x768 only, where this is 0; on larger screens it leaves some of its screens in
+// a corner or at the foot, and Chiron centres them.
+static inline int ui_centred(int screen, int size) { return screen > size ? (screen - size) / 2 : 0; }
+
 // A hook table entry: the original's address, our function, and the first bytes of the original (whole
 // instructions, at least five). There is no check, so the shadow entry is the function itself, and nothing
 // calls the original: the trampoline's pointer and the call counts are objects of their own.

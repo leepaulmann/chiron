@@ -26,12 +26,12 @@ static void expect_rect(int line, const char *what, const int32_t *r, int left, 
 
 int main(void) {
     // The window: 800 by 600 in the corner for the small screen; for the big one 1024 by 768 with x half what the screen has over
-    // 1024, and y the whole of what it has over 768 (not halved); the picture at (0x70, 0x54) in it.
+    // 1024, and y half what it has over 768 (the original takes the whole); the picture at (0x70, 0x54) in it.
     struct monuwin_position p;
     monuwin_position(&p, 0, 800, 600);
     EXPECT(p.x, 0), EXPECT(p.y, 0), EXPECT(p.w, 0x320), EXPECT(p.h, 0x258), EXPECT(p.offset_x, 0), EXPECT(p.offset_y, 0);
     monuwin_position(&p, 1, 1280, 1024);
-    EXPECT(p.x, 128), EXPECT(p.y, 256), EXPECT(p.w, 0x400), EXPECT(p.h, 0x300), EXPECT(p.offset_x, 0x70), EXPECT(p.offset_y, 0x54);
+    EXPECT(p.x, 128), EXPECT(p.y, 128), EXPECT(p.w, 0x400), EXPECT(p.h, 0x300), EXPECT(p.offset_x, 0x70), EXPECT(p.offset_y, 0x54);
     monuwin_position(&p, 1, 1000, 700);  // (a screen narrower than the window: the division rounds toward zero)
     EXPECT(p.x, -12), EXPECT(p.y, -68);
 

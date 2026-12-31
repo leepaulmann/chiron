@@ -16,6 +16,10 @@ static void check_(int line, const char *what, long got, long want) {
 
 int main(void) {
     int x, y;
+    // The main map's window ends where the panel starts, or goes on behind it on a wide screen.
+    EXPECT(mapwin_behind_panel(768 - 233, 768, 233), 0);
+    EXPECT(mapwin_behind_panel(1080, 1080, 233), 233);
+    EXPECT(mapwin_behind_panel(400, 768, 233), 0);  // (a window shorter than that)
     mapwin_middle(80, 40, &x, &y);  // 40, 20: the same parity
     EXPECT(x, 40);
     EXPECT(y, 20);

@@ -260,7 +260,9 @@ static int UI_THIS ratingwin_init(struct game_ratingwin *rw) {
     rw->x = sz.x, rw->y = sz.y;
     rw->clip.left = sz.x, rw->clip.top = sz.y;
     rw->clip.right = rw->w + sz.x, rw->clip.bottom = rw->h + sz.y;
-    graphic_win_init(&rw->win, 0, 0, sz.width, sz.height, game_at(rw->big ? 0x876474 : 0x876470), 0x1000000, NULL, NULL, NULL);
+    // (The original's window is at the screen's corner whatever its size.)
+    graphic_win_init(&rw->win, ui_centred(*game_win_screen_w, sz.width), ui_centred(*game_win_screen_h, sz.height), sz.width, sz.height,
+                     game_at(rw->big ? 0x876474 : 0x876470), 0x1000000, NULL, NULL, NULL);
 
     const struct font *metric = font_in(FONT_METRIC);
     rw->line_h = ratingwin_line_height(metric->first, metric->ascent, metric->height);

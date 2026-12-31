@@ -53,7 +53,9 @@ void monuwin_position(struct monuwin_position *p, int big, int screen_w, int scr
         *p = (struct monuwin_position){0, 0, 0x320, 0x258, 0, 0};
         return;
     }
-    *p = (struct monuwin_position){(screen_w - 0x400) / 2, screen_h - 0x300, 0x400, 0x300, 0x70, 0x54};
+    // The original puts a screen taller than 768 pixels' window at the foot (y = screen_h - 0x300); here it is in the middle.
+    int y = screen_h > 0x300 ? ui_centred(screen_h, 0x300) : screen_h - 0x300;
+    *p = (struct monuwin_position){(screen_w - 0x400) / 2, y, 0x400, 0x300, 0x70, 0x54};
 }
 
 void monuwin_rects(struct monuwin_rects *r, int dx, int dy, int fourteen) {

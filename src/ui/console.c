@@ -488,7 +488,9 @@ static void console_desktop_rect(struct game_console *c) {
     *word_at(DESKTOP_W) = w;
     c->screen_h = h;
     *word_at(DESKTOP_H) = h;
-    *word_at(DESKTOP_H2) = h;
+    // The panel is 1024 wide: on a wider screen (where the original leaves the corners beside it black) the window goes on
+    // behind it to the foot, and the map with it (mapwin.c's behind_panel).
+    *word_at(DESKTOP_H2) = w > 0x400 ? *word_at(SCREEN_H) : h;
     word_at(DESKTOP_RECT)[0] = 0;
     word_at(DESKTOP_RECT)[1] = 0;
     word_at(DESKTOP_RECT)[2] = *word_at(DESKTOP_W);

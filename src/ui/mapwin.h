@@ -12,6 +12,9 @@ void mapwin_spare_rect(int number, int32_t rect[4]);
 // where needed to share the row's parity (the map's squares lie on alternate columns of each row).
 void mapwin_middle(int width, int height, int *x, int *y);
 
+// How many pixels of the main map's window (win_h high) lie behind the main screen's panel (panel_h high, at the screen's foot).
+int mapwin_behind_panel(int win_h, int screen_h, int panel_h);
+
 // The squares a map window shows: the top-left square and how many columns and rows it spans.
 struct mapwin_view {
     int left, top, cols, rows;

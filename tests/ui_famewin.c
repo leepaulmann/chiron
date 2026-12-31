@@ -64,12 +64,12 @@ int main(void) {
     EXPECT(famewin_line_height(0, 12, 15), 15);
     EXPECT(famewin_line_height(2, 12, 15), 17);
 
-    // The window: 800 by 600 at the corner, or 1024 by 768 across the middle with y a whole `screen_h - 0x300`.
+    // The window: 800 by 600 at the corner, or 1024 by 768 across the middle with y the middle too (the original's is the whole `screen_h - 0x300`).
     struct famewin_position p;
     famewin_position(&p, 0, 1024, 768);
     EXPECT(p.x, 0), EXPECT(p.y, 0), EXPECT(p.w, 0x320), EXPECT(p.h, 0x258), EXPECT(p.offset_x, 0), EXPECT(p.offset_y, 0);
     famewin_position(&p, 1, 1280, 1024);
-    EXPECT(p.x, 128), EXPECT(p.y, 256), EXPECT(p.w, 0x400), EXPECT(p.h, 0x300), EXPECT(p.offset_x, 0x77), EXPECT(p.offset_y, 0x50);
+    EXPECT(p.x, 128), EXPECT(p.y, 128), EXPECT(p.w, 0x400), EXPECT(p.h, 0x300), EXPECT(p.offset_x, 0x77), EXPECT(p.offset_y, 0x50);
     famewin_position(&p, 1, 1023, 768);
     EXPECT(p.x, 0);  // minus one half, toward zero
 

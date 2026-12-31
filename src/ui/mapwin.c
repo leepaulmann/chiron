@@ -179,7 +179,7 @@ void site_set(int x, int y, int site);
 
 enum {
     MAPWIN_ON = 0x1dd74, MAPWIN_TOGGLE_B = 0x1dd78, MAPWIN_ZOOM = 0x1dd98, MAPWIN_CENTER_X = 0x1dd9c, MAPWIN_CENTER_Y = 0x1dda0,
-    MAPWIN_CURSOR = 0x1ef4c, MAPWIN_CURSOR_SHAPE = 0x1ef50, SCREEN_WIDTH = 0x939e5c, PLAYER = 0x9392b8, START_X = 0x9392c0,
+    MAPWIN_CURSOR = 0x1ef4c, MAPWIN_CURSOR_SHAPE = 0x1ef50, SCREEN_WIDTH = 0x939e5c, SCREEN_HEIGHT = 0x9b7b20, PANEL_HEIGHT = 0x7af59c, PLAYER = 0x9392b8, START_X = 0x9392c0,
     START_Y = 0x939340, MAPWIN_TILE_LEFT = 0x1dda4, MAPWIN_TILE_TOP = 0x1dda8, MAPWIN_PIXEL_LEFT = 0x1ddac, MAPWIN_PIXEL_TOP = 0x1ddb0,
     MAPWIN_TILE_W = 0x1ddb4, MAPWIN_TILE_H = 0x1ddb8, MAPWIN_STEP_X = 0x1ddbc, MAPWIN_STEP_Y = 0x1ddc0, MAPWIN_COLS_A = 0x1ddcc, MAPWIN_ROWS_A = 0x1ddd0, MAPWIN_COLS_B = 0x1ddd4,
     MAPWIN_ROWS_B = 0x1ddd8,
@@ -403,17 +403,40 @@ static int mapwin_corner(uint8_t *mw, int x, int y, int corner);
 
 // ---- Geometry -------------------------------------------------------------------------------------------------
 
+// How much of the window's foot lies behind the main screen's panel. The original's main map ends where the panel starts, and
+// so does Chiron's on a screen up to 1024 wide; on a wider one the panel does not reach the sides, and the Console's window
+// goes on to the foot of the screen (console_desktop_rect), so the map fills the corners the original leaves black. The view's
+// rows (MAPWIN_ROWS_A and _B), its centre, the scroll box and the scrolling's limits stay those of the part above the panel, as
+// everything outside this file takes them; only the drawing goes on below.
+int mapwin_behind_panel(int win_h, int screen_h, int panel_h) {
+    int behind = win_h - (screen_h - panel_h);
+    return behind > 0 ? behind : 0;
+}
+
+static int behind_panel(const uint8_t *mw) {
+    if (mw != game_at(CONSOLE)) return 0;
+    const uint8_t *win = mw + *(const int32_t *)(*(uint8_t *const *)mw + 4);
+    return mapwin_behind_panel(-*(const int32_t *)(win + 0x4c8), word(SCREEN_HEIGHT), word(PANEL_HEIGHT));
+}
+
+// The rows of squares the window draws: the view's two halves, and the rows behind the panel's height.
+static int drawn_rows(const uint8_t *mw) {
+    int rows = *(const int32_t *)(mw + MAPWIN_ROWS_A) + *(const int32_t *)(mw + MAPWIN_ROWS_B), behind = behind_panel(mw);
+    int step = *(const int32_t *)(mw + MAPWIN_STEP_Y);
+    return behind && step > 0 ? rows + (behind + step - 1) / step : rows;
+}
+
 // Whether square (x, y) is in the window's view at least `margin` squares in from its edges (0x4216f0, with the column taken
 // across the map's edge when it wraps). With a margin, a land square on the map above the shore must also be lifted no
 // higher than the top's margin allows (its row less its height, plus 3).
-static int in_view_margin(uint8_t *mw, int x, int y, int margin) {
+static int in_view_margin(uint8_t *mw, int x, int y, int margin, int rows) {
     int top = *(int32_t *)(mw + MAPWIN_TILE_TOP), left = *(int32_t *)(mw + MAPWIN_TILE_LEFT);
     if (margin && y >= 0 && y < *game_map_height && x >= 0 && x < *game_map_width) {
         int height = *(uint8_t *)((uint8_t *)*game_map + (y * *game_map_half_width + (x >> 1)) * 44);
         if ((height & 0xe0) > 0x60 && y - (height >> 5) + 3 < top + margin) return 0;
     }
     if (y < top + margin) return 0;
-    if (y >= top + *(int32_t *)(mw + MAPWIN_ROWS_A) + *(int32_t *)(mw + MAPWIN_ROWS_B) - margin) return 0;
+    if (y >= top + rows - margin) return 0;
     int cols = *(int32_t *)(mw + MAPWIN_COLS_A) + *(int32_t *)(mw + MAPWIN_COLS_B), xx = x;
     if (!(*game_map_flat & 1)) {
         if (x < left + margin) xx = *game_map_width + x;
@@ -422,11 +445,12 @@ static int in_view_margin(uint8_t *mw, int x, int y, int margin) {
     return xx >= left + margin && xx < left + cols - margin;
 }
 
-static int in_view(uint8_t *mw, int x, int y) { return in_view_margin(mw, x, y, 0); }
+// Whether the window draws the square.
+static int in_view(uint8_t *mw, int x, int y) { return in_view_margin(mw, x, y, 0, drawn_rows(mw)); }
 
 // The method itself (0x4216f0), which the base screen's exit and the scenario editor call by address.
 static int UI_THIS mapwin_in_view_method(uint8_t *mw, int x, int y, int margin) {
-    return in_view_margin(mw, x, y, margin);
+    return in_view_margin(mw, x, y, margin, *(int32_t *)(mw + MAPWIN_ROWS_A) + *(int32_t *)(mw + MAPWIN_ROWS_B));
 }
 
 // Where square (x, y) lies on the window: its column counted from the view's left (across the map's edge when the map wraps,
@@ -436,7 +460,7 @@ static void UI_THIS mapwin_tile_to_pixel(uint8_t *mw, int x, int y, int *px, int
     struct mapwin_view v = {
         .left = *(int32_t *)(mw + MAPWIN_TILE_LEFT), .top = *(int32_t *)(mw + MAPWIN_TILE_TOP),
         .cols = *(int32_t *)(mw + MAPWIN_COLS_A) + *(int32_t *)(mw + MAPWIN_COLS_B),
-        .rows = *(int32_t *)(mw + MAPWIN_ROWS_A) + *(int32_t *)(mw + MAPWIN_ROWS_B),
+        .rows = drawn_rows(mw),
     };
     int dx = mapwin_tile_column(x, y, &v, *game_map_width, *game_map_flat & 1);
     *px = *(int32_t *)(mw + MAPWIN_STEP_X) * (dx - 1) + *(int32_t *)(mw + MAPWIN_PIXEL_LEFT);
@@ -691,7 +715,7 @@ static void UI_THIS mapwin_calculate_dimensions(uint8_t *mw) {
     F(MAPWIN_TILE_W) = 8 * u;
     F(MAPWIN_TILE_H) = 4 * u;
     uint8_t *win = mw + *(int32_t *)(*(uint8_t **)mw + 4);
-    int win_w = *(int32_t *)(win + 0x4c4), win_h = -*(int32_t *)(win + 0x4c8);
+    int win_w = *(int32_t *)(win + 0x4c4), win_h = -*(int32_t *)(win + 0x4c8) - behind_panel(mw);
     F(MAPWIN_COLS_A) = (win_w + 8 * u - 1) / (8 * u);
     F(MAPWIN_ROWS_A) = (4 * u + win_h + 2 * u - 1) / (4 * u);
     F(MAPWIN_COLS_B) = (win_w + 4 * u + 8 * u - 1) / (8 * u);
@@ -1709,7 +1733,7 @@ static void UI_THIS mapwin_draw_vehicles_2(uint8_t *mw, int x, int y, int radius
 // column), those on the map with a base (bit 0 of byte 8, an owner below 8 in byte 2) drawn as draw_bases does, for the
 // viewing faction (or -1 with the whole map shown), half a square higher.
 static void UI_THIS mapwin_gen_bases_only(uint8_t *mw) {
-    for (int r = 0; r < *(int32_t *)(mw + MAPWIN_ROWS_A) + *(int32_t *)(mw + MAPWIN_ROWS_B) + 1; r++) {
+    for (int r = 0, rows = drawn_rows(mw); r < rows + 1; r++) {
         int row = *(int32_t *)(mw + MAPWIN_TILE_TOP) + r, col = *(int32_t *)(mw + MAPWIN_TILE_LEFT) + (r & 1);
         int n = r & 1 ? *(int32_t *)(mw + MAPWIN_COLS_A) : *(int32_t *)(mw + MAPWIN_COLS_B);
         for (; n > 0; n--, col += 2) {
@@ -2067,7 +2091,7 @@ static int uncovered(uint8_t *mw, int x, int y, int grow) {
 // Calls `fn` for each square of the view on the map (over each row of the view, one more than its two halves' rows, the
 // second half's columns on even rows and the first's on odd ones, every other column, wrapped round the map).
 static void each_square(uint8_t *mw, void (*fn)(uint8_t *mw, int x, int y, int arg), int arg) {
-    for (int r = 0; r < *(int32_t *)(mw + MAPWIN_ROWS_A) + *(int32_t *)(mw + MAPWIN_ROWS_B) + 1; r++) {
+    for (int r = 0, rows = drawn_rows(mw); r < rows + 1; r++) {
         int row = *(int32_t *)(mw + MAPWIN_TILE_TOP) + r, col = *(int32_t *)(mw + MAPWIN_TILE_LEFT) + (r & 1);
         int n = r & 1 ? *(int32_t *)(mw + MAPWIN_COLS_A) : *(int32_t *)(mw + MAPWIN_COLS_B);
         for (; n > 0; n--, col += 2) {
@@ -2156,7 +2180,7 @@ static void UI_THIS mapwin_draw_map(uint8_t *mw, int flag) {
     if (old_left == left && old_top == top) return;
     int width = *game_map_width, flat = *game_map_flat & 1;
     int cols = *(int32_t *)(mw + MAPWIN_COLS_B) + *(int32_t *)(mw + MAPWIN_COLS_A);
-    int rows = *(int32_t *)(mw + MAPWIN_ROWS_B) + *(int32_t *)(mw + MAPWIN_ROWS_A);
+    int rows = drawn_rows(mw);
     int32_t *cb = (int32_t *)(mw + MAPWIN_COLS_BOX), *rb = (int32_t *)(mw + MAPWIN_ROWS_BOX);
     // The columns the move uncovered (as the original works them out, quirks kept: a move further than the view puts the
     // box's far edge a map's width away).
@@ -2261,7 +2285,7 @@ static int cursor_in_view(uint8_t *mw, int *x, int *y) {
     int player = word(PLAYER), cx = word(START_X + player * 4), cy = word(START_Y + player * 4);
     *x = cx, *y = cy;
     int top = *(int32_t *)(mw + MAPWIN_TILE_TOP), left = *(int32_t *)(mw + MAPWIN_TILE_LEFT);
-    if (cy < top || cy >= top + *(int32_t *)(mw + MAPWIN_ROWS_A) + *(int32_t *)(mw + MAPWIN_ROWS_B)) return 0;
+    if (cy < top || cy >= top + drawn_rows(mw)) return 0;
     int cols = *(int32_t *)(mw + MAPWIN_COLS_A) + *(int32_t *)(mw + MAPWIN_COLS_B), xx = cx;
     if (!(*game_map_flat & 1)) {
         if (cx < left) xx = *game_map_width + cx;
