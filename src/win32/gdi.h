@@ -98,6 +98,15 @@ void hires_report(const struct surface *fb);
 void sdl_host_init(void);
 // Show the framebuffer in the window, creating the window on first use.
 void sdl_host_present(struct surface *fb, const char *title);
+// How the window opens: fullscreen 1 or 0, or -1 for as it was left. `file` keeps its size, place and fullscreen
+// from run to run (NULL to neither read nor write one). Call before the first present.
+void sdl_host_window_options(int fullscreen, const char *file);
+void sdl_host_window_event(int event);  // an SDL_WINDOWEVENT's kind
+void sdl_host_window_tick(void);        // write the window's place once it has settled
+void sdl_host_window_save(void);        // write it now if it has changed
+void sdl_host_toggle_fullscreen(void);
+// In fullscreen, move a point in the black borders to the picture's nearest edge.
+void sdl_host_clamp_mouse(int *x, int *y);
 void sdl_host_snapshot_tick(void);  // write a held-back CHIRON_SNAPSHOT frame
 void sdl_host_save_frame(const char *path);  // a script's "snap FILE"
 void sdl_host_wake(void);  // wake a blocked GetMessage from another thread

@@ -110,6 +110,13 @@ static int mkdirs(const char *path) {
     return mkdir(p, 0755) && errno != EEXIST ? -1 : 0;
 }
 
+int install_window_file(char *out, size_t outlen) {
+    char dir[3072];
+    xdg_dir("XDG_STATE_HOME", ".local/state", dir, sizeof(dir));
+    snprintf(out, outlen, "%s/window", dir);
+    return mkdirs(dir);
+}
+
 int install_config_get(const char *key, char *out, size_t outlen) {
     char path[4096], line[4200];
     config_path(path, sizeof(path));

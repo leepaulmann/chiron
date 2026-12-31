@@ -12,6 +12,7 @@
 #include "engine/patches.h"
 #include "engine/startprobe.h"
 #include "install/install.h"
+#include "install/settings.h"
 #include "loader/modules.h"
 #include "loader/teb.h"
 #include "loader/thunks.h"
@@ -44,10 +45,13 @@ static void usage(void) {
             "  --user DIR           folder for saves and settings (default: ~/.local/share/chiron/user)\n"
             "  --exe NAME           executable inside the game folder (default: terranx.exe)\n"
             "  --screen WxH         screen size reported to the game (default: 1024x768)\n"
+            "  --fullscreen         start filling the screen (Alt+Enter switches while playing)\n"
+            "  --windowed           start in a window\n"
             "  --volume N           master volume, 0-100 (default: 100)\n"
             "  --original           run only the game's own code, none of Chiron's reimplementations\n"
             "  --trace              log every Win32 call the game makes\n"
-            "  --allow-unknown-exe  run an executable whose checksum is not recognised\n");
+            "  --allow-unknown-exe  run an executable whose checksum is not recognised\n"
+            "Settings to keep go in ~/.config/chiron/chiron.conf; see README.md.\n");
 }
 
 int seh_handle_signal(int sig, siginfo_t *si, void *uctx);
@@ -136,6 +140,11 @@ int main(int argc, char **argv) {
     const char *exe_name = "terranx.exe", *setup = NULL;
     int allow_unknown = 0;
     reimpl_mode = hooks_mode_from_env();
+    struct settings settings;
+    settings_load(&settings);
+    if (settings.screen_w) display_width = settings.screen_w, display_height = settings.screen_h;
+    if (settings.volume >= 0) audio_volume = settings.volume;
+    int fullscreen = settings.fullscreen;
 
     int i = 1;
     for (; i < argc; i++) {
@@ -146,7 +155,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--trace")) modules_trace = 1;
         else if (!strcmp(argv[i], "--original")) reimpl_mode = HOOKS_OFF;
         else if (!strcmp(argv[i], "--screen") && i + 1 < argc &&
-                 sscanf(argv[++i], "%dx%d", &display_width, &display_height) == 2) {}
+                 settings_parse_size(argv[i + 1], &display_width, &display_height)) i++;
+        else if (!strcmp(argv[i], "--fullscreen")) fullscreen = 1;
+        else if (!strcmp(argv[i], "--windowed")) fullscreen = 0;
         else if (!strcmp(argv[i], "--volume") && i + 1 < argc) audio_volume = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--allow-unknown-exe")) allow_unknown = 1;
         else if (!strcmp(argv[i], "--")) { i++; break; }
@@ -221,6 +232,11 @@ int main(int argc, char **argv) {
         signal(SIGTERM, on_terminate);
         signal(SIGINT, on_terminate);
     }
+
+    // Test runs neither open as the player left the window nor change what is remembered.
+    char window_file[4096];
+    int remember = !settings_unattended() && !install_window_file(window_file, sizeof(window_file));
+    sdl_host_window_options(fullscreen, remember ? window_file : NULL);
 
     // The game runs on its own thread so it gets a Windows-sized stack whose
     // bounds we know for the TEB.

@@ -67,19 +67,54 @@ ctest --test-dir build      # loader tests; no game files needed
 ./build/chiron              # the game set up with --setup, or found
 ./build/chiron --game DIR   # another game folder, for this run only
 ./build/chiron --user DIR   # another folder for saves and settings
+./build/chiron --fullscreen # fill the screen (--windowed for a window)
 ./build/chiron --trace      # log every Windows call the game makes
 ```
 
+**Alt+Enter** switches between fullscreen and a window at any time. Chiron
+remembers the window's size and whether it was fullscreen for the next run
+(in `~/.local/state/chiron/window`); on X11 it also remembers its place and
+whether it was maximised, which Wayland leaves to the compositor.
+
+## Settings
+
+Settings to keep go in `~/.config/chiron/chiron.conf`, one `key = value` a
+line; lines starting with `#` are comments. All are optional:
+
+| Key | Values | Default | For one run |
+|---|---|---|---|
+| `game` | the game's folder (`--setup` writes it) | found | `--game` |
+| `screen` | the screen size the game sees, such as `1280x960` | `1024x768` | `--screen` |
+| `fullscreen` | `yes` or `no` | as you left it | `--fullscreen`, `--windowed` |
+| `volume` | `0` to `100` | `100` | `--volume` |
+| `scale` | `crisp`, `sharp`, `nearest`, `smooth` or `lanczos` | `crisp` | `CHIRON_SCALE` |
+| `sharpen` | `0` to `2`, for `lanczos` | `0.5` | `CHIRON_SHARPEN` |
+| `text_hires` | `yes` or `no` | `yes` | `CHIRON_TEXT_HIRES` |
+| `text_aa` | `yes` or `no` (`yes` turns `text_hires` off) | `no` | `CHIRON_TEXT_AA` |
+| `terrain_hires` | `no`, `2`, `3` or `4` | `2` | `CHIRON_TERRAIN_HIRES` |
+
+An option or environment variable given for one run wins over the file.
+[The picture](#the-picture) says what the display settings do. Test runs
+(`CHIRON_SCRIPT`, `CHIRON_SOAK`, `CHIRON_MUTE` or `CHIRON_FIXED_TIME`) use
+only `game` from the file and don't remember the window, so that they come
+out the same on every machine.
+
 ## Status
 
-Early development. The game runs from the main menu into a game (tested
-with Quick Start), saves and loads games, and is drawn by Chiron's GDI in an
-SDL window, with sound effects, music and voice-overs through Chiron's
-DirectSound. It plays the game's movies (decoded by the game itself) through Chiron's DirectDraw.
-Multiplayer is not implemented yet.
+The single-player game is playable from the main menu to the end of a game,
+with saves, sound effects, music, voice-overs and movies. Nearly all of the
+game's own code (99% by `tools/coverage.py`'s estimate) has been replaced by
+Chiron's reimplementations; the original executable is still needed, for its
+data and the little that is left. Everything is drawn by Chiron's own GDI
+and DirectDraw into an SDL window.
 
-Options: `--screen WxH` sets the screen size the game sees and
-`--volume 0-100` scales the sound. `CHIRON_SCALE` picks how the picture is
+Not there yet: network multiplayer (Chiron has no DirectPlay, so only the
+game's hotseat and e-mail modes can be chosen, and those are little tested),
+and screen sizes other than 1024x768 and 800x600 are little tested.
+
+## The picture
+
+`CHIRON_SCALE` picks how the picture is
 stretched to the window: `crisp` (the default) enlarges it with crisp pixels
 by the smallest whole number that reaches the window and then smoothly
 shrinks it to fit (shrinking a little blurs less than stretching, so edges
@@ -130,7 +165,9 @@ saves the composited output (and a script's `snap NAME` steps save it beside
 the frame as `NAME.out.bmp`), and `CHIRON_OUTPUT_SIZE=2880x2160` composites it
 at that size whatever the window's.
 
-For debugging, `--trace` logs Windows calls, `CHIRON_SNAPSHOT=file.bmp`
+## Debugging
+
+`--trace` logs Windows calls, `CHIRON_SNAPSHOT=file.bmp`
 saves the screen as it is presented (`tools/bmp2png.py` converts it),
 `CHIRON_AUDIO_DUMP=file` records the audio mix as raw 44.1 kHz stereo, and
 `CHIRON_SCRIPT="30 click 835 362; 50 close"` drives the game unattended
@@ -147,7 +184,7 @@ CHIRON_SOAK=ai CHIRON_SCRIPT="30 click 835 362; 40 every 1 key Return" ./build/c
 ## Reimplemented code
 
 Chiron replaces the game's own functions with open reimplementations, one
-module at a time. So far:
+module at a time. The game's logic:
 
 - technology: whether a faction has or can research a tech, tech levels,
   categories and prerequisites, tech names, research cost, the AI's
@@ -341,7 +378,7 @@ module at a time. So far:
   passed proposal does (Unity core, solar shade, melting the caps, the
   Supreme Leader with objections, surrender or the player's answer), and
   the price an AI leader asks for its vote. The session's window and its
-  tally are still the game's own.
+  tally are Chiron's too.
 
 `--original` runs only the game's own code. `CHIRON_REIMPL=shadow` runs both
 on every call, returns the original's answer, and logs any difference; once

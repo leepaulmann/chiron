@@ -337,15 +337,20 @@ static void set_key(WORD vk, int down) {
 static void handle_sdl_event(const SDL_Event *e) {
     switch (e->type) {
     case SDL_QUIT: {
+        sdl_host_window_save();
         struct window *w = user32_main_window();
         if (w) enqueue(w, WM_CLOSE, 0, 0);
         else PostQuitMessage(0);
         break;
     }
-    case SDL_MOUSEMOTION:
-        post_mouse(WM_MOUSEMOVE, e->motion.x, e->motion.y);
+    case SDL_MOUSEMOTION: {
+        // The map scrolls while the mouse is at the screen's edge, so in the borders it counts as at the edge.
+        int x = e->motion.x, y = e->motion.y;
+        sdl_host_clamp_mouse(&x, &y);
+        post_mouse(WM_MOUSEMOVE, x, y);
         user32_apply_cursor(NULL);
         break;
+    }
     case SDL_MOUSEBUTTONDOWN:
     case SDL_MOUSEBUTTONUP: {
         int down = e->type == SDL_MOUSEBUTTONDOWN;
@@ -376,6 +381,18 @@ static void handle_sdl_event(const SDL_Event *e) {
         WORD vk = sdl_to_vk(e->key.keysym.sym);
         if (!vk) break;
         int down = e->type == SDL_KEYDOWN;
+        // Alt+Enter is Chiron's own: the game sees neither the press nor the release of its Enter.
+        // (e->key.repeat can't tell a held Enter: sdl2-compat gives a script's pushed keys a stray value there.)
+        static int enter_taken;
+        if (vk == 0x0d && down && !enter_taken && !(key_state[0x0d] & 0x80) && (key_state[0x12] & 0x80)) {
+            enter_taken = 1;
+            sdl_host_toggle_fullscreen();
+            user32_screen_dirty();
+        }
+        if (vk == 0x0d && enter_taken) {
+            if (!down) enter_taken = 0;
+            break;
+        }
         set_key(vk, down);
         HWND target = GetFocus();
         if (!target) break;
@@ -405,7 +422,9 @@ static void handle_sdl_event(const SDL_Event *e) {
         break;
     }
     case SDL_WINDOWEVENT:
-        if (e->window.event == SDL_WINDOWEVENT_EXPOSED) user32_screen_dirty();
+        if (e->window.event == SDL_WINDOWEVENT_EXPOSED || e->window.event == SDL_WINDOWEVENT_SIZE_CHANGED)
+            user32_screen_dirty();
+        sdl_host_window_event(e->window.event);
         break;
     }
 }
@@ -653,6 +672,7 @@ static void pump_sdl(int wait_ms) {
     scene_poll();
     ddraw_present_pending();
     sdl_host_snapshot_tick();
+    sdl_host_window_tick();
 }
 
 // Look for a message: posted/input first, then (on the SDL thread) timers,

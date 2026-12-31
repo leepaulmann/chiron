@@ -18,6 +18,10 @@ const struct known_build *install_identify(const char *exe_host_path, char out_h
 // Chiron's data folder: $XDG_DATA_HOME/chiron, else ~/.local/share/chiron.
 void install_data_dir(char *out, size_t outlen);
 
+// The file that keeps how the window was left: $XDG_STATE_HOME/chiron/window,
+// else ~/.local/state/chiron/window. Makes its folder; returns 0 on success.
+int install_window_file(char *out, size_t outlen);
+
 // Settings in $XDG_CONFIG_HOME/chiron/chiron.conf ("key = value" lines).
 // get returns 1 if the key is set; set returns 0 on success.
 int install_config_get(const char *key, char *out, size_t outlen);

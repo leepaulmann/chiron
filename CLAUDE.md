@@ -81,7 +81,7 @@ CHIRON_REIMPL=shadow ...       # check reimplementations against the original; s
 
 - `src/loader/`: maps the PE image, applies relocations, binds imports to the shims, and gives each thread a Windows TEB through `%fs`.
 - `src/win32/`: one shim file (or group) per DLL, kept only as wide as the game needs. Drive `C:` is the game folder with the user folder layered over it, and file names are case-insensitive. Every shim must pop the same argument bytes as the real stdcall function; the `stdcall_sizes` test checks this.
-- `src/install/`: finds and verifies the user's copy of the game.
+- `src/install/`: finds and verifies the user's copy of the game. `settings.c` reads the player's settings from `chiron.conf` and hands the picture's on as `CHIRON_*` variables; runs with `CHIRON_SCRIPT`, `CHIRON_SOAK`, `CHIRON_MUTE` or `CHIRON_FIXED_TIME` set ignore them and the remembered window (`~/.local/state/chiron/window`, written by `sdl_host.c`), so tests never depend on or change the developer's.
 - `src/main.c`: runs the game on its own thread, then `patches_apply` (byte fixes for bugs in the original, `src/engine/patches.c`) and `hooks_apply`.
 - `src/engine/`: the reimplementations.
   - `game.h`/`game.c`: the game's struct layouts (with `GAME_AT` offset asserts) and pointers to its globals and functions, bound from the image base.

@@ -227,11 +227,125 @@ static int lanczos_scale(const uint32_t *pixels, int pw, int ph, int stride, int
     return 1;
 }
 
+// ---- The window's size, place and fullscreen, kept from run to run ----------
+
+static const char *window_file;
+static int want_fullscreen = -1;
+// The window as it was last seen outside fullscreen and not maximised; w is 0 if it hasn't been. `game_w` and
+// `game_h` are the game's screen it was sized for.
+static struct {
+    int game_w, game_h, w, h, placed, x, y, maximized, fullscreen;
+} left;
+static Uint32 fullscreen_check;  // when to see that a fullscreen start took, 0 if not to
+static Uint32 window_changed;  // when it last changed, 0 if that is written
+
+void sdl_host_window_options(int fullscreen, const char *file) {
+    static char kept[4096];
+    want_fullscreen = fullscreen;
+    if (file) snprintf(kept, sizeof(kept), "%s", file), window_file = kept;
+}
+
+// Wayland neither tells a window its place nor lets it choose one, and tiling compositors there call every window
+// maximised, floating ones too, so neither is kept on Wayland.
+static int window_has_place(void) {
+    const char *driver = SDL_GetCurrentVideoDriver();
+    return driver && strcmp(driver, "wayland") != 0;
+}
+
+static int on_a_display(int x, int y) {
+    SDL_Point p = {x, y};
+    SDL_Rect r;
+    for (int i = 0; i < SDL_GetNumVideoDisplays(); i++)
+        if (!SDL_GetDisplayBounds(i, &r) && SDL_PointInRect(&p, &r)) return 1;
+    return 0;
+}
+
+static SDL_Window *open_window(const char *title, int w, int h) {
+    int x = SDL_WINDOWPOS_CENTERED, y = SDL_WINDOWPOS_CENTERED;
+    Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+    int game_w = w, game_h = h, fullscreen = 0;
+    FILE *f = window_file ? fopen(window_file, "r") : NULL;
+    if (f) {
+        int n = fscanf(f, "%d %d %d %d %d %d %d %d %d", &left.game_w, &left.game_h, &left.w, &left.h, &left.placed,
+                       &left.x, &left.y, &left.maximized, &left.fullscreen);
+        fclose(f);
+        if (n == 9) fullscreen = left.fullscreen;
+        // A size chosen for another game screen says nothing about this one.
+        if (n == 9 && left.game_w == w && left.game_h == h && left.w >= 160 && left.h >= 120 && left.w <= 16384 &&
+            left.h <= 16384) {
+            w = left.w, h = left.h;
+            if (left.placed && window_has_place() && on_a_display(left.x + w / 2, left.y + h / 2))
+                x = left.x, y = left.y;
+            if (left.maximized && window_has_place()) flags |= SDL_WINDOW_MAXIMIZED;
+        } else {
+            memset(&left, 0, sizeof(left));
+        }
+    }
+    left.game_w = game_w, left.game_h = game_h;
+    if (want_fullscreen >= 0) fullscreen = want_fullscreen;
+    if (fullscreen) flags |= SDL_WINDOW_FULLSCREEN_DESKTOP, fullscreen_check = (SDL_GetTicks() + 500) | 1;
+    return SDL_CreateWindow(title, x, y, w, h, flags);
+}
+
+void sdl_host_window_event(int event) {
+    if (event == SDL_WINDOWEVENT_SIZE_CHANGED || event == SDL_WINDOWEVENT_MOVED ||
+        event == SDL_WINDOWEVENT_MAXIMIZED || event == SDL_WINDOWEVENT_RESTORED)
+        window_changed = SDL_GetTicks() | 1;
+}
+
+void sdl_host_window_save(void) {
+    if (!window_changed || !window) return;
+    window_changed = 0;
+    if (!window_file) return;
+    Uint32 flags = SDL_GetWindowFlags(window);
+    left.fullscreen = (flags & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+    if (!left.fullscreen) {
+        left.maximized = window_has_place() && (flags & SDL_WINDOW_MAXIMIZED);
+        if (!left.maximized) {
+            SDL_GetWindowSize(window, &left.w, &left.h);
+            left.placed = window_has_place();
+            if (left.placed) SDL_GetWindowPosition(window, &left.x, &left.y);
+        }
+    }
+    char tmp[4200];
+    snprintf(tmp, sizeof(tmp), "%s.new", window_file);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return;
+    fprintf(f, "%d %d %d %d %d %d %d %d %d\n", left.game_w, left.game_h, left.w, left.h, left.placed, left.x, left.y,
+            left.maximized, left.fullscreen);
+    if (fclose(f) || rename(tmp, window_file)) remove(tmp);
+}
+
+// Moving and resizing send a stream of events, so the file waits until a second after the last one.
+void sdl_host_window_tick(void) {
+    // Hyprland can pass over a request made before the window is on screen; ask once more then.
+    if (fullscreen_check && window && SDL_TICKS_PASSED(SDL_GetTicks(), fullscreen_check)) {
+        fullscreen_check = 0;
+        if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN))
+            SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
+    }
+    if (window_changed && SDL_TICKS_PASSED(SDL_GetTicks(), window_changed + 1000)) sdl_host_window_save();
+}
+
+void sdl_host_toggle_fullscreen(void) {
+    if (!window) return;
+    fullscreen_check = 0;
+    int on = !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN_DESKTOP);
+    if (SDL_SetWindowFullscreen(window, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0))
+        fprintf(stderr, "chiron: fullscreen: %s\n", SDL_GetError());
+    window_changed = SDL_GetTicks() | 1;
+}
+
+void sdl_host_clamp_mouse(int *x, int *y) {
+    if (!window || !logical_w || !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN_DESKTOP)) return;
+    *x = *x < 0 ? 0 : *x >= logical_w ? logical_w - 1 : *x;
+    *y = *y < 0 ? 0 : *y >= logical_h ? logical_h - 1 : *y;
+}
+
 void sdl_host_present(struct surface *fb, const char *title) {
     sdl_host_init();
     if (!window) {
-        window = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, fb->width,
-                                  fb->height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+        window = open_window(title, fb->width, fb->height);
         if (!window) {
             fprintf(stderr, "chiron: SDL_CreateWindow: %s\n", SDL_GetError());
             exit(1);
